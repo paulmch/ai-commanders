@@ -102,7 +102,9 @@ _TRACE_OPTIONAL_SHIP_KEYS = ("acc", "omega", "alpha", "turn", "evade", "swing", 
                              "heat", "rad", "heat_rate", "rad_out",
                              # weapon arcs (CombatSimulation.arcs_trace_fields):
                              # hull up vector and per-mount [az, el, state]
-                             "up", "tur")
+                             "up", "tur",
+                             # sectioned multi-sided lateral armor panels (cm)
+                             "armor_panels")
 
 
 def _interval_s(config: Any) -> Optional[float]:
@@ -774,6 +776,7 @@ class BattleRecorder:
         damage_gj: float = 0.0,
         penetrated: bool = False,
         source: str = "",
+        armor_panel: Optional[str] = None,
     ) -> None:
         """
         Record armor ablation - EVERY ablating hit, not only breaching ones.
@@ -783,19 +786,22 @@ class BattleRecorder:
         nothing at all for the ablation that got the armor there. Penetration is
         now its own event (record_penetration); this one is the ablation ledger.
         """
+        payload: Dict[str, Any] = {
+            "location": location,
+            "ablation_cm": ablation_cm,
+            "remaining_cm": remaining_cm,
+            "chipping_fraction": chipping_fraction,
+            "damage_gj": damage_gj,
+            "penetrated": penetrated,
+            "source": source,
+        }
+        if armor_panel:
+            payload["armor_panel"] = armor_panel
         self._record_event(BattleEvent(
             timestamp=timestamp,
             event_type=EventType.ARMOR_DAMAGE,
             ship_id=ship_id,
-            data={
-                "location": location,
-                "ablation_cm": ablation_cm,
-                "remaining_cm": remaining_cm,
-                "chipping_fraction": chipping_fraction,
-                "damage_gj": damage_gj,
-                "penetrated": penetrated,
-                "source": source,
-            }
+            data=payload,
         ))
 
     def record_penetration(
@@ -806,18 +812,22 @@ class BattleRecorder:
         remaining_energy_gj: float,
         chipping_fraction: float = 0.0,
         critical_through_chip: bool = False,
+        armor_panel: Optional[str] = None,
     ) -> None:
         """Record armor being breached (energy passing through to the hull)."""
+        payload: Dict[str, Any] = {
+            "location": location,
+            "remaining_energy_gj": remaining_energy_gj,
+            "chipping_fraction": chipping_fraction,
+            "critical_through_chip": critical_through_chip,
+        }
+        if armor_panel:
+            payload["armor_panel"] = armor_panel
         self._record_event(BattleEvent(
             timestamp=timestamp,
             event_type=EventType.PENETRATION,
             ship_id=ship_id,
-            data={
-                "location": location,
-                "remaining_energy_gj": remaining_energy_gj,
-                "chipping_fraction": chipping_fraction,
-                "critical_through_chip": critical_through_chip,
-            }
+            data=payload,
         ))
 
     # -------------------------------------------------------------------------

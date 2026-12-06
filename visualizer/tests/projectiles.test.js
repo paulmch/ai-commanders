@@ -331,3 +331,36 @@ function ribbonVertexSource() {
   const r = new WeaponRibbons(new THREE.Scene());
   try { return r.material.vertexShader; } finally { r.dispose(); }
 }
+
+test('coilgun muzzle emits pre-fire coil charge and lingering magnetic plasma exhaust clouds deterministically', () => {
+  const loader = recording();
+  // Shift the spinal shot to t = 2.0 so pre-fire charge window is cleanly testable
+  loader.events[0] = { timestamp: 2.0, event_type: 'shot_fired', ship_id: 'alpha',
+    data: { target_id: 'beta', weapon_slot: 'weapon_0', weapon_name: 'Spinal Coiler Mk3', projectile_id: 'slug' } };
+  loader.events.sort((a, b) => a.timestamp - b.timestamp);
+  const fx = renderer();
+  const cloudCount = () => {
+    const sty = fx.flashes.geometry.attributes.aStyle;
+    let n = 0;
+    for (let i = 0; i < fx.flashes.count; i++) if (sty.getZ(i) >= 7) n++;
+    return n;
+  };
+  try {
+    fx.update(loader, 1.70); // before charge window (spinal charge = 0.18s)
+    assert.equal(cloudCount(), 0);
+    fx.update(loader, 1.94); // inside pre-fire charge window (-0.06s)
+    assert.ok(fx.flashes.count > 0, 'pre-fire magnetic charge draws glow nodes');
+    assert.ok(cloudCount() >= 1, 'pre-ionization wisp appears near muzzle tip');
+    fx.update(loader, 2.05); // 50 ms post-fire: flash + forward & quad-vent plasma clouds
+    const cEarly = cloudCount();
+    assert.ok(cEarly >= 20, `expected forward + quad-vent plasma puffs, got ${cEarly}`);
+    const snapEarly = snapshot(fx);
+    fx.update(loader, 2.60); // 600 ms post-fire: well past MUZZLE_LIFE (0.3s), plasma cloud still billows
+    assert.ok(cloudCount() >= 10, 'magnetic plasma cloud lingers past the initial muzzle flash');
+    fx.update(loader, 4.00); // past cloudLife (1.45s): cloud completely dissipated
+    assert.equal(cloudCount(), 0);
+    // Seek backward to 2.05s: exact deterministic match
+    fx.update(loader, 2.05);
+    assert.deepEqual(snapshot(fx), snapEarly);
+  } finally { fx.dispose(); }
+});

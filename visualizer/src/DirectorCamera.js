@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { impactPulse, PULLBACK_PRE_S, PULLBACK_POST_S } from './Director.js';
+import { localToWorldDir } from './DamageTimeline.js';
 
 // ------------------------------------------------------- director framing
 // Camera poses for the director's shot vocabulary. Every pose is a pure
@@ -233,6 +234,34 @@ function shoulder(shot, t, world) {
   };
 }
 
+/** Hold a three-quarter view of the opening cell, then make room for the
+ * departing rounds when this ship's first torch lights. All motion is
+ * measured in hull lengths so a cinematic cruiser gets the same composition. */
+function launch(shot, t, world) {
+  const id = shot.subject, cell = shot.launch;
+  const ship = world.pos(id);
+  if (!ship || !cell) return null;
+  const L = world.length(id);
+  const forward = new THREE.Vector3().fromArray(cell.forward || world.fwd(id)?.toArray() || [1, 0, 0]).normalize();
+  const up = cell.forward ? cell.up : world.up?.(id);
+  // Recorded cells use forward, port, dorsal. The viewer kit uses port, dorsal, forward.
+  const fromBody = ([f, p, d]) => new THREE.Vector3().fromArray(localToWorldDir(forward.toArray(), [p, d, f], up || [0, 0, 1]));
+  const outward = fromBody(cell.dir).normalize();
+  const across = new THREE.Vector3().crossVectors(forward, outward);
+  const lead = cell.travel ? new THREE.Vector3().fromArray(cell.travel).normalize()
+    : directionTo(ship, shot.target && world.pos(shot.target), forward);
+  // Of the two oblique views, favour the usual +Z side and a departing salvo.
+  if (across.z < (cell.travel ? across.dot(lead) : 0)) across.negate();
+  const bearing = outward.clone().multiplyScalar(0.72).addScaledVector(across, 0.62).addScaledVector(forward, 0.34).normalize();
+  const hatch = fromBody(cell.pos).multiplyScalar(world.scale * L / (world.realLength?.(id) || L));
+  const ignition = Number.isFinite(cell.firstLight) ? ease((t - cell.firstLight) / 3.8) : 0;
+  const cold = ease((t - cell.t) / 4);
+  const target = ship.clone().addScaledVector(hatch, 0.7 * (1 - ignition)).addScaledVector(lead, 0.8 * L * ignition);
+  const radius = L * (0.50 + 0.20 * cold + 1.65 * ignition);
+  const distance = fitDistance(radius, world.fov, world.aspect, world.widthShare, 1.12);
+  return { target, position: target.clone().addScaledVector(bearing, distance) };
+}
+
 /**
  * The run-in: riding in on the target along the attack line, closing as
  * the torpedoes do, with a small push on every impact.
@@ -365,7 +394,7 @@ function flyby(shot, t, world) {
   };
 }
 
-const FRAMERS = { wide, shoulder, runin, orbit, pullback, chase, flyby };
+const FRAMERS = { wide, shoulder, launch, runin, orbit, pullback, chase, flyby };
 
 /**
  * Camera pose for a shot at battle time t.

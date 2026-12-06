@@ -200,7 +200,10 @@ const fragmentShader = /* glsl */`
     // ceiling keeps that a bright disc at the ship, never a white-out
     float a = ${f(JET_CAP, 3)} * (1.0 - exp(-col / ${f(JET_CAP, 3)}));
     if (a < 0.0004) discard;
-    vec3 tint = mix(uColor, uHot, clamp(hot / max(col, 1e-9), 0.0, 1.0));
+    float hotFrac = clamp(hot / max(col, 1e-9), 0.0, 1.0);
+    vec3 coreTint = mix(uColor, uHot, hotFrac);
+    vec3 fringe = vec3(0.24, 0.22, 0.98);
+    vec3 tint = mix(fringe, coreTint, smoothstep(0.01, 0.22, a));
     gl_FragColor = vec4(tint * a, 1.0);
   }
 `;
@@ -255,8 +258,8 @@ export class DriveJets {
     g.setAttribute('aJet', this.jetAttr);
     this.material = new THREE.ShaderMaterial({
       uniforms: {
-        uColor: { value: new THREE.Color(0.32, 0.5, 1.0) },
-        uHot: { value: new THREE.Color(0.5, 0.68, 1.0) },
+        uColor: { value: new THREE.Color(0.18, 0.50, 1.0) },
+        uHot: { value: new THREE.Color(0.76, 0.92, 1.0) },
         uPixelWorld: Ribbon.pixelWorld,
         uSeg: { value: SEG.high }
       },

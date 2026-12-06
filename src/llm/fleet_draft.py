@@ -104,7 +104,14 @@ GUN_POINTS_PER_GJ_PER_S = 8.0
 # dry fleet surrenders or is ruled out, the verdict is scored at draft
 # prices) a torpedo hull with a few frigates still beats every gun fleet.
 # That needs point defence and range to bite, not a price.
-TORPEDO_POINTS_PER_GJ = 0.080
+# 2026-12-05: 0.080 -> 0.105 (cruiser_torpedo 100 -> 121, corvette 24 -> 27)
+# with DEFAULT_POINT_BUDGET raised 100 -> 150, paired with fleet PD focus-fire,
+# laser-ablation recoil, and a gentler 11 m/s seeker-kill cutoff deflection.
+# Individual torpedo salvos stay lethal (40-51% hit rates; torpedo annihilates
+# unscreened gunlines/battlelines) while costing real draft budget (2.52 pts/rd
+# on cruiser_torpedo, 3.38 pts/rd on corvette) so all 8 archetypes stay distinct
+# and competitive at both 150 and 200 pts.
+TORPEDO_POINTS_PER_GJ = 0.105
 
 
 def _load_ship_specs() -> Dict[str, Any]:
@@ -179,7 +186,7 @@ def build_ship_point_costs(fleet_data: Optional[Dict[str, Any]] = None
 
 SHIP_POINT_COSTS: Dict[str, int] = build_ship_point_costs()
 
-DEFAULT_POINT_BUDGET = 100
+DEFAULT_POINT_BUDGET = 150
 DEFAULT_MAX_SHIPS = 8
 FORMATION_MAX_OFFSET_KM = 150.0
 MIN_SEPARATION_KM = 2.0
@@ -839,13 +846,13 @@ TORPEDO FLIGHT PROFILE (what a defender exploits):
 
 TORPEDO COUNTERPLAY (seeded runs: a 4 battlecruiser + 2 destroyer + 2 frigate
 gun wall against 5 corvettes + 3 frigates, 40 rounds):
-- From 500 km a nose-on wall took 80% of the rounds (on the nose) and lost 7
-  of 8 hulls; burning straight away it took 44% (on the thin tail, ~19% less
-  energy each) and lost 6 of 8; charging it took 71% and lost all 8. From
-  1000 km: nose-on lost 8 of 8, burning away 5 of 8, charging 4 of 8 (and
-  killed 2.3 boats). Burning away leaves more rounds blinded or dry; what
-  still hits lands on the tail. An emptied torpedo hull mounts no guns: it
-  dies to whatever can catch it afterward.
+- From 500 km a nose-on wall took 40% of the rounds (on the nose) and lost 3
+  of 8 hulls; burning straight away it took 39% (on the thin tail, ~19% less
+  energy each) and lost 5 of 8; charging it took 35% and lost 3 of 8. From
+  1000 km: nose-on lost 0 of 8, burning away 5 of 8, charging 4 of 8 (and
+  killed 2.3 boats). Concentrated fleet PD blinds waves early so blinded rounds
+  deflect off-axis; burning away exposes the thin tail. An emptied torpedo hull
+  mounts no guns: it dies to whatever can catch it afterward.
 - A fleet only kites as fast as its slowest hull. Mixing 3g screens with
   <=1g capitals means choosing between abandoning the capitals or eating
   the waves at capital speed - commit to one doctrine, not half of each.

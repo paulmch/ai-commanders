@@ -56,8 +56,8 @@ except ImportError:  # pragma: no cover - script-style imports
 # Rounds a target needs to die, from the measured salvo doctrine ("4 rounds
 # kill a destroyer; 6 rounds kill anything up to a dreadnought" -
 # ADMIRAL_DOCTRINE, re-measured by tests/test_doctrine_accuracy.py).
-KILL_ROUNDS_LIGHT = 4
-KILL_ROUNDS_HEAVY = 6
+KILL_ROUNDS_LIGHT = 5
+KILL_ROUNDS_HEAVY = 7
 LIGHT_HULLS = frozenset({"corvette", "frigate", "destroyer"})
 # The per-round impact energy those counts were measured at ("SIZING at
 # moderate closure (~22 GJ/round ...)"). A slower round needs proportionally

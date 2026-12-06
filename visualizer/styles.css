@@ -852,6 +852,189 @@ body {
 .armor-reading.damaged .armor-value { color: var(--accent-warning); }
 .armor-reading.critical .armor-value { color: var(--accent-critical); }
 
+.armor-panel-grid {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: grid;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+.armor-panel-grid.hidden {
+  display: none;
+}
+
+.armor-panel-row {
+  display: grid;
+  align-items: center;
+  gap: 4px;
+}
+
+.armor-panel-row.bands-2 {
+  grid-template-columns: 34px 1fr 1fr;
+}
+
+.armor-panel-row.bands-3 {
+  grid-template-columns: 34px 1fr 1fr 1fr;
+}
+
+.armor-panel-hdr {
+  color: var(--text-dim);
+  text-align: center;
+  letter-spacing: 0.08em;
+}
+
+.armor-panel-face {
+  color: var(--text-secondary);
+  letter-spacing: 0.08em;
+}
+
+.armor-panel-cell {
+  text-align: center;
+  padding: 1px 3px;
+  border: 1px solid rgba(0, 255, 136, 0.25);
+  background: rgba(0, 255, 136, 0.08);
+  color: var(--accent-success);
+}
+
+.armor-panel-cell.damaged {
+  border-color: rgba(255, 136, 0, 0.45);
+  background: rgba(255, 136, 0, 0.14);
+  color: var(--accent-warning);
+}
+
+.armor-panel-cell.critical {
+  border-color: rgba(255, 0, 85, 0.6);
+  background: rgba(255, 0, 85, 0.2);
+  color: var(--accent-critical);
+}
+
+.armor-panel-cell.breached {
+  border-color: rgba(255, 0, 85, 0.85);
+  background: rgba(255, 0, 85, 0.32);
+  color: #fff;
+  font-weight: 700;
+}
+
+.cutaway-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.cutaway-header .section-label {
+  margin-bottom: 0;
+}
+
+.cutaway-modes {
+  display: flex;
+  gap: 3px;
+}
+
+.cutaway-btn {
+  background: rgba(0, 212, 255, 0.06);
+  border: 1px solid rgba(0, 212, 255, 0.22);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  padding: 2px 5px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.cutaway-btn:hover {
+  border-color: rgba(0, 212, 255, 0.55);
+  color: var(--text-primary);
+}
+
+.cutaway-btn.active {
+  background: rgba(0, 212, 255, 0.2);
+  border-color: var(--alpha-primary);
+  color: var(--alpha-primary);
+}
+
+.cutaway-stage {
+  position: relative;
+  margin-bottom: 8px;
+  border: 1px solid rgba(0, 212, 255, 0.2);
+  background: radial-gradient(ellipse at center, rgba(6, 22, 36, 0.88) 0%, rgba(3, 8, 15, 0.96) 100%);
+  overflow: hidden;
+}
+
+.cutaway-canvas {
+  display: block;
+  width: 100%;
+  height: 172px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.cutaway-canvas.dragging {
+  cursor: grabbing;
+}
+
+.cutaway-presets {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 3px 4px;
+  border-top: 1px solid rgba(0, 212, 255, 0.12);
+  background: rgba(4, 12, 22, 0.88);
+}
+
+.cutaway-preset {
+  flex: 1;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  padding: 2px 2px;
+  cursor: pointer;
+}
+
+.cutaway-preset:hover {
+  color: var(--text-primary);
+  border-color: rgba(0, 212, 255, 0.45);
+}
+
+.cutaway-preset.active {
+  color: var(--alpha-primary);
+  border-color: rgba(0, 212, 255, 0.55);
+  background: rgba(0, 212, 255, 0.12);
+}
+
+.cutaway-readout {
+  padding: 3px 6px;
+  border-top: 1px solid rgba(0, 212, 255, 0.1);
+  background: rgba(2, 7, 14, 0.92);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cutaway-readout.ok {
+  color: var(--accent-success);
+}
+
+.cutaway-readout.damaged {
+  color: var(--accent-warning);
+}
+
+.cutaway-readout.critical {
+  color: var(--accent-critical);
+}
+
 /* ========================================
    MODULE STATUS GRID
    ======================================== */

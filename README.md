@@ -31,18 +31,14 @@ git clone https://github.com/paulmch/ai-commanders.git
 cd ai-commanders
 
 mkdir -p visualizer/public/recordings
-cp data/recordings/intent_*.json.gz data/recordings/showcase_torpedo_fleet.json.gz visualizer/public/recordings/
-cp data/recordings/glm_luna_200pt_live_20260906/battle_glm_5_3_flash_vs_gpt_5_6_luna_20260906_140449.json.gz \
-  visualizer/public/recordings/glm_luna_200pt_live_20260906.json.gz
-cp data/recordings/sonnet5_vs_dsv41flash_150pt_20260926/battle_sonnet5_vs_dsv41flash_150pt_20260926.json.gz \
-  visualizer/public/recordings/sonnet5_vs_dsv41flash_150pt_20260926.json.gz
+cp data/recordings/*.json.gz visualizer/public/recordings/
 
 cd visualizer
 npm ci
 npm run dev
 ```
 
-Open **[the Sonnet 5 vs DeepSeek torpedo swarm](http://localhost:5173/?recording=/recordings/sonnet5_vs_dsv41flash_150pt_20260926.json.gz)**, **[the GLM–Luna replay](http://localhost:5173/?recording=/recordings/glm_luna_200pt_live_20260906.json.gz)**, or **[the torpedo-fleet showcase](http://localhost:5173/?recording=/recordings/showcase_torpedo_fleet.json.gz)** (a seeded heuristic battle recorded with per-frame trajectory predictions). Or open [localhost:5173](http://localhost:5173) and choose any recording JSON from `data/recordings/` with the file selector.
+Open **[the 100-point mixed-fleet showcase](http://localhost:5173/?recording=/recordings/showcase_fleet_battle.json.gz&gfx=high)** (battleship, destroyer, frigate, and corvette engagement with sectioned 3D armor breaches, magazine cook-offs, and reactor blasts), **[the torpedo strike duel](http://localhost:5173/?recording=/recordings/p5_launch_sequence_demo.json.gz&gfx=high)**, or **[the coilgun duel](http://localhost:5173/?recording=/recordings/showcase_gun_duel.json.gz&gfx=high)**. Or open [localhost:5173](http://localhost:5173) and load any recording from `data/recordings/` with the file selector.
 
 ![The replay HUD during Claude Sonnet 5's torpedo swarm: the scoreboard, a kill toast for OCS Falchion-1, torpedoes streaming at DeepSeek's battle line, and the command net with the salvo orders](docs/images/readme/fleet-battle.png)
 
@@ -61,7 +57,7 @@ Open **[the Sonnet 5 vs DeepSeek torpedo swarm](http://localhost:5173/?recording
 | **L** | Cycle label density: auto (a short-name chip per ship, crowded ships of one side share a group chip, full cards only for the selected or dying ship; hover a chip or a registry row for the details), minimal (brackets only), full (every ship's card, every engagement line and track marker). `?labels=auto\|minimal\|full` sets it for one page load; the choice is remembered |
 | **C** | Hide or show all contact labels, torpedo-wave chips and engagement lines |
 | **N** | Open or close the command net (directives, orders, captain reports, fleet signals; closed by default in a replay, open in a live battle; the choice is remembered) |
-| **A** | Toggle the automatic camera director (a shot list built from the recording: salvo launches over the shooter's shoulder, torpedo run-ins, hulk orbits, pull-backs on reactor blasts; dragging pauses it) |
+| **A** | Toggle the automatic camera director. It frames the launch cells at release, widens at ignition, and follows torpedo run-ins, dying ships and reactor blasts. Drag to pause it. |
 | **[ / ]** | Jump to the previous / next highlight (kills, strikes, salvos, the first gun exchange) |
 | **T** | Cycle trajectory tracks: off, predicted, predicted + actual (replay) |
 | **Shift+T** | Draw tracks for every ship or only the selected ship (also the ALL/SEL button in the track HUD) |
@@ -151,9 +147,39 @@ Each of the nine hull classes has its own design, drawn to scale in faction live
 
 *A synchronised torpedo salvo lands on a battleship (cinematic scale).*
 
-**The automatic director** (**A**) films a replay from a shot list built out of the recording, and `scripts/viewer_clip.py` renders any time range to MP4 or GIF:
+**3D ship internals, sectioned multi-sided armor & physical impact momentum.** Every hull class is modelled in three dimensions: the **Command Bridge** sits at geometric center and the **Main Reactor** sits immediately forward of the drive assembly, each enclosed by **6-sided armored citadel bulkheads** (`Port`, `Starboard`, `Dorsal`, `Ventral`, `Forward`, `Aft`), alongside dorsal/ventral turrets, point-defense mounts, magazines, and fuel tanks. Side armor is subdivided into independent radial faces (`port`, `starboard`, `dorsal`, `ventral`) × 2 axial bands (`fwd`, `aft` = 8 side panels) on small hulls and × 3 axial bands (`fwd`, `mid`, `aft` = 12 side panels) on capital hulls, conserving total armor mass while rewarding flank management and roll. Kinetic slugs and torpedoes intersect the true 3D hull cylinder, impart real linear Δv and 3D angular stagger damped by RCS, clip conformal craters flush onto tapered bows, trace 3D internal damage cones, and open escaping-gas breach vents (`atmosphere`, `coolant`, `propellant`, `fire`) that apply decaying rocket reaction thrust and torque.
 
-![A six-second clip: the camera runs in on a battleship, then pulls back as its reactor detonates](docs/images/pass5/director-kill.gif)
+Select any ship in the viewer to inspect its live **interactive 3D Armor & Internals Cutaway** (`X-RAY`, `ARMOR`, and `INT` modes, click-drag 360° orbit, hover readouts for every armor plate and internal module, and 3D penetration rays):
+
+![The ship telemetry HUD showing a dying battleship beside its interactive 3D X-RAY cutaway: breached bow and ventral-mid armor plates, centered Command Bridge and aft Main Reactor citadels with 6-side bulkheads, and 3D penetration rays](docs/images/readme/cutaway-3d-armor.png)
+
+*Interactive 3D `X-RAY` cutaway on the battleship `OCS Sovereign`: breached nose and `ventral_mid` armor plates show in red dashed outlines while the centered Command Bridge citadel, aft Main Reactor citadel, 6-side bulkheads, and incoming 3D penetration rays update live with playback.*
+
+![The ship telemetry HUD showing a corvette in 3D ARMOR mode with breached starboard-forward and dorsal-aft lateral panels and real escaping-gas breach vents on the hull](docs/images/readme/cutaway-3d-internals.png)
+
+*3D `ARMOR` view on the corvette `OCS Dart`: independent `starboard_fwd` and `dorsal_aft` belt panels are breached while the other six side panels remain intact, matching the twin escaping-gas vents on the hull.*
+
+![Close-up of a battleship bow showing a conformal crater clipped flush onto the tapered wedge prow, glowing reactor cracks, and venting gas against a ringed gas giant](docs/images/readme/impact-physics-hull.png)
+
+*Conformal hull-surface impact geometry: craters clip cleanly onto tapered wedge bows with zero floating overhang, paired with physical impact momentum and escaping-gas vents.*
+
+**Short battle clips.** The automatic director (**A**) films a replay from a shot list built out of the recording, and `scripts/viewer_clip.py` renders any time range to MP4 or GIF:
+
+![Three-second slow-motion clip of a battlecruiser firing its spinal coilgun: pre-fire electric cyan coil charge, quad lateral magnetic-vent blowback, a hypervelocity slug streaking away, and a billowing blue-violet plasma exhaust cloud dissipating in vacuum](docs/images/readme/clip-coilgun-plasma.gif)
+
+*Spinal coilgun discharge (0.48× slow-motion): pre-fire magnetic coil charge, quad lateral muzzle-brake vent plumes, hypervelocity slug launch, and billowing blue-violet ionized plasma exhaust ([MP4](docs/images/readme/clip-coilgun-plasma.mp4)).*
+
+![Four-second slow-motion clip of hypervelocity magnetic coilgun rounds streaking past a battleship under full fusion thrust before a 4.3 GJ spinal slug strikes the sunlit hull](docs/images/readme/clip-coilgun-barrage.gif)
+
+*Tactical slow-motion (0.40×): three hypervelocity magnetic slugs streak past `OCS Bastion` under active burn before a heavy battery hit and a 4.3 GJ spinal round slam into its sunlit `port_aft` flank ([MP4](docs/images/readme/clip-coilgun-barrage.mp4)).*
+
+![Five-second close-up clip orbiting a battleship under penetrating fire as gas vents erupt and secondary explosions tear through the hull](docs/images/readme/clip-impact-breach.gif)
+
+*Close-up orbit of `OCS Sovereign` taking penetrating strikes, venting gas, and breaking apart ([MP4](docs/images/readme/clip-impact-breach.mp4)).*
+
+![Five-and-a-half-second auto-director clip following a destroyer and battleship through back-to-back reactor detonations](docs/images/readme/clip-director-kill.gif)
+
+*Automatic camera director tracking a fleet engagement through consecutive reactor detonations ([MP4](docs/images/readme/clip-director-kill.mp4)).*
 
 ## Run a live battle
 
@@ -254,7 +280,7 @@ The **Decisions** panel connects those steps:
 
 Summaries use recorded events and only reveal evidence available at the current playhead. Optional model commentary is labeled **Model interpretation**; cited event IDs are validated. Legacy recordings still show the orders and context they contain. Captains and admirals receive execution feedback in their next prompts, so the same evidence also helps them adjust during a battle.
 
-After staging the sample recordings, [open that corvette decision](http://localhost:5173/?recording=/recordings/intent_qwen_gptoss.json.gz&decisions=1&ship=alpha_2&decision=e152&t=184).
+After staging the sample recordings, [open the fleet showcase with Decisions enabled](http://localhost:5173/?recording=/recordings/showcase_fleet_battle.json.gz&decisions=1&gfx=high).
 
 ## Command and communication
 
@@ -274,19 +300,16 @@ Each commander gets a compact, checked picture of the battle every checkpoint, b
 
 ## Recorded battles
 
-These are individual matches with specific fleets and settings, not a model leaderboard. Costs are the reported usage for each run.
+The repository includes four compact `.json.gz` showcase recordings generated on the current 3D-ship, sectioned-armor, and impact-physics engine (older pre-3D replays were dropped):
 
-| Match | What happened | Reported cost | Recording |
-| --- | --- | ---: | --- |
-| **Claude Sonnet 5 vs DeepSeek V4.1 Flash** | Independent 150-point drafts: Sonnet's eight torpedo corvettes against DeepSeek's battleship line. Synchronized salvos killed a destroyer at 150 seconds; the $6 ceiling stopped the battle at checkpoint 12 with Sonnet 8/8 and DeepSeek 5/6 (September 26) | $4.67 | [Replay](data/recordings/sonnet5_vs_dsv41flash_150pt_20260926/battle_sonnet5_vs_dsv41flash_150pt_20260926.json.gz) · [Status](data/recordings/sonnet5_vs_dsv41flash_150pt_20260926/status.json) |
-| **GLM 5.3 Flash vs GPT-5.6 Luna** | Independent 200-point drafts; GLM eliminated Luna's fleet at 233 seconds, after seven turns | **$0.1946** | [Replay](data/recordings/glm_luna_200pt_live_20260906/battle_glm_5_3_flash_vs_gpt_5_6_luna_20260906_140449.json.gz) · [Drafts](data/recordings/glm_luna_200pt_live_20260906/battle_glm_5_3_flash_vs_gpt_5_6_luna_20260906_140449.draft.json) |
-| **Qwen 3.8 Flash vs GPT-OSS 120B** | Two ships per side; Qwen won on tactical score at 300 seconds | $0.0691 | [Replay](data/recordings/intent_qwen_gptoss.json.gz) |
-| **DeepSeek V3.2 vs GPT-4.1 mini** | Three ships per side; GPT-4.1 mini won on tactical score at 360 seconds | $0.1406 | [Replay](data/recordings/intent_deepseek_mini.json.gz) |
-| **Heuristic vs heuristic** | Free mixed-fleet example of the execution evidence | $0 | [Replay](data/recordings/intent_heuristic.json.gz) |
+| Showcase | What happens | Recording |
+| --- | --- | --- |
+| **100-Point Fleet Showcase** | Mixed-fleet tactical engagement (battleship, destroyer, frigates, corvettes): sectioned 8- and 12-panel lateral armor breaches, magazine cook-offs, gas vents, command net, and consecutive reactor blasts | [Replay](data/recordings/showcase_fleet_battle.json.gz) |
+| **Torpedo Strike Duel** | Torpedo cruiser vs corvette at 500 km ending in mutual destruction: 4-cell torpedo launches, aft torpedo magazine cook-off, bridge citadel breach, and stern reactor kill | [Replay](data/recordings/p5_launch_sequence_demo.json.gz) |
+| **Destroyer Gun Duel** | Close-range coilgun exchange showing ballistic lead, conformal hull craters, impact momentum, and flank ablation | [Replay](data/recordings/showcase_gun_duel.json.gz) |
+| **Torpedo Launch Showcase** | Four-cell torpedo cruiser salvo: cold ejection, thruster separation, orientation swing, and staggered torch ignition | [Replay](data/recordings/p5_plume2_launch_showcase.json.gz) |
 
-GLM bought **two torpedo cruisers, two battlecruisers, and two corvettes** for 198 points. Luna spent all 200 points on **two cruisers and six battlecruisers**. Their formations and chosen doctrines are preserved alongside the replay.
-
-The two smaller model trials include optional commentary calls in their costs. [Usage details](docs/replay-trial-results.json) · [GLM–Luna run report](data/recordings/glm_luna_200pt_live_20260906/status.json) · [Older battles and commander dialogue](docs/battle-stories.md)
+For historical model trials and commander dialogue from earlier passes, see [battle stories](docs/battle-stories.md) and [pass-4 findings](docs/pass-4-findings.md).
 
 ## How it works
 
@@ -307,7 +330,7 @@ flowchart LR
 
 **Captains** receive their own state, threats, fire solutions, admiral orders with engine checks, fleet traffic, and execution feedback. Their tools match their hull's equipment. They choose targets, maneuvers, firing policies, torpedo launches, radiator state, and communications. They report to their admiral, signal each other, and keep a private log for later turns.
 
-**The simulation** advances between decisions. Coasting preserves momentum; turning and acceleration take time. Ballistic rounds inherit their launcher's velocity. Guided torpedoes have finite fuel, can lose their seekers to point defense, and can retarget reachable enemies when their original target dies. Armor is divided into nose, lateral, and tail facings, with penetration damaging internal modules. Hits can also wreck external fittings one at a time, a ship's death is a reactor blast that reaches its neighbours, and a ship flying through another's drive exhaust takes heat, damage and crew radiation. Both fleets are advanced from the same start-of-tick snapshot, so neither side gains from being processed first; mirror-symmetry tests guard it. Every battery and point-defense turret has a firing arc computed from the ship's own geometry and a traverse rate: a weapon fires only when its line is clear of the hull and the turret has swung onto the target, and ships roll about their thrust axis to unmask weapons.
+**The simulation** advances between decisions. Coasting preserves momentum; turning and acceleration take time. Ballistic rounds inherit their launcher's velocity. Guided torpedoes have finite fuel, can lose their seekers to point defense, and can retarget reachable enemies when their original target dies. Armor is divided into nose and tail caps plus an independent multi-sided lateral belt (`port`, `starboard`, `dorsal`, `ventral` × 2 axial bands on small hulls, × 3 bands on capital hulls), with 3D ray-oriented penetration cones damaging true 3D internal compartments (centered Command Bridge and aft Main Reactor citadels, each enclosed by 6-side armored bulkheads). Every impact transfers linear and angular momentum, and penetrating breaches open escaping-gas vents that exert real reaction thrust and torque. Hits can also wreck external fittings one at a time, a ship's death is a reactor blast that reaches its neighbours, and a ship flying through another's drive exhaust takes heat, damage and crew radiation. Both fleets are advanced from the same start-of-tick snapshot, so neither side gains from being processed first; mirror-symmetry tests guard it. Every battery and point-defense turret has a firing arc computed from the ship's own geometry and a traverse rate: a weapon fires only when its line is clear of the hull and the turret has swung onto the target, and ships roll about their thrust axis to unmask weapons.
 
 It is a tactical game simulation: ordinary steps are one second, and gun hit resolution includes a probabilistic dispersion model. A fixed seed reproduces combat randomness for identical commands; it does not make live model responses deterministic. [Physics and targeting audit](docs/project-audit-2026-09-06.md)
 
@@ -391,22 +414,22 @@ npm test
 npm run build
 ```
 
-The October 25 pass verified **2,427 Python tests and 276 viewer tests** (CI runs both on every push), plus the production viewer build, mock-model end-to-end battles, and live/replay browser checks.
+The current pass verifies the full Python simulation suite plus **459 viewer tests** (covering 3D ship cutaway rendering, conformal craters, physical impact vents, launch sequences, and HUD state) and a clean Vite production build.
 
 For screenshots, install Playwright's browser once, stage a recording as above, then capture a frame:
 
 ```bash
 uv run playwright install chromium
 uv run python scripts/viewer_snapshot.py \
-  --recording glm_luna_200pt_live_20260906.json.gz \
-  --time 100 --focus alpha_1 --dist 2.2 --gfx high --out /tmp/cruiser.png
+  --recording showcase_fleet_battle.json.gz \
+  --time 155.5 --focus beta_1 --dist 2.2 --gfx high --out /tmp/battleship.png
 ```
 
 To render a clip (MP4, optionally a GIF) with the automatic director or an explicit camera path, frame by frame on battle time and resumable:
 
 ```bash
-uv run python scripts/viewer_clip.py --recording p5_tactics_s4.json \
-  --start 98 --duration 6 --fps 10 --width 960 --height 540 --director --gif --out /tmp/kill.mp4
+uv run python scripts/viewer_clip.py --recording showcase_fleet_battle.json.gz \
+  --start 166.5 --duration 5.5 --fps 8 --width 800 --height 450 --director --gif --out /tmp/kill.mp4
 ```
 
 The screenshot helper starts a local viewer if needed, or reuses the running one. Software renderers default to low graphics quality; pass `--gfx high` for full effects. It also supports explicit camera placement, hidden UI, and destruction sequences. [README screenshot sources](docs/images/readme/README.md)

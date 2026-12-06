@@ -71,7 +71,7 @@ ADMIRAL_TOOLS = [
                             "together split enemy PD dwell, while trickled rounds are "
                             "blinded one at a time (measured vs 4 PD turrets: 4 "
                             "simultaneous = 24/24 through, same 4 spaced 30s = 12/24). "
-                            "Sizing: ~4 rounds kill a destroyer, ~6 kill anything; a "
+                            "Sizing: ~5 rounds kill a destroyer, ~7 kill anything; a "
                             "receding evader outruns the rounds. "
                             + LINK_FACT
                         )

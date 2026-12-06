@@ -5,6 +5,7 @@ import { assignBarrels } from './WeaponTimeline.js';
 import { arcsFor, clampToArc, slewDir, slewProgress, mountAngles, mountDir, turAim, pdPlan, shownPdMount } from './TurretArcs.js';
 import { GUN_DEPRESSION_DEG, PD_DEPRESSION_DEG } from './MountLimits.js';
 import HULL_MOUNTS from './hullMountsData.js';
+import { TUBE_MAGAZINE } from '../FittingsIndex.js';
 
 /**
  * Per-frame hull animation driven by the recording, all on BATTLE time so
@@ -62,7 +63,12 @@ export function shipEventIndex(events) {
       // a wrecked tube loses the rounds still on it (the HUD count drops with it)
       push(losses, e.ship_id, { t: e.timestamp, mount: e.data.slot ?? null, count: e.data.torpedoes_lost, all: true });
     } else if (e.event_type === 'magazine_cookoff' && e.data?.torpedoes_lost > 0) {
-      push(losses, e.ship_id, { t: e.timestamp, mount: null, count: e.data.torpedoes_lost, all: false });
+      let count = e.data.torpedoes_lost;
+      for (const [mount, rounds] of Object.entries(e.data.lost_rounds_by_mount || {})) {
+        push(losses, e.ship_id, { t: e.timestamp, mount, rounds });
+        count -= rounds.length;
+      }
+      if (count > 0) push(losses, e.ship_id, { t: e.timestamp, mount: null, count, all: false });
     }
   }
   for (const m of [shots, launches, losses]) for (const a of m.values()) a.sort((x, y) => x.t - y.t);
@@ -149,7 +155,7 @@ export function launcherBank(shipType, slot) {
  * rack always shows the rounds the HUD counts. `bankOf(mount)` maps a
  * launcher slot to its bank (-1: unknown, dealt like an old launch).
  */
-export function assignRounds(launches, banks, bankOf = () => -1, losses = null) {
+export function assignRounds(launches, banks, bankOf = () => -1, losses = null, capacity = 12) {
   const n = Math.max(1, banks);
   const out = Array.from({ length: n }, () => []);
   out.lost = Array.from({ length: n }, () => []);
@@ -158,9 +164,14 @@ export function assignRounds(launches, banks, bankOf = () => -1, losses = null) 
     .map((it, i) => ({ ...it, t: (it.l || it.x).t, i, loss: !!it.x }))
     // (same-tick: launches before the losses they leave behind, then input order)
     .sort((a, b) => a.t - b.t || a.loss - b.loss || a.i - b.i);
-  // rounds per bank seen so far (a bank's size is unknown here: the highest index any launch named, else 12)
+  // On older recordings a cook-off gives only a total. A round explicitly
+  // seen leaving later must still have been on its rack after that loss.
+  const named = Array.from({ length: n }, () => new Set());
+  for (const l of launches || []) {
+    if (l.mount != null && Number.isInteger(l.round)) named[bankOf(l.mount)]?.add(l.round);
+  }
   let legacy = 0;
-  const size = (b) => Math.max(12, out[b].length, out.lost[b].length);
+  const size = (b) => Math.max(capacity, out[b].length, out.lost[b].length);
   for (const it of items) {
     if (it.l) {
       const l = it.l;
@@ -183,6 +194,11 @@ export function assignRounds(launches, banks, bankOf = () => -1, losses = null) 
       continue;
     }
     const x = it.x;
+    if (x.rounds) {
+      const b = bankOf(x.mount);
+      if (b >= 0 && b < n) for (const r of x.rounds) out.lost[b][r] = x.t;
+      continue;
+    }
     if (x.all) {
       const b = bankOf(x.mount);
       if (b < 0 || b >= n) continue;
@@ -193,12 +209,12 @@ export function assignRounds(launches, banks, bankOf = () => -1, losses = null) 
       let best = -1, bestLeft = 0;
       for (let b = n - 1; b >= 0; b--) {
         let left = 0;
-        for (let r = 0; r < size(b); r++) if (!used(b, r)) left++;
+        for (let r = 0; r < size(b); r++) if (!used(b, r) && !named[b].has(r)) left++;
         if (left > bestLeft) { best = b; bestLeft = left; }
       }
       if (best < 0) break;
       let r = size(best) - 1;
-      while (r >= 0 && used(best, r)) r--;
+      while (r >= 0 && (used(best, r) || named[best].has(r))) r--;
       if (r >= 0) out.lost[best][r] = x.t;
     }
   }
@@ -575,7 +591,7 @@ export function updateHullDetails(ship, state, scene) {
   if (doors && doors.length) {
     if (!ud._doorTimes || ud._doorIdx !== idx) {
       const banks = doors.reduce((m, d) => Math.max(m, d.bank + 1), 1);
-      ud._doorTimes = bankTimes(assignRounds(idx?.launches.get(ud.shipId), banks, s => launcherBank(ud.shipType, s), idx?.losses.get(ud.shipId)));
+      ud._doorTimes = bankTimes(assignRounds(idx?.launches.get(ud.shipId), banks, s => launcherBank(ud.shipType, s), idx?.losses.get(ud.shipId), TUBE_MAGAZINE[ud.shipType]));
       ud._doorIdx = idx;
     }
     for (const d of doors) {
@@ -589,7 +605,7 @@ export function updateHullDetails(ship, state, scene) {
   if (mag) {
     if (!mag.times || mag.idx !== idx) {
       // the exact round the engine launched (mount + round), else by count
-      mag.times = assignRounds(idx?.launches.get(ud.shipId), mag.banks, s => launcherBank(ud.shipType, s), idx?.losses.get(ud.shipId));
+      mag.times = assignRounds(idx?.launches.get(ud.shipId), mag.banks, s => launcherBank(ud.shipType, s), idx?.losses.get(ud.shipId), TUBE_MAGAZINE[ud.shipType]);
       mag.idx = idx;
     }
     updateMagazine(mag, mag.times, t);

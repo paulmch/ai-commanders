@@ -40,6 +40,8 @@ import { FittingsCard } from './FittingsHud.js';
 import { TimelineMarkers } from './TimelineMarkers.js';
 import { showLightbox } from './hudDom.js';
 import { freeViewFrame, viewInsets } from './ViewInsets.js';
+import { ShipCutaway3D } from './ShipCutaway3D.js';
+import { marksUpTo } from './DamageTimeline.js';
 
 const SCALE_LABELS = { auto: 'AUTO', true: 'TRUE', cinematic: 'CINE' };
 const SCALE_TITLES = {
@@ -161,6 +163,7 @@ class BattleVisualizer {
       armorNoseValue: document.getElementById('armorNoseValue'),
       armorLateralValue: document.getElementById('armorLateralValue'),
       armorTailValue: document.getElementById('armorTailValue'),
+      armorPanelGrid: document.getElementById('armorPanelGrid'),
 
       // Module grid
       moduleGrid: document.getElementById('moduleGrid'),
@@ -1682,7 +1685,7 @@ class BattleVisualizer {
 
     if (!damageState) return;
 
-    const { armor, initialArmor } = damageState;
+    const { armor, initialArmor, armorPanels, initialArmorPanels } = damageState;
 
     // Update each armor section
     const sections = ['nose', 'lateral', 'tail'];
@@ -1725,6 +1728,51 @@ class BattleVisualizer {
         el.bar.classList.add('damaged');
         if (readingEl) readingEl.classList.add('damaged');
         if (el.face) el.face.classList.add('damaged');
+      }
+    }
+
+    // Update interactive 3D cutaway & sectioned armor hologram
+    if (this.shipCutaway3D) {
+      const shipInfo = this.loader?.ships?.[shipId];
+      const shipType = shipInfo?.type || 'destroyer';
+      const timeline = this.scene?.damageFX?.timeline;
+      const sd = timeline?.ships?.get(shipId);
+      const count = sd?.marks ? marksUpTo(sd.marks, currentTime) : 0;
+      const marks = count > 0 ? sd.marks.slice(Math.max(0, count - 14), count) : [];
+      this.shipCutaway3D.update(shipId, shipType, damageState, marks, currentTime);
+    }
+
+    // Update sectioned multi-sided lateral armor belt grid when present
+    const gridEl = this.elements.armorPanelGrid;
+    if (gridEl) {
+      if (!armorPanels || Object.keys(armorPanels).length === 0) {
+        gridEl.classList.add('hidden');
+      } else {
+        gridEl.classList.remove('hidden');
+        const hasMid = Object.prototype.hasOwnProperty.call(armorPanels, 'port_mid');
+        const bands = hasMid ? ['fwd', 'mid', 'aft'] : ['fwd', 'aft'];
+        const rowCls = hasMid ? 'armor-panel-row bands-3' : 'armor-panel-row bands-2';
+        const faces = [
+          ['port', 'PORT'],
+          ['starboard', 'STBD'],
+          ['dorsal', 'DORS'],
+          ['ventral', 'VENT'],
+        ];
+        const fallbackInit = initialArmor.lateral || 100;
+        let html = `<div class="${rowCls}"><span></span>${bands.map(b => `<span class="armor-panel-hdr">${b.toUpperCase()}</span>`).join('')}</div>`;
+        for (const [faceKey, label] of faces) {
+          let cells = `<span class="armor-panel-face">${label}</span>`;
+          for (const band of bands) {
+            const key = `${faceKey}_${band}`;
+            const cur = Number(armorPanels[key] ?? 0);
+            const init = Number(initialArmorPanels?.[key] ?? fallbackInit) || 1;
+            const pct = (cur / init) * 100;
+            const cls = cur <= 0.05 ? 'breached' : pct < 25 ? 'critical' : pct < 65 ? 'damaged' : '';
+            cells += `<span class="armor-panel-cell ${cls}">${cur <= 0.05 ? '0' : cur.toFixed(0)}</span>`;
+          }
+          html += `<div class="${rowCls}">${cells}</div>`;
+        }
+        gridEl.innerHTML = html;
       }
     }
   }
@@ -1910,6 +1958,33 @@ class BattleVisualizer {
     this.resultBanner = new ResultBanner({ root: $('resultBanner') });
     this.killFeed = new KillFeed({ root: $('killFeed'), onSeek: kill => this.hudSeek(kill.t - 5, kill.shipId) });
     this.fitCard = new FittingsCard({ root: $('fitCard') });
+    this.shipCutaway3D = new ShipCutaway3D($('shipCutawayCanvas'), {
+      tooltipEl: $('cutawayReadout'),
+    });
+    const modeContainer = $('cutawayModes');
+    modeContainer?.addEventListener('click', (e) => {
+      const btn = e.target.closest?.('.cutaway-btn');
+      if (!btn?.dataset?.mode) return;
+      this.shipCutaway3D.setMode(btn.dataset.mode);
+      for (const b of modeContainer.querySelectorAll('.cutaway-btn')) {
+        b.classList.toggle('active', b === btn);
+      }
+    });
+    const presetContainer = $('cutawayPresets');
+    const spinBtn = $('cutawaySpinBtn');
+    this.shipCutaway3D._onSpinStateChange = (spinning) => {
+      spinBtn?.classList.toggle('active', !!spinning);
+    };
+    presetContainer?.addEventListener('click', (e) => {
+      const btn = e.target.closest?.('.cutaway-preset');
+      if (!btn) return;
+      if (btn === spinBtn) {
+        const spinning = this.shipCutaway3D.toggleAutoRotate();
+        spinBtn.classList.toggle('active', spinning);
+      } else if (btn.dataset?.preset) {
+        this.shipCutaway3D.setPreset(btn.dataset.preset);
+      }
+    });
     this.timelineMarkers = new TimelineMarkers({ events: $('timelineMarkers'), checkpoints: $('timelineCheckpoints'),
       onSeek: (t, shipId) => this.hudSeek(t, shipId) });
     this.commsFeed = new CommsFeed({

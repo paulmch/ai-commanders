@@ -617,26 +617,46 @@ class HitResult:
         return result
 
 
+LATERAL_FACES: tuple[str, ...] = ("port", "starboard", "dorsal", "ventral")
+SMALL_LATERAL_BANDS: tuple[str, ...] = ("fwd", "aft")
+LARGE_LATERAL_BANDS: tuple[str, ...] = ("fwd", "mid", "aft")
+SMALL_HULL_TYPES: frozenset[str] = frozenset({"corvette", "frigate", "destroyer"})
+
+
+def lateral_bands_for_ship(ship_type: str = "", length_m: float = 0.0) -> tuple[str, ...]:
+    """Return axial belt subdivisions: 2 bands (fwd/aft) on small hulls, 3 (fwd/mid/aft) on large."""
+    if ship_type:
+        return SMALL_LATERAL_BANDS if ship_type in SMALL_HULL_TYPES else LARGE_LATERAL_BANDS
+    if length_m > 0.0:
+        return SMALL_LATERAL_BANDS if length_m <= 130.0 else LARGE_LATERAL_BANDS
+    return SMALL_LATERAL_BANDS
+
+
 @dataclass
 class ShipArmor:
     """
-    Complete armor configuration for a ship with all sections.
-
-    Attributes:
-        sections: Dictionary mapping hit locations to Armor instances.
+    Complete 3D armor configuration for a ship:
+    - Bow cap (`nose`), stern cap (`tail`), and sectioned multi-sided lateral
+      belt (`port`, `starboard`, `dorsal`, `ventral` x 2 bands on small hulls
+      or 3 bands on large hulls).
+    - `sections[HitLocation.LATERAL]` stays synced as an aggregate belt summary
+      for backward compatibility with legacy callers and total mass queries.
     """
     sections: dict[HitLocation, Armor] = field(default_factory=dict)
+    lateral_bands: tuple[str, ...] = SMALL_LATERAL_BANDS
+    lateral_panels: dict[str, Armor] = field(default_factory=dict)
 
     @classmethod
-    def from_json(cls, armor_data: dict) -> ShipArmor:
+    def from_json(
+        cls,
+        armor_data: dict,
+        ship_type: str = "",
+        length_m: float = 0.0,
+    ) -> ShipArmor:
         """
-        Create a ShipArmor from JSON ship armor configuration.
-
-        Args:
-            armor_data: The ship's armor configuration dict.
-
-        Returns:
-            A configured ShipArmor instance with all sections.
+        Create a ShipArmor from JSON ship armor configuration, subdividing the
+        lateral belt into independent radial faces x axial bands while
+        conserving exact total armor mass.
         """
         sections = {}
         section_data = armor_data.get("sections", {})
@@ -646,21 +666,119 @@ class ShipArmor:
                 armor = Armor.from_json(armor_data, section_name, section_data[section_name])
                 sections[HitLocation(section_name)] = armor
 
-        return cls(sections=sections)
+        bands = lateral_bands_for_ship(ship_type, length_m)
+        lateral_panels: dict[str, Armor] = {}
+        lat = sections.get(HitLocation.LATERAL)
+        if lat is not None:
+            n_panels = len(LATERAL_FACES) * len(bands)
+            panel_area = lat.area_m2 / max(1, n_panels)
+            for face in LATERAL_FACES:
+                for band in bands:
+                    key = f"{face}_{band}"
+                    lateral_panels[key] = Armor(
+                        armor_type=lat.armor_type,
+                        thickness_cm=lat.thickness_cm,
+                        baryonic_half_cm=lat.baryonic_half_cm,
+                        chip_resist=lat.chip_resist,
+                        kinetics_resist=lat.kinetics_resist,
+                        density=lat.density,
+                        area_m2=panel_area,
+                        location=HitLocation.LATERAL,
+                        heat_of_vaporization_mj_kg=lat.heat_of_vaporization_mj_kg,
+                    )
+
+        return cls(sections=sections, lateral_bands=bands, lateral_panels=lateral_panels)
+
+    def resolve_panel_key(
+        self,
+        hit_location: HitLocation,
+        flank: Optional[str] = None,
+        axial_frac: float = 0.0,
+    ) -> str:
+        """Map (hit_location, struck flank, axial_frac in [-0.5..+0.5]) to a panel key."""
+        if hit_location == HitLocation.NOSE:
+            return "nose"
+        if hit_location == HitLocation.TAIL:
+            return "tail"
+        if not self.lateral_panels:
+            return "lateral"
+        face = flank if flank in LATERAL_FACES else "port"
+        if len(self.lateral_bands) == 3:
+            if axial_frac >= (1.0 / 6.0):
+                band = "fwd"
+            elif axial_frac <= -(1.0 / 6.0):
+                band = "aft"
+            else:
+                band = "mid"
+        else:
+            band = "fwd" if axial_frac >= 0.0 else "aft"
+        key = f"{face}_{band}"
+        return key if key in self.lateral_panels else "lateral"
+
+    def get_panel(
+        self,
+        hit_location: HitLocation,
+        flank: Optional[str] = None,
+        axial_frac: float = 0.0,
+    ) -> Optional[Armor]:
+        """Return the exact Armor panel struck at (hit_location, flank, axial_frac)."""
+        if hit_location == HitLocation.LATERAL and self.lateral_panels:
+            key = self.resolve_panel_key(hit_location, flank=flank, axial_frac=axial_frac)
+            if key in self.lateral_panels:
+                return self.lateral_panels[key]
+        return self.sections.get(hit_location)
+
+    def get_face_panels(self, face: str) -> list[Armor]:
+        """Return all axial-band Armor panels on one radial side (port/starboard/dorsal/ventral)."""
+        return [
+            self.lateral_panels[f"{face}_{band}"]
+            for band in self.lateral_bands
+            if f"{face}_{band}" in self.lateral_panels
+        ]
+
+    def get_face_thickness_cm(self, face: str) -> float:
+        """Mean remaining thickness (cm) on one radial side."""
+        panels = self.get_face_panels(face)
+        if not panels:
+            lat = self.sections.get(HitLocation.LATERAL)
+            return lat.thickness_cm if lat is not None else 0.0
+        return sum(p.thickness_cm for p in panels) / len(panels)
+
+    def sync_lateral_aggregate(self) -> None:
+        """Sync sections[LATERAL] to the mean thickness/chipping of all lateral panels."""
+        lat = self.sections.get(HitLocation.LATERAL)
+        if lat is None or not self.lateral_panels:
+            return
+        panels = list(self.lateral_panels.values())
+        n = len(panels)
+        lat.thickness_cm = sum(p.thickness_cm for p in panels) / n
+        lat.chipping_fraction = sum(p.chipping_fraction for p in panels) / n
+
+    def weakest_lateral_panel(self) -> Optional[tuple[str, Armor]]:
+        """Return (panel_key, Armor) for the thinnest/most-damaged side panel."""
+        if not self.lateral_panels:
+            return None
+        return min(self.lateral_panels.items(), key=lambda kv: (kv[1].thickness_cm, kv[0]))
+
+    def damaged_lateral_panels(self, threshold_frac: float = 0.98) -> list[tuple[str, Armor]]:
+        """Return lateral panels below threshold_frac of original thickness, weakest first."""
+        damaged = [
+            (k, p) for k, p in self.lateral_panels.items()
+            if p.original_thickness_cm > 0.0 and p.thickness_cm < p.original_thickness_cm * threshold_frac
+        ]
+        damaged.sort(key=lambda kv: (kv[1].thickness_cm, kv[0]))
+        return damaged
 
     def get_section(self, location: Union[HitLocation, str]) -> Optional[Armor]:
         """
-        Get the armor section for a specific location.
+        Get the armor section for a specific location or lateral panel key.
 
-        Args:
-            location: The hit location to retrieve. Accepts either a HitLocation
-                or its string value ("nose"/"lateral"/"tail"); strings are
-                normalized so callers cannot silently miss every lookup.
-
-        Returns:
-            The Armor instance for that location, or None if not found.
+        Accepts HitLocation, "nose"/"lateral"/"tail", or an explicit panel key
+        such as "port_fwd", "dorsal_mid", or "starboard_aft".
         """
         if isinstance(location, str):
+            if location in self.lateral_panels:
+                return self.lateral_panels[location]
             try:
                 location = HitLocation(location)
             except ValueError:
@@ -669,17 +787,17 @@ class ShipArmor:
 
     def total_mass_tons(self) -> float:
         """
-        Calculate total armor mass in tons.
-
-        Returns:
-            Total mass of all armor sections in metric tons.
+        Calculate total armor mass in tons (conserved across sectioned panels).
         """
         total = 0.0
-        for armor in self.sections.values():
-            # Volume in m^3: area_m2 * thickness_cm / 100
+        for loc, armor in self.sections.items():
+            if loc == HitLocation.LATERAL and self.lateral_panels:
+                continue
             volume_m3 = armor.area_m2 * (armor.thickness_cm / 100.0)
-            mass_kg = volume_m3 * armor.density
-            total += mass_kg / 1000.0  # Convert to tons
+            total += (volume_m3 * armor.density) / 1000.0
+        for armor in self.lateral_panels.values():
+            volume_m3 = armor.area_m2 * (armor.thickness_cm / 100.0)
+            total += (volume_m3 * armor.density) / 1000.0
         return total
 
 
@@ -1104,8 +1222,10 @@ def create_ship_armor_from_fleet_data(fleet_data: dict, ship_type: str) -> ShipA
     if ship_type not in ships:
         raise KeyError(f"Ship type '{ship_type}' not found in fleet data")
 
-    armor_data = ships[ship_type].get("armor", {})
-    return ShipArmor.from_json(armor_data)
+    ship_data = ships[ship_type]
+    armor_data = ship_data.get("armor", {})
+    length_m = float(ship_data.get("hull", {}).get("length_m", 0.0) or 0.0)
+    return ShipArmor.from_json(armor_data, ship_type=ship_type, length_m=length_m)
 
 
 # Convenience function for quick combat simulations

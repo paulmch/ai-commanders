@@ -524,6 +524,7 @@ class TestTraceFields:
         sim = _sim(_table(), roll=True)
         shooter = _ship(sim, "a", "alpha", Vector3D(0, 0, 0), forward=Vector3D(0.6, 0.8, 0.0))
         _ship(sim, "b", "beta", Vector3D(100_000, 0, -80_000), forward=Vector3D(-1, 0, 0))
+        assert sim.arcs_trace_fields(shooter)["up"] == [0.0, 0.0, 1.0]
         _fire_at(shooter, "b")
         for _ in range(30):
             sim.step()

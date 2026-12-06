@@ -11,6 +11,8 @@ import { CameraController, DIRECTOR_BLEND_S } from '../src/CameraController.js';
 import { shipDetonationTime, blastFrameTime, wreckDriftS, WRECK_DRIFT_S, buildDamageTimeline } from '../src/DamageTimeline.js';
 import { blastExtent, blastExtentOver, blastKinds, latestWreckEnd } from '../src/render/Explosion.js';
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { trueLengthM } from '../src/render/Scale.js';
 
 // ------------------------------------------------------------- fixtures
 
@@ -171,6 +173,46 @@ test('replay cuts early: run-in before a strike kill, hulk orbit before it blows
   const chain = at(200.5);
   assert.deepEqual(chain.kills.map(k => k.id), ['beta_4', 'beta_5']);
   assert.ok(chain.t1 >= 201 + DETONATION_LOCK_S);
+});
+
+test('the launch showcase keeps the cruiser and four rounds in view through the last ignition', () => {
+  const file = new URL('../../data/recordings/p5_plume2_launch_showcase.json.gz', import.meta.url);
+  const { events, sim_trace, alpha_specs, beta_specs } = JSON.parse(gunzipSync(readFileSync(file)));
+  const shots = buildShotList(events, {}, { simTrace: sim_trace });
+  const shot = shotAt(shots, 27.5);
+  assert.deepEqual([shot.type, shot.subject, shot.launch.firstLight, shot.t1], ['launch', 'alpha', 34, 39.5]);
+  const length = id => trueLengthM((id === 'alpha' ? alpha_specs : beta_specs).ship_type) / 1000;
+  const camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.001, 10000);
+  const km = pos => new THREE.Vector3(...pos).multiplyScalar(0.001);
+  let releaseDistance;
+  for (const t of [31, 32, 33, 34, 35, 36, 37]) {
+    const frame = sim_trace.find(fr => fr.t === t);
+    const world = {
+      ids: Object.keys(frame.ships), pos: id => km(frame.ships[id].pos),
+      fwd: id => new THREE.Vector3(...frame.ships[id].fwd), thrust: id => frame.ships[id].thrust,
+      deathTime: () => Infinity, length, realLength: length, scale: 0.001,
+      fov: camera.fov, aspect: camera.aspect, widthShare: 0.62
+    };
+    const pose = shotPose(shot, t, world);
+    camera.position.copy(pose.position);
+    camera.lookAt(pose.target);
+    camera.updateMatrixWorld();
+    const rounds = frame.torpedoes.filter(round => round.source === shot.subject);
+    assert.equal(rounds.length, 4);
+    for (const object of [frame.ships.alpha, ...rounds]) {
+      const { x, y, z } = km(object.pos).project(camera);
+      assert.ok(Math.abs(x) < world.widthShare && Math.abs(y) < 1 && Math.abs(z) < 1, `outside free view at ${t}s`);
+    }
+    const distance = pose.position.distanceTo(pose.target);
+    if (t === 31) releaseDistance = distance;
+    if (t === 37) assert.ok(distance > 2 * releaseDistance);
+    // Rebuilding from a live prefix, including the first ignition from
+    // the fourth cell, must give the same view at this instant.
+    const liveShots = buildShotList(events.filter(e => e.timestamp <= t), {}, {
+      lookahead: false, simTrace: sim_trace.filter(fr => fr.t <= t)
+    });
+    assert.deepEqual(shotPose(shotAt(liveShots, t), t, world), pose);
+  }
 });
 
 test('a kill credited to a dead ship is not filmed over its shoulder', () => {

@@ -39,12 +39,18 @@ from typing import TYPE_CHECKING, Any, List, Optional
 import sys
 
 try:
+    from . import impact_physics
+    from . import torpedo_launch
     from .combat import HitLocation
     from .modules import ModuleType
+    from .physics import Vector3D
     from .thermal import REACTOR_MELTDOWN_HEAT_FRACTION
 except ImportError:  # pragma: no cover - script-style import path
+    import impact_physics
+    import torpedo_launch
     from combat import HitLocation
     from modules import ModuleType
+    from physics import Vector3D
     from thermal import REACTOR_MELTDOWN_HEAT_FRACTION
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -480,19 +486,35 @@ def _resolve_blast(sim: "CombatSimulation", blast: dict) -> None:
             sim._log_event(SimulationEventType.BLAST_DAMAGE, ship.ship_id, data=data)
             continue
 
-        # Armour on the facing toward the blast.
+        # Armour on the facing toward the blast (on lateral blasts, only the
+        # radial face turned toward the detonation is scorched).
         facing = HitLocation.LATERAL
         if ship.geometry and offset.magnitude > 1e-6:
             facing = ship.geometry.calculate_hit_location(offset.normalized(), ship.forward)
         ablation = 0.0
         remaining = None
         if ship.armor:
-            section = ship.armor.get_section(facing)
-            if section:
-                ablation = min(section.thickness_cm,
-                               intensity * REACTOR_BLAST_MAX_ARMOR_ABLATION_CM)
-                section.thickness_cm -= ablation
-                remaining = section.thickness_cm
+            if facing == HitLocation.LATERAL and ship.armor.lateral_panels and offset.magnitude > 1e-6:
+                face = impact_physics.lateral_face_from_world_dir(ship, offset * -1.0)
+                face_panels = ship.armor.get_face_panels(face)
+                if face_panels:
+                    ablations = []
+                    for panel in face_panels:
+                        a = min(panel.thickness_cm,
+                                intensity * REACTOR_BLAST_MAX_ARMOR_ABLATION_CM)
+                        panel.thickness_cm -= a
+                        ablations.append(a)
+                    ship.armor.sync_lateral_aggregate()
+                    ablation = sum(ablations) / len(ablations)
+                    remaining = ship.armor.get_face_thickness_cm(face)
+                    data['armor_face'] = face
+            else:
+                section = ship.armor.get_section(facing)
+                if section:
+                    ablation = min(section.thickness_cm,
+                                   intensity * REACTOR_BLAST_MAX_ARMOR_ABLATION_CM)
+                    section.thickness_cm -= ablation
+                    remaining = section.thickness_cm
         data['hit_location'] = facing.value
         data['armor_ablation_cm'] = round(ablation, 2)
         if remaining is not None:
@@ -591,10 +613,21 @@ def resolve_magazine_cookoff(
         return
 
     torpedoes_lost = 0
-    for launcher in ship.ready_torpedo_launchers:
+    lost_rounds_by_mount = {}
+    for index, launcher in enumerate(ship.ready_torpedo_launchers):
         have = int(getattr(launcher, "current_magazine", 0) or 0)
         lost = int(math.ceil(have * COOKOFF_ROUNDS_LOST_FRACTION))
         if lost > 0:
+            if sim.launch_sequence:
+                mount = torpedo_launch.launcher_mount(sim, ship, index)
+                if mount and mount.rounds:
+                    # Burn the highest remaining cell numbers in this bank.
+                    # Keep the same identities for later launches and the replay.
+                    occupied = [r for r in range(len(mount.rounds))
+                                if r not in launcher.fired_rounds and r not in launcher.lost_rounds]
+                    burned = occupied[-lost:]
+                    launcher.lost_rounds.update(burned)
+                    lost_rounds_by_mount[mount.slot] = burned
             launcher.current_magazine = have - lost
             torpedoes_lost += lost
 
@@ -659,15 +692,50 @@ def resolve_magazine_cookoff(
                 })
                 sim._disable_weapon_for_module(ship, neighbour.name)
 
+    # Magazine cook-off blows out a flank/dorsal hull panel: initial blast
+    # impulse + sustained hot-gas 'fire' vent obeying the rocket equation.
+    cookoff_dv_ms = 0.0
+    cookoff_domega_deg_s = 0.0
+    vent_meta = None
+    if secondary_gj > 0.0 and not getattr(ship, 'is_destroyed', False):
+        length_m, radius_m = impact_physics.ship_dimensions_m(ship)
+        n_layers = max(1, len(layout.layers)) if layout is not None else 6
+        layer_idx = getattr(getattr(module, 'position', None), 'layer_index', n_layers // 2)
+        lat_off = float(getattr(getattr(module, 'position', None), 'lateral_offset', 0.0) or 0.0)
+        # Body-frame axial offset (+x = bow, -x = stern)
+        x_frac = max(-0.38, min(0.38, 0.38 - 0.76 * (layer_idx / max(1, n_layers - 1))))
+        if abs(lat_off) > 0.25:
+            side = 1.0 if lat_off > 0.0 else -1.0
+            local_pos = Vector3D(x_frac * length_m, side * radius_m, 0.0)
+            local_out_dir = Vector3D(0.0, side, 0.15).normalized()
+        else:
+            # Centerline magazine vents dorsally (+up, 180-deg Z-rotation symmetric)
+            local_pos = Vector3D(x_frac * length_m, 0.0, radius_m)
+            local_out_dir = Vector3D(0.0, 0.0, 1.0)
+        # Immediate blow-out impulse (~5% energy coupling into 1,500 kg ejecta)
+        blast_impulse_ns = math.sqrt(2.0 * 1500.0 * (0.05 * secondary_gj * 1e9))
+        out_world = impact_physics.body_to_world(ship, local_out_dir)
+        cookoff_dv_ms, cookoff_domega_deg_s = impact_physics.apply_impulse_to_ship(
+            ship, out_world * (-blast_impulse_ns), local_pos
+        )
+        vent_meta = impact_physics.open_breach_vent(
+            ship, HitLocation.LATERAL, local_pos, local_out_dir,
+            energy_gj=max(2.0, secondary_gj * 2.0), force_kind='fire',
+        )
+
     sim._log_event(SimulationEventType.MAGAZINE_COOKOFF, ship.ship_id, data={
         'module_name': module.name,
         'torpedoes_lost': torpedoes_lost,
+        **({'lost_rounds_by_mount': lost_rounds_by_mount} if lost_rounds_by_mount else {}),
         'torpedoes_remaining': ship.torpedoes_remaining,
         'gun_rounds_lost': gun_rounds_lost,
         'secondary_gj': round(secondary_gj, 2),
         'modules_damaged': damaged,
         'modules_destroyed': wrecked,
         'source_ship_id': attacker_id,
+        'impact_dv_ms': round(cookoff_dv_ms, 4),
+        'impact_domega_deg_s': round(cookoff_domega_deg_s, 4),
+        **(vent_meta or {}),
     })
     sim._echo(f"  !!! [{ship.ship_id}] MAGAZINE COOK-OFF ({module.name}): "
           f"{torpedoes_lost} torpedoes, {gun_rounds_lost} gun rounds lost, "

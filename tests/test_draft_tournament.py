@@ -198,10 +198,9 @@ def _rounds(hull, fleet_data):
 
 
 def test_every_hull_is_draftable_at_the_default_budget():
-    """The hard constraint of round 2: no price above DEFAULT_POINT_BUDGET
-    (a 119-pt torpedo cruiser could not be bought in a default draft)."""
+    """Every hull must be draftable at DEFAULT_POINT_BUDGET (150)."""
     from src.llm.fleet_draft import DEFAULT_POINT_BUDGET, validate_selection
-    assert DEFAULT_POINT_BUDGET == 100
+    assert DEFAULT_POINT_BUDGET == 150
     for hull, cost in SHIP_POINT_COSTS.items():
         assert cost <= DEFAULT_POINT_BUDGET, hull
         picked, spent, error = validate_selection(
@@ -209,27 +208,23 @@ def test_every_hull_is_draftable_at_the_default_budget():
         assert error is None and picked == [hull] and spent == cost
 
 
-def test_torpedo_dial_is_the_dearest_that_keeps_the_torpedo_cruiser_draftable(tourney):
-    """The magazine is still under-priced against what it destroys, so the
-    dial sits at the top of what the default-budget constraint allows: one
-    more point of torpedo cruiser would break it."""
+def test_torpedo_dial_prices_torpedo_hulls_honestly_while_keeping_archetypes_distinct(tourney):
+    """At DEFAULT_POINT_BUDGET=150, cruiser_torpedo + corvette still fits in a
+    150-pt torpedo draft so the torpedo and screen archetypes stay distinct,
+    while a slight price hike pushes cruiser_torpedo + corvette over 150."""
     from src.llm.fleet_draft import DEFAULT_POINT_BUDGET
-    assert SHIP_POINT_COSTS["cruiser_torpedo"] == DEFAULT_POINT_BUDGET
+    assert SHIP_POINT_COSTS["cruiser_torpedo"] < DEFAULT_POINT_BUDGET
+    assert SHIP_POINT_COSTS["cruiser_torpedo"] + SHIP_POINT_COSTS["corvette"] <= DEFAULT_POINT_BUDGET
     dial = fleet_draft.TORPEDO_POINTS_PER_GJ
-    dearer = tourney.price_table({"TORPEDO_POINTS_PER_GJ": dial * 1.02})
-    assert dearer["cruiser_torpedo"] > DEFAULT_POINT_BUDGET
-    # ... and a small data edit the other way moves neither price
-    cheaper = tourney.price_table({"TORPEDO_POINTS_PER_GJ": dial * 0.997})
-    assert cheaper["cruiser_torpedo"] == SHIP_POINT_COSTS["cruiser_torpedo"]
-    assert cheaper["corvette"] == dearer["corvette"] == SHIP_POINT_COSTS["corvette"]
+    dearer = tourney.price_table({"TORPEDO_POINTS_PER_GJ": dial * 1.05})
+    assert dearer["cruiser_torpedo"] + dearer["corvette"] > DEFAULT_POINT_BUDGET
 
 
 def test_a_corvette_costs_about_what_its_magazine_destroys(fleet_data):
     lo, hi = MEASURED_POINTS_DESTROYED_PER_ROUND
-    per_round = SHIP_POINT_COSTS["corvette"] / _rounds("corvette", fleet_data)
-    assert lo <= per_round <= (lo + hi) / 2, f"{per_round:.2f} pts per stowed round"
-    # The torpedo cruiser is capped by the default budget instead, below the range
-    assert SHIP_POINT_COSTS["cruiser_torpedo"] / _rounds("cruiser_torpedo", fleet_data) < lo
+    for hull in TORPEDO_HULLS:
+        per_round = SHIP_POINT_COSTS[hull] / _rounds(hull, fleet_data)
+        assert lo <= per_round <= (lo + hi) / 2, f"{hull}: {per_round:.2f} pts per stowed round"
 
 
 def test_torpedo_dial_moves_only_torpedo_hulls(tourney, fleet_data):
@@ -243,7 +238,7 @@ def test_torpedo_dial_moves_only_torpedo_hulls(tourney, fleet_data):
 
 
 def test_torpedo_doctrine_opens_with_its_torpedo_cruiser():
-    for budget in (100, 150, 200):
+    for budget in (150, 200):
         types = [s.ship_type for s in auto_draft("alpha", budget, 8, doctrine="torpedo").ships]
         assert types[0] == "cruiser_torpedo", (budget, types)
 

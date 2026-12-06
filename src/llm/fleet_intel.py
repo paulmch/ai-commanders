@@ -1075,12 +1075,19 @@ def observed_facing(ship: Any, toward: Vector3D) -> Optional[Dict[str, Any]]:
     armor = getattr(ship, "armor", None)
     if armor is not None:
         try:
+            from .. import impact_physics
             from ..combat import HitLocation
         except ImportError:  # pragma: no cover
+            import impact_physics
             from combat import HitLocation
-        sec = armor.get_section(HitLocation(_FACE_SECTION[face]))
-        if sec is not None:
-            armor_cm = float(sec.thickness_cm)
+        loc = HitLocation(_FACE_SECTION[face])
+        if loc == HitLocation.LATERAL and getattr(armor, "lateral_panels", None):
+            lat_face = impact_physics.lateral_face_from_world_dir(ship, los)
+            armor_cm = float(armor.get_face_thickness_cm(lat_face))
+        else:
+            sec = armor.get_section(loc)
+            if sec is not None:
+                armor_cm = float(sec.thickness_cm)
     spin = math.degrees(float(getattr(ship, "angular_velocity_rad_s", 0.0) or 0.0))
     return {"face": face, "angle_deg": angle, "armor_cm": armor_cm,
             "burning": is_burning(ship), "turning": spin >= TURNING_MIN_DEG_S}

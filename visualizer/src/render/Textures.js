@@ -372,9 +372,13 @@ function plateTextures(faction, variant) {
 
   const grime = makeFbm(size, 3, 4, rnd, 0.55);
   const micro = makeFbm(size, 48, 2, rnd, 0.5);
+  // Subtle rolled-alloy directional grain along the hull axis (u): low amplitude
+  // so it adds metallic sheen without ever turning into brickwork.
+  const brush = new Float32Array(size);
+  for (let y = 0; y < size; y++) brush[y] = rnd();
   const albedo = canvasOf(size);
   const actx = albedo.getContext('2d');
-  actx.fillStyle = rgb(base, 0.78);               // slab joints: a soft line
+  actx.fillStyle = rgb(base, 0.70);               // slab joints: crisp shadowed crevice
   actx.fillRect(0, 0, size, size);
 
   // Relief is kept shallow: under a glancing sun a deep joint channel or
@@ -400,18 +404,27 @@ function plateTextures(faction, variant) {
   }
   const gap = px(1.5), bev = px(7);
   for (const p of slabs) {
-    const tone = 1 + (rnd() - 0.5) * 0.07;
+    const tone = 1 + (rnd() - 0.5) * 0.085;
     const col = base.map(c => c * tone);
-    const pRough = (isPaint ? 0.46 : 0.5) + (rnd() - 0.5) * 0.1;
-    const pHeight = 0.56 + rnd() * 0.05;
+    const pRough = (isPaint ? 0.42 : 0.46) + (rnd() - 0.5) * 0.14;
+    const pHeight = 0.57 + rnd() * 0.05;
     const x0 = p.x + gap, y0 = p.y + gap, w = p.w - gap * 2, h = p.h - gap * 2;
     actx.fillStyle = rgb(col);
     actx.fillRect(x0, y0, w, h);
+    // Crisp chamfer edge-catch on the outer slab lip (gives each armour slab
+    // distinct bevel depth under both key light and IBL)
+    const lip = px(2);
+    actx.fillStyle = 'rgba(255,255,255,0.09)';
+    actx.fillRect(x0, y0, w, lip);
+    actx.fillRect(x0, y0, lip, h);
+    actx.fillStyle = 'rgba(0,0,0,0.20)';
+    actx.fillRect(x0, y0 + h - lip, w, lip);
+    actx.fillRect(x0 + w - lip, y0, lip, h);
     for (let i = 0; i <= bev; i++) {
       fillRect(height, x0 + i, y0 + i, w - i * 2, h - i * 2, 0.32 + (pHeight - 0.32) * ((i + 1) / (bev + 1)));
     }
     fillRect(rough, x0, y0, w, h, pRough);
-    fillRect(metal, x0, y0, w, h, 0.08);
+    fillRect(metal, x0, y0, w, h, isPaint ? 0.10 : 0.14);
 
     // 2. panels inside the slab: quiet lines, a little tone per panel
     const m = gap + bev + px(3);
@@ -426,10 +439,10 @@ function plateTextures(faction, variant) {
         const cx0 = xs[a], cy0 = ys[b], cw = xs[a + 1] - xs[a], ch = ys[b + 1] - ys[b];
         const kind = rnd();
         let ccol = col, cRough = pRough;
-        if (!isPaint && kind < 0.06) { ccol = col.map((c, i) => c * 0.95 + bareMetal[i] * 0.06); cRough = pRough - 0.03; fillRect(metal, cx0, cy0, cw, ch, 0.15); }
-        else if (!isPaint && kind < 0.11) ccol = accent.map((c, i) => c * 0.035 + col[i] * 0.965);
-        else if (kind < 0.24) { ccol = col.map(c => c * 0.96); cRough = pRough + 0.02; }
-        else if (kind < 0.36) ccol = col.map(c => c * 1.03);
+        if (!isPaint && kind < 0.07) { ccol = col.map((c, i) => c * 0.90 + bareMetal[i] * 0.12); cRough = Math.max(0.28, pRough - 0.12); fillRect(metal, cx0, cy0, cw, ch, 0.44); }
+        else if (!isPaint && kind < 0.12) ccol = accent.map((c, i) => c * 0.04 + col[i] * 0.96);
+        else if (kind < 0.25) { ccol = col.map(c => c * 0.95); cRough = pRough + 0.05; }
+        else if (kind < 0.38) { ccol = col.map(c => c * 1.04); cRough = Math.max(0.32, pRough - 0.05); }
         if (ccol !== col) {
           actx.fillStyle = rgb(ccol);
           actx.fillRect(cx0, cy0, cw, ch);
@@ -524,10 +537,10 @@ function plateTextures(faction, variant) {
           const rx = vert ? ex : ex + pos, ry = vert ? ey + pos : ey;
           const rw = vert ? t : r0, rh = vert ? r0 : t;
           if (isPaint) { actx.fillStyle = rgba(primer, 0.7); actx.fillRect(rx - 1, ry - 1, rw + 2, rh + 2); }
-          actx.fillStyle = rgba(bareMetal, isPaint ? 0.7 : 0.5);
+          actx.fillStyle = rgba(bareMetal, isPaint ? 0.78 : 0.62);
           actx.fillRect(rx, ry, rw, rh);
-          fillRect(metal, rx, ry, rw, rh, 0.5);
-          fillRect(rough, rx, ry, rw, rh, 0.32);
+          fillRect(metal, rx, ry, rw, rh, 0.65);
+          fillRect(rough, rx, ry, rw, rh, 0.25);
         }
         pos += run + px(10 + rnd() * 70);
       }
@@ -562,12 +575,12 @@ function plateTextures(faction, variant) {
 
   const img = actx.getImageData(0, 0, size, size);
   for (let i = 0; i < size * size; i++) {
-    const g = grime[i], m = micro[i];
-    const mod = (0.94 + 0.12 * g) * (0.975 + 0.05 * m);
+    const g = grime[i], m = micro[i], b = brush[(i / size) | 0];
+    const mod = (0.93 + 0.14 * g) * (0.975 + 0.05 * m) * (0.985 + 0.03 * b);
     img.data[i * 4] = Math.min(255, img.data[i * 4] * mod);
     img.data[i * 4 + 1] = Math.min(255, img.data[i * 4 + 1] * mod);
     img.data[i * 4 + 2] = Math.min(255, img.data[i * 4 + 2] * mod);
-    rough[i] = Math.min(1, Math.max(0.2, rough[i] + (g - 0.5) * 0.26 + (m - 0.5) * 0.05));
+    rough[i] = Math.min(1, Math.max(0.18, rough[i] + (g - 0.5) * 0.28 + (m - 0.5) * 0.055 + (b - 0.5) * 0.045));
     height[i] += (m - 0.5) * 0.006;
   }
   actx.putImageData(img, 0, 0);

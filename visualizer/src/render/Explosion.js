@@ -86,30 +86,34 @@ function fireballMaterial() {
       ${TRIPLANAR_GLSL}
       #include <logdepthbuf_pars_fragment>
       vec3 ramp(float h) {
-        vec3 c0 = vec3(0.30, 0.02, 0.0);
-        vec3 c1 = vec3(1.0, 0.22, 0.02);
-        vec3 c2 = vec3(1.0, 0.72, 0.18);
-        vec3 c3 = vec3(1.25, 1.2, 1.1);
-        vec3 c4 = vec3(1.2, 1.3, 1.5);
-        if (h < 0.3) return mix(c0, c1, h / 0.3);
-        if (h < 0.6) return mix(c1, c2, (h - 0.3) / 0.3);
-        if (h < 0.85) return mix(c2, c3, (h - 0.6) / 0.25);
-        return mix(c3, c4, (h - 0.85) / 0.15);
+        vec3 c0 = vec3(0.24, 0.015, 0.004);
+        vec3 c1 = vec3(1.15, 0.18, 0.015);
+        vec3 c2 = vec3(1.35, 0.72, 0.12);
+        vec3 c3 = vec3(1.65, 1.48, 1.18);
+        vec3 c4 = vec3(1.55, 1.75, 2.15);
+        if (h < 0.28) return mix(c0, c1, h / 0.28);
+        if (h < 0.58) return mix(c1, c2, (h - 0.28) / 0.30);
+        if (h < 0.84) return mix(c2, c3, (h - 0.58) / 0.26);
+        return mix(c3, c4, (h - 0.84) / 0.16);
       }
       void main() {
         #include <logdepthbuf_fragment>
         vec3 n = normalize(vLocal);
         vec3 wn = normalize(vNormal);
         float ndv = abs(dot(wn, normalize(vView)));
-        vec4 s1 = tri(uNoise, n * 1.6 + uSeed + uTime * 0.08, n);
-        vec4 s2 = tri(uNoise, n * 4.2 + uSeed * 2.0 - uTime * 0.13, n);
-        float noise = smoothstep(0.22, 0.8, s1.r * 0.6 + s2.b * 0.4);
-        // hotter in the middle of the disc, mottled by the noise
-        float heat = uHeat * (0.15 + 1.0 * noise) * (0.4 + 0.6 * ndv);
+        vec4 s1 = tri(uNoise, n * 1.55 + uSeed + uTime * 0.075, n);
+        // Domain-warped cellular plasma structure: bright boiling cores inside dark cooling rifts
+        vec3 warp = n + (s1.rgb - 0.5) * 0.24;
+        vec4 s2 = tri(uNoise, warp * 4.4 + uSeed * 2.0 - uTime * 0.13, n);
+        vec4 s3 = tri(uNoise, warp * 9.5 - uSeed * 1.3 + uTime * 0.17, n);
+        float cells = s1.r * 0.50 + s2.b * 0.36 + s3.g * 0.14;
+        float noise = smoothstep(0.18, 0.82, cells);
+        // hotter deep inside the plasma sphere, cooling rapidly across the ragged outer crust
+        float heat = uHeat * (0.10 + 1.08 * noise) * (0.34 + 0.66 * ndv);
         heat = clamp(heat, 0.0, 1.0);
-        float edge = 1.0 - pow(max(1.0 - ndv, 0.0), 3.5);   // ndv can round past 1: pow(<0) is NaN on GPUs
-        float a = smoothstep(0.03, 0.35, heat) * edge * uAlpha * (0.3 + 0.7 * noise);
-        vec3 col = ramp(heat) * (0.35 + 0.9 * heat);
+        float edge = 1.0 - pow(max(1.0 - ndv, 0.0), 3.6);   // ndv can round past 1: pow(<0) is NaN on GPUs
+        float a = smoothstep(0.03, 0.34, heat) * edge * uAlpha * (0.26 + 0.74 * noise);
+        vec3 col = ramp(heat) * (0.35 + 1.05 * heat);
         gl_FragColor = vec4(col * a * uIntensity, 1.0);
       }`,
     side: THREE.FrontSide,
@@ -169,10 +173,11 @@ function shellMaterial() {
         float rim = pow(max(1.0 - ndv, 0.0), uRimPow);
         float n = tri(uNoise, vLocal * 2.5 + uSeed, vLocal).g;
         float n2 = tri(uNoise, vLocal * 6.5 - uSeed * 1.3, vLocal).b;
-        // torn into filaments: patches of the front simply are not there
+        // torn into ionized plasma filaments with chromatic leading-edge shift
         float tear = smoothstep(uTear - 0.18, uTear + 0.18, n * 0.75 + n2 * 0.45 + rim * 0.2);
-        float ragged = (0.45 + 0.9 * n) * mix(1.0, tear, 0.85);
-        gl_FragColor = vec4(uColor * rim * ragged * uIntensity, 1.0);
+        float ragged = (0.45 + 0.95 * n) * mix(1.0, tear, 0.86);
+        vec3 ionCol = mix(uColor * vec3(0.75, 0.68, 1.35), uColor * vec3(1.25, 1.35, 1.45), smoothstep(0.25, 0.85, rim));
+        gl_FragColor = vec4(ionCol * rim * ragged * uIntensity, 1.0);
       }`,
     side: THREE.DoubleSide,
     ...ADDITIVE

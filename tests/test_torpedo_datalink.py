@@ -169,9 +169,11 @@ class TestProfiles:
 # Datalink: group reassignment
 # ---------------------------------------------------------------------------
 
-def _orphan_group(n=6, order=None, sx=1.0, faction="alpha", seed=3):
+def _orphan_group(n=None, order=None, sx=1.0, faction="alpha", seed=3):
     """n live rounds whose battlecruiser target just died; two destroyers
-    (PD off: each needs KILL_ROUNDS_LIGHT = 4) ahead, both reachable."""
+    (PD off: each needs KILL_ROUNDS_LIGHT) ahead, both reachable."""
+    if n is None:
+        n = NEED_DD + 1
     enemy = "beta" if faction == "alpha" else "alpha"
     sim = _sim(seed)
     ships = [("a", "corvette", faction, Vector3D(sx * -2_000e3, 0, 0)),
@@ -199,17 +201,19 @@ def _assignment(sim):
 class TestGroupReassignment:
 
     def test_lost_target_rounds_are_spread_by_need(self):
-        sim = _orphan_group(6)
+        n = NEED_DD + 1
+        sim = _orphan_group(n)
         _steps(sim, 1)
         plan = _assignment(sim)
-        assert len(plan) == 6
+        assert len(plan) == n
         counts = {s: list(plan.values()).count(s) for s in ("d1", "d2")}
         assert counts["d1"] > 0 and counts["d2"] > 0
-        assert max(counts.values()) == NEED_DD     # one filled to its need
+        keep_d1 = sim.torpedo_board("alpha")["d1"]["keep"]
+        assert max(counts.values()) == keep_d1     # one filled to its need + margin
         ev = _rt(sim)
         assert {e.data["reason"] for e in ev} == {"target_lost"}
         assert len({e.data["group"] for e in ev}) == 1
-        assert all(e.data["group_size"] == 6 for e in ev)
+        assert all(e.data["group_size"] == n for e in ev)
 
     def test_pre_link_rule_sends_every_orphan_to_the_same_hull(self):
         sim = _orphan_group(6)
@@ -320,14 +324,15 @@ class TestGroupReassignment:
 # ---------------------------------------------------------------------------
 
 def _surplus_sim(profile, dv=6.0):
-    """Ten rounds inbound on one destroyer (needs 4), another destroyer
+    """2 * NEED_DD rounds inbound on one destroyer, another destroyer
     reachable 40 km abeam; rounds ~25 s out."""
     sim = _sim()
     _ship(sim, "a", "corvette", "alpha", Vector3D(-2_000e3, 0, 0))
     _ship(sim, "d1", "destroyer", "beta", Vector3D(300e3, 0, 0))
     _ship(sim, "d2", "destroyer", "beta", Vector3D(300e3, 40e3, 0))
-    for i in range(10):
-        _round(sim, f"t{i:02d}", "d1", dv, Vector3D(0, (i - 5) * 300.0, 0),
+    total = 2 * NEED_DD
+    for i in range(total):
+        _round(sim, f"t{i:02d}", "d1", dv, Vector3D(0, (i - total / 2) * 300.0, 0),
                Vector3D(12_000, 0, 0), profile=profile)
     return sim
 
@@ -340,10 +345,11 @@ class TestSurplusDiversion:
         ev = _rt(sim)
         assert ev and {e.data["reason"] for e in ev} == {"datalink_surplus"}
         assert {e.target_id for e in ev} == {"d2"}
-        # d1 keeps what it needs, d2 gets what it needs (10 = 5 + 5)
-        assert len(ev) == NEED_DD
+        board = sim.torpedo_board("alpha")
+        # d1 keeps at least what it needs, d2 gets its full need + margin
+        assert len(ev) == board["d2"]["keep"]
         left_on_d1 = sum(1 for tf in sim.torpedoes if tf.torpedo.target_id == "d1")
-        assert left_on_d1 == 10 - NEED_DD >= NEED_DD
+        assert left_on_d1 == 2 * NEED_DD - len(ev) >= board["d1"]["keep"]
 
     def test_sprint_rounds_are_never_diverted(self):
         sim = _surplus_sim("sprint")
@@ -379,7 +385,7 @@ class TestRoundsNeeded:
         assert need.kill == L.KILL_ROUNDS_HEAVY
         assert need.total == need.soak + need.kill
         slow = L.rounds_needed(sim, bc, cross_kps=8.0, energy_gj=11.0)
-        assert slow.soak >= need.soak and slow.kill == 12
+        assert slow.soak >= need.soak and slow.kill == 2 * L.KILL_ROUNDS_HEAVY
 
     def test_llm_layers_use_the_engine_estimate(self):
         from src.llm import fleet_intel
@@ -422,9 +428,9 @@ class TestOneNeedEstimate:
         row = next(r for r in snap.enemy_ships if r.ship_id == "beta_1")
         assert sol.rounds_needed == board["keep"] == row.board_keep
         assert board["keep"] == board["need"].total + L.LINK_KILL_MARGIN_ROUNDS
-        # 6 rounds on a battlecruiser: the estimate stays a handful, never the
-        # 23-110 the old current-closure sizing gave
-        assert board["keep"] <= 8
+        # 7 rounds on a battlecruiser (+2 margin): the estimate stays a handful,
+        # never the 23-110 the old current-closure sizing gave
+        assert board["keep"] <= 10
         assert (sol.verdict == "OVERKILL") == (len(board["rounds"]) >= board["keep"])
 
     @pytest.mark.parametrize("profile", ["sprint", "reserve"])

@@ -311,8 +311,10 @@ export class CameraController {
       // depends on which effects happen to be alive (playback history)
       pos: id => vec(shipStates?.[id]?.position, scale) || scene.getShipPosition(id),
       fwd: id => { const f = vec(shipStates?.[id]?.forward); return f && f.lengthSq() > 1e-9 ? f.normalize() : null; },
+      up: id => shipStates?.[id]?.up,
       thrust: id => shipStates?.[id]?.thrust || 0,
       length: id => this.getShipLength(id),
+      realLength: id => scene.ships.get(id)?.userData.trueLengthKm,
       // scene km per kit unit that distances tuned for the kit-size hulls
       // (framing floors) are converted with: 1 in the cinematic scale mode
       unit: this.framingUnit(),

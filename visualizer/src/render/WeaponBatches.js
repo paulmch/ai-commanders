@@ -151,12 +151,12 @@ const ribbonFragment = /* glsl */`
       float cls = vAge;
       float head = exp(-x * (11.0 - 2.0 * cls));
       float tail = pow(max(1.0 - x, 0.0), 0.7);
-      vec3 hot = mix(vec3(3.4,3.05,2.65), vec3(3.2,3.3,3.6), smoothstep(1.5, 2.5, cls));
-      color = hot * core * (0.3 * tail + (1.15 + 0.3 * cls) * head)
-        + edge * halo * (0.7 + 0.25 * cls) * (0.55 * tail + 0.6 * head);
+      vec3 hot = mix(vec3(3.8,3.3,2.75), vec3(3.5,3.7,4.2), smoothstep(1.5, 2.5, cls));
+      color = hot * core * (0.34 * tail + (1.28 + 0.32 * cls) * head)
+        + edge * halo * (0.78 + 0.28 * cls) * (0.58 * tail + 0.68 * head);
       if (cls > 1.5) {
         float beads = pow(0.5 + 0.5 * sin(x * 34.0 + seed * 40.0), 6.0);
-        color += edge * halo * beads * tail * 0.9;
+        color += edge * halo * beads * tail * 1.05;
       }
       color *= ends;
     } else if (kind < 1.5) {
@@ -167,25 +167,23 @@ const ribbonFragment = /* glsl */`
       color = mix(cold,vec3(1.0,0.72,0.4),cooling*cooling)
         * (core*0.6 + halo*0.5) * cooling * wisps;
     } else if (kind < 2.5) {
-      // PD beam: warm white, chopped into energy packets marching out to
-      // the round, so a beam never reads as a slug tracer
-      // (pass 5: a continuous-dwell laser, not a dashed rope) - a thin hot
-      // core in a soft green glow, unbroken from turret to round, with a
-      // fast shallow flicker on battle time. Green separates it from the
-      // white/blue/amber coilgun tracers and from both faction colours.
-      float flick = 0.86 + 0.14 * sin(uTime*47.0 + seed*91.0) * sin(uTime*13.0 + seed*37.0);
-      float thin = exp(-y*y*min(70.0, aa*2.5));
+      // PD continuous-dwell laser: razor-sharp incandescent mint-white core
+      // wrapped in a vivid emerald-cyan inner sheath and deep jade diffraction
+      // halo, with subtle high-frequency coherent modulation along the beam.
+      float flick = 0.88 + 0.12 * sin(uTime*47.0 + seed*91.0) * sin(uTime*13.0 + seed*37.0);
+      float pulse = 0.92 + 0.08 * sin(x * 90.0 - uTime * 36.0 + seed * 57.0);
+      float thin = exp(-y*y*min(140.0, aa*4.5));
       // Several turrets share a line of fire: keep pixel-floor beams slim.
-      float slim = mix(0.6, 1.0, smoothstep(0.7, 2.0, vPx));
-      color = (vec3(1.5,2.9,1.5)*thin + vec3(0.2,1.25,0.3)*core*0.55 + vec3(0.05,0.55,0.12)*halo*0.45)*flick*slim;
+      float slim = mix(0.62, 1.0, smoothstep(0.7, 2.0, vPx));
+      color = (vec3(1.5,3.6,1.9)*thin + vec3(0.05,2.25,0.55)*core*0.78 + vec3(0.02,0.92,0.40)*halo*0.62)*flick*pulse*slim;
     } else if (kind < 3.5) {
-      // Motor plume: broad white-hot core out of the nozzle with shock
-      // cells, wrapped in a longer orange sheath that fades to the tip.
+      // Motor plume: incandescent white-gold core out of the nozzle with Mach
+      // shock cells, wrapped in a rich fiery amber-orange sheath.
       float cells = pow(0.5+0.5*cos(x*47.0),10.0)*exp(-x*4.0);
       float ripple = 0.87+0.13*sin(x*67.0-uTime*19.0+seed*21.0);
-      float hot = exp(-y*y*min(7.0, aa)) * exp(-x*3.8) * (1.0+cells);
-      float sheath = exp(-y*y*2.2) * (1.0-y) * exp(-x*1.7);
-      color = (vec3(2.6,2.2,1.7)*hot + vec3(1.35,0.45,0.12)*sheath)
+      float hot = exp(-y*y*min(8.0, aa)) * exp(-x*3.6) * (1.0+cells*1.25);
+      float sheath = exp(-y*y*2.3) * (1.0-y) * exp(-x*1.65);
+      color = (vec3(3.1,2.55,1.8)*hot + vec3(1.55,0.46,0.10)*sheath)
         * smoothstep(0.0,0.03,x) * (1.0-smoothstep(0.55,1.0,x)) * ripple;
     } else if (kind < 4.5) {
       color = mix(vec3(2.5,2.15,1.65),vec3(1.0,0.16,0.015),vAge)*core*ends;
@@ -269,10 +267,41 @@ const flashFragment = /* glsl */`
       float rq = (r-0.67)*24.0;   // a product: pow(<0, 2.0) is NaN on some GPUs
       float ring = exp(-rq*rq)*(0.3+0.7*arc);
       col = vec3(2.6,3.2,3.6)*exp(-r*r*45.0) + vec3(0.16,1.15,1.9)*ring + vec3(0.06,0.3,0.6)*halo*0.5;
+    } else if (vStyle.z > 6.5) {
+      // Magnetic coilgun plasma exhaust cloud: vStyle.z encodes 7.0 + cool (0..1)
+      // so fresh puffs blaze electric white-cyan with glowing plasma veins and
+      // cool into swirling blue-violet ionized vapor as they expand.
+      float cool = clamp(vStyle.z - 7.0, 0.0, 1.0);
+      float seed = vStyle.w;
+      float spin = fract(seed * 19.7) > 0.5 ? 1.0 : -1.0;
+      float ang = seed * 6.28318 + cool * 0.95 * spin;
+      float ca = cos(ang), sa = sin(ang);
+      vec2 q = mat2(ca, -sa, sa, ca) * p;
+      vec2 warp = vec2(
+        sin(q.y * 3.1 + seed * 41.0 + cool * 2.0) + 0.45 * cos(q.x * 5.2 - seed * 23.0),
+        cos(q.x * 3.3 - seed * 37.0 + cool * 1.8) + 0.45 * sin(q.y * 5.0 + seed * 29.0)
+      ) * (0.14 + 0.10 * cool);
+      vec2 w = q + warp;
+      float r2 = dot(w, w);
+      float n1 = 0.5 + 0.5 * sin(w.x * 4.0 + seed * 13.0) * cos(w.y * 3.9 - seed * 17.0);
+      float n2 = 0.5 + 0.5 * sin((w.x + w.y) * 6.8 - seed * 31.0) * sin((w.x - w.y) * 6.4 + seed * 53.0);
+      float wisp = 0.52 + 0.30 * n1 + 0.22 * n2;
+      float edge = 1.0 - smoothstep(0.22, 1.0, r);
+      float cloud = exp(-r2 * (2.25 - 0.65 * cool)) * edge * wisp;
+      float pcore = exp(-r2 * 10.0) * (1.0 - cool) * (1.0 - cool);
+      float veins = smoothstep(0.58, 0.94, n1 * 0.55 + n2 * 0.55) * exp(-r2 * 2.8) * (1.0 - cool * 0.68);
+      vec3 hotCol = vec3(2.8, 3.3, 4.0);
+      vec3 ionCol = mix(vec3(0.24, 0.95, 2.25), vec3(0.46, 0.38, 1.55), smoothstep(0.10, 0.72, cool));
+      vec3 mistCol = vec3(0.22, 0.42, 0.78);
+      vec3 bodyCol = mix(ionCol, mistCol, smoothstep(0.45, 1.0, cool));
+      col = hotCol * pcore * 1.35 + bodyCol * cloud * (1.18 - 0.48 * cool) + vec3(0.65, 1.45, 2.65) * veins * 0.58;
     } else if (vStyle.z > 5.5) {
-      // PD laser glint (emitter lens, burn spot): white kernel, green skirt
-      col = vec3(2.0,2.6,2.0)*exp(-r*r*14.0)
-        + vec3(0.15,1.1,0.25)*exp(-r*r*3.4)*(1.0-smoothstep(0.55,1.0,r))*0.8;
+      // PD laser glint (emitter lens, ablation burn spot): blazing white-mint
+      // kernel, vivid emerald halo, and crisp 4-point optical diffraction spikes
+      float spikes = pow(max(0.0, 1.0 - abs(p.x * p.y) * 75.0), 3.0) * exp(-r * 5.2);
+      col = vec3(2.9,3.6,3.0)*exp(-r*r*16.0)
+        + vec3(0.14,1.65,0.52)*exp(-r*r*3.6)*(1.0-smoothstep(0.55,1.0,r))*0.85
+        + vec3(0.65,2.4,1.1)*spikes*0.65;
     } else if (vStyle.z > 4.5) {
       // RCS nozzle glow / exhaust puff: white kernel in a cold blue skirt
       col = vec3(1.9,2.1,2.5)*exp(-r*r*10.0)

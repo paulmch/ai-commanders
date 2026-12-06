@@ -471,15 +471,16 @@ export class SceneManager {
     for (const c of shipId) seed = (seed * 31 + c.charCodeAt(0)) | 0;
     buildHull(shipType, group, size, mats, engineConfig, seed);
 
-    // Fusion torches, one per bell; one budgeted light per ship
+    // Fusion torches, one per bell; one budgeted stern bounce light per ship
     const torches = [];
     const plumeLength = size.length * engineConfig.plumeLength * 0.45;
     const plumeR = size.width * (engineConfig.count <= 2 ? 0.2 : engineConfig.count <= 4 ? 0.155 : 0.11);
+    const shipDriveR = driveRadius(engineConfig.positions, plumeR);
     for (let e = 0; e < engineConfig.count; e++) {
       const p = engineConfig.positions[e];
-      const light = e === 0 ? this.tryPointLight(0x7fb0ff, 0, size.length * 5) : null;
+      const light = e === 0 ? this.tryPointLight(0x5cb8ff, 0, size.length * 5) : null;
       const torch = createTorch({ radius: plumeR, length: plumeLength, light, tint: 'fusion', cluster: engineConfig.count,
-        phase: (e * 0.6180339887) % 1 });
+        phase: (e * 0.6180339887) % 1, driveR: shipDriveR, lightOffset: light ? { x: -p.x, y: -p.y } : null });
       torch.group.position.set(p.x, p.y, -size.length * 0.53);
       // Every plume runs exactly down its bell's axis (the ship's thrust
       // axis): a cluster is a bundle of parallel, collimated jets, rigid
@@ -493,7 +494,7 @@ export class SceneManager {
     Object.assign(group.userData, {
       shipId, faction, shipType, size, engineConfig, torches, plumeLength,
       // drawn drive radius (kit units) the spear starts from (render/DriveJet.js)
-      driveRadius: driveRadius(engineConfig.positions, plumeR),
+      driveRadius: shipDriveR,
       k, drawn: { length: size.length * k, width: size.width * k }, trueLengthKm: trueLengthM(shipType) / 1000,
       smoothThrust: 0, wasDying: false, dyingVents: null,
       navPhase: Math.random() * 10

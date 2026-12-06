@@ -140,7 +140,7 @@ const fragmentShader = /* glsl */`
     vec3 fc = ro - vec3(0.0, 0.0, -0.25 * uR0);
     float fcd = dot(fc, rd);                     // a product: pow(<0, 2.0) is NaN on some GPUs
     float fd2 = dot(fc, fc) - fcd * fcd;
-    col += mix(uCore, uSheath, 0.3) * uFlare * (exp(-fd2 / (sf * sf)) + 0.1 * exp(-fd2 / (sf * sf * 7.0)));
+    col += mix(uCore, uSheath, 0.22) * uFlare * (exp(-fd2 / (sf * sf)) + 0.12 * exp(-fd2 / (sf * sf * 7.0)));
 
     // Chord of the ray through the slab 0 <= s <= uLen (s = distance aft)
     float sA = -ro.z, sD = -rd.z;
@@ -190,7 +190,7 @@ const fragmentShader = /* glsl */`
         // (each cell weaker and blurrier than the last: three read, and the
         // pattern is gone by TORCH_CORE_CELLS - past it the plume only fades)
         float cell = exp(-s / (lam * 1.25)) * uDiamonds * (1.0 - smoothstep(2.0 * lam, ${TORCH_CORE_CELLS.toFixed(2)} * lam, s));
-        float pinch = 1.0 - 0.4 * cos(ph) * cell;
+        float pinch = 1.0 - 0.46 * cos(ph) * cell;
         float knot = 1.0 + 2.4 * pow(0.5 + 0.5 * cos(ph), mix(1.3, 3.0, cell)) * cell;
 
         float rise = smoothstep(0.0, uR0 * 0.7, s);
@@ -200,16 +200,17 @@ const fragmentShader = /* glsl */`
         // would shimmer or vanish; keep it (and the sheath) a readable
         // streak that still tells who is burning and which way
         float px = uPixelWorld * max(te, 0.01);
-        float sc = max(uW * uR0 * (0.34 + 0.7 * t) * pinch, 0.8 * px);
+        float sc = max(uW * uR0 * (0.28 + 0.64 * t) * pinch, 0.8 * px);
         float ss = max(uW * uR0 * (0.85 + 2.9 * pow(t, 0.7)), 1.5 * px);
         float sh = uW * uR0 * (1.7 + 6.2 * pow(t, 0.8));
         float ga = a - tcs, gb = b - tcs;
 
-        // White-hot only at the throat and in the knots; the core cools to
-        // the sheath's blue within the first tenth of the plume
-        float heat = clamp(exp(-t * 9.0) * (0.4 + 0.3 * knot), 0.0, 1.0);
-        vec3 cc = mix(uSheath * 1.25, uCore, heat);
-        vec3 cs = mix(uSheath, uEdge, smoothstep(0.0, 0.55, t));
+        // White-hot at the throat and inside each standing Mach shock diamond;
+        // the core cools rapidly to vivid electric cyan-blue between knots and
+        // into deep ionized violet along the outer shear sheath.
+        float heat = clamp(exp(-t * 10.5) * (0.26 + 0.34 * knot) + 0.55 * smoothstep(1.35, 2.45, knot), 0.0, 1.0);
+        vec3 cc = mix(uSheath * 1.15, uCore, heat);
+        vec3 cs = mix(uSheath, uEdge, smoothstep(0.04, 0.58, t));
         col += cc * (uI.x * exp(-t * 5.5) * knot * coreTurb * env * column(sc, d2, sinT, ga, gb));
         col += cs * (uI.y * wide * exp(-t * 3.4) * sheathTurb * env * column(ss, d2, sinT, ga, gb));
         col += uEdge * (uI.z * wide * exp(-t * 2.4) * haloTurb * env * column(sh, d2, sinT, ga, gb));
@@ -403,11 +404,12 @@ const _flow = [0, 0];
  *   intensity - overall level scale
  *   cluster   - number of bells in the drive this nozzle belongs to
  */
-export function createTorch({ radius, length, light = null, tint = 'fusion', intensity = 1, cluster = 1, phase: cellPhase = null }) {
+export function createTorch({ radius, length, light = null, tint = 'fusion', intensity = 1, cluster = 1, phase: cellPhase = null, driveR = null, lightOffset = null }) {
   const group = new THREE.Group();
   const fusion = tint === 'fusion';
   const I = intensity;
   const k = clusterLevels(cluster);
+  const effDriveR = driveR ?? (radius * Math.sqrt(Math.max(1, cluster)));
   // The bright stretch is the first third of this; the rest is the halo
   // thinning out. Shorter than the pass-4 neon tubes so the falloff and the
   // tip land inside a hull-framing shot.
@@ -439,9 +441,9 @@ export function createTorch({ radius, length, light = null, tint = 'fusion', int
       uPhase: { value: cellPhase ?? Math.random() },
       uPixelWorld: Ribbon.pixelWorld,
       uI: { value: new THREE.Vector3() },
-      uCore: { value: new THREE.Color(...(fusion ? [1.0, 0.96, 1.0] : [1.0, 0.94, 0.82])) },
-      uSheath: { value: new THREE.Color(...(fusion ? [0.15, 0.41, 1.0] : [1.0, 0.52, 0.18])) },
-      uEdge: { value: new THREE.Color(...(fusion ? [0.36, 0.18, 0.95] : [0.8, 0.24, 0.1])) }
+      uCore: { value: new THREE.Color(...(fusion ? [1.0, 0.98, 1.0] : [1.0, 0.94, 0.82])) },
+      uSheath: { value: new THREE.Color(...(fusion ? [0.12, 0.56, 1.0] : [1.0, 0.52, 0.18])) },
+      uEdge: { value: new THREE.Color(...(fusion ? [0.38, 0.14, 1.0] : [0.8, 0.24, 0.1])) }
     },
     vertexShader,
     fragmentShader,
@@ -522,15 +524,17 @@ export function createTorch({ radius, length, light = null, tint = 'fusion', int
       if (light) {
         // A pool light lives in world space: carry the hull's draw scale
         // (render/Scale.js) into its offset, reach and - inverse-square -
-        // its intensity, so the stern is lit the same at any hull size
+        // its intensity, scaled by the drive ring radius^2 so a dreadnought's
+        // 8-bell cluster casts the same plasma bounce on its stern as a corvette.
         group.updateWorldMatrix(true, false);
         const e = group.matrixWorld.elements;
         const k = Math.hypot(e[8], e[9], e[10]);
-        group.getWorldPosition(_wp);
-        _wd.set(0, 0, -1).transformDirection(group.matrixWorld);
-        light.position.copy(_wp).addScaledVector(_wd, radius * 3 * k);
+        const aft = Math.max(radius * 3.4, effDriveR * 1.45);
+        _wp.set(lightOffset ? lightOffset.x : 0, lightOffset ? lightOffset.y : 0, -aft);
+        _wp.applyMatrix4(group.matrixWorld);
+        light.position.copy(_wp);
         if (lightReach > 0) light.distance = lightReach * k;
-        light.intensity = (0.15 + 0.85 * shape.wide) * 8 * I * level * (1 + 0.5 * sg) * k * k;
+        light.intensity = (0.2 + 0.8 * shape.wide) * 44 * effDriveR * effDriveR * I * level * (1 + 0.5 * sg) * k * k;
       }
     },
     dispose() {

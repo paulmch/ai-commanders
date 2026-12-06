@@ -1,0 +1,380 @@
+=== BATTLE sonnet55_vs_haiku55_300pt_noscore | claude-sonnet-5-5 vs claude-haiku-5-5 | spend $0.00/$20.00 ===
+300 pts/side, max 8 ships, 40 turns of 30s. Reasoning per-model default (claude-sonnet-5-5 high, claude-haiku-5-5 medium). Admiral vision off.
+Costs: CO=corvette:27 FF=frigate:7 DD=destroyer:18 CA=cruiser:29 BC=battlecruiser:25 BB=battleship:43 DN=dreadnought:55 DS=dreadnought_siege:56 CT=cruiser_torpedo:121
+=== DRAFT BETA | claude-haiku-5-5 | 297/300 pts | spend $0.00/$20.00 (+$0.17 held) ===
+Ships (8): Leviathan-1 DN 55 | Leviathan-2 DN 55 | Monarch-1 BB 43 | Monarch-2 BB 43 | Rampart-1 CA 29 | Rampart-2 CA 29 | Saber DD 18 | Halberd BC 25
+Formation: Compact wedge with forward dreadnoughts - Keep all ships within about 100 km of each other so point defense overlaps against torpedoes. The two dread...
+Concept: A heavy line-of-battle fleet with thick nose armor and many PD turrets to shrug off torpedo waves and grind down the enemy with spinal co...
+=== DRAFT ALPHA | claude-sonnet-5-5 | 298/300 pts | spend $0.02/$20.00 ===
+Ships (8): Colossus-1 DN 55 | Colossus-2 DN 55 | Bastion-1 CA 29 | Bastion-2 CA 29 | Bastion-3 CA 29 | Bastion-4 CA 29 | Bastion-5 CA 29 | Sovereign BB 43
+Formation: Compact PD Wedge - Dreadnoughts forward as vanguard absorbing the first exchange, with the battleship central. Cruisers flank...
+Concept: A heavily armored gun wall with spinal coilers and many PD turrets. It stays nose-on and concentrates fire. The armor and PD help against...
+=== CP 1 | t=0s | spend $0.29/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 0% | Colossus-2 DN hull 100% arm 43/43cm heat 0% | Bastion-1 CA hull 100% arm 41/41cm heat 0% | Bastion-2 CA hull 100% arm 41/41cm heat 0% | Bastion-3 CA hull 100% arm 41/41cm heat 0% | Bastion-4 CA hull 100% arm 41/41cm heat 0% | Bastion-5 CA hull 100% arm 41/41cm heat 0% | Sovereign BB hull 100% arm 45/45cm heat 0%
+BETA claude-haiku-5-5: 8/8 alive, hull 100% | Leviathan-1 DN hull 100% arm 43/43cm heat 0% | Leviathan-2 DN hull 100% arm 43/43cm heat 0% | Monarch-1 BB hull 100% arm 45/45cm heat 0% | Monarch-2 BB hull 100% arm 45/45cm heat 0% | Rampart-1 CA hull 100% arm 41/41cm heat 0% | Rampart-2 CA hull 100% arm 41/41cm heat 0% | Saber DD hull 100% arm 26/26cm heat 0% | Halberd BC hull 100% arm 30/30cm heat 0%
+Hits: none
+Kills: none
+Fire: A 0 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps ; B 0 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Advance in tight formation (heading +X, nose on enemy, overlapping PD) to ~250 km, then cancel closure and hold range. FOCUS FIRE: all gu...
+B admiral: Formation advance on the enemy group to the west (heading -x). Fleet holds tight formation via the all-ships heading; all PD overlapping....
+Prompt cache: 32 hit / 6 write / 0 cold calls, 312.7k read + 80.5k written of 482.5k prompt tokens (65% read)
+=== CP 2 | t=30s | spend $0.50/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 8% | Colossus-2 DN hull 100% arm 43/43cm heat 8% | Bastion-1 CA hull 100% arm 41/41cm heat 7% | Bastion-2 CA hull 100% arm 41/41cm heat 7% | Bastion-3 CA hull 100% arm 41/41cm heat 7% | Bastion-4 CA hull 100% arm 41/41cm heat 7% | Bastion-5 CA hull 100% arm 41/41cm heat 7% | Sovereign BB hull 100% arm 45/45cm heat 7%
+BETA claude-haiku-5-5: 8/8 alive, hull 100% | Leviathan-1 DN hull 100% arm 43/43cm heat 7% | Leviathan-2 DN hull 100% arm 43/43cm heat 7% | Monarch-1 BB hull 100% arm 45/45cm heat 7% | Monarch-2 BB hull 100% arm 45/45cm heat 7% | Rampart-1 CA hull 100% arm 41/41cm heat 4% | Rampart-2 CA hull 100% arm 41/41cm heat 7% | Saber DD hull 100% arm 26/26cm heat 3% | Halberd BC hull 100% arm 30/30cm heat 4%
+Hits: none
+Kills: none
+Fire: A 3 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps ; B 0 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Hold formation, coast with nose on the enemy (PADLOCK OCS Leviathan-1). Focus fire OCS Leviathan-1 first, then Leviathan-2, then Monarchs...
+B admiral: Hold formation and pass wide. Fleet flies the 'pass wide' heading (-0.00,-0.37,-0.93) at full throttle, keeping the 8-ship formation tigh...
+Prompt cache: 66 hit / 6 write / 0 cold calls, 695.5k read + 80.5k written of 980.6k prompt tokens (71% read)
+=== CP 3 | t=60s | spend $0.70/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 8% | Colossus-2 DN hull 100% arm 43/43cm heat 9% | Bastion-1 CA hull 100% arm 41/41cm heat 8% | Bastion-2 CA hull 100% arm 41/41cm heat 7% | Bastion-3 CA hull 100% arm 41/41cm heat 8% | Bastion-4 CA hull 100% arm 41/41cm heat 7% | Bastion-5 CA hull 100% arm 41/41cm heat 7% | Sovereign BB hull 100% arm 45/45cm heat 8%
+BETA claude-haiku-5-5: 8/8 alive, hull 100% | Leviathan-1 DN hull 100% arm 43/43cm heat 8% | Leviathan-2 DN hull 100% arm 43/43cm heat 8% | Monarch-1 BB hull 100% arm 45/45cm heat 9% | Monarch-2 BB hull 100% arm 45/45cm heat 10% | Rampart-1 CA hull 100% arm 41/41cm heat 7% | Rampart-2 CA hull 100% arm 41/41cm heat 10% | Saber DD hull 100% arm 26/26cm heat 7% | Halberd BC hull 100% arm 30/30cm heat 6%
+Hits: none
+Kills: none
+Fire: A 0 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps ; B 4 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Hold position and coast, nose to enemy (PADLOCK) - let them come into our nose armor and spinals. Focus fire OCS Leviathan-1 until dead,...
+B admiral: Phase 1 continues: hold formation and keep closing west at fleet pace toward Group A, no hull breaks off. Spinals and batteries engage at...
+Prompt cache: 100 hit / 6 write / 0 cold calls, 1078.3k read + 80.5k written of 1479.5k prompt tokens (73% read)
+=== CP 4 | t=90s | spend $0.91/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 11% | Colossus-2 DN hull 100% arm 43/43cm heat 14% | Bastion-1 CA hull 100% arm 41/41cm heat 10% | Bastion-2 CA hull 100% arm 41/41cm heat 10% | Bastion-3 CA hull 100% arm 41/41cm heat 10% | Bastion-4 CA hull 100% arm 41/41cm heat 9% | Bastion-5 CA hull 100% arm 41/41cm heat 9% | Sovereign BB hull 100% arm 45/45cm heat 10%
+BETA claude-haiku-5-5: 8/8 alive, hull 100% | Leviathan-1 DN hull 100% arm 42/43cm heat 9% | Leviathan-2 DN hull 100% arm 43/43cm heat 9% | Monarch-1 BB hull 100% arm 45/45cm heat 10% | Monarch-2 BB hull 100% arm 45/45cm heat 10% | Rampart-1 CA hull 100% arm 41/41cm heat 9% | Rampart-2 CA hull 100% arm 41/41cm heat 12% | Saber DD hull 100% arm 26/26cm heat 10% | Halberd BC hull 100% arm 30/30cm heat 9%
+Hits: A:Colossus-1>B:Leviathan-1 spinal x1 | B:Monarch-2>A:Colossus-2 spinal x1
+Kills: none
+Fire: A 24 slugs/1 hit, 0 torps/0 impact, PD downed 0 torps ; B 0 slugs/1 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Hold formation, coast nose-on (PADLOCK) and keep focus fire on OCS Leviathan-1 until it dies, then Leviathan-2, then the Monarchs. Show N...
+B admiral: Phase 1 hold: cancel closure with the fleet-wide heading (+0.99,+0.04,+0.12) at full throttle for the slowest hull pace (all ships, throt...
+Prompt cache: 134 hit / 6 write / 0 cold calls, 1461.0k read + 80.5k written of 1980.6k prompt tokens (74% read)
+=== CP 5 | t=120s | spend $1.11/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 11% | Colossus-2 DN hull 100% arm 43/43cm heat 14% | Bastion-1 CA hull 100% arm 41/41cm heat 10% | Bastion-2 CA hull 100% arm 41/41cm heat 10% | Bastion-3 CA hull 100% arm 41/41cm heat 10% | Bastion-4 CA hull 100% arm 41/41cm heat 9% | Bastion-5 CA hull 100% arm 41/41cm heat 9% | Sovereign BB hull 100% arm 45/45cm heat 10%
+BETA claude-haiku-5-5: 8/8 alive, hull 100% | Leviathan-1 DN hull 100% arm 41/43cm heat 17% | Leviathan-2 DN hull 100% arm 43/43cm heat 11% | Monarch-1 BB hull 100% arm 45/45cm heat 11% | Monarch-2 BB hull 100% arm 45/45cm heat 11% | Rampart-1 CA hull 100% arm 41/41cm heat 10% | Rampart-2 CA hull 100% arm 41/41cm heat 13% | Saber DD hull 100% arm 26/26cm heat 12% | Halberd BC hull 100% arm 30/30cm heat 9%
+Hits: A:Colossus-2>B:Leviathan-1 spinal x1 | A:Bastion-2>B:Leviathan-1 spinal x1 | A:Bastion-1>B:Leviathan-1 spinal x1
+Kills: none
+Fire: A 1 slugs/3 hit, 0 torps/0 impact, PD downed 0 torps ; B 0 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Hold formation, coast nose-on (PADLOCK) on OCS Leviathan-1. Fire spinals and every battery that clears the probability gate; focus fire L...
+B admiral: Phase 1 continues: cancel closure now. All ships burn on the cancel-closure heading (+0.99,0,+0.12) at fleet pace so the formation stops...
+Prompt cache: 168 hit / 6 write / 0 cold calls, 1843.8k read + 80.5k written of 2484.1k prompt tokens (74% read)
+=== CP 6 | t=150s | spend $1.32/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 11% | Colossus-2 DN hull 100% arm 43/43cm heat 16% | Bastion-1 CA hull 100% arm 41/41cm heat 10% | Bastion-2 CA hull 100% arm 41/41cm heat 11% | Bastion-3 CA hull 100% arm 41/41cm heat 10% | Bastion-4 CA hull 100% arm 41/41cm heat 11% | Bastion-5 CA hull 100% arm 41/41cm heat 10% | Sovereign BB hull 100% arm 45/45cm heat 10%
+BETA claude-haiku-5-5: 8/8 alive, hull 100% | Leviathan-1 DN hull 100% arm 41/43cm heat 18% | Leviathan-2 DN hull 100% arm 43/43cm heat 15% | Monarch-1 BB hull 100% arm 45/45cm heat 14% | Monarch-2 BB hull 100% arm 45/45cm heat 15% | Rampart-1 CA hull 100% arm 41/41cm heat 17% | Rampart-2 CA hull 100% arm 41/41cm heat 20% | Saber DD hull 100% arm 26/26cm heat 20% | Halberd BC hull 100% arm 30/30cm heat 14%
+Hits: none
+Kills: none
+Fire: A 11 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps ; B 0 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Hold formation and coast, nose-on PADLOCK, all focus fire on OCS Leviathan-1 (showing thin tail armor). Fire spinals and batteries whenev...
+B admiral: Hold range, do not merge. Fleet-wide cancel-closure burn: issue "all ships" heading (+1.00,-0.02,+0.09) at the fleet pace (slowest hull s...
+Prompt cache: 202 hit / 6 write / 0 cold calls, 2226.6k read + 80.5k written of 2987.3k prompt tokens (75% read)
+=== CP 7 | t=180s | spend $1.54/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 14% | Colossus-2 DN hull 100% arm 43/43cm heat 24% | Bastion-1 CA hull 100% arm 41/41cm heat 11% | Bastion-2 CA hull 100% arm 41/41cm heat 12% | Bastion-3 CA hull 100% arm 41/41cm heat 11% | Bastion-4 CA hull 100% arm 41/41cm heat 12% | Bastion-5 CA hull 100% arm 41/41cm heat 11% | Sovereign BB hull 100% arm 45/45cm heat 11%
+BETA claude-haiku-5-5: 8/8 alive, hull 99% | Leviathan-1 DN hull 94% arm 0/50cm heat 20% | Leviathan-2 DN hull 100% arm 43/43cm heat 23% | Monarch-1 BB hull 100% arm 45/45cm heat 22% | Monarch-2 BB hull 100% arm 45/45cm heat 24% | Rampart-1 CA hull 100% arm 41/41cm heat 24% | Rampart-2 CA hull 100% arm 41/41cm heat 27% | Saber DD hull 100% arm 26/26cm heat 23% | Halberd BC hull 100% arm 30/30cm heat 21%
+Hits: A:Bastion-2>B:Leviathan-1 spinal x2 | A:Bastion-4>B:Leviathan-1 spinal x2 | A:Colossus-1>B:Leviathan-1 spinal x1 | A:Bastion-3>B:Leviathan-1 spinal x1 | A:Sovereign>B:Leviathan-1 spinal x1 | +1 more
+Kills: none
+Fire: A 33 slugs/8 hit, 0 torps/0 impact, PD downed 0 torps ; B 6 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Hold formation, coast with noses on the enemy (PADLOCK). Focus fire OCS Leviathan-1 until dead, then OCS Leviathan-2. Enemy is running an...
+B admiral: Hold range near 376 km from TIS Colossus-2 group and stop closing. Fleet burns on the cancel-closure heading (+1.00,-0.02,+0.08) at the t...
+Prompt cache: 236 hit / 6 write / 0 cold calls, 2609.4k read + 80.5k written of 3492.5k prompt tokens (75% read)
+=== CP 8 | t=210s | spend $1.78/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 19% | Colossus-2 DN hull 100% arm 43/43cm heat 30% | Bastion-1 CA hull 100% arm 41/41cm heat 13% | Bastion-2 CA hull 100% arm 41/41cm heat 14% | Bastion-3 CA hull 100% arm 41/41cm heat 13% | Bastion-4 CA hull 100% arm 41/41cm heat 14% | Bastion-5 CA hull 100% arm 41/41cm heat 13% | Sovereign BB hull 100% arm 45/45cm heat 15%
+BETA claude-haiku-5-5: 8/8 alive, hull 99% | Leviathan-1 DN hull 94% arm 0/50cm heat 20% | Leviathan-2 DN hull 100% arm 43/43cm heat 30% | Monarch-1 BB hull 100% arm 45/45cm heat 30% | Monarch-2 BB hull 100% arm 45/45cm heat 32% | Rampart-1 CA hull 100% arm 41/41cm heat 27% | Rampart-2 CA hull 100% arm 41/41cm heat 30% | Saber DD hull 100% arm 26/26cm heat 25% | Halberd BC hull 100% arm 30/30cm heat 23%
+Hits: A:Colossus-1>B:Leviathan-1 gun x3 | A:Sovereign>B:Leviathan-1 spinal x1 | A:Bastion-2>B:Leviathan-1 spinal x1 | A:Colossus-2>B:Leviathan-1 gun x1 | A:Colossus-2>B:Leviathan-1 spinal x1 | +1 more
+Kills: none
+Fire: A 60 slugs/8 hit, 0 torps/0 impact, PD downed 0 torps ; B 4 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Enemy is retreating at 0.5g. We pursue in tight formation along +X at full formation throttle (nose stays on the enemy, spinals bear). Ke...
+B admiral: Phase 2 begins. Hold formation and close on the enemy group in tight formation: all ships burn on heading (-1,0,0) at the formation throt...
+Prompt cache: 270 hit / 6 write / 0 cold calls, 2992.1k read + 80.5k written of 3999.2k prompt tokens (75% read)
+=== CP 9 | t=240s | spend $2.00/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 21% | Colossus-2 DN hull 100% arm 43/43cm heat 40% | Bastion-1 CA hull 100% arm 41/41cm heat 14% | Bastion-2 CA hull 100% arm 41/41cm heat 19% | Bastion-3 CA hull 100% arm 41/41cm heat 22% | Bastion-4 CA hull 100% arm 41/41cm heat 18% | Bastion-5 CA hull 100% arm 41/41cm heat 18% | Sovereign BB hull 100% arm 45/45cm heat 22%
+BETA claude-haiku-5-5: 7/8 alive, hull 97% | Leviathan-1 DN hull 72% arm 0/50cm heat 20% DYING | Leviathan-2 DN hull 100% arm 43/43cm heat 34% | Monarch-1 BB hull 100% arm 45/45cm heat 31% | Monarch-2 BB hull 100% arm 45/45cm heat 34% | Rampart-1 CA hull 100% arm 41/41cm heat 31% | Rampart-2 CA hull 100% arm 41/41cm heat 31% | Saber DD hull 100% arm 26/26cm heat 28% | Halberd BC hull 100% arm 30/30cm heat 25%
+Hits: A:Colossus-1>B:Leviathan-1 gun x8 | A:Colossus-2>B:Leviathan-1 gun x6 | A:Bastion-1>B:Leviathan-1 spinal x3 | A:Bastion-3>B:Leviathan-1 spinal x2 | A:Bastion-4>B:Leviathan-1 spinal x2 | +5 more
+Kills: B:Leviathan-1 crippled by A:Colossus-1 (detonates in 28s) @227s
+Fire: A 26 slugs/28 hit, 0 torps/0 impact, PD downed 0 torps ; B 9 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Leviathan-1 is dead. Enemy 7 ships now advancing on us. Hold tight formation, nose-on, coast and shoot (PADLOCK). FOCUS FIRE: OCS Monarch...
+B admiral: Disengage from Group A: all ships burn on the open-range heading (+1.00,-0.03,-0.03) to push range past 400 km, where their hit rate drop...
+Prompt cache: 303 hit / 6 write / 0 cold calls, 3370.3k read + 80.5k written of 4496.3k prompt tokens (75% read)
+=== CP 10 | t=270s | spend $2.26/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 23% | Colossus-2 DN hull 100% arm 43/43cm heat 42% | Bastion-1 CA hull 100% arm 41/41cm heat 21% | Bastion-2 CA hull 100% arm 41/41cm heat 21% | Bastion-3 CA hull 100% arm 41/41cm heat 23% | Bastion-4 CA hull 100% arm 41/41cm heat 20% | Bastion-5 CA hull 100% arm 41/41cm heat 20% | Sovereign BB hull 100% arm 45/45cm heat 24%
+BETA claude-haiku-5-5: 7/8 alive, hull 88% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 43/43cm heat 43% | Monarch-1 BB hull 100% arm 45/45cm heat 32% | Monarch-2 BB hull 100% arm 45/45cm heat 35% | Rampart-1 CA hull 100% arm 41/41cm heat 38% | Rampart-2 CA hull 100% arm 41/41cm heat 39% | Saber DD hull 100% arm 26/26cm heat 30% | Halberd BC hull 100% arm 30/30cm heat 26%
+Hits: A:Colossus-2>B:Leviathan-1 gun x1
+Kills: B:Leviathan-1 by A:Colossus-1 (reactor_detonation) @242s
+Fire: A 16 slugs/1 hit, 0 torps/0 impact, PD downed 0 torps ; B 5 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Enemy is retreating at ~0.5g showing tails/sides. We pursue nose-on in tight formation (fleet heading +X, 0.75g pace) to close from 370 k...
+B admiral: Phase 1 hold: cancel closure and hold range at about 350 km from Group A. Whole fleet flies the CANCEL CLOSURE heading (+0.97,-0.21,-0.07...
+Prompt cache: 337 hit / 6 write / 0 cold calls, 3739.6k read + 80.5k written of 4995.0k prompt tokens (75% read)
+=== CP 11 | t=300s | spend $2.49/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 28% | Colossus-2 DN hull 100% arm 43/43cm heat 43% | Bastion-1 CA hull 100% arm 41/41cm heat 27% | Bastion-2 CA hull 100% arm 41/41cm heat 23% | Bastion-3 CA hull 100% arm 41/41cm heat 26% | Bastion-4 CA hull 100% arm 41/41cm heat 28% | Bastion-5 CA hull 100% arm 41/41cm heat 23% | Sovereign BB hull 100% arm 45/45cm heat 28%
+BETA claude-haiku-5-5: 7/8 alive, hull 88% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 43/43cm heat 50% | Monarch-1 BB hull 100% arm 43/45cm heat 39% | Monarch-2 BB hull 100% arm 45/45cm heat 39% | Rampart-1 CA hull 100% arm 41/41cm heat 39% | Rampart-2 CA hull 100% arm 41/41cm heat 42% | Saber DD hull 100% arm 26/26cm heat 35% | Halberd BC hull 100% arm 30/30cm heat 30%
+Hits: A:Colossus-2>B:Monarch-1 spinal x1 | A:Bastion-2>B:Monarch-1 spinal x1 | A:Bastion-1>B:Monarch-1 spinal x1 | A:Colossus-1>B:Monarch-1 spinal x1
+Kills: none
+Fire: A 2 slugs/4 hit, 0 torps/0 impact, PD downed 0 torps ; B 0 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Continue nose-on pursuit in formation at fleet pace (heading +1,-0.04,0). Enemy is burning away; keep spinals and batteries on target. Fo...
+B admiral: Hold formation and stop the closure. Fleet-wide cancel-closure burn: all ships heading (+0.99,-0.12,+0.12) at fleet pace, which parks ran...
+Prompt cache: 370 hit / 6 write / 0 cold calls, 4104.4k read + 80.5k written of 5479.1k prompt tokens (75% read)
+=== CP 12 | t=330s | spend $2.71/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 32% | Colossus-2 DN hull 100% arm 43/43cm heat 43% | Bastion-1 CA hull 100% arm 41/41cm heat 31% | Bastion-2 CA hull 100% arm 41/41cm heat 31% | Bastion-3 CA hull 100% arm 41/41cm heat 31% | Bastion-4 CA hull 100% arm 41/41cm heat 31% | Bastion-5 CA hull 100% arm 41/41cm heat 28% | Sovereign BB hull 100% arm 45/45cm heat 33%
+BETA claude-haiku-5-5: 7/8 alive, hull 88% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 43/43cm heat 56% | Monarch-1 BB hull 100% arm 43/45cm heat 47% | Monarch-2 BB hull 100% arm 45/45cm heat 44% | Rampart-1 CA hull 100% arm 41/41cm heat 44% | Rampart-2 CA hull 100% arm 41/41cm heat 49% | Saber DD hull 100% arm 26/26cm heat 40% | Halberd BC hull 100% arm 30/30cm heat 37%
+Hits: none
+Kills: none
+Fire: A 9 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps ; B 0 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Continue pursuit nose-on in formation at full fleet pace (heading +1,-0.04,-0.03). Enemy is fleeing; keep nose armor and spinals toward t...
+B admiral: Pass wide, don't merge. Fleet burns on heading (-0.04,-0.98,+0.17) at fleet pace (formation throttles as listed) to open a ~105 km closes...
+Prompt cache: 402 hit / 6 write / 0 cold calls, 4464.6k read + 80.5k written of 5955.7k prompt tokens (75% read)
+=== CP 13 | t=360s | spend $2.94/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 37% | Colossus-2 DN hull 100% arm 43/43cm heat 50% rad | Bastion-1 CA hull 100% arm 41/41cm heat 34% | Bastion-2 CA hull 100% arm 41/41cm heat 35% | Bastion-3 CA hull 100% arm 41/41cm heat 35% | Bastion-4 CA hull 100% arm 41/41cm heat 33% | Bastion-5 CA hull 100% arm 41/41cm heat 31% | Sovereign BB hull 100% arm 45/45cm heat 40%
+BETA claude-haiku-5-5: 7/8 alive, hull 88% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 43/43cm heat 58% | Monarch-1 BB hull 100% arm 43/45cm heat 55% | Monarch-2 BB hull 100% arm 45/45cm heat 52% | Rampart-1 CA hull 100% arm 41/41cm heat 47% | Rampart-2 CA hull 100% arm 41/41cm heat 51% | Saber DD hull 100% arm 26/26cm heat 44% | Halberd BC hull 100% arm 30/30cm heat 39%
+Hits: none
+Kills: none
+Fire: A 4 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps ; B 0 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Hold formation, nose-on to enemy, continue closing at fleet pace to ~200 km. Focus fire OCS Monarch-1, then Monarch-2, Leviathan-2, then...
+B admiral: Fleet passes wide, not through. All ships burn on the pass-wide heading (-0.05,-0.98,+0.18) as one formation, so closest approach to Grou...
+Prompt cache: 434 hit / 6 write / 0 cold calls, 4824.7k read + 80.5k written of 6434.0k prompt tokens (75% read)
+=== CP 14 | t=390s | spend $3.18/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 45% rad | Colossus-2 DN hull 100% arm 43/43cm heat 51% rad | Bastion-1 CA hull 100% arm 41/41cm heat 39% | Bastion-2 CA hull 100% arm 41/41cm heat 40% | Bastion-3 CA hull 100% arm 41/41cm heat 40% | Bastion-4 CA hull 100% arm 41/41cm heat 38% | Bastion-5 CA hull 100% arm 41/41cm heat 34% | Sovereign BB hull 100% arm 45/45cm heat 46%
+BETA claude-haiku-5-5: 7/8 alive, hull 88% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 43/43cm heat 65% | Monarch-1 BB hull 100% arm 43/45cm heat 60% | Monarch-2 BB hull 100% arm 45/45cm heat 58% | Rampart-1 CA hull 100% arm 41/41cm heat 51% | Rampart-2 CA hull 100% arm 41/41cm heat 55% | Saber DD hull 100% arm 26/26cm heat 47% | Halberd BC hull 100% arm 30/30cm heat 47%
+Hits: none
+Kills: none
+Fire: A 13 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps ; B 0 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Keep nose-on to the enemy and close slowly to ~200 km, then coast and shoot. Focus fire OCS Monarch-1 (all ships), then Monarch-2, Leviat...
+B admiral: Fleet holds formation and passes wide of Group A. All ships burn on the pass-wide heading (-0.08,-0.98,+0.17) at fleet pace so we swing t...
+Prompt cache: 467 hit / 6 write / 0 cold calls, 5189.5k read + 80.5k written of 6920.7k prompt tokens (75% read)
+=== CP 15 | t=420s | spend $3.40/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 40% rad | Colossus-2 DN hull 100% arm 43/43cm heat 48% rad | Bastion-1 CA hull 100% arm 41/41cm heat 40% | Bastion-2 CA hull 100% arm 41/41cm heat 41% | Bastion-3 CA hull 100% arm 41/41cm heat 42% | Bastion-4 CA hull 100% arm 41/41cm heat 41% | Bastion-5 CA hull 100% arm 41/41cm heat 37% | Sovereign BB hull 100% arm 45/45cm heat 50%
+BETA claude-haiku-5-5: 7/8 alive, hull 88% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 43/43cm heat 70% | Monarch-1 BB hull 100% arm 43/45cm heat 65% rad | Monarch-2 BB hull 100% arm 45/45cm heat 60% rad | Rampart-1 CA hull 100% arm 41/41cm heat 59% | Rampart-2 CA hull 100% arm 41/41cm heat 59% | Saber DD hull 100% arm 26/26cm heat 49% | Halberd BC hull 100% arm 30/30cm heat 54%
+Hits: none
+Kills: none
+Fire: A 11 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps ; B 4 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Coast and shoot nose-on in tight formation. Focus fire OCS Monarch-1, then Monarch-2, Leviathan-2, then escorts. Keep noses and spinals o...
+B admiral: Hold formation and stop the closure: all ships burn on the cancel-closure heading (+0.94,+0.34,-0.09) at the fleet pace so the range sett...
+Prompt cache: 499 hit / 6 write / 0 cold calls, 5549.7k read + 80.5k written of 7395.4k prompt tokens (75% read)
+=== CP 16 | t=450s | spend $3.66/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 34% rad | Colossus-2 DN hull 100% arm 43/43cm heat 41% rad | Bastion-1 CA hull 100% arm 41/41cm heat 43% | Bastion-2 CA hull 100% arm 41/41cm heat 43% | Bastion-3 CA hull 100% arm 41/41cm heat 47% | Bastion-4 CA hull 100% arm 41/41cm heat 43% | Bastion-5 CA hull 100% arm 41/41cm heat 39% | Sovereign BB hull 100% arm 45/45cm heat 51%
+BETA claude-haiku-5-5: 7/8 alive, hull 88% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 43/43cm heat 75% rad | Monarch-1 BB hull 100% arm 42/45cm heat 66% rad | Monarch-2 BB hull 100% arm 45/45cm heat 61% rad | Rampart-1 CA hull 100% arm 41/41cm heat 67% | Rampart-2 CA hull 100% arm 41/41cm heat 67% rad | Saber DD hull 100% arm 26/26cm heat 57% rad | Halberd BC hull 100% arm 30/30cm heat 62%
+Hits: B:Rampart-2>A:Bastion-3 gun x2 | A:Colossus-2>B:Monarch-1 spinal x1 | A:Bastion-3>B:Monarch-1 spinal x1
+Kills: none
+Fire: A 12 slugs/2 hit, 0 torps/0 impact, PD downed 0 torps ; B 10 slugs/2 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Enemy is burning away showing side/tail. Fleet burns gently toward them (heading 0.97,-0.23,0.01) nose-on to close to ~200 km and exploit...
+B admiral: Fleet holds at range. All ships burn on the cancel-closure heading (+0.87,+0.47,-0.13) at matched pace to stop the closure on Group A nea...
+Prompt cache: 533 hit / 6 write / 0 cold calls, 5919.0k read + 80.5k written of 7889.0k prompt tokens (75% read)
+=== CP 17 | t=480s | spend $3.89/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 31% rad | Colossus-2 DN hull 100% arm 43/43cm heat 39% rad | Bastion-1 CA hull 100% arm 41/41cm heat 49% | Bastion-2 CA hull 100% arm 41/41cm heat 47% | Bastion-3 CA hull 100% arm 41/41cm heat 51% | Bastion-4 CA hull 100% arm 41/41cm heat 49% | Bastion-5 CA hull 100% arm 41/41cm heat 44% | Sovereign BB hull 100% arm 45/45cm heat 58% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 88% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 43/43cm heat 71% rad | Monarch-1 BB hull 100% arm 42/45cm heat 66% rad | Monarch-2 BB hull 100% arm 45/45cm heat 63% rad | Rampart-1 CA hull 100% arm 41/41cm heat 72% rad | Rampart-2 CA hull 100% arm 41/41cm heat 65% rad | Saber DD hull 100% arm 26/26cm heat 57% rad | Halberd BC hull 100% arm 30/30cm heat 66%
+Hits: none
+Kills: none
+Fire: A 16 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps ; B 8 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Hold formation, burn gently nose-on toward the retreating enemy at ~0.5g to close to ~200 km while they show side armor. Focus fire: OCS...
+B admiral: Hold formation and stop the closure. All ships burn on the cancel-closure heading (+0.99,+0.12,-0.09) at fleet pace so we hold about 300...
+Prompt cache: 566 hit / 6 write / 0 cold calls, 6283.7k read + 80.5k written of 8374.9k prompt tokens (75% read)
+=== CP 18 | t=510s | spend $4.12/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 28% rad | Colossus-2 DN hull 100% arm 43/43cm heat 37% rad | Bastion-1 CA hull 100% arm 41/41cm heat 53% | Bastion-2 CA hull 100% arm 41/41cm heat 51% | Bastion-3 CA hull 100% arm 41/41cm heat 55% | Bastion-4 CA hull 100% arm 41/41cm heat 49% rad | Bastion-5 CA hull 100% arm 41/41cm heat 48% | Sovereign BB hull 100% arm 45/45cm heat 56% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 88% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 43/43cm heat 70% rad | Monarch-1 BB hull 100% arm 41/45cm heat 67% rad | Monarch-2 BB hull 100% arm 45/45cm heat 64% rad | Rampart-1 CA hull 100% arm 41/41cm heat 70% rad | Rampart-2 CA hull 100% arm 41/41cm heat 66% rad | Saber DD hull 100% arm 26/26cm heat 53% rad | Halberd BC hull 100% arm 30/30cm heat 72%
+Hits: A:Bastion-2>B:Monarch-1 spinal x2 | B:Rampart-2>A:Bastion-3 gun x1 | B:Rampart-2>A:Bastion-1 gun x1 | A:Bastion-3>B:Monarch-1 spinal x1 | A:Sovereign>B:Rampart-2 gun x1 | +1 more
+Kills: none
+Fire: A 16 slugs/5 hit, 0 torps/0 impact, PD downed 0 torps ; B 20 slugs/2 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Keep nose-on pursuit of the retreating enemy at gentle burn. Focus fire OCS Monarch-1, then Monarch-2, then Leviathan-2; shoot Rampart-2...
+B admiral: Hold range at ~300 km on Group A. Fleet burns the cancel-closure heading (+0.91,+0.40,-0.12) at 100% for the slowest hull, keeping format...
+Prompt cache: 598 hit / 6 write / 0 cold calls, 6643.9k read + 80.5k written of 8854.7k prompt tokens (75% read)
+=== CP 19 | t=540s | spend $4.35/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 25% rad | Colossus-2 DN hull 100% arm 43/43cm heat 36% rad | Bastion-1 CA hull 100% arm 41/41cm heat 55% | Bastion-2 CA hull 100% arm 41/41cm heat 56% rad | Bastion-3 CA hull 100% arm 41/41cm heat 58% | Bastion-4 CA hull 100% arm 41/41cm heat 45% rad | Bastion-5 CA hull 100% arm 41/41cm heat 48% rad | Sovereign BB hull 100% arm 45/45cm heat 54% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 88% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 43/43cm heat 69% rad | Monarch-1 BB hull 100% arm 41/45cm heat 63% rad | Monarch-2 BB hull 100% arm 45/45cm heat 62% rad | Rampart-1 CA hull 100% arm 41/41cm heat 65% rad | Rampart-2 CA hull 100% arm 41/41cm heat 63% rad | Saber DD hull 100% arm 26/26cm heat 49% rad | Halberd BC hull 100% arm 30/30cm heat 73%
+Hits: B:Leviathan-2>A:Bastion-3 gun x2 | B:Rampart-2>A:Bastion-3 gun x2 | A:Bastion-1>B:Rampart-2 spinal x1
+Kills: none
+Fire: A 27 slugs/1 hit, 0 torps/0 impact, PD downed 0 torps ; B 14 slugs/4 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Keep fleet tight, noses on enemy, gentle pursuit. Focus fire OCS Monarch-1, then Monarch-2, then Leviathan-2; fire only when in gate. Bas...
+B admiral: Hold range near 290 km and stop the closure: all ships burn on the cancel-closure heading (+0.91,+0.35,-0.24) to bleed the approach while...
+Prompt cache: 631 hit / 6 write / 0 cold calls, 7008.7k read + 80.5k written of 9342.8k prompt tokens (75% read)
+=== CP 20 | t=570s | spend $4.59/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 20% rad | Colossus-2 DN hull 100% arm 43/43cm heat 32% rad | Bastion-1 CA hull 100% arm 41/41cm heat 59% | Bastion-2 CA hull 100% arm 41/41cm heat 51% rad | Bastion-3 CA hull 100% arm 41/41cm heat 63% rad | Bastion-4 CA hull 100% arm 41/41cm heat 39% rad | Bastion-5 CA hull 100% arm 41/41cm heat 42% rad | Sovereign BB hull 100% arm 45/45cm heat 48% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 88% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 43/43cm heat 67% rad | Monarch-1 BB hull 100% arm 40/45cm heat 63% rad | Monarch-2 BB hull 100% arm 45/45cm heat 64% rad | Rampart-1 CA hull 100% arm 41/41cm heat 65% rad | Rampart-2 CA hull 100% arm 40/41cm heat 64% rad | Saber DD hull 100% arm 26/26cm heat 49% rad | Halberd BC hull 100% arm 30/30cm heat 74%
+Hits: A:Bastion-1>B:Rampart-2 spinal x2 | A:Bastion-3>B:Monarch-1 spinal x2 | B:Rampart-2>A:Bastion-3 gun x1 | B:Monarch-2>A:Bastion-3 gun x1 | B:Leviathan-2>A:Bastion-3 gun x1 | +1 more
+Kills: none
+Fire: A 10 slugs/5 hit, 0 torps/0 impact, PD downed 0 torps ; B 17 slugs/3 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Continue pursuit nose-on at ~0.5 throttle toward the retreating enemy, holding ~200-300 km. Focus fire OCS Monarch-1, then Monarch-2, Lev...
+B admiral: Hold formation and range. All ships burn on the fleet heading (+0.85,+0.53,-0.05) at the formation throttles, holding range near 280 km f...
+Prompt cache: 663 hit / 6 write / 0 cold calls, 7368.8k read + 80.5k written of 9825.7k prompt tokens (75% read)
+=== CP 21 | t=600s | spend $4.84/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 16% rad | Colossus-2 DN hull 100% arm 43/43cm heat 29% rad | Bastion-1 CA hull 100% arm 41/41cm heat 56% rad | Bastion-2 CA hull 100% arm 41/41cm heat 49% rad | Bastion-3 CA hull 100% arm 41/41cm heat 59% rad | Bastion-4 CA hull 100% arm 41/41cm heat 38% rad | Bastion-5 CA hull 100% arm 41/41cm heat 41% rad | Sovereign BB hull 100% arm 45/45cm heat 46% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 88% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 43/43cm heat 68% rad | Monarch-1 BB hull 100% arm 39/45cm heat 64% rad | Monarch-2 BB hull 100% arm 45/45cm heat 65% rad | Rampart-1 CA hull 100% arm 41/41cm heat 66% rad | Rampart-2 CA hull 100% arm 40/41cm heat 62% rad | Saber DD hull 100% arm 26/26cm heat 46% rad | Halberd BC hull 100% arm 30/30cm heat 74%
+Hits: A:Bastion-2>B:Monarch-1 spinal x2 | A:Bastion-1>B:Rampart-2 gun x1
+Kills: none
+Fire: A 11 slugs/3 hit, 0 torps/0 impact, PD downed 0 torps ; B 12 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Keep closing gently on the retreating enemy, nose-on, to ~200 km. Focus fire OCS Monarch-1, then Monarch-2, then Leviathan-2; take any ex...
+B admiral: Hold range on Group A (TIS Bastion-1 group, ~280 km) and keep matching its burn so the range stays near 270 km; do not merge. Fleet burns...
+Prompt cache: 696 hit / 6 write / 0 cold calls, 7733.6k read + 80.5k written of 10320.6k prompt tokens (75% read)
+=== CP 22 | t=630s | spend $5.08/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 12% rad | Colossus-2 DN hull 100% arm 43/43cm heat 26% rad | Bastion-1 CA hull 100% arm 41/41cm heat 55% rad | Bastion-2 CA hull 100% arm 41/41cm heat 45% rad | Bastion-3 CA hull 100% arm 41/41cm heat 58% rad | Bastion-4 CA hull 100% arm 41/41cm heat 35% rad | Bastion-5 CA hull 100% arm 41/41cm heat 37% rad | Sovereign BB hull 100% arm 45/45cm heat 43% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 88% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 43/43cm heat 70% rad | Monarch-1 BB hull 100% arm 39/45cm heat 60% rad | Monarch-2 BB hull 100% arm 45/45cm heat 60% rad | Rampart-1 CA hull 100% arm 41/41cm heat 59% rad | Rampart-2 CA hull 100% arm 40/41cm heat 60% rad | Saber DD hull 100% arm 26/26cm heat 39% rad | Halberd BC hull 100% arm 30/30cm heat 75%
+Hits: B:Rampart-2>A:Bastion-1 gun x2 | A:Bastion-1>B:Rampart-2 spinal x2 | A:Bastion-4>B:Monarch-1 spinal x1
+Kills: none
+Fire: A 14 slugs/3 hit, 0 torps/0 impact, PD downed 0 torps ; B 13 slugs/2 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Keep closing gently on the retreating enemy, nose-on, with PD overlapping. Focus fire OCS Rampart-2 (nearest at 211 km, exposed side) fir...
+B admiral: Hold range against Group A and keep formation. Fleet-wide: issue all ships heading (+0.86,-0.02,-0.51) at 100% scaled by slowest hull, wh...
+Prompt cache: 730 hit / 6 write / 0 cold calls, 8102.9k read + 80.5k written of 10823.4k prompt tokens (75% read)
+=== CP 23 | t=660s | spend $5.31/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 8% rad | Colossus-2 DN hull 100% arm 43/43cm heat 28% | Bastion-1 CA hull 100% arm 41/41cm heat 49% rad | Bastion-2 CA hull 100% arm 41/41cm heat 41% rad | Bastion-3 CA hull 100% arm 41/41cm heat 54% rad | Bastion-4 CA hull 100% arm 41/41cm heat 33% rad | Bastion-5 CA hull 100% arm 41/41cm heat 33% rad | Sovereign BB hull 100% arm 45/45cm heat 40% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 88% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 43/43cm heat 71% rad | Monarch-1 BB hull 100% arm 39/45cm heat 61% rad | Monarch-2 BB hull 100% arm 45/45cm heat 58% rad | Rampart-1 CA hull 100% arm 41/41cm heat 56% rad | Rampart-2 CA hull 100% arm 40/41cm heat 63% rad | Saber DD hull 100% arm 26/26cm heat 38% rad | Halberd BC hull 100% arm 30/30cm heat 81%
+Hits: A:Bastion-3>B:Leviathan-2 gun x1 | A:Bastion-1>B:Rampart-2 gun x1 | B:Leviathan-2>A:Bastion-5 gun x1 | B:Rampart-2>A:Bastion-5 gun x1
+Kills: none
+Fire: A 6 slugs/2 hit, 0 torps/0 impact, PD downed 0 torps ; B 6 slugs/2 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Enemy is retreating and out-accelerates us, so we keep nose-on and coast. Focus fire on OCS Rampart-2, the closest ship at about 200 km....
+B admiral: Hold formation and cancel closure on Group A: all ships burn heading (+0.92,-0.27,+0.27) at 100% (formation throttles scaled to slowest h...
+Prompt cache: 763 hit / 6 write / 0 cold calls, 8467.6k read + 80.5k written of 11315.3k prompt tokens (75% read)
+=== CP 24 | t=690s | spend $5.57/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 1% rad | Colossus-2 DN hull 100% arm 43/43cm heat 30% | Bastion-1 CA hull 100% arm 41/41cm heat 43% rad | Bastion-2 CA hull 100% arm 41/41cm heat 35% rad | Bastion-3 CA hull 100% arm 41/41cm heat 53% rad | Bastion-4 CA hull 100% arm 41/41cm heat 27% rad | Bastion-5 CA hull 100% arm 41/41cm heat 27% rad | Sovereign BB hull 100% arm 45/45cm heat 35% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 87% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 43/43cm heat 72% rad | Monarch-1 BB hull 100% arm 39/45cm heat 61% rad | Monarch-2 BB hull 100% arm 45/45cm heat 60% rad | Rampart-1 CA hull 100% arm 41/41cm heat 56% rad | Rampart-2 CA hull 100% arm 39/41cm heat 65% rad | Saber DD hull 100% arm 26/26cm heat 38% rad | Halberd BC hull 100% arm 30/30cm heat 88% rad
+Hits: A:Bastion-1>B:Rampart-2 spinal x3 | A:Bastion-3>B:Leviathan-2 spinal x1 | A:Bastion-3>B:Leviathan-2 gun x1
+Kills: none
+Fire: A 15 slugs/5 hit, 0 torps/0 impact, PD downed 0 torps ; B 13 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Press the retreating enemy nose-on. Focus fire OCS Rampart-2 (nearest, isolated); Colossus-2/Bastion-3/Bastion-4 may keep Leviathan-2 if...
+B admiral: Fleet disengages from the close pass. Formation burns on heading (-0.67,+0.42,+0.61) at 100% (fleet-wide hold-range vs Group A, ~290 km)...
+Prompt cache: 796 hit / 6 write / 0 cold calls, 8832.4k read + 80.5k written of 11810.0k prompt tokens (75% read)
+=== CP 25 | t=720s | spend $5.83/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 1% rad | Colossus-2 DN hull 100% arm 43/43cm heat 39% | Bastion-1 CA hull 100% arm 41/41cm heat 37% rad | Bastion-2 CA hull 100% arm 41/41cm heat 34% rad | Bastion-3 CA hull 100% arm 41/41cm heat 50% rad | Bastion-4 CA hull 100% arm 41/41cm heat 26% | Bastion-5 CA hull 100% arm 41/41cm heat 26% | Sovereign BB hull 100% arm 45/45cm heat 37% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 87% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 42/43cm heat 72% rad | Monarch-1 BB hull 100% arm 39/45cm heat 55% rad | Monarch-2 BB hull 100% arm 45/45cm heat 55% rad | Rampart-1 CA hull 100% arm 41/41cm heat 49% rad | Rampart-2 CA hull 100% arm 38/41cm heat 61% rad | Saber DD hull 100% arm 26/26cm heat 31% rad | Halberd BC hull 100% arm 30/30cm heat 81% rad
+Hits: A:Bastion-4>B:Leviathan-2 spinal x2 | B:Leviathan-2>A:Bastion-1 gun x2 | A:Bastion-3>B:Leviathan-2 gun x1 | A:Bastion-1>B:Rampart-2 spinal x1 | A:Bastion-5>B:Rampart-2 spinal x1 | +1 more
+Kills: none
+Fire: A 23 slugs/6 hit, 0 torps/0 impact, PD downed 0 torps ; B 14 slugs/2 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Focus fire OCS Rampart-2 (nearest, 181 km, shows side armor). All ships keep nose and spinal on Rampart-2: PADLOCK, or INTERCEPT with sta...
+B admiral: Fleet holds formation and range. Fleet-wide heading (+0.16,-0.96,+0.24) at 100% (slowest hull sets pace) to hold range against Group A at...
+Prompt cache: 829 hit / 6 write / 0 cold calls, 9197.1k read + 80.5k written of 12309.9k prompt tokens (75% read)
+=== CP 26 | t=750s | spend $6.06/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 0% rad | Colossus-2 DN hull 100% arm 43/43cm heat 45% | Bastion-1 CA hull 100% arm 40/41cm heat 36% | Bastion-2 CA hull 100% arm 41/41cm heat 29% rad | Bastion-3 CA hull 100% arm 41/41cm heat 47% rad | Bastion-4 CA hull 100% arm 41/41cm heat 27% | Bastion-5 CA hull 100% arm 41/41cm heat 27% | Sovereign BB hull 100% arm 45/45cm heat 32% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 87% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 100% arm 40/50cm heat 68% rad | Monarch-1 BB hull 100% arm 39/45cm heat 48% rad | Monarch-2 BB hull 100% arm 45/45cm heat 49% rad | Rampart-1 CA hull 100% arm 41/41cm heat 43% rad | Rampart-2 CA hull 100% arm 36/41cm heat 59% rad | Saber DD hull 100% arm 26/26cm heat 27% rad | Halberd BC hull 100% arm 30/30cm heat 74% rad
+Hits: B:Leviathan-2>A:Bastion-1 gun x4 | A:Bastion-5>B:Rampart-2 spinal x2 | A:Sovereign>B:Rampart-2 spinal x2 | A:Bastion-4>B:Leviathan-2 spinal x2 | B:Rampart-2>A:Bastion-1 gun x2 | +2 more
+Kills: none
+Fire: A 30 slugs/8 hit, 0 torps/0 impact, PD downed 0 torps ; B 11 slugs/6 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Hold current plan. Focus fire on OCS Rampart-2 (nearest, 170 km, shows side); Bastion-3 and Bastion-4 keep spinals on OCS Leviathan-2. St...
+B admiral: Hold range against Group A (TIS Bastion-3 group) at ~300 km. All ships fly the HOLD RANGE heading (-0.97,+0.15,+0.20) in formation, throt...
+Prompt cache: 862 hit / 6 write / 0 cold calls, 9561.9k read + 80.5k written of 12808.7k prompt tokens (75% read)
+=== CP 27 | t=780s | spend $6.31/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 0% rad | Colossus-2 DN hull 100% arm 43/43cm heat 49% | Bastion-1 CA hull 100% arm 40/41cm heat 38% | Bastion-2 CA hull 100% arm 41/41cm heat 25% | Bastion-3 CA hull 100% arm 41/41cm heat 44% rad | Bastion-4 CA hull 100% arm 41/41cm heat 30% | Bastion-5 CA hull 100% arm 41/41cm heat 29% | Sovereign BB hull 100% arm 45/45cm heat 26% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 87% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 98% arm 30/50cm heat 70% rad | Monarch-1 BB hull 100% arm 39/45cm heat 47% rad | Monarch-2 BB hull 100% arm 45/45cm heat 48% rad | Rampart-1 CA hull 100% arm 41/41cm heat 36% rad | Rampart-2 CA hull 100% arm 29/48cm heat 57% rad | Saber DD hull 100% arm 26/26cm heat 21% rad | Halberd BC hull 100% arm 30/30cm heat 68% rad
+Hits: A:Bastion-5>B:Rampart-2 spinal x3 | A:Bastion-3>B:Leviathan-2 spinal x3 | B:Leviathan-2>A:Bastion-1 gun x3 | A:Bastion-1>B:Rampart-2 spinal x2 | A:Bastion-4>B:Monarch-1 gun x1 | +5 more
+Kills: none
+Fire: A 23 slugs/14 hit, 0 torps/0 impact, PD downed 0 torps ; B 11 slugs/3 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Hold formation, coast PADLOCK nose-on, no further closing burns. Focus fire OCS Rampart-2 (closest, 162 km, CA) with all ships that bear;...
+B admiral: Hold range on Group A at about 300 km. Fleet-wide HOLD RANGE heading (-0.85,+0.46,-0.24) at the slowest hull's pace so the formation stay...
+Prompt cache: 894 hit / 6 write / 0 cold calls, 9922.0k read + 80.5k written of 13297.5k prompt tokens (75% read)
+=== CP 28 | t=810s | spend $6.56/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 0% rad | Colossus-2 DN hull 100% arm 43/43cm heat 51% rad | Bastion-1 CA hull 100% arm 39/41cm heat 40% | Bastion-2 CA hull 100% arm 41/41cm heat 27% | Bastion-3 CA hull 100% arm 41/41cm heat 40% rad | Bastion-4 CA hull 100% arm 41/41cm heat 32% | Bastion-5 CA hull 100% arm 41/41cm heat 31% | Sovereign BB hull 100% arm 45/45cm heat 22% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 87% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 98% arm 30/50cm heat 66% rad | Monarch-1 BB hull 100% arm 39/45cm heat 47% rad | Monarch-2 BB hull 100% arm 45/45cm heat 48% rad | Rampart-1 CA hull 100% arm 41/41cm heat 34% rad | Rampart-2 CA hull 100% arm 29/48cm heat 54% rad | Saber DD hull 100% arm 26/26cm heat 20% rad | Halberd BC hull 100% arm 30/30cm heat 66% rad
+Hits: B:Leviathan-2>A:Bastion-1 gun x5 | A:Sovereign>B:Rampart-2 gun x4 | A:Bastion-1>B:Rampart-2 spinal x2 | A:Bastion-2>B:Rampart-2 spinal x2 | A:Bastion-5>B:Rampart-2 spinal x2 | +4 more
+Kills: none
+Fire: A 45 slugs/13 hit, 0 torps/0 impact, PD downed 0 torps ; B 8 slugs/8 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Focus fire on OCS Rampart-2 (isolated CA, 154 km, 0% PD damage so far) until dead; Bastion-3 and Bastion-4 keep engaging OCS Leviathan-2...
+B admiral: Hold formation and cancel closure on Group A so we stop merging with it at ~290 km. Whole fleet flies the cancel-closure heading (+0.92,-...
+Prompt cache: 926 hit / 6 write / 0 cold calls, 10282.2k read + 80.5k written of 13787.4k prompt tokens (75% read)
+=== CP 29 | t=840s | spend $6.79/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 0% rad | Colossus-2 DN hull 100% arm 43/43cm heat 44% rad | Bastion-1 CA hull 100% arm 39/41cm heat 41% | Bastion-2 CA hull 100% arm 41/41cm heat 29% | Bastion-3 CA hull 100% arm 41/41cm heat 39% rad | Bastion-4 CA hull 100% arm 41/41cm heat 34% | Bastion-5 CA hull 100% arm 41/41cm heat 33% | Sovereign BB hull 100% arm 45/45cm heat 17% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 87% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 98% arm 30/50cm heat 65% rad | Monarch-1 BB hull 100% arm 39/45cm heat 47% rad | Monarch-2 BB hull 100% arm 45/45cm heat 48% rad | Rampart-1 CA hull 100% arm 41/41cm heat 27% rad | Rampart-2 CA hull 100% arm 29/48cm heat 60% rad | Saber DD hull 100% arm 26/26cm heat 15% rad | Halberd BC hull 100% arm 30/30cm heat 59% rad
+Hits: A:Bastion-3>B:Leviathan-2 spinal x3 | A:Sovereign>B:Rampart-2 gun x1 | A:Bastion-3>B:Monarch-1 gun x1 | B:Rampart-2>A:Bastion-1 spinal x1 | A:Bastion-5>B:Rampart-2 spinal x1 | +3 more
+Kills: none
+Fire: A 29 slugs/9 hit, 0 torps/0 impact, PD downed 0 torps ; B 11 slugs/1 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Coast and shoot, nose-on, no burns. Focus fire OCS Rampart-2 (CA, 142 km, closest approach ~85 km): Colossus-1/2, Bastion-1/2/5, Sovereig...
+B admiral: Fleet breaks off from the Group B massed fire: all ships burn on heading (+0.85,-0.53,+0.10) to open range to ~350 km, keeping formation...
+Prompt cache: 959 hit / 6 write / 0 cold calls, 10647.0k read + 80.5k written of 14289.6k prompt tokens (75% read)
+=== CP 30 | t=870s | spend $7.04/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 0% rad | Colossus-2 DN hull 100% arm 43/43cm heat 39% rad | Bastion-1 CA hull 100% arm 39/41cm heat 44% | Bastion-2 CA hull 100% arm 41/41cm heat 31% | Bastion-3 CA hull 100% arm 41/41cm heat 37% rad | Bastion-4 CA hull 100% arm 41/41cm heat 36% | Bastion-5 CA hull 100% arm 41/41cm heat 34% | Sovereign BB hull 100% arm 45/45cm heat 13% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 87% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 98% arm 28/50cm heat 64% rad | Monarch-1 BB hull 100% arm 39/45cm heat 42% rad | Monarch-2 BB hull 100% arm 45/45cm heat 44% rad | Rampart-1 CA hull 100% arm 41/41cm heat 21% rad | Rampart-2 CA hull 97% arm 22/48cm heat 63% rad | Saber DD hull 100% arm 26/26cm heat 14% rad | Halberd BC hull 100% arm 30/30cm heat 52% rad
+Hits: A:Sovereign>B:Rampart-2 spinal x3 | A:Bastion-1>B:Rampart-2 spinal x2 | A:Bastion-4>B:Leviathan-2 spinal x2 | A:Bastion-3>B:Leviathan-2 spinal x1 | A:Bastion-3>B:Monarch-2 gun x1 | +5 more
+Kills: none
+Fire: A 35 slugs/14 hit, 0 torps/0 impact, PD downed 0 torps ; B 10 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Focus fire on OCS Rampart-2 (CA, 133 km, closest and isolated, side-on). Keep PADLOCK nose-on, coast and shoot; fire freely at anything u...
+B admiral: Disengage. We have landed 0 hits of 10 and taken 14 of 35; the enemy outguns us at range. All ships burn to open range away from Group B:...
+Prompt cache: 991 hit / 6 write / 0 cold calls, 11007.2k read + 80.5k written of 14779.2k prompt tokens (74% read)
+=== CP 31 | t=900s | spend $7.27/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 0% rad | Colossus-2 DN hull 100% arm 43/43cm heat 35% rad | Bastion-1 CA hull 100% arm 39/41cm heat 45% | Bastion-2 CA hull 100% arm 41/41cm heat 33% | Bastion-3 CA hull 100% arm 41/41cm heat 34% rad | Bastion-4 CA hull 100% arm 41/41cm heat 38% rad | Bastion-5 CA hull 100% arm 41/41cm heat 36% | Sovereign BB hull 100% arm 45/45cm heat 10% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 86% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 98% arm 28/50cm heat 64% rad | Monarch-1 BB hull 98% arm 39/45cm heat 41% rad | Monarch-2 BB hull 100% arm 45/45cm heat 46% rad | Rampart-1 CA hull 100% arm 41/41cm heat 21% rad | Rampart-2 CA hull 94% arm 13/48cm heat 67% rad | Saber DD hull 100% arm 26/26cm heat 14% rad | Halberd BC hull 100% arm 30/30cm heat 52% rad
+Hits: A:Bastion-3>B:Leviathan-2 gun x2 | A:Bastion-2>B:Rampart-2 spinal x2 | A:Bastion-1>B:Rampart-2 spinal x2 | A:Sovereign>B:Rampart-2 spinal x2 | A:Sovereign>B:Rampart-2 gun x1 | +5 more
+Kills: none
+Fire: A 48 slugs/13 hit, 0 torps/0 impact, PD downed 0 torps ; B 11 slugs/1 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Coast and shoot, PADLOCK nose-on. Focus fire OCS Rampart-2 (130 km, side-on, 94% hull) until it dies; ships whose guns can't bear on Ramp...
+B admiral: Break contact and open range from the Bastion group, keeping formation. Fleet-wide heading (+0.36,-0.93,+0.12) at full throttle per hull...
+Prompt cache: 1023 hit / 6 write / 0 cold calls, 11367.3k read + 80.5k written of 15268.1k prompt tokens (74% read)
+=== CP 32 | t=930s | spend $7.52/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 0% rad | Colossus-2 DN hull 100% arm 43/43cm heat 32% rad | Bastion-1 CA hull 100% arm 39/41cm heat 48% | Bastion-2 CA hull 100% arm 41/41cm heat 35% | Bastion-3 CA hull 100% arm 41/41cm heat 35% rad | Bastion-4 CA hull 100% arm 41/41cm heat 33% rad | Bastion-5 CA hull 100% arm 41/41cm heat 38% | Sovereign BB hull 100% arm 45/45cm heat 6% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 85% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 98% arm 28/50cm heat 64% rad | Monarch-1 BB hull 98% arm 38/45cm heat 42% | Monarch-2 BB hull 100% arm 45/45cm heat 45% rad | Rampart-1 CA hull 100% arm 41/41cm heat 19% rad | Rampart-2 CA hull 86% arm 0/48cm heat 69% rad | Saber DD hull 100% arm 26/26cm heat 12% rad | Halberd BC hull 100% arm 30/30cm heat 52% rad
+Hits: A:Bastion-1>B:Rampart-2 spinal x3 | A:Sovereign>B:Rampart-2 gun x3 | A:Bastion-3>B:Leviathan-2 gun x2 | A:Bastion-3>B:Monarch-1 spinal x2 | A:Bastion-3>B:Monarch-1 gun x1 | +3 more
+Kills: none
+Fire: A 71 slugs/14 hit, 0 torps/0 impact, PD downed 0 torps ; B 6 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Focus fire OCS Rampart-2 (CA, hull 86%, tail-on at 135 km) until dead; ships that cannot bear on it fire on OCS Monarch-1. Fleet burns th...
+B admiral: Focus fire on TIS Bastion-3 [alpha_5], the nearest enemy hull (about 204 km, showing us its side). All ships PADLOCK or hold nose on it a...
+Prompt cache: 1055 hit / 6 write / 0 cold calls, 11727.5k read + 80.5k written of 15756.8k prompt tokens (74% read)
+=== CP 33 | t=960s | spend $7.78/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 2% rad | Colossus-2 DN hull 100% arm 43/43cm heat 35% rad | Bastion-1 CA hull 100% arm 39/41cm heat 57% | Bastion-2 CA hull 100% arm 41/41cm heat 37% | Bastion-3 CA hull 100% arm 41/41cm heat 32% rad | Bastion-4 CA hull 100% arm 41/41cm heat 28% rad | Bastion-5 CA hull 100% arm 41/41cm heat 43% | Sovereign BB hull 100% arm 45/45cm heat 8% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 85% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 98% arm 28/50cm heat 60% rad | Monarch-1 BB hull 98% arm 37/45cm heat 43% | Monarch-2 BB hull 100% arm 45/45cm heat 39% rad | Rampart-1 CA hull 100% arm 41/41cm heat 13% rad | Rampart-2 CA hull 83% arm 0/48cm heat 68% rad | Saber DD hull 100% arm 26/26cm heat 5% rad | Halberd BC hull 100% arm 30/30cm heat 45% rad
+Hits: A:Sovereign>B:Rampart-2 spinal x3 | A:Sovereign>B:Rampart-2 gun x3 | A:Bastion-4>B:Monarch-1 spinal x2 | A:Bastion-3>B:Leviathan-2 gun x1 | A:Colossus-2>B:Monarch-1 gun x1 | +6 more
+Kills: none
+Fire: A 70 slugs/16 hit, 0 torps/0 impact, PD downed 0 torps ; B 6 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Keep current pursuit. Focus fire OCS Rampart-2 (nearest, 141 km, 83% hull) with every ship that bears; Bastion-3 and Bastion-4 keep firin...
+B admiral: Final 240 s: disengage and open range from the main enemy mass (Groups C and D, and Group B), which we already separate from at ~3 km/s....
+Prompt cache: 1088 hit / 6 write / 0 cold calls, 12092.3k read + 80.5k written of 16258.1k prompt tokens (74% read)
+=== CP 34 | t=990s | spend $8.00/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 5% rad | Colossus-2 DN hull 100% arm 43/43cm heat 33% rad | Bastion-1 CA hull 100% arm 39/41cm heat 58% | Bastion-2 CA hull 100% arm 41/41cm heat 39% | Bastion-3 CA hull 100% arm 41/41cm heat 30% rad | Bastion-4 CA hull 100% arm 41/41cm heat 22% rad | Bastion-5 CA hull 100% arm 41/41cm heat 45% | Sovereign BB hull 100% arm 45/45cm heat 7% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 85% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 98% arm 28/50cm heat 59% rad | Monarch-1 BB hull 96% arm 34/52cm heat 45% | Monarch-2 BB hull 100% arm 45/45cm heat 40% rad | Rampart-1 CA hull 100% arm 41/41cm heat 14% rad | Rampart-2 CA hull 83% arm 0/48cm heat 66% rad | Saber DD hull 100% arm 26/26cm heat 0% rad | Halberd BC hull 100% arm 30/30cm heat 45% rad
+Hits: A:Colossus-2>B:Rampart-2 gun x6 | A:Bastion-1>B:Rampart-2 spinal x3 | A:Bastion-3>B:Leviathan-2 gun x2 | A:Colossus-2>B:Rampart-2 spinal x1 | A:Bastion-3>B:Monarch-1 gun x1 | +12 more
+Kills: none
+Fire: A 66 slugs/24 hit, 0 torps/0 impact, PD downed 0 torps ; B 7 slugs/1 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Focus fire OCS Rampart-2 (146 km, hull 83%, nose-on) until it dies, then OCS Monarch-1. Ships on Monarch-1 (Bastion-3, Bastion-4) keep fi...
+B admiral: Phase 3: disengage without merging. All ships burn on heading (+0.29,-0.93,+0.23) at full available throttle to open range from Groups C...
+Prompt cache: 1120 hit / 6 write / 0 cold calls, 12452.5k read + 80.5k written of 16746.3k prompt tokens (74% read)
+=== CP 35 | t=1020s | spend $8.23/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 0% rad | Colossus-2 DN hull 100% arm 43/43cm heat 30% rad | Bastion-1 CA hull 100% arm 39/41cm heat 59% | Bastion-2 CA hull 100% arm 41/41cm heat 41% | Bastion-3 CA hull 100% arm 41/41cm heat 30% rad | Bastion-4 CA hull 100% arm 41/41cm heat 17% rad | Bastion-5 CA hull 100% arm 41/41cm heat 47% | Sovereign BB hull 100% arm 45/45cm heat 3% rad
+BETA claude-haiku-5-5: 7/8 alive, hull 85% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 98% arm 28/50cm heat 58% rad | Monarch-1 BB hull 96% arm 18/52cm heat 46% | Monarch-2 BB hull 100% arm 45/45cm heat 41% rad | Rampart-1 CA hull 100% arm 41/41cm heat 14% rad | Rampart-2 CA hull 83% arm 0/48cm heat 64% rad | Saber DD hull 100% arm 26/26cm heat 0% rad | Halberd BC hull 100% arm 30/30cm heat 45% rad
+Hits: A:Colossus-2>B:Rampart-2 gun x6 | A:Colossus-1>B:Rampart-2 gun x4 | A:Bastion-4>B:Monarch-1 spinal x3 | A:Sovereign>B:Rampart-2 gun x3 | A:Sovereign>B:Rampart-2 spinal x2 | +3 more
+Kills: none
+Fire: A 62 slugs/21 hit, 0 torps/0 impact, PD downed 0 torps ; B 11 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Hold course and coast, PADLOCK nose-on, engines off. Colossus-1, Colossus-2, Sovereign, Bastion-1, Bastion-2, Bastion-5: focus fire OCS R...
+B admiral: Hold range and avoid the merge for the final 180 s. Fleet heading: hold-range burn (-0.12,+0.03,-0.99) so we keep matching the enemy's dr...
+Prompt cache: 1152 hit / 6 write / 0 cold calls, 12812.7k read + 80.5k written of 17237.4k prompt tokens (74% read)
+=== CP 36 | t=1050s | spend $8.48/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 0% rad | Colossus-2 DN hull 100% arm 43/43cm heat 25% | Bastion-1 CA hull 100% arm 39/41cm heat 60% | Bastion-2 CA hull 100% arm 41/41cm heat 42% | Bastion-3 CA hull 100% arm 41/41cm heat 27% rad | Bastion-4 CA hull 100% arm 41/41cm heat 12% rad | Bastion-5 CA hull 100% arm 41/41cm heat 48% | Sovereign BB hull 100% arm 45/45cm heat 0% rad
+BETA claude-haiku-5-5: 6/8 alive, hull 74% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 98% arm 28/50cm heat 54% rad | Monarch-1 BB hull 96% arm 12/52cm heat 46% | Monarch-2 BB hull 100% arm 45/45cm heat 35% rad | Rampart-1 CA hull 100% arm 41/41cm heat 7% rad | Rampart-2 CA DEAD@1035s | Saber DD hull 100% arm 26/26cm heat 0% rad | Halberd BC hull 100% arm 30/30cm heat 45% rad
+Hits: A:Bastion-2>B:Monarch-1 gun x2 | A:Bastion-3>B:Monarch-1 gun x1 | A:Bastion-5>B:Rampart-2 spinal x1 | A:Sovereign>B:Rampart-2 gun x1 | A:Bastion-2>B:Rampart-2 spinal x1 | +9 more
+Kills: B:Rampart-2 crippled by A:Sovereign (detonates in 8s) @1027s ; B:Rampart-2 by A:Sovereign (reactor_detonation) @1035s
+Fire: A 22 slugs/14 hit, 0 torps/0 impact, PD downed 0 torps ; B 7 slugs/1 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Final push. All ships FOCUS FIRE on OCS Monarch-1 (BB, 205 km, 96% hull) until dead, then OCS Leviathan-2. Fleet burns nose-on toward Mon...
+B admiral: Final 150 s. Do not merge. Focus fire on TIS Bastion-3 [alpha_5], the closest enemy, with all spinals and batteries; PD overlapping. Flee...
+Prompt cache: 1182 hit / 6 write / 0 cold calls, 13150.7k read + 80.5k written of 17695.2k prompt tokens (74% read)
+=== CP 37 | t=1080s | spend $8.70/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 0% rad | Colossus-2 DN hull 100% arm 43/43cm heat 32% | Bastion-1 CA hull 100% arm 39/41cm heat 58% rad | Bastion-2 CA hull 100% arm 41/41cm heat 45% | Bastion-3 CA hull 100% arm 41/41cm heat 24% rad | Bastion-4 CA hull 100% arm 41/41cm heat 10% rad | Bastion-5 CA hull 100% arm 41/41cm heat 49% rad | Sovereign BB hull 100% arm 45/45cm heat 0% rad
+BETA claude-haiku-5-5: 6/8 alive, hull 74% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 98% arm 28/50cm heat 50% | Monarch-1 BB hull 96% arm 6/52cm heat 47% | Monarch-2 BB hull 100% arm 45/45cm heat 36% rad | Rampart-1 CA hull 100% arm 41/41cm heat 2% rad | Rampart-2 CA DEAD@1035s | Saber DD hull 100% arm 26/26cm heat 0% rad | Halberd BC hull 100% arm 30/30cm heat 38% rad
+Hits: A:Bastion-4>B:Monarch-1 spinal x2 | A:Bastion-2>B:Monarch-1 gun x1 | B:Leviathan-2>A:Bastion-1 gun x1 | A:Bastion-3>B:Monarch-1 spinal x1 | A:Bastion-3>B:Monarch-1 gun x1 | +2 more
+Kills: none
+Fire: A 69 slugs/7 hit, 0 torps/0 impact, PD downed 0 torps ; B 12 slugs/1 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Final 120 s. All ships focus fire OCS Monarch-1 (BB, 194 km, closest pass ~71 km). Keep nose toward Monarch-1 so spinals and batteries be...
+B admiral: Final 120 s. Focus fire on TIS Bastion-3 [alpha_5] (closest, 217 km): all spinals and batteries on it, PD on incoming slugs. OCS Monarch-...
+Prompt cache: 1213 hit / 6 write / 0 cold calls, 13493.4k read + 80.5k written of 18156.5k prompt tokens (74% read)
+=== CP 38 | t=1110s | spend $8.91/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 0% rad | Colossus-2 DN hull 100% arm 43/43cm heat 36% | Bastion-1 CA hull 100% arm 39/41cm heat 52% rad | Bastion-2 CA hull 100% arm 41/41cm heat 47% | Bastion-3 CA hull 100% arm 41/41cm heat 26% rad | Bastion-4 CA hull 100% arm 41/41cm heat 5% rad | Bastion-5 CA hull 100% arm 41/41cm heat 44% rad | Sovereign BB hull 100% arm 45/45cm heat 0% rad
+BETA claude-haiku-5-5: 6/8 alive, hull 74% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 98% arm 27/50cm heat 53% | Monarch-1 BB hull 94% arm 6/52cm heat 47% | Monarch-2 BB hull 100% arm 45/45cm heat 37% rad | Rampart-1 CA hull 100% arm 41/41cm heat 0% rad | Rampart-2 CA DEAD@1035s | Saber DD hull 100% arm 26/26cm heat 0% rad | Halberd BC hull 100% arm 30/30cm heat 31% rad
+Hits: A:Sovereign>B:Monarch-1 gun x5 | A:Colossus-2>B:Monarch-1 gun x3 | A:Bastion-4>B:Monarch-1 gun x2 | A:Bastion-2>B:Monarch-1 spinal x2 | A:Bastion-5>B:Monarch-1 spinal x1 | +4 more
+Kills: none
+Fire: A 65 slugs/16 hit, 0 torps/0 impact, PD downed 0 torps ; B 7 slugs/1 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Final stretch. All ships keep nose on and focus fire on OCS Monarch-1 until it dies, then switch to OCS Leviathan-2. Hold current coast a...
+B admiral: Final 90 s: hold formation, no closing burns. All ships PADLOCK / keep nose on TIS Bastion-3 [alpha_5] and fire spinals and batteries at...
+Prompt cache: 1243 hit / 6 write / 0 cold calls, 13831.5k read + 80.5k written of 18607.8k prompt tokens (74% read)
+=== CP 39 | t=1140s | spend $9.11/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 0% rad | Colossus-2 DN hull 100% arm 43/43cm heat 38% | Bastion-1 CA hull 100% arm 39/41cm heat 46% rad | Bastion-2 CA hull 100% arm 41/41cm heat 48% | Bastion-3 CA hull 100% arm 41/41cm heat 23% rad | Bastion-4 CA hull 100% arm 41/41cm heat 0% rad | Bastion-5 CA hull 100% arm 41/41cm heat 37% rad | Sovereign BB hull 100% arm 45/45cm heat 0% rad
+BETA claude-haiku-5-5: 5/8 alive, hull 62% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 98% arm 27/50cm heat 56% | Monarch-1 BB DEAD@1136s | Monarch-2 BB hull 100% arm 45/45cm heat 36% | Rampart-1 CA hull 100% arm 41/41cm heat 0% rad | Rampart-2 CA DEAD@1035s | Saber DD hull 100% arm 26/26cm heat 0% rad | Halberd BC hull 100% arm 30/30cm heat 26% rad
+Hits: A:Sovereign>B:Monarch-1 gun x4 | A:Colossus-2>B:Monarch-1 gun x4 | A:Bastion-5>B:Monarch-1 spinal x3 | A:Bastion-3>B:Monarch-1 spinal x2 | A:Bastion-2>B:Monarch-1 spinal x2 | +6 more
+Kills: B:Monarch-1 crippled by A:Bastion-5 (detonates in 19s) @1123s ; B:Monarch-1 by A:Bastion-5 (reactor_detonation) @1136s
+Fire: A 41 slugs/22 hit, 0 torps/0 impact, PD downed 0 torps ; B 16 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Monarch-1 is dead. All ships PADLOCK OCS Leviathan-2 (nearest, 347 km, hull 98%) and fire everything: spinals and batteries, FIRE_IMMEDIA...
+B admiral: Final minute: no merge, no losses. Fleet holds formation and range at ~650-700 km from the enemy groups. Fleet heading: all ships fly the...
+Prompt cache: 1271 hit / 6 write / 0 cold calls, 14147.0k read + 80.5k written of 19025.4k prompt tokens (74% read)
+=== CP 40 | t=1170s | spend $9.29/$20.00 ===
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 0% rad | Colossus-2 DN hull 100% arm 43/43cm heat 41% | Bastion-1 CA hull 100% arm 39/41cm heat 41% rad | Bastion-2 CA hull 100% arm 41/41cm heat 49% | Bastion-3 CA hull 100% arm 41/41cm heat 18% rad | Bastion-4 CA hull 100% arm 41/41cm heat 0% rad | Bastion-5 CA hull 100% arm 41/41cm heat 32% rad | Sovereign BB hull 100% arm 45/45cm heat 0% rad
+BETA claude-haiku-5-5: 5/8 alive, hull 62% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 98% arm 27/50cm heat 60% | Monarch-1 BB DEAD@1136s | Monarch-2 BB hull 100% arm 45/45cm heat 37% | Rampart-1 CA hull 100% arm 41/41cm heat 0% rad | Rampart-2 CA DEAD@1035s | Saber DD hull 100% arm 26/26cm heat 0% rad | Halberd BC hull 100% arm 30/30cm heat 22% rad
+Hits: none
+Kills: none
+Fire: A 52 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps ; B 9 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+A admiral: Final 30s. Keep PADLOCK on OCS Leviathan-2 (nearest, 98% hull); all ships fire at it with every bearing mount. Coast, no new burns, keep...
+B admiral: Final 30 seconds. Hold formation and range: all ships fly the fleet HOLD RANGE heading (-0.72,+0.52,-0.46) so we stop closing and keep ma...
+Prompt cache: 1299 hit / 6 write / 0 cold calls, 14462.5k read + 80.5k written of 19442.0k prompt tokens (74% read)
+=== RESULT | t=1200s | after CP 40 | spend $9.29/$20.00 ===
+Winner: ALPHA - Alpha tactical advantage (594.8 vs 176.9)
+ALPHA claude-sonnet-5-5: 8/8 alive, hull 100% | Colossus-1 DN hull 100% arm 43/43cm heat 0% rad | Colossus-2 DN hull 100% arm 43/43cm heat 44% | Bastion-1 CA hull 100% arm 39/41cm heat 36% rad | Bastion-2 CA hull 100% arm 41/41cm heat 45% rad | Bastion-3 CA hull 100% arm 41/41cm heat 13% rad | Bastion-4 CA hull 100% arm 41/41cm heat 0% rad | Bastion-5 CA hull 100% arm 41/41cm heat 26% rad | Sovereign BB hull 100% arm 45/45cm heat 0% rad
+BETA claude-haiku-5-5: 5/8 alive, hull 62% | Leviathan-1 DN DEAD@242s | Leviathan-2 DN hull 98% arm 27/50cm heat 63% | Monarch-1 BB DEAD@1136s | Monarch-2 BB hull 100% arm 45/45cm heat 46% | Rampart-1 CA hull 100% arm 41/41cm heat 0% rad | Rampart-2 CA DEAD@1035s | Saber DD hull 100% arm 26/26cm heat 0% rad | Halberd BC hull 100% arm 30/30cm heat 22% rad
+Final interval - Hits: none
+Final interval - Kills: none
+Final interval - Fire: A 56 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps ; B 9 slugs/0 hit, 0 torps/0 impact, PD downed 0 torps
+Spend: $9.2929 reported, $9.2929 committed of $20.00 limit, 1305 model calls
+Recording: /home/plmch/ai-commanders/visualizer/public/recordings/sonnet55_vs_haiku55_300pt_noscore.json

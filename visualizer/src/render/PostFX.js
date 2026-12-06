@@ -133,7 +133,7 @@ const AO_FRAG = /* glsl */`
     float d0 = texture2D(tDepth, vUv).x;
     float w0 = exp2(d0 * uLogBase) - 1.0;
     // sky, and the planet / rings (tens of thousands of km: no contact detail)
-    if (d0 > 0.99999 || w0 > 20000.0) { gl_FragColor = vec4(1.0); return; }
+    if (d0 > 0.99999 || w0 > 20000.0) { gl_FragColor = vec4(1.0, d0, 0.0, 1.0); return; }
     vec3 P = viewPos(vUv, w0);
     vec2 dx = vec2(uTexel.x, 0.0), dy = vec2(0.0, uTexel.y);
     vec3 Pl = viewPos(vUv - dx, viewW(vUv - dx)), Pr = viewPos(vUv + dx, viewW(vUv + dx));
@@ -158,7 +158,7 @@ const AO_FRAG = /* glsl */`
       occ += fall * max(dot(v, n) / (sqrt(vv) + 1e-5) - 0.06, 0.0);
     }
     float ao = clamp(1.0 - AO_GAIN * occ / float(TAPS), 0.0, 1.0);
-    gl_FragColor = vec4(ao, ao, ao, 1.0);
+    gl_FragColor = vec4(ao, d0, 0.0, 1.0);
   }`;
 
 // Anamorphic streak: a wide horizontal blur of the quarter-res bloom level
@@ -299,12 +299,24 @@ const COMPOSITE_FRAG = /* glsl */`
     #endif
 
     #ifdef USE_AO
-      // Ambient occlusion: 5-tap blur of the half-res term. Emitters and
-      // hot highlights are not ambient light, so it fades out with
-      // luminance (bell liners, windows, plumes over a hull stay bright).
-      float ao = 0.28 * texture2D(tAO, uv).r
-               + 0.18 * (texture2D(tAO, uv + vec2(1.5, 1.5) * uAoTexel).r + texture2D(tAO, uv + vec2(-1.5, 1.5) * uAoTexel).r
-                       + texture2D(tAO, uv + vec2(1.5, -1.5) * uAoTexel).r + texture2D(tAO, uv + vec2(-1.5, -1.5) * uAoTexel).r);
+      // Depth-aware bilateral 5-tap blur of the half-res AO buffer (R = ao, G = log depth).
+      // Rejecting depth discontinuities keeps contact shadows crisp inside hull crevices
+      // without dark halo bleed onto space or bright sky leaking onto hull silhouettes.
+      vec2 ao0 = texture2D(tAO, uv).rg;
+      float ao = ao0.r;
+      if (ao0.g < 0.9999) {
+        vec2 t1 = texture2D(tAO, uv + vec2(1.5, 1.5) * uAoTexel).rg;
+        vec2 t2 = texture2D(tAO, uv + vec2(-1.5, 1.5) * uAoTexel).rg;
+        vec2 t3 = texture2D(tAO, uv + vec2(1.5, -1.5) * uAoTexel).rg;
+        vec2 t4 = texture2D(tAO, uv + vec2(-1.5, -1.5) * uAoTexel).rg;
+        float w1 = 0.65 * exp(-abs(t1.g - ao0.g) * 420.0);
+        float w2 = 0.65 * exp(-abs(t2.g - ao0.g) * 420.0);
+        float w3 = 0.65 * exp(-abs(t3.g - ao0.g) * 420.0);
+        float w4 = 0.65 * exp(-abs(t4.g - ao0.g) * 420.0);
+        ao = (ao0.r + t1.r * w1 + t2.r * w2 + t3.r * w3 + t4.r * w4) / (1.0 + w1 + w2 + w3 + w4);
+      } else {
+        ao = 1.0;
+      }
       float aoKeep = smoothstep(0.35, 1.1, luma(col));
       col *= mix(1.0 - uAoStrength * (1.0 - ao), 1.0, aoKeep);
       #ifdef AO_DEBUG
@@ -326,6 +338,25 @@ const COMPOSITE_FRAG = /* glsl */`
 
     col *= vExposure;   // exposure adaptation (COMPOSITE_VERT)
 
+    // Guard against fp16 overflow (+Inf from stacked additive blast cores):
+    // clamp extreme values to a clean incandescent ceiling so toneMapping never
+    // produces NaN black pixels in the centre of an explosion.
+    col = vec3(
+      (col.r >= 0.0 && col.r < 1.0e4) ? col.r : (col.r > 0.0 ? 1.0e4 : 0.0),
+      (col.g >= 0.0 && col.g < 1.0e4) ? col.g : (col.g > 0.0 ? 1.0e4 : 0.0),
+      (col.b >= 0.0 && col.b < 1.0e4) ? col.b : (col.b > 0.0 ? 1.0e4 : 0.0)
+    );
+
+    // AgX-inspired pre-tonemap highlight desaturation: only extreme multi-stop
+    // peaks roll toward incandescent white, keeping vivid laser green, fusion
+    // blue, and molten orange fully saturated across mid-high HDR ranges.
+    float peak = max(col.r, max(col.g, col.b));
+    if (peak > 2.4) {
+      float lumH = max(luma(col), peak * 0.42);
+      float desat = smoothstep(2.4, 14.0, peak) * 0.26;
+      col = mix(col, vec3(lumH), desat);
+    }
+
     // ACES + sRGB exactly as the old OutputPass did (renderer settings)
     #ifdef TONE_MAPPING
       col = toneMapping(col);
@@ -340,7 +371,7 @@ const COMPOSITE_FRAG = /* glsl */`
     float hi = smoothstep(0.55, 0.95, max(col.r, max(col.g, col.b)));
     col = mix(col, curved, uGrade * (1.0 - hi));
     float gl = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    col *= mix(vec3(1.0), mix(vec3(0.93, 0.985, 1.07), vec3(1.035, 1.0, 0.95), smoothstep(0.02, 0.65, gl)), uGrade * 3.0);
+    col *= mix(vec3(1.0), mix(vec3(0.92, 0.985, 1.08), vec3(1.04, 1.0, 0.945), smoothstep(0.02, 0.65, gl)), uGrade * 3.0);
 
     // Detonation flash: a global bleach toward warm white
     col = mix(col, uFlashColor, clamp(uFlash, 0.0, 1.0));
@@ -354,10 +385,10 @@ const COMPOSITE_FRAG = /* glsl */`
 
 // Render-global look constants (lane `light` owns these; see the header of
 // SceneManager's renderer setup for tone mapping / exposure).
-export const BLOOM_THRESHOLD = 1.35;
-export const BLOOM_STRENGTH = 0.22;
-export const STREAK_STRENGTH = 0.1;
-export const GRADE = 0.2;
+export const BLOOM_THRESHOLD = 1.3;
+export const BLOOM_STRENGTH = 0.24;
+export const STREAK_STRENGTH = 0.14;
+export const GRADE = 0.22;
 // Exposure adaptation: exposure = 1 / (1 + ADAPT_STRENGTH * max(hot - ADAPT_FLOOR, 0)),
 // never below ADAPT_MIN; `hot` is the centre-weighted mean of the coarsest
 // bloom level. The floor keeps drive plumes and tracer fire from moving it.
@@ -433,8 +464,8 @@ export class PostFX {
         uFlash: { value: 0 },
         uFlashColor: { value: new THREE.Color(1, 0.96, 0.9) },
         uAberration: { value: 0.0018 },
-        uVignette: { value: 0.3 },
-        uGrain: { value: 0.03 },
+        uVignette: { value: 0.32 },
+        uGrain: { value: 0.025 },
         uTime: { value: 0 },
         uAspect: { value: this.width / this.height },
         uSunUv: { value: new THREE.Vector2(-1, -1) },
@@ -445,7 +476,7 @@ export class PostFX {
         tAO: { value: this.aoRT.texture },
         uAoTexel: { value: new THREE.Vector2(2 / this.width, 2 / this.height) },
         uAoStrength: { value: AO_STRENGTH },
-        uStreakTint: { value: new THREE.Color(0.42, 0.62, 1.0).multiplyScalar(STREAK_STRENGTH) },
+        uStreakTint: { value: new THREE.Color(0.36, 0.68, 1.0).multiplyScalar(STREAK_STRENGTH) },
         uGrade: { value: GRADE },
         tHot: { value: null },
         uAdapt: { value: ADAPT_STRENGTH },
