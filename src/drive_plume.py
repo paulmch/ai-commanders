@@ -54,16 +54,17 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 try:
-    from . import battle_damage
+    from . import battle_damage, impact_physics
     from .combat import HitLocation
 except ImportError:  # script-style import path (src/ itself on sys.path)
     try:
         import battle_damage
+        import impact_physics
         from combat import HitLocation
     except ImportError:
         # `llm` imported as a top-level package (tests/test_mcp.py): the
         # engine modules only load through the `src` package.
-        from src import battle_damage
+        from src import battle_damage, impact_physics
         from src.combat import HitLocation
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -762,11 +763,28 @@ def _apply_to_ship(sim: Any, victim: Any, wash: Wash, dt: float) -> tuple:
     excess_gj = max(0.0, wash.heat_rate_gj_s - PLUME_ABLATION_THRESHOLD_GJ_PER_S) * dt
     ablation = 0.0
     remaining = None
-    section = victim.armor.get_section(facing) if victim.armor else None
-    if section is not None:
-        ablation = min(section.thickness_cm, excess_gj * PLUME_ARMOR_ABLATION_CM_PER_GJ)
-        section.thickness_cm -= ablation
-        remaining = section.thickness_cm
+    shielding_cm = 0.0
+    if victim.armor:
+        if facing == HitLocation.LATERAL and victim.armor.lateral_panels and offset.magnitude > 1e-6:
+            face = impact_physics.lateral_face_from_world_dir(victim, offset * -1.0)
+            face_panels = victim.armor.get_face_panels(face)
+            if face_panels:
+                ablations = []
+                for panel in face_panels:
+                    a = min(panel.thickness_cm, excess_gj * PLUME_ARMOR_ABLATION_CM_PER_GJ)
+                    panel.thickness_cm -= a
+                    ablations.append(a)
+                victim.armor.sync_lateral_aggregate()
+                ablation = sum(ablations) / len(ablations)
+                remaining = victim.armor.get_face_thickness_cm(face)
+                shielding_cm = remaining
+        else:
+            section = victim.armor.get_section(facing)
+            if section is not None:
+                ablation = min(section.thickness_cm, excess_gj * PLUME_ARMOR_ABLATION_CM_PER_GJ)
+                section.thickness_cm -= ablation
+                remaining = section.thickness_cm
+                shielding_cm = remaining
 
     damaged: List[str] = []
     if excess_gj > 0.0:
@@ -825,8 +843,7 @@ def _apply_to_ship(sim: Any, victim: Any, wash: Wash, dt: float) -> tuple:
 
     # Crew dose: the full wash rate, shielded by what armour is left on the
     # washed facing.
-    dose = plume_dose_rate_sv_s(wash.heat_rate_gj_s,
-                                section.thickness_cm if section is not None else 0.0) * dt
+    dose = plume_dose_rate_sv_s(wash.heat_rate_gj_s, shielding_cm) * dt
     if dose > 0.0:
         _irradiate(sim, victim, dose, wash.emitter_id)
     return heat_gj, ablation, facing, remaining, damaged, dose, panels

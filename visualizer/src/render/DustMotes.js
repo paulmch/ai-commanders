@@ -98,8 +98,9 @@ export class DustMotes {
   constructor(parent) {
     this.group = new THREE.Group();
     this.group.name = 'dustMotes';
+    this.group.visible = false;
     parent.add(this.group);
-    this.enabled = true;
+    this.enabled = false;
     this.velocity = new THREE.Vector3();
     this.lastPos = null;
     this.layers = [];
@@ -132,55 +133,16 @@ export class DustMotes {
     }
   }
 
-  setEnabled(on) {
-    this.enabled = !!on;
-    this.group.visible = this.enabled;
+  setEnabled(_on) {
+    // Hard-sci-fi vacuum: near-field camera-motion speed streaks are disabled
+    // so orbiting/following moving warships never shows artificial arcade dust.
+    this.enabled = false;
+    this.group.visible = false;
   }
 
-  update(camera, delta, viewDist = null) {
-    if (!this.enabled) { this.lastPos = null; return; }
-    const cp = camera.position;
-    // Distance to what the camera looks at: OrbitControls target when
-    // SceneManager exposes it, else a nominal close-up scale
-    const dist = viewDist ?? (camera.userData.viewDist || 20);
-    const { s0, s1, w0, w1 } = dustLayerScales(dist);
-
-    // Wall-clock camera velocity; a jump bigger than the box is a cut
-    if (this.lastPos && delta > 0) {
-      _d.subVectors(cp, this.lastPos);
-      if (_d.length() > s0 * 0.5) this.velocity.set(0, 0, 0);
-      else {
-        _d.divideScalar(delta);
-        this.velocity.lerp(_d, 1 - Math.exp(-delta * 12));
-      }
-    }
-    this.lastPos = (this.lastPos || new THREE.Vector3()).copy(cp);
-
-    // Tactical zoom: dust would only be noise over the plot
-    const zoomFade = 1 - THREE.MathUtils.smoothstep(dist, 120, 300);
-    const intensity = 0.16 * zoomFade;
-    this.group.visible = intensity > 0.002;
-    const scales = [s0, s1];
-    const weights = [w0, w1];
-    for (let i = 0; i < 2; i++) {
-      const S = scales[i];
-      const streak = _s.copy(this.velocity).multiplyScalar(-0.06);
-      const maxLen = S * 0.25;
-      if (streak.length() > maxLen) streak.setLength(maxLen);
-      const len = streak.length();
-      const { points, streaks } = this.layers[i];
-      for (const o of [points, streaks]) {
-        const u = o.material.uniforms;
-        u.uCam.value.copy(cp);
-        u.uScale.value = S;
-        u.uStreak.value.copy(streak);
-      }
-      // energy conservation: a long streak is dimmer per pixel
-      const pxLen = len / Math.max(1e-6, S) * 60;
-      points.material.uniforms.uWeight.value = weights[i] * intensity * (1 / (1 + pxLen * 0.5));
-      streaks.material.uniforms.uWeight.value = weights[i] * intensity * Math.min(1, pxLen) * 1.4 / (1 + pxLen * 0.08);
-      streaks.visible = pxLen > 0.05;
-    }
+  update(_camera, _delta, _viewDist = null) {
+    this.group.visible = false;
+    this.lastPos = null;
   }
 }
 

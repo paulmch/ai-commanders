@@ -31,6 +31,7 @@ from src.llm.mcp_http_server import MCPHttpServer
 from src.llm.mock_openrouter import mock_transport
 from src.llm.replay_audit import AuditedClient
 from src.llm.spending import RequestBudget, SpendLedger
+from src.recording_io import dump_recording, sidecar_path
 
 DEFAULT_LEDGER = ROOT / 'data/recordings/spend_ledger.jsonl'
 # After Ctrl-C: how long the battle thread gets to finish the calls in flight
@@ -176,7 +177,7 @@ class LiveDraftRunner(LLMBattleRunner):
         self.recorder.recording.total_checkpoints = self.checkpoint_count
         recording = self.recorder.recording.to_dict()
         recording['events'] = [e.to_dict() for e in self.recorder.events]
-        write_json(self.live_output, recording)
+        dump_recording(recording, self.live_output)
 
     def _evaluate_fleet_result(self):
         # The base runner flies the last checkpoint's orders for their full
@@ -367,7 +368,7 @@ def make_client(args):
 
 
 async def run(args):
-    output = ROOT / 'visualizer/public/recordings' / f'{args.name}.json'
+    output = ROOT / 'visualizer/public/recordings' / f'{args.name}.json.gz'
     report_dir = ROOT / 'data/recordings' / args.name
     if output.exists() or report_dir.exists():
         raise FileExistsError(f'Choose a new --name; {args.name} already exists')
@@ -559,7 +560,7 @@ async def run(args):
         server.set_live_source(runner)
         result = runner.run_battle(fleet_data)
         if selections:
-            write_json(output.with_suffix('.draft.json'), {
+            write_json(sidecar_path(output), {
                 'budget': args.points, **{f: draft_summary_dict(d) for f, d in selections.items()}})
 
     task = asyncio.create_task(asyncio.to_thread(battle))

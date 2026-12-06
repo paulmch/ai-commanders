@@ -54,7 +54,9 @@ def test_viewer_module_table_matches_engine_layouts():
             f"visualizer/src/shipModules.js drifted from src/modules.py for {ship_type}")
 
 
-def test_torpedo_cruiser_is_listed_as_a_cruiser_variant():
+def test_torpedo_cruiser_has_its_own_torpedo_layout():
     table = _viewer_table()
-    assert "cruiser_torpedo" in table and table["cruiser_torpedo"] is None
-    assert _viewer_modules(table, "cruiser_torpedo") == table["cruiser"]
+    assert "cruiser_torpedo" in table and table["cruiser_torpedo"] is not None
+    names = [n for n, _ in _viewer_modules(table, "cruiser_torpedo")]
+    assert any("Torpedo Launcher" in n for n in names)
+    assert not any("Spinal Coiler" in n for n in names)

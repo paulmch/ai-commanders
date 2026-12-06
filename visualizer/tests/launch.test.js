@@ -22,6 +22,8 @@ const { BattleLoader } = await import('../src/BattleLoader.js');
 const { FittingFold } = await import('../src/FittingsIndex.js');
 const { buildHull, hullSize, buildShipMaterials } = await import('../src/render/Hulls.js');
 const { SceneManager } = await import('../src/SceneManager.js');
+const { Projectiles } = await import('../src/render/Projectiles.js');
+const { Interpolator } = await import('../src/Interpolator.js');
 const { trueK } = await import('../src/render/Scale.js');
 const { buildHighlights, buildShotList, SALVO_AFTER_LIGHTOFF_S } = await import('../src/Director.js');
 const HULL_MOUNTS = (await import('../src/render/hullMountsData.js')).default;
@@ -121,6 +123,22 @@ test('demo recording: rack rounds leave exactly as launched and always agree wit
   assert.ok(checks > 100);
 });
 
+test('a cook-off empties the recorded cells; count-only corvette losses stay on its eight rails', () => {
+  const launches = [{ t: 2, mount: 'weapon_0', round: 0 }, { t: 8, mount: 'weapon_0', round: 7 }];
+  const fold = data => {
+    const idx = shipEventIndex([{ timestamp: 5, event_type: 'magazine_cookoff', ship_id: 'a', data }]);
+    return assignRounds(launches, 1, () => 0, idx.losses.get('a'), 8);
+  };
+  for (const [data, expected] of [
+    [{ torpedoes_lost: 4, lost_rounds_by_mount: { weapon_0: [1, 2, 4, 6] } }, [1, 2, 4, 6]],
+    [{ torpedoes_lost: 4 }, [3, 4, 5, 6]]
+  ]) {
+    const rack = fold(data);
+    assert.deepEqual([...rack.lost[0].keys()].filter(i => rack.lost[0][i] === 5), expected);
+    assert.equal(rack[0][7], 8);
+  }
+});
+
 // ------------------------------------------------------------ the unit's pose
 
 test('a sequence round starts on its rack round with the ship\'s motion and spin, then follows the trace', () => {
@@ -187,10 +205,33 @@ test('the separation RCS puffs come from the recorded rcs vector', () => {
   for (const p of trims) near(p.thrust.x * r[0] + p.thrust.y * r[1] + p.thrust.z * r[2], m, 1e-6, 'along the recorded push');
 });
 
+test('a release between hull frames starts on the interpolated hatch', () => {
+  const hull = (x, v, up) => ({ pos: [x, 0, 0], vel: [v, 0, 0], fwd: [1, 0, 0], up });
+  const ejectPos = [0, 0, 10];
+  const first = { id: 'r', source: 's', pos: [30, 4, 10], vel: [20, 4, 1], ph: 'eject', thr: 0 };
+  const frames = [
+    { t: 0, ships: { s: hull(0, 0, [0, 0, 1]) } },
+    { t: 2, ships: { s: hull(40, 40, [0, 1, 0]) }, torpedoes: [first] }
+  ];
+  const timeline = t => new WeaponTimeline({ simTrace: frames, events: [{
+    timestamp: t, event_type: 'torpedo_launched', ship_id: 's', data: { torpedo_id: 'r', eject_pos_m: ejectPos }
+  }] });
+  const launchT = 1.25;
+  const launch = timeline(launchT).torpedoes.get('r').samples[0].state;
+  const pose = Interpolator.interpolateShips(...frames, launchT / 2).s;
+  const offset = bodyToWorld(pose.forward, pose.up, ejectPos);
+  assert.ok(dist3(launch.pos, offset.map((x, k) => x + pose.position[k])) < 1e-9);
+  assert.deepEqual(launch.vel, first.vel);
+  const sameTick = timeline(2).torpedoes.get('r');
+  assert.ok(sameTick.launch.state);
+  assert.deepEqual(sameTick.samples.map(s => s.t), [2]);
+  assert.deepEqual(sameTick.samples[0].state.pos, first.pos);
+});
+
 test('drawn launch: exact at true scale, leaves the drawn rack when magnified, monotonic and continuous in the scale', () => {
   const rack = 0.0145;
   for (const r of [0.001, 0.0145, 0.05, 0.3, 5]) assert.equal(drawnOffset(r, rack, 1), r);
-  for (const m of [1.5, 6, 60, 94]) {
+  for (const m of [1.5, 6, 60, 300, 1000]) {
     near(drawnOffset(rack, rack, m), m * rack, 1e-12, 'on the drawn rack');
     let prev = 0;
     for (let r = 0.0001; r < 50; r *= 1.07) {
@@ -214,9 +255,10 @@ test('drawn launch: exact at true scale, leaves the drawn rack when magnified, m
   assert.ok(UNIT_LEN_KM > 0.01 && UNIT_LEN_KM < 0.02, 'the 13.8 m rack round');
   // stretch about the real ship point: m = 1 leaves the point alone
   const p = [3, 4, 0], s = [0, 0, 0];
-  assert.deepEqual(stretchFromShip([...p], s, rack, 1, 1), p);
-  const q = stretchFromShip([0.01, 0, 0], s, 0.01, 10, 1);
+  assert.deepEqual(stretchFromShip([...p], s, rack, 1), p);
+  const q = stretchFromShip([0.01, 0, 0], s, 0.01, 10);
   near(q[0], 0.1, 1e-12);
+  assert.equal(drawnOffset(rack, rack, 300, 500), rack, 'no second launch on a return pass');
 });
 
 test('a round\'s drawn track is a pure function of battle time (seek into mid-sequence = play into it)', () => {
@@ -228,7 +270,7 @@ test('a round\'s drawn track is a pure function of battle time (seek into mid-se
     tl.sample(tr, t, out);
     const sp = [0, 0, 0];
     shipHermite(ship, t, sp);
-    const p = stretchFromShip(out.pos.map(x => x / 1000), sp.map(x => x / 1000), 0.0145, 12, launchWeight(t, tr.start, tr.ignitionAt));
+    const p = stretchFromShip(out.pos.map(x => x / 1000), sp.map(x => x / 1000), tr.launch.rackKm, 12, out.sourcePeakKm);
     const n = attitudeAt(tr.thrusters, t, { x: 0, y: 0, z: 0 });
     return JSON.stringify([p, n]);
   };
@@ -253,28 +295,56 @@ test('a round\'s drawn track is a pure function of battle time (seek into mid-se
   }
 });
 
-test('old recordings (no sequence fields) draw as before: no launch state, no extra samples', () => {
-  // A battle recorded before the launch sequence existed. Read from the committed recording
-  // (the staged copy under public/recordings is git-ignored and absent in CI).
-  const path = new URL('../../data/recordings/p5w5_b4_opus_haiku_mirror/'
-    + 'battle_claude_opus_5_5_vs_claude_opus_5_5_20261118_024342.json.gz', import.meta.url);
-  const rec = JSON.parse(gunzipSync(readFileSync(path)).toString('utf8'));
-  const l = new BattleLoader();
-  l.parse(rec);
-  const tl = new WeaponTimeline(l);
-  assert.ok(tl.torpedoes.size > 0);
-  for (const tr of tl.torpedoes.values()) {
-    assert.equal(tr.launch, undefined);
-    assert.equal(tr.ignitionAt, undefined);
-    assert.ok(!tr.samples.some(s => s.synthetic));
+test('fleet showcase launches from the displayed cells and pulls away at fleet magnification', () => {
+  const path = new URL('../../data/recordings/showcase_fleet_battle.json.gz', import.meta.url);
+  const loader = new BattleLoader();
+  loader.parse(JSON.parse(gunzipSync(readFileSync(path))));
+  const ships = new Map(), m = 300;
+  for (const [id, spec] of Object.entries(loader.ships)) {
+    const ship = new THREE.Group();
+    ship.userData = { shipType: spec.type, k: trueK(spec.type) * m };
+    ships.set(id, ship);
   }
-  assert.ok(!tl.moments.some(m => m.kind === 'lightoff'));
-  // rack dealing by count, exactly as before
-  const idx = shipEventIndex(l.events);
-  for (const launches of idx.launches.values()) {
-    assert.ok(launches.every(x => x.mount === null));
-    assert.deepEqual(bankTimes(assignRounds(launches, 4, s => launcherBank('cruiser_torpedo', s))), assignLaunches(launches, 4));
-  }
+  const fx = new Projectiles({ scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), ships });
+  const p = new THREE.Vector3(), shipPos = [0, 0, 0], sample = makeSample();
+  try {
+    fx.prepare(loader);
+    let opening = 0, intervals = 0;
+    for (const tr of fx.torpedoes) {
+      const sh = fx.timeline.ships.get(tr.source);
+      if (tr.start === 0) {
+        const { frame0, frame1, alpha } = loader.getFrameAt(0);
+        const pose = Interpolator.interpolateShips(frame0, frame1, alpha)[tr.source];
+        assert.ok(pose.up, 'the first frame inherits the adjacent recorded roll');
+        const rack = bodyToWorld(pose.forward, pose.up, tr.launch.ejectPos);
+        fx.positionAt('torpedo', tr.id, 0, p);
+        assert.ok(dist3(p.toArray(), pose.position.map((x, k) => (x + rack[k] * m) / 1000)) < 0.001);
+        opening++;
+      }
+      let prevR = 0, prevDrawn = 0;
+      for (let t = tr.ignitionAt; t < Math.min(tr.ignitionAt + 25, tr.end - 3); t += 0.5) {
+        shipHermite(sh, t, shipPos);
+        fx.timeline.sample(tr, t, sample);
+        const r = dist3(sample.pos, shipPos) / 1000;
+        fx.positionAt('torpedo', tr.id, t, p);
+        const drawn = dist3(p.toArray(), shipPos.map(x => x / 1000));
+        if (r > prevR) assert.ok(drawn >= prevDrawn - 1e-8, `${tr.id} reversed at ${t}s`);
+        prevR = r; prevDrawn = drawn; intervals++;
+      }
+    }
+    assert.ok(opening > 0 && intervals > 200);
+    const ignition = fx.timeline.moments.find(m => m.kind === 'lightoff');
+    const time = ignition.time + 0.25;
+    fx.torpedo(ignition.track, time);
+    fx.positionAt('torpedo', ignition.track.id, time, p);
+    assert.ok(p.distanceTo(ignition.track.position) < 1e-9, 'position query agrees with the body');
+    const flashes = [];
+    fx.flashes.add = pos => flashes.push(pos.clone());
+    fx.moment(ignition, time);
+    const bodyScale = fx.torpK(ignition.track, time, p);
+    assert.ok(flashes.length >= 2);
+    assert.ok(flashes[0].distanceTo(p) < bodyScale, 'light-off stays within one model unit of the moving body');
+  } finally { fx.dispose(); }
 });
 
 // ----------------------------------------------------------------- director

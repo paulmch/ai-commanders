@@ -638,6 +638,27 @@ class TestForecasts:
 
 class TestRestOfTheGame:
 
+    def test_cookoff_removes_rack_positions_from_subsequent_launches(self):
+        from src import battle_damage
+        from src.modules import ModuleType
+
+        sim, sh, tg = _duel(cls="cruiser_torpedo", target_at=(-300e3, -300e3, 0))
+        tube = sh.ready_torpedo_launchers[0]
+        command = {"target_id": tg.ship_id}
+        assert sim._handle_torpedo_command(sh, command)
+        first = tube.fired_rounds[0]
+        magazine = sh.module_layout.get_modules_by_type(ModuleType.MAGAZINE)[0]
+        battle_damage.resolve_magazine_cookoff(sim, sh, magazine, tg.ship_id)
+        event = next(e for e in sim.events if e.event_type == SimulationEventType.MAGAZINE_COOKOFF)
+        lost = set(event.data["lost_rounds_by_mount"]["weapon_0"])
+        assert len(lost) == 6
+        assert event.data["torpedoes_lost"] == 24
+        assert first not in lost
+        while tube.current_magazine:
+            tube.last_launch_time = -1e9
+            assert sim._handle_torpedo_command(sh, command)
+        assert sorted(tube.fired_rounds + list(lost)) == list(range(12))
+
     def test_tube_cycle_starts_at_ejection(self):
         sim, sh, tg = _duel()
         tube = sh.ready_torpedo_launchers[0]

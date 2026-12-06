@@ -11,7 +11,7 @@
 // triggers it, and shots already on screen never change when more of the
 // battle arrives.
 
-import { shipDetonationTime } from './DamageTimeline.js';
+import { frameBracket, shipDetonationTime } from './DamageTimeline.js';
 
 /** No shot is shorter than this (battle seconds). */
 export const MIN_SHOT_S = 3.0;
@@ -33,7 +33,7 @@ const WIDE_FILL_S = 9;
 const BEAUTY_FILL_S = 7;
 
 /** Shot types (the camera vocabulary; CameraController frames each one). */
-export const SHOT_TYPES = ['wide', 'chase', 'flyby', 'shoulder', 'runin', 'orbit', 'pullback'];
+export const SHOT_TYPES = ['wide', 'chase', 'flyby', 'shoulder', 'launch', 'runin', 'orbit', 'pullback'];
 
 const factionOf = id => String(id || '').split('_')[0];
 const num = (v, fallback = 0) => (Number.isFinite(v) ? v : fallback);
@@ -256,15 +256,23 @@ export function buildHighlights(events = [], deathInfo = {}, { simTrace = null, 
         // each time) and score a little less each time they repeat
         const ranked = top(shooters).map(s => s[0]);
         const hero = ranked[nth % ranked.length];
+        const rounds = group.filter(e => e.ship_id === hero);
+        const cell = rounds.find(e => e.data?.eject_dir?.length === 3 && e.data?.eject_pos_m?.length === 3);
+        // Live locks its choice of ship once a salvo forms. Later rounds
+        // from that ship can still supply the first visible ignition.
+        const lights = list.slice(i, j + 1).filter(e => e.ship_id === hero)
+          .map(e => ignitions.get(e.data?.torpedo_id)).filter(Number.isFinite);
         out.push({
           kind: 'salvo', t: causal ? group.at(-1).timestamp : group[0].timestamp, tLast: group.at(-1).timestamp,
           score: 40 + 2 * group.length - 6 * Math.min(3, nth),
           subject: hero, target: top(targets)[0]?.[0] || null,
           others: ranked.filter(id => id !== hero), count: group.length,
+          launch: cell ? { t: cell.timestamp, pos: cell.data.eject_pos_m, dir: cell.data.eject_dir,
+            target: cell.data.target_id, firstLight: lights.length ? Math.min(...lights) : null } : null,
           // the last round's torch light-off: the launch sequence takes 3-8 s
           // (recorded torpedo_ignition; only with lookahead - a live shot is
           // never stretched by events that arrive after it started)
-          lit: causal ? null : group.reduce((m, e) => Math.max(m, ignitions.get(e.data?.torpedo_id) ?? -Infinity), -Infinity)
+          lit: causal ? null : Math.max(...lights)
         });
         nth++;
         i = j + 1;
@@ -368,6 +376,12 @@ function candidatesFor(h, lookahead, deathTime) {
         start: lookahead ? h.t - APPROACH_S : h.t, end: last + 2.5 }];
     }
     case 'salvo':
+      if (h.launch) {
+        const release = h.launch.t;
+        return [{ ...base, type: 'launch', target: h.launch.target || h.target, launch: h.launch, count: h.count,
+          start: lookahead ? release - 2.5 : h.t, startBy: Math.max(h.t, release) + 1,
+          end: lookahead && Number.isFinite(h.lit) ? h.lit + SALVO_AFTER_LIGHTOFF_S : release + 10 }];
+      }
       return [{ ...base, type: 'shoulder', target: h.target, count: h.count,
         start: lookahead ? h.t - 1.5 : h.t,
         end: Math.max((h.tLast ?? h.t) + 5, Number.isFinite(h.lit) ? h.lit + SALVO_AFTER_LIGHTOFF_S : -Infinity) }];
@@ -507,7 +521,8 @@ export function buildShotList(events = [], deathInfo = {}, { lookahead = true, s
   let beauty = 0;
   const fill = (a, b, next) => {
     if (b - a < MIN_SHOT_S && shots.length) { shots.at(-1).t1 = b; return; }
-    const hero = lookahead && next ? (next.type === 'shoulder' ? next.subject : next.attacker || next.subject) : null;
+    const firing = next?.type === 'shoulder' || next?.type === 'launch';
+    const hero = lookahead && next ? (firing ? next.subject : next.attacker || next.subject) : null;
     let t = a;
     let wide = true;
     while (t < b) {
@@ -519,7 +534,7 @@ export function buildShotList(events = [], deathInfo = {}, { lookahead = true, s
         else shots.push({ type: 'wide', kind: 'fleet', t: t, t0: t, t1: end, subject: null, others: [], score: 0 });
       } else {
         shots.push({ type: beauty++ % 2 ? 'flyby' : 'chase', kind: 'beauty', t: t, t0: t, t1: end, subject: hero,
-          target: next.type === 'shoulder' ? next.target : next.subject, others: [], score: 1 });
+          target: firing ? next.target : next.subject, others: [], score: 1 });
       }
       wide = !wide;
       t = end;
@@ -534,7 +549,20 @@ export function buildShotList(events = [], deathInfo = {}, { lookahead = true, s
     cursor = s.t1;
   }
   fill(cursor, Infinity, null);
-  shots.forEach((s, i) => { s.id = i; });
+  shots.forEach((s, i) => {
+    s.id = i;
+    if (!s.launch || !simTrace?.length) return;
+    // Fix the viewing angle at release. A rolling hull can turn beneath
+    // the camera. Only a frame already available at release may set it.
+    const frame = simTrace[frameBracket(simTrace, s.launch.t).i0];
+    const hull = frame.ships?.[s.subject];
+    if (frame.t <= s.launch.t && hull?.fwd) {
+      s.launch.forward = hull.fwd;
+      s.launch.up = hull.up;
+      const target = frame.ships?.[s.target];
+      if (hull.pos && target?.pos) s.launch.travel = target.pos.map((v, k) => v - hull.pos[k]);
+    }
+  });
   return shots;
 }
 

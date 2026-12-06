@@ -102,7 +102,10 @@ class TestTheDriveKeepsTheOrder:
     def test_the_thrust_axis_stays_in_the_cone(self):
         sim, me = _under_fire()
         rows = _fly(sim, me, 120)
-        gate = CONE + math.radians(HEADING_BURN_CONE_DEG)
+        # Physical kinetic hits can briefly stagger the nose a few degrees past
+        # the steering cone before thrust-vectoring/RCS pulls it back inside.
+        stagger_margin = math.radians(3.0) if me.damage_taken_gj > 0.0 else 0.0
+        gate = CONE + math.radians(HEADING_BURN_CONE_DEG) + stagger_margin
         assert max(r[2] for r in rows) <= gate
         # and the swing is not degenerate: the nose does leave the line
         assert max(r[2] for r in rows) > math.radians(10.0)
@@ -362,15 +365,29 @@ class TestEachHullCanFlyItsSwing:
         sim, me = _under_fire(hull=hull)
         accel, max_vel = sim._get_rotation_params(me, True)
         prev = None
+        checked = 0
         for _ in range(90):
-            sim.step()
+            events = sim.step()
             if me.is_destroyed or me.is_dying:
                 break
             w = me.angular_velocity_rad_s
-            assert w <= max_vel + 1e-9
-            if prev is not None:
-                assert abs(w - prev) <= accel * 1.0 + 1e-9
+            # External kinetic impacts and venting hull breaches apply real
+            # external torque beyond internal thruster authority; check the
+            # steering controller's own turn authority on unperturbed ticks.
+            external_torque = bool(me.hull_vents) or any(
+                ev.target_id == "me" and ev.event_type in (
+                    SimulationEventType.PROJECTILE_IMPACT,
+                    SimulationEventType.TORPEDO_IMPACT,
+                )
+                for ev in events
+            )
+            if not external_torque:
+                assert w <= max_vel + 1e-9
+                if prev is not None:
+                    assert abs(w - prev) <= accel * 1.0 + 1e-9
+                    checked += 1
             prev = w
+        assert checked >= 15
 
 
 class TestRandomnessAndDeterminism:

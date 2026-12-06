@@ -1,66 +1,66 @@
 {
   "calib": {
-    "cpu_s": 18.16,
+    "cpu_s": 7.99,
     "hashes": {
       "rows": "e3c86402e7439c556dc7b940eeaf12cf4f59ce6afdf1106d6e36661fbd78d4e0"
     },
     "info": "24 engagements, 1674 rounds"
   },
   "s11_leg": {
-    "cpu_s": 21.57,
+    "cpu_s": 10.5,
     "hashes": {
-      "end_state": "7ff73e3eabc6ae5e71fd34d068c62f7ca46ffb82d8bfc0acd6c92ec81e299567",
-      "events": "b91c97bd3008e4bf3f6744bd3a13c21cb59eb54d3a50787d8da88795ae9eff5c",
-      "result": "b47ee95e4f7168ecaf37d2f74200ba6cbc8a62a4a83a6ed05144736314d9bcb5"
+      "end_state": "f7df231d959b9b567c7515ff9ac499db96547d121a48a4a906437f3193436bb7",
+      "events": "b572cbc27566571523463d3581a185976be97d7f6e773b2fd556c57e9cc5cc37",
+      "result": "391dec58f96e1c7449fbbc2fd28394146f7e6ccc10ff91723a219de784a2c1e7"
     },
-    "info": "21254 events, 600 s battle, winner alpha"
+    "info": "20356 events, 600 s battle, winner beta"
   },
   "s2_tac_300": {
-    "cpu_s": 10.34,
+    "cpu_s": 5.24,
     "hashes": {
-      "end_state": "3d799560a56834cd57154b28c7ba917289112e8c09293125dbf0e2514c272ea0",
-      "events": "5d69538ad09fe0b5c3039094c4312353043f246976a712b783ae98526dafac05",
-      "result": "73da96d21fa65b478e90122559f7b2addec7feb24bff09771a77867f3b9e24c4"
+      "end_state": "5d4a39cf65b0e3cb8c9d0c2d17365f01000fd1f5989535e2c030bed81f99fa0f",
+      "events": "267d14c550f95d072c057b0daaf5de164163dfcdd1ef1028f07c2715fe6658cf",
+      "result": "e22aecc35a0235fe011644ae756e0aa11e9b7e62cf11278c12551bebc10204b7"
     },
-    "info": "2953 events, 134 s battle, winner beta"
+    "info": "2850 events, 146 s battle, winner beta"
   },
   "s4_tac_trace": {
-    "cpu_s": 21.85,
+    "cpu_s": 9.63,
     "hashes": {
-      "end_state": "238b6f183f55e75165120924fa418a4e204b4bf140c0bb4672e98fdff335d6a1",
-      "events": "89cae9541aec98118b24990a56d169a5be8cbd9803fcd82073579ededabd79d6",
-      "result": "b7df80409b2c7298d5237eb938c44bab3ed08efb07432fb0f88e18ca26464b7e",
-      "sim_trace": "a2e7dc894ae7c333e9148a3953ea006106dda6ada594eb412b8d7589ac7a214b"
+      "end_state": "4e246c3a2892f272cf6c86aea44a8c21e52356d6de294feff9b25fec3858b749",
+      "events": "89acf52bcac8cb03e9a5e95c74fd1c1760a887219a5016cc5b941bf73a133d5c",
+      "result": "f4418ea38044bee7241a74ba1373d89ddfa03b2ee6fef2e5242b29e880d152bc",
+      "sim_trace": "e7c86905b33d7e8a3c05253ebe08b60c02d38d6366f2f1a27cfe94496c0f4067"
     },
-    "info": "3807 events, 156 s battle, winner alpha"
+    "info": "3672 events, 201 s battle, winner alpha"
   },
   "s5_tac": {
-    "cpu_s": 19.53,
+    "cpu_s": 9.53,
     "hashes": {
-      "end_state": "75aac8f4650dd86ab1b0d8c6576abb3dcd0842b8175b7fb47e2d8264506f80a7",
-      "events": "b7aea817783c554d225835d3dde47ada3f05d7b20c0c3aa7591c2b958b6994ad",
-      "result": "328e8e68b546a930a5930fd9def4df599ccc4def578ce178abc9dc05bd933d2e"
+      "end_state": "775c382a7f9625fdbb7234d99e95031388bbb3b9f86ff8441e10027f0309190d",
+      "events": "ce0ab3c6d4625459199ef0b217fa128f17785340e7dc81e19123115346593fab",
+      "result": "1008fa81e461db730aee4272ce3be272db4fb15be1ce183516b4c9bba978b444"
     },
-    "info": "20025 events, 600 s battle, winner alpha"
+    "info": "24265 events, 600 s battle, winner beta"
   },
   "s5_tac_trace": {
-    "cpu_s": 37.02,
+    "cpu_s": 17.51,
     "hashes": {
-      "end_state": "75aac8f4650dd86ab1b0d8c6576abb3dcd0842b8175b7fb47e2d8264506f80a7",
-      "events": "b7aea817783c554d225835d3dde47ada3f05d7b20c0c3aa7591c2b958b6994ad",
-      "result": "328e8e68b546a930a5930fd9def4df599ccc4def578ce178abc9dc05bd933d2e",
-      "sim_trace": "5beec180ca368cd8ea491c69154de172d27e2c83deda8efb17393812a725d391"
+      "end_state": "775c382a7f9625fdbb7234d99e95031388bbb3b9f86ff8441e10027f0309190d",
+      "events": "ce0ab3c6d4625459199ef0b217fa128f17785340e7dc81e19123115346593fab",
+      "result": "1008fa81e461db730aee4272ce3be272db4fb15be1ce183516b4c9bba978b444",
+      "sim_trace": "b935a72861f2a16a50126d360845f93c6910edda5bcb6072bfbd9dd9b4ea32de"
     },
-    "info": "20025 events, 600 s battle, winner alpha"
+    "info": "24265 events, 600 s battle, winner beta"
   },
   "s7_leg_trace": {
-    "cpu_s": 29.92,
+    "cpu_s": 15.12,
     "hashes": {
-      "end_state": "1adad28dcc2861297afe84943dfc606cb141b9d88c8ba9bd741b8e140e954cff",
-      "events": "32ad6b11f5c3ddf76212b819816347c0ef27edcdab68396d5d7a218f24c1fafb",
-      "result": "ddd517eae1eb97ba8c9c3d49f028dbd373d4731b57505240f30563d37d75b324",
-      "sim_trace": "a299067569b4f47cf4f46a617e8e04d10cc0e481b057a8c3b525351cd42d1273"
+      "end_state": "31e4d817dedd376e35505f58f3d9a4133eada2c145c09f766450150ca95d8cb6",
+      "events": "4bc8da2bc4f1643232c21a2b885280e29f2c6f7fd64242a88ec6c4d5b4dc517a",
+      "result": "399824f55fb8ca8636ccb3d5308cf4511dff02daab73c31fd6157a5094297032",
+      "sim_trace": "649a0b8cf371ce65c5bc9d3ec392f164e31e5c97b026e49742b6a86448b3590a"
     },
-    "info": "6731 events, 600 s battle, winner beta"
+    "info": "8575 events, 600 s battle, winner beta"
   }
 }

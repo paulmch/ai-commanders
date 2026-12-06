@@ -158,37 +158,37 @@ export function buildShipMaterials(faction) {
     const paintT = getHullTextures(faction, 'paint');
     _sharedMats.set(key, {
       hull: new THREE.MeshStandardMaterial({
-        map: hullT.map, normalMap: hullT.normalMap, normalScale: new THREE.Vector2(0.8, 0.8),
+        map: hullT.map, normalMap: hullT.normalMap, normalScale: new THREE.Vector2(0.9, 0.9),
         roughnessMap: hullT.ormMap, metalnessMap: hullT.ormMap,
-        roughness: 1, metalness: HULL_METALNESS, envMapIntensity: 1.0, vertexColors: true
+        roughness: 1, metalness: HULL_METALNESS, envMapIntensity: 1.28, vertexColors: true
       }),
       trim: new THREE.MeshStandardMaterial({
-        map: trimT.map, normalMap: trimT.normalMap, normalScale: new THREE.Vector2(1.0, 1.0),
+        map: trimT.map, normalMap: trimT.normalMap, normalScale: new THREE.Vector2(1.05, 1.05),
         roughnessMap: trimT.ormMap, metalnessMap: trimT.ormMap,
-        roughness: 1, metalness: TRIM_METALNESS, envMapIntensity: 1.1, vertexColors: true
+        roughness: 1, metalness: TRIM_METALNESS, envMapIntensity: 1.38, vertexColors: true
       }),
       // Faction livery: nose rims, drive bands, radiator cassettes, stripes.
       // Floodlit (a faint emissive copy of the albedo) so the livery still
       // names the side on a shadowed or backlit hull.
       paint: new THREE.MeshStandardMaterial({
-        map: paintT.map, normalMap: paintT.normalMap, normalScale: new THREE.Vector2(0.75, 0.75),
+        map: paintT.map, normalMap: paintT.normalMap, normalScale: new THREE.Vector2(0.82, 0.82),
         roughnessMap: paintT.ormMap, metalnessMap: paintT.ormMap,
-        roughness: 1, metalness: 1, envMapIntensity: 0.85, vertexColors: true,
+        roughness: 1, metalness: 1, envMapIntensity: 1.08, vertexColors: true,
         emissive: 0xffffff, emissiveMap: paintT.map, emissiveIntensity: LIVERY_FLOOD
       }),
       dark: new THREE.MeshStandardMaterial({
-        color: 0x2c3138, roughness: 0.6, metalness: 0.55, envMapIntensity: 0.9, vertexColors: true
+        color: 0x2c3138, roughness: 0.55, metalness: 0.62, envMapIntensity: 1.15, vertexColors: true
       }),
       barrel: new THREE.MeshStandardMaterial({
-        color: 0x2a2d33, roughness: 0.45, metalness: 0.95, envMapIntensity: 1.0, vertexColors: true
+        color: 0x2a2d33, roughness: 0.36, metalness: 0.95, envMapIntensity: 1.45, vertexColors: true
       }),
       // Launcher rims and magazine clamps
       hazard: new THREE.MeshStandardMaterial({
-        map: getHazardTexture().map, roughness: 0.62, metalness: 0.25, envMapIntensity: 0.7
+        map: getHazardTexture().map, roughness: 0.58, metalness: 0.25, envMapIntensity: 0.85
       }),
       // Sensor windows and domes
       glass: new THREE.MeshStandardMaterial({
-        color: 0x0c1c27, roughness: 0.12, metalness: 0.6, envMapIntensity: 1.6,
+        color: 0x0c1c27, roughness: 0.08, metalness: 0.68, envMapIntensity: 2.0,
         emissive: 0x0d3550, emissiveIntensity: GLASS_GLOW
       })
     });

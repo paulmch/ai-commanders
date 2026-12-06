@@ -95,11 +95,12 @@ test('fitting layouts come from the fleet specs; a destroyed module maps to its 
   assert.deepEqual(slotsForModule('battleship', lay.beta_1, 'Point Defense Array').slots, ['pd_0', 'pd_1', 'pd_2']);
   assert.equal(slotsForModule('battleship', lay.beta_1, 'Main Engine Assembly').engine, true);
   assert.deepEqual(slotsForModule('battleship', lay.beta_1, 'Crew Quarters'), { slots: [], engine: false });
-  // The torpedo cruiser is built on the cruiser's module layout: its gun-module slots are tubes there
-  assert.deepEqual(slotsForModule('cruiser_torpedo', lay.alpha_1, 'Spinal Coiler Mount').slots, ['weapon_0']);
-  assert.deepEqual(slotsForModule('cruiser_torpedo', lay.alpha_1, 'Coilgun Battery A').slots, ['weapon_1']);
-  assert.deepEqual(slotsForModule('cruiser_torpedo', lay.alpha_1, 'Coilgun Battery B').slots, ['weapon_2']);
-  assert.deepEqual(slotsForModule('cruiser_torpedo', lay.alpha_1, 'Torpedo Bay A').slots, []);
+  // The torpedo cruiser has its own dedicated 4-launcher module layout
+  assert.deepEqual(slotsForModule('cruiser_torpedo', lay.alpha_1, 'Torpedo Launcher Bay A').slots, ['weapon_0']);
+  assert.deepEqual(slotsForModule('cruiser_torpedo', lay.alpha_1, 'Torpedo Launcher Bay B').slots, ['weapon_1']);
+  assert.deepEqual(slotsForModule('cruiser_torpedo', lay.alpha_1, 'Torpedo Launcher Bay C').slots, ['weapon_2']);
+  assert.deepEqual(slotsForModule('cruiser_torpedo', lay.alpha_1, 'Torpedo Launcher Bay D').slots, ['weapon_3']);
+  assert.deepEqual(slotsForModule('cruiser_torpedo', lay.alpha_1, 'Forward Torpedo Magazine').slots, []);
   assert.equal(slotsForModule('cruiser_torpedo', lay.alpha_1, 'Main Engine Assembly').engine, true);
   // A hull the module table does not know maps nothing but its drive
   assert.deepEqual(slotsForModule('mystery_boat', lay.alpha_1, 'Coilgun Battery A'), { slots: [], engine: false });
@@ -496,7 +497,7 @@ test('torpedo cruiser: a destroyed module silences its tube; engine module damag
   const evs = [];
   const ev = (t, type, ship_id, data = {}) => evs.push({ event_id: `m${++seq}`, sequence: seq, timestamp: t, event_type: type, ship_id, data });
   ev(10, 'mount_damaged', 'beta_1', { kind: 'pd', slot: 'pd_0', index: 0, health_pct: 80, destroyed: false, cause: 'surface_hit' });   // a pass-5 recording
-  ev(20, 'module_destroyed', 'alpha_1', { module_name: 'Coilgun Battery A' });
+  ev(20, 'module_destroyed', 'alpha_1', { module_name: 'Torpedo Launcher Bay B' });
   ev(30, 'module_damaged', 'alpha_1', { module_name: 'Main Engine Assembly', damage_gj: 2, destroyed: false, health_pct: 60 });
   ev(40, 'module_damaged', 'alpha_1', { module_name: 'Main Engine Assembly', damage_gj: 2, destroyed: false, health_pct: 20 });
   ev(50, 'module_damaged', 'beta_1', { module_name: 'Crew Quarters', damage_gj: 2, destroyed: false, health_pct: 10 });

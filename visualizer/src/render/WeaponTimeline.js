@@ -1,7 +1,8 @@
 // Recording-only weapon math. Units here are metres / seconds; the renderer
 // converts to kilometres. No clock, random generator, or frame history.
 import { buildTorpedoThrusters } from './TorpedoRcs.js';
-import { lerpUp } from '../HullFrame.js';
+import { interpAttitude, lerpUp } from '../HullFrame.js';
+import { shipHermite } from './LaunchSequence.js';
 import { REAL_LENGTH_M } from '../TrackDisplay.js';
 
 export const ION_LIFE = 1;
@@ -440,6 +441,7 @@ export function sampleTrack(track, time, out) {
   out.up = a.state.up || b.state.up ? lerpUp(a.state.up, b.state.up, f, out._up || (out._up = [0, 1, 0])) : null;
   out.state = a.state;
   out.next = b.state;
+  out.sourcePeakKm = a.sourcePeakKm ?? 0;
   out.dt = dt;
   return true;
 }
@@ -470,6 +472,13 @@ export class WeaponTimeline {
       for (const p of f.projectiles || []) add(this.slugs, p.id, f.t, p);
       for (const p of f.torpedoes || []) {
         add(this.torpedoes, p.id, f.t, p);
+        const samples = this.torpedoes.get(p.id).samples;
+        const previousPeak = samples.at(-2)?.sourcePeakKm;
+        if (p.ph || previousPeak !== undefined) {
+          const src = f.ships?.[p.source]?.pos;
+          const range = src ? Math.hypot(p.pos[0] - src[0], p.pos[1] - src[1], p.pos[2] - src[2]) / 1000 : 0;
+          samples.at(-1).sourcePeakKm = Math.max(previousPeak ?? 0, range);
+        }
         // Seeker line of sight to a live target in the same frame (the
         // thruster model points a coasting round's nose along it).
         const tg = f.ships?.[p.target];
@@ -785,16 +794,30 @@ export class WeaponTimeline {
    * A round launched before ignition data existed keeps its samples.
    */
   prependLaunch(tr) {
-    if (!tr.launch || !tr.samples.length || !(tr.samples[0].t > tr.launch.t + 1e-6)) return;
+    if (!tr.launch || !tr.samples.length) return;
     const ship = this.ships.get(tr.launch.ship);
     const sh = ship && makeSample();
     if (!sh || !sampleTrack(ship, tr.launch.t, sh)) return;
+    // A sparse recording can put release between two hull samples. Use
+    // the hull's displayed curve and rotation to locate the occupied cell.
+    shipHermite(ship, tr.launch.t, sh.pos);
+    const a = ship.samples[sampleIndex(ship.samples, tr.launch.t)];
+    if (tr.launch.t > a.t && sh.dt > 0 && sh.up && sh.state.fwd && sh.next.fwd) {
+      interpAttitude(sh.state.fwd, sh.state.up || sh.next.up, sh.next.fwd, sh.next.up || sh.state.up,
+        (tr.launch.t - a.t) / sh.dt, sh.fwd, sh.up);
+    }
     // (the ship's turn rate over the tick that starts here is stamped on the frame that ends it)
     const ls = launchState(tr.launch, sh, sh.next?.omega || sh.state?.omega || null);
     if (!ls) return;
     const first = tr.samples[0].state;
-    tr.samples.unshift({ t: tr.launch.t, synthetic: true,
-      state: { ...first, pos: ls.pos, vel: ls.vel, nose: ls.nose, ph: 'eject', thr: 0, rcs: undefined, fwd: undefined } });
+    if (tr.samples[0].t > tr.launch.t + 1e-6) {
+      // Velocity is constant throughout the recorded eject interval, even
+      // when the launcher accelerates or changes its spin during that tick.
+      if (first.ph === 'eject' && first.vel) ls.vel = first.vel.slice();
+      tr.samples.unshift({ t: tr.launch.t, synthetic: true,
+        state: { ...first, pos: ls.pos, vel: ls.vel, nose: ls.nose, ph: 'eject', thr: 0, rcs: undefined, fwd: undefined } });
+    }
+    tr.launch.rackKm = Math.hypot(...tr.launch.ejectPos) / 1000;
     tr.launch.state = ls;
   }
 

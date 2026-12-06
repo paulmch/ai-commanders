@@ -330,8 +330,17 @@ def test_blast_scorches_the_facing_armour_and_heats_the_neighbour():
 
     radius = bd.reactor_blast_radius_km(bd._hull_mass_tons(dead))
     intensity = bd.blast_intensity(5.0, radius)
-    assert lateral.thickness_cm == pytest.approx(
-        armor_before - intensity * bd.REACTOR_BLAST_MAX_ARMOR_ABLATION_CM)
+    expected_ablation = intensity * bd.REACTOR_BLAST_MAX_ARMOR_ABLATION_CM
+    # Only the radial face turned toward the blast is scorched; the far side
+    # is shielded by the hull, so the 4-face belt average drops by 1/4 of it.
+    hits = _events(sim, SimulationEventType.BLAST_DAMAGE)
+    assert [e.ship_id for e in hits] == ["near"]
+    struck_face = hits[0].data["armor_face"]
+    opposite = {"port": "starboard", "starboard": "port", "dorsal": "ventral", "ventral": "dorsal"}[struck_face]
+    assert near.armor.get_face_thickness_cm(struck_face) == pytest.approx(
+        armor_before - expected_ablation)
+    assert near.armor.get_face_thickness_cm(opposite) == pytest.approx(armor_before)
+    assert lateral.thickness_cm == pytest.approx(armor_before - expected_ablation / 4.0)
     assert near.armor.get_section(HitLocation.NOSE).thickness_cm == nose_before
     assert near.thermal_system.heatsink.current_heat_gj == pytest.approx(
         heat_before + intensity * bd.REACTOR_BLAST_MAX_HEAT_GJ)

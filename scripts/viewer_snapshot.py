@@ -224,6 +224,14 @@ class ViewerSession:
 
     def hide_ui(self) -> None:
         self.page.add_style_tag(content="#app > *:not(canvas){display:none !important}")
+        # Also hide 3D tactical overlays (predicted trajectory lines & targeting/engagement
+        # rays) so clean no-HUD captures show pure hulls, plumes, and ordnance.
+        self.page.evaluate("""() => {
+            const v = window.visualizer;
+            v?.trackControl?.set?.('off');
+            if (v?.contacts) v.contacts.enabled = false;
+            if (v?.scene?.weapons?.engagements) v.scene.weapons.engagements.enabled = false;
+        }""")
 
     def seek(self, t: float) -> None:
         # Re-pause first: under load the viewer's auto-play timer can fire

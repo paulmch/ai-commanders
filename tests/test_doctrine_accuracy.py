@@ -689,7 +689,7 @@ class TestFormationDoctrine:
             _build(sim, 'att', 'cruiser_torpedo', 'beta', fleet, range_km, 0, -1)
             launched, hits = 0, 0
             for _ in range(6000):
-                if launched < 6:
+                if launched < 7:
                     if sim.inject_command('att', {'type': 'launch_torpedo',
                                                   'target_id': 'victim'}):
                         launched += 1
@@ -697,7 +697,7 @@ class TestFormationDoctrine:
                 for ev in sim.step():
                     if ev.event_type == SimulationEventType.TORPEDO_IMPACT:
                         hits += 1
-                if launched >= 6 and not sim.torpedoes:
+                if launched >= 7 and not sim.torpedoes:
                     break
             for _ in range(80):              # a dying hulk's fuse runs out
                 if victim.is_destroyed or not victim.is_dying:
@@ -706,29 +706,29 @@ class TestFormationDoctrine:
             return hits, victim.is_destroyed or victim.is_dying
 
         (alone, alone_killed), (walled, _) = wall(0, 1200), wall(8, 1200)
-        assert alone >= 5, f"lone battleship now stops salvos ({alone}/6 hit)"
-        assert alone_killed, "a lone battleship now survives a 6-round salvo"
-        assert walled == 4 and walled < alone, (
-            f"8-escort wall no longer reduces leakage ({walled}/6 vs {alone}/6) "
+        assert alone >= 6, f"lone battleship now stops salvos ({alone}/7 hit)"
+        assert alone_killed, "a lone battleship now survives a 7-round salvo"
+        assert walled == 1 and walled < alone, (
+            f"8-escort wall no longer cuts leakage ({walled}/7 vs {alone}/7) "
             "- the formation doctrine numbers are stale"
         )
         short, short_killed = wall(8, 450)
-        assert short == 2 and not short_killed, (
-            f"a 450 km salvo behind 8 escorts now lands {short}/6 "
+        assert short == 0 and not short_killed, (
+            f"a 450 km salvo behind 8 escorts now lands {short}/7 "
             f"(victim destroyed: {short_killed}) - the doctrine's short-salvo claim is stale")
 
 
 class TestTorpedoSizingDoctrine:
     def test_salvo_sizing(self, fleet):
         """Admiral doctrine SIZING: at moderate closure (~22 GJ/round) against
-        lone evading targets, 4 rounds kill a destroyer, 6 kill anything up to
+        lone evading targets, 5 rounds kill a destroyer, 7 kill anything up to
         a dreadnought, 1-2 only wound. Measured seeds 21-23 from 450 km: kills
-        2 rounds 0/3 on a destroyer, 4 rounds 3/3 on a destroyer and 0/3 on a
-        cruiser, battleship or dreadnought, 6 rounds 3/3 on each (a dying hulk
+        2 rounds 0/3 on a destroyer, 5 rounds 3/3 on a destroyer and 0/3 on a
+        cruiser, battleship or dreadnought, 7 rounds 3/3 on each (a dying hulk
         counts once its fuse runs out). Pinned on seed 23."""
         from src.llm.prompts import ADMIRAL_TORPEDO_DOCTRINE
         text = " ".join(ADMIRAL_TORPEDO_DOCTRINE.split())
-        assert ("~22 GJ/round, evading targets): 4 rounds kill a destroyer; 6 rounds kill "
+        assert ("~22 GJ/round, evading targets): 5 rounds kill a destroyer; 7 rounds kill "
                 "anything up to a dreadnought; 1-2 rounds wound only") in text
 
         def salvo(hull, rounds):
@@ -757,10 +757,10 @@ class TestTorpedoSizingDoctrine:
         gj, killed = salvo('destroyer', 2)
         assert len(gj) == 2 and not killed
         assert all(18.0 < g < 26.0 for g in gj), gj
-        assert salvo('destroyer', 4)[1]
-        assert not salvo('cruiser', 4)[1]
+        assert salvo('destroyer', 5)[1]
+        assert not salvo('cruiser', 5)[1]
         for hull in ('cruiser', 'battleship', 'dreadnought'):
-            assert salvo(hull, 6)[1], hull
+            assert salvo(hull, 7)[1], hull
 
 
 # =============================================================================

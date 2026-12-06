@@ -1072,6 +1072,7 @@ class TorpedoLauncher:
     # Magazine rounds (hull_mounts launcher ``rounds`` indices) already
     # ejected from this tube, in launch order (src/torpedo_launch.py).
     fired_rounds: list = field(default_factory=list, repr=False, compare=False)
+    lost_rounds: set = field(default_factory=set, repr=False, compare=False)
 
     def calculate_release_distance(
         self,

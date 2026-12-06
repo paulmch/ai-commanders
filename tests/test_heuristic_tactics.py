@@ -683,7 +683,14 @@ def test_the_formation_throttle_is_what_the_ship_flies():
 # nobody's threat; the legacy captain itself is unchanged. With
 # AIC_LAUNCH_SEQUENCE=0 the stream still hashes to the previous pin fc73668f...;
 # same hash on Python 3.11 and 3.12.)
-LEGACY_GOLDEN_SHA256 = "19b4f46900932c1fbceb2cbe336d0575a0d82fe14db1c8266112f9572b4a1875"
+# (Re-pinned for fleet-coordinated focus-fire PD + torpedo laser-ablation
+# recoil and seeker-kill cutoff deflection: PD turrets share salvo triage per
+# faction and early-blinded torpedoes drift off-axis; legacy captain unchanged.)
+# (Re-pinned for physical impact momentum transfer and escaping-gas hull vents
+# (src/impact_physics.py): kinetic hits impart linear/angular momentum and
+# penetrating breaches/cook-offs vent gas with rocket reaction thrust; legacy
+# captain itself is unchanged.)
+LEGACY_GOLDEN_SHA256 = "8b6932bcfcdec2b99b3b7c91fda9d8e71a731ff08c9726ef53b44791fad40f07"
 
 
 def test_legacy_battle_event_stream_is_pinned(tmp_path):

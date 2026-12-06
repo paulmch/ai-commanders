@@ -153,6 +153,7 @@ const VENT_TAU = { atmo: 16, fuel: 40, coolant: 26, fire: 9 };
  * compartment empties. Zero before the breach and once it has run dry.
  */
 export function ventTau(mark) {
+  if (Number.isFinite(mark.ventTau) && mark.ventTau > 0) return mark.ventTau;
   return (VENT_TAU[mark.vent] || 16) * (0.7 + 0.6 * mark.ventSize);
 }
 
@@ -317,10 +318,44 @@ export function buildDamageTimeline(rec, opts = {}) {
   const kineticPen = [];        // {ship, t, dmg, penetrated}
   const torpPen = new Map();    // torpedo id -> penetrated
   const penTicks = [];          // legacy penetration events: {ship, t}
+  const penVentByOrdnance = new Map();  // ordnance_id -> physical vent spec
+  const penVentsByTick = [];            // {ship, t, spec}
+  const penHitByOrdnance = new Map();   // ordnance_id -> physical hit/cone spec
+  const penHitsByTick = [];             // {ship, t, spec}
   const warheads = new Map();   // torpedo id -> launch warhead_gj
   const wreckEvents = [];
   const blastEvents = [], reactorBlasts = [], cookoffEvents = [];
   const gunShots = new Map();   // ship -> Map(slot -> [t]) (non-spinal guns)
+  const extractVentSpec = (d) => {
+    if (!d || !d.vent_kind) return null;
+    const dir = Array.isArray(d.vent_local_dir) && d.vent_local_dir.length === 3
+      ? d.vent_local_dir.map(Number) : null;
+    return {
+      kind: d.vent_kind,
+      tau: Number(d.vent_tau_s) || 0,
+      size: Number(d.vent_size) || 0,
+      dir: dir && dir.every(Number.isFinite) ? dir : null,
+      axial: Number.isFinite(d.vent_axial) ? Number(d.vent_axial) : null,
+    };
+  };
+  const extractHitSpec = (d) => {
+    if (!d) return null;
+    const pos = Array.isArray(d.hit_local_pos) && d.hit_local_pos.length === 3
+      ? d.hit_local_pos.map(Number) : null;
+    const dir = Array.isArray(d.hit_local_dir) && d.hit_local_dir.length === 3
+      ? d.hit_local_dir.map(Number) : null;
+    const hasPos = pos && pos.every(Number.isFinite);
+    const hasDir = dir && dir.every(Number.isFinite);
+    const hasThrough = typeof d.through_penetration === 'boolean';
+    if (!hasPos && !hasDir && !hasThrough) return null;
+    return {
+      pos: hasPos ? pos : null,
+      dir: hasDir ? dir : null,
+      axial: Number.isFinite(d.hit_axial) ? Number(d.hit_axial) : null,
+      flank: typeof d.hit_flank === 'string' ? d.hit_flank : null,
+      through: hasThrough ? d.through_penetration : undefined,
+    };
+  };
   for (const e of events) {
     const d = e.data || {};
     const type = e.event_type;
@@ -333,6 +368,16 @@ export function buildDamageTimeline(rec, opts = {}) {
     } else if (type === 'penetration') {
       if (d.ordnance_id) torpPen.set(d.ordnance_id, true);
       else penTicks.push({ ship: e.ship_id, t: e.timestamp });
+      const vs = extractVentSpec(d);
+      if (vs) {
+        if (d.ordnance_id) penVentByOrdnance.set(d.ordnance_id, vs);
+        else penVentsByTick.push({ ship: e.ship_id, t: e.timestamp, spec: vs });
+      }
+      const hs = extractHitSpec(d);
+      if (hs) {
+        if (d.ordnance_id) penHitByOrdnance.set(d.ordnance_id, hs);
+        else penHitsByTick.push({ ship: e.ship_id, t: e.timestamp, spec: hs });
+      }
     } else if (type === 'torpedo_launched') {
       warheads.set(d.torpedo_id, d.warhead_gj || 0);
     } else if (type === 'ship_dying') {
@@ -446,17 +491,40 @@ export function buildDamageTimeline(rec, opts = {}) {
     return m;
   };
 
+  const findPhysVent = (shipId, t, ordnanceId) => {
+    if (ordnanceId && penVentByOrdnance.has(ordnanceId)) return penVentByOrdnance.get(ordnanceId);
+    const hit = penVentsByTick.find(p => p.ship === shipId && Math.abs(p.t - t) < 1e-6);
+    return hit ? hit.spec : null;
+  };
+  const findPhysHit = (shipId, t, ordnanceId, d) => {
+    const base = extractHitSpec(d);
+    const pen = (ordnanceId && penHitByOrdnance.get(ordnanceId))
+      || penHitsByTick.find(p => p.ship === shipId && Math.abs(p.t - t) < 1e-6)?.spec
+      || null;
+    if (!base && !pen) return null;
+    return {
+      pos: base?.pos || pen?.pos || null,
+      dir: base?.dir || pen?.dir || null,
+      axial: base?.axial ?? pen?.axial ?? null,
+      flank: base?.flank || pen?.flank || null,
+      through: pen?.through !== undefined ? pen.through : base?.through,
+    };
+  };
+
   for (const e of events) {
     const d = e.data || {};
     if (e.event_type === 'hit') {
       const shooterId = d.shooter_id || d.source_ship_id;
       const shooter = shooterId ? shipStateAt(trace, shooterId, e.timestamp) : null;
+      const physVent = extractVentSpec(d) || findPhysVent(e.ship_id, e.timestamp, d.projectile_id);
+      const physHit = findPhysHit(e.ship_id, e.timestamp, d.projectile_id, d);
       addMark(e.ship_id, {
         t: impactTime(e), eventT: e.timestamp, kind: 'slug',
         section: normSection(d.hit_location),
         energy: d.kinetic_energy_gj || 1,
         penetrated: !!d.penetrated, critical: !!d.critical_hit,
-        angle: d.impact_angle_deg || 0, ordnanceId: d.projectile_id || null
+        angle: d.impact_angle_deg || 0, ordnanceId: d.projectile_id || null,
+        physVent, physHit,
       }, shooter ? shooter.pos : null);
     } else if (e.event_type === 'torpedo_impact') {
       const target = d.target_id || e.ship_id;
@@ -470,11 +538,14 @@ export function buildDamageTimeline(rec, opts = {}) {
       // Older recordings carry no explosive split: a round launched with a
       // warhead is an explosive one, everything else a kinetic penetrator
       const explosive = d.explosive_damage_gj ?? ((warheads.get(d.torpedo_id) || 0) > 0 ? dmg : 0);
+      const physVent = extractVentSpec(d) || findPhysVent(target, e.timestamp, d.torpedo_id);
+      const physHit = findPhysHit(target, e.timestamp, d.torpedo_id, d);
       addMark(target, {
         t: e.timestamp, eventT: e.timestamp, kind: 'torpedo',
         section: normSection(d.hit_location),
         energy: dmg, penetrated: !!pen, critical: false, explosive,
-        speed: d.impact_speed_kps || 0, ordnanceId: d.torpedo_id || null
+        speed: d.impact_speed_kps || 0, ordnanceId: d.torpedo_id || null,
+        physVent, physHit,
       }, torpLast.get(d.torpedo_id) || null);
     }
   }
@@ -507,7 +578,8 @@ export function buildDamageTimeline(rec, opts = {}) {
     ensure(e.ship_id).cookoffs.push({ t: e.timestamp, gj, torpedoes: d.torpedoes_lost || 0, name: d.module_name || 'magazine' });
     addMark(e.ship_id, {
       t: e.timestamp + COOKOFF_DELAY_S, eventT: e.timestamp, kind: 'cookoff', section: 'lateral',
-      energy: 8 + 4 * gj, penetrated: true, critical: false, forceVent: 'fire'
+      energy: 8 + 4 * gj, penetrated: true, critical: false, forceVent: 'fire',
+      physVent: extractVentSpec(d),
     }, null);
   }
 
@@ -898,14 +970,58 @@ function finishMark(m, sd) {
     m.aim.axial = Math.max(-0.4, Math.min(0.42, axial));
   }
 
-  // What comes out of the hole: modules hit at the same tick decide
-  if (m.forceVent) m.vent = m.forceVent;
-  else {
-    const near = sd.modules.filter(x => Math.abs(x.t - m.eventT) < 0.51).map(x => x.name);
-    m.vent = ventKind(near, m.penetrated);
-    m.modules = near;
+  // Exact 3D body-frame strike geometry from the sim (when recorded): aligns
+  // both stopped craters and penetrating breaches with the simulated impact
+  // point, ray direction, and far-side through-penetration.
+  if (m.physHit) {
+    if (m.physHit.pos) {
+      m.hitPos = m.physHit.pos;
+      const [hx, hy, hz] = m.physHit.pos;
+      const rLat = Math.hypot(hx, hy);
+      if (rLat > 0.05) m.aim.azimuth = Math.atan2(hy, hx);
+      if (m.section === 'nose' || m.section === 'tail') {
+        m.aim.radial = Math.min(0.85, Math.max(0.05, rLat));
+      } else {
+        m.aim.axial = Math.max(-0.44, Math.min(0.44, hz * 0.5));
+      }
+    }
+    if (m.physHit.dir) m.hitDir = m.physHit.dir;
+    if (m.section === 'lateral' && Number.isFinite(m.physHit.axial)) {
+      m.aim.axial = Math.max(-0.44, Math.min(0.44, m.physHit.axial));
+    }
+    if (typeof m.physHit.through === 'boolean') {
+      m.throughPenetration = m.physHit.through;
+    }
   }
-  m.ventSize = m.vent ? Math.min(1, 0.45 + 0.08 * E + (m.kind === 'breach' ? 0.35 : 0)) : 0;
+
+  // What comes out of the hole: physical vent metadata from the sim takes
+  // precedence (so the 3D jet aligns with the real thrust vector & blowdown
+  // decay); older recordings fall back to same-tick module inference.
+  if (m.physVent) {
+    m.vent = m.physVent.kind;
+    m.ventSize = m.physVent.size > 0
+      ? m.physVent.size
+      : Math.min(1, 0.45 + 0.08 * E + (m.kind === 'breach' ? 0.35 : 0));
+    if (m.physVent.tau > 0) m.ventTau = m.physVent.tau;
+    if (m.physVent.dir) {
+      m.ventDir = m.physVent.dir;
+      const [vx, vy] = m.physVent.dir;
+      if (m.section === 'lateral' && Math.hypot(vx, vy) > 0.05) {
+        m.aim.azimuth = Math.atan2(vy, vx);
+      }
+    }
+    if (m.section === 'lateral' && Number.isFinite(m.physVent.axial)) {
+      m.aim.axial = Math.max(-0.42, Math.min(0.42, m.physVent.axial));
+    }
+  } else {
+    if (m.forceVent) m.vent = m.forceVent;
+    else {
+      const near = sd.modules.filter(x => Math.abs(x.t - m.eventT) < 0.51).map(x => x.name);
+      m.vent = ventKind(near, m.penetrated);
+      m.modules = near;
+    }
+    m.ventSize = m.vent ? Math.min(1, 0.45 + 0.08 * E + (m.kind === 'breach' ? 0.35 : 0)) : 0;
+  }
   m.debris = m.kind === 'torpedo' ? 22 : m.kind === 'secondary' ? 12 : m.kind === 'breach' ? 10 :
     m.kind === 'cookoff' ? 26 : m.kind === 'scorch' ? 0 :
     m.kind === 'pop' ? 4 : Math.min(10, 3 + Math.round(E * 0.8));

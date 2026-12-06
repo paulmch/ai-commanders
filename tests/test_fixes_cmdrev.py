@@ -82,7 +82,7 @@ def test_live_battle_interrupted_by_ctrl_c_stops_buying_calls_and_closes_its_led
          "--spend-limit", "5", "--ledger", str(ledger), "--name", name, "--no-linger", "--quiet",
          "--port", str(18000 + os.getpid() % 1000), "--sim-step-delay", "0.02"],
         cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    output = ROOT / "visualizer/public/recordings" / f"{name}.json"
+    output = ROOT / "visualizer/public/recordings" / f"{name}.json.gz"
     report_dir = ROOT / "data/recordings" / name
     try:
         for line in proc.stdout:            # blocking read: wait for checkpoint 3
@@ -94,7 +94,8 @@ def test_live_battle_interrupted_by_ctrl_c_stops_buying_calls_and_closes_its_led
         lines = [json.loads(x) for x in ledger.read_text().splitlines()]
         close = [x for x in lines if x["event"] == "close"]
         assert close and close[0]["status"] == "interrupted", rest[-2000:]
-        recording = json.loads(output.read_text())
+        from src.recording_io import load_recording, sidecar_path
+        recording = load_recording(output)
         calls = [e for e in recording["events"] if e["event_type"] == "model_call"]
         assert close[0]["calls"] == len(calls)
         assert recording["result_reason"].startswith("Interrupted")
@@ -104,7 +105,7 @@ def test_live_battle_interrupted_by_ctrl_c_stops_buying_calls_and_closes_its_led
     finally:
         if proc.poll() is None:
             proc.kill()
-        for path in (output, output.with_suffix(".draft.json")):
+        for path in (output, sidecar_path(output)):
             path.unlink(missing_ok=True)
         if report_dir.exists():
             import shutil

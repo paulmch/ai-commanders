@@ -82,6 +82,10 @@ export class Interpolator {
    */
   static interpolateShips(frame0, frame1, alpha) {
     const result = {};
+    // Some recordings begin at the end of the first tick. Back up from
+    // that sample at its velocity; a Hermite cubic is only for its interval.
+    const before = Math.min(0, alpha) * (frame1.t - frame0.t);
+    alpha = Math.max(0, alpha);
 
     if (!frame0.ships || !frame1.ships) return result;
 
@@ -100,18 +104,19 @@ export class Interpolator {
         continue;
       }
 
-      // Attitude: with a recorded `up` on both frames the hull frames are
-      // slerped as rotations (nose and roll together); without it only the
-      // nose is known and the viewer keeps its implicit roll
+      // Slerp nose and roll together. When a frame omits roll (often the
+      // opening frame), use the adjacent dorsal axis on that frame too.
       let forward, up = null;
-      if (validUp(state0.up) && validUp(state1.up) && state0.fwd && state1.fwd) {
+      const up0 = validUp(state0.up), up1 = validUp(state1.up);
+      if ((up0 || up1) && state0.fwd && state1.fwd) {
         forward = [0, 0, 1]; up = [0, 1, 0];
-        interpAttitude(state0.fwd, state0.up, state1.fwd, state1.up, alpha, forward, up);
+        interpAttitude(state0.fwd, up0 || up1, state1.fwd, up1 || up0, alpha, forward, up);
       } else {
         forward = this.slerpVec3(state0.fwd, state1.fwd, alpha);
       }
       result[shipId] = {
-        position: frame1.t - frame0.t > 0 && state0.vel && state1.vel
+        position: before < 0 ? state0.pos.map((p, k) => p + before * (state0.vel?.[k] ?? 0))
+          : frame1.t - frame0.t > 0 && state0.vel && state1.vel
           ? this.hermiteVec3(state0.pos, state0.vel, state1.pos, state1.vel, frame1.t - frame0.t, alpha)
           : this.lerpVec3(state0.pos, state1.pos, alpha),
         velocity: this.lerpVec3(state0.vel, state1.vel, alpha),

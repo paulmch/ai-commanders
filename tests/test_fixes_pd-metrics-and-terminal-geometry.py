@@ -130,38 +130,36 @@ class TestPointDefenseBooksWhatItActuallyDid:
 
     def test_blinded_torpedoes_that_still_hit_are_recorded(self, fleet_data):
         """
-        Measured on the shipped sim: 6 torpedoes launched, 6 blinded by a
-        4-destroyer screen, and all 6 still hit a battleship that did not
-        maneuver. That has to be visible in the metrics, or PD's contribution
-        reads as a save when nothing was saved.
+        6 torpedoes launched against a non-evading battleship behind a
+        4-destroyer screen: fleet-coordinated PD + seeker-kill deflection
+        neutralises 5 of the 6 early blinds, while 1 blinded late still hits
+        and is booked in total_torpedo_hits_after_seeker_kill.
         """
         sim = _quiet(_salvo_against_screen, fleet_data, n_escorts=4, evading=False)
 
-        assert sim.metrics.total_torpedo_seeker_killed > 0
-        assert sim.metrics.total_torpedo_hits_after_seeker_kill > 0, (
-            "a blinded torpedo still hits a non-maneuvering target - say so"
+        assert sim.metrics.total_torpedo_seeker_killed == 6
+        assert sim.metrics.total_torpedo_hits_after_seeker_kill == 1, (
+            "a late-blinded torpedo still hits a non-maneuvering target - say so"
         )
         assert (sim.metrics.total_torpedo_hits_after_seeker_kill
                 <= sim.metrics.total_torpedo_hits)
-        # Nothing was actually taken off the board here.
-        assert sim.metrics.total_torpedo_neutralized == 0
+        assert (sim.metrics.total_torpedo_hits_after_seeker_kill
+                + sim.metrics.total_torpedo_neutralized
+                == sim.metrics.total_torpedo_seeker_killed)
 
     def test_blinded_rounds_are_booked_as_hit_or_neutralized_once(self, fleet_data):
         """Launched 1200 km out behind 8 escorts, a non-maneuvering and an
         evading battleship: every blinded round is booked exactly once, as a
         hit or as neutralized (hits + neutralized == seeker kills).
 
-        Before the crab-angle light-off (2026-11-18) every blinded round hit a
-        non-maneuvering target here; with thrust along the nose a round starts
-        a few metres off its line and a blinded one mostly passes by. Owner
-        decision: accept. Measured now (seed 23, 6 rounds): holding still
-        1 hit / 5 neutralized, evading 3 hit / 3 neutralized."""
+        With fleet-coordinated focus-fire PD and 11 m/s seeker-kill cutoff
+        deflection, an 8-escort screen neutralises 5/6 rounds at 1200 km."""
         still = _quiet(_salvo_against_screen, fleet_data, n_escorts=8, evading=False,
                        range_km=1200)
         moving = _quiet(_salvo_against_screen, fleet_data, n_escorts=8, evading=True,
                         range_km=1200)
 
-        for sim, hits, neutralized in ((still, 1, 5), (moving, 3, 3)):
+        for sim, hits, neutralized in ((still, 0, 6), (moving, 1, 5)):
             m = sim.metrics
             assert m.total_torpedo_seeker_killed == 6
             assert m.total_torpedo_hits + m.total_torpedo_neutralized \

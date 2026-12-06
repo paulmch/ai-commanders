@@ -70,10 +70,10 @@ const ADDITIVE = {
 
 const HEAT_GLSL = /* glsl */`
   vec3 heatRamp(float h) {
-    vec3 c1 = vec3(0.55, 0.05, 0.01);
-    vec3 c2 = vec3(1.7, 0.45, 0.07);
-    vec3 c3 = vec3(2.5, 1.5, 0.6);
-    vec3 c4 = vec3(3.2, 2.9, 2.5);
+    vec3 c1 = vec3(0.65, 0.04, 0.008);
+    vec3 c2 = vec3(1.95, 0.42, 0.05);
+    vec3 c3 = vec3(2.85, 1.65, 0.55);
+    vec3 c4 = vec3(3.8, 3.4, 2.9);
     if (h < 0.2) return c1 * (h / 0.2);
     if (h < 0.55) return mix(c1, c2, (h - 0.2) / 0.35);
     if (h < 1.0) return mix(c2, c3, (h - 0.55) / 0.45);
@@ -127,7 +127,10 @@ const _basis = { x: [0, 0, 0], y: [0, 0, 0], z: [0, 0, 0] };
 // ---------------------------------------------------------------------------
 // Materials (shared across ships: one program each, compiled at warm-up)
 // ---------------------------------------------------------------------------
-function craterMaterial(uNow) {
+function craterMaterial(uNow, { instanced = true } = {}) {
+  const mvExpr = instanced
+    ? 'modelViewMatrix * instanceMatrix * vec4(position, 1.0)'
+    : 'modelViewMatrix * vec4(position, 1.0)';
   return new THREE.ShaderMaterial({
     uniforms: { uNow, uNoise: { value: getNoiseTexture() } },
     vertexShader: /* glsl */`
@@ -142,7 +145,7 @@ function craterMaterial(uNow) {
         vUv = uv;
         vInfo = aCrater;
         vAge = uNow - aCrater.x;
-        vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        vec4 mv = ${mvExpr};
         gl_Position = projectionMatrix * mv;
         if (vAge < 0.0) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
         #include <logdepthbuf_vertex>
@@ -180,17 +183,21 @@ function craterMaterial(uNow) {
         float spread = 0.3 + 0.45 * clamp(heat, 0.0, 1.2);
         float core = 1.0 - smoothstep(0.0, spread, rr);
         float lip = exp(-dmgSq((rr - 0.38) / 0.1)) * smoothstep(0.25, 0.7, m.r + 0.25 * m.g);
-        // the breach rim glows in torn segments, never a clean HUD-like ring
-        float rim = breached * exp(-dmgSq((rr - 0.22) / 0.06)) * smoothstep(0.3, 0.62, m.g * 0.8 + n.b * 0.5);
-        float mask = max(core * (0.55 + 0.7 * m.r) * (1.0 - hole * 0.85), max(lip * (0.5 + 0.9 * m.r), rim * 1.3));
+        // the breach rim glows in torn molten segments with radial slag veins
+        float rim = breached * exp(-dmgSq((rr - 0.22) / 0.065)) * smoothstep(0.26, 0.62, m.g * 0.8 + n.b * 0.5);
+        float veins = breached * exp(-dmgSq((rr - 0.34) / 0.14)) * smoothstep(0.66, 0.86, abs(sin(ang * 7.0 + m.r * 5.0)) * m.b);
+        float mask = max(core * (0.58 + 0.72 * m.r) * (1.0 - hole * 0.85), max(lip * (0.55 + 0.95 * m.r), max(rim * 1.45, veins * 0.9)));
         float h = heat * mask;
         vec3 glow = heatRamp(h) * smoothstep(0.015, 0.1, h);
         // gouged bare metal round the bowl catches a little light
         float gouge = exp(-dmgSq((rr - 0.5) / 0.12)) * (0.4 + 0.6 * m.g) * (1.0 - hole);
-        glow += vec3(0.05, 0.05, 0.055) * gouge;
+        glow += vec3(0.07, 0.07, 0.078) * gouge;
         gl_FragColor = vec4(glow, a * (1.0 - 0.5 * gouge));
       }`,
-    side: THREE.DoubleSide,
+    side: instanced ? THREE.DoubleSide : THREE.FrontSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
     ...PREMULT
   });
 }
@@ -250,17 +257,20 @@ function ventMaterial(uNow, uTime) {
       void main() {
         #include <logdepthbuf_fragment>
         float t = vAlong;
-        vec4 n = texture2D(uNoise, vec2(vUv.x * 2.0 + vSeed, t * 0.8 - uTime * 1.1 + vSeed * 3.0));
-        vec4 n2 = texture2D(uNoise, vec2(vUv.x * 3.0 - vSeed, t * 1.6 - uTime * 1.9));
-        float body = pow(max(1.0 - t, 0.0), 2.2) * smoothstep(0.0, 0.04, t);
-        float edge = pow(vEdge, 2.6);
-        // filaments: the jet tears into streaks as it expands
-        float wisps = smoothstep(0.25, 0.75, n.r * 0.65 + n2.g * 0.6 - t * 0.25) * 1.6 + 0.1;
-        vec3 col = vType < 0.5 ? vec3(0.78, 0.86, 1.0)
-                 : vType < 1.5 ? vec3(0.6, 0.92, 1.0)
-                 : vType < 2.5 ? vec3(1.0, 0.86, 0.6)
-                 : vec3(1.6, 0.62, 0.18);
-        col += vec3(0.8, 0.8, 0.85) * exp(-t * 14.0);    // bright throat
+        vec4 n = texture2D(uNoise, vec2(vUv.x * 2.2 + vSeed, t * 0.85 - uTime * 1.15 + vSeed * 3.0));
+        vec4 n2 = texture2D(uNoise, vec2(vUv.x * 4.2 - vSeed + n.g * 0.18, t * 1.7 - uTime * 2.05));
+        float body = pow(max(1.0 - t, 0.0), 1.9) * smoothstep(0.0, 0.10, t) * (1.0 - smoothstep(0.48, 1.0, t));
+        // Soft turbulent Fresnel silhouette: smoothstep drops to exact 0 well
+        // inside the cone's geometric rim so straight frustum borders vanish
+        // completely into billowing vacuum vapor filaments.
+        float edge = pow(vEdge, 3.2) * smoothstep(0.28 + 0.16 * t, 0.90, vEdge + (n.r - 0.5) * 0.24);
+        float wisps = smoothstep(0.22, 0.80, n.r * 0.58 + n2.g * 0.55 + n.b * 0.22 - t * 0.34) * 1.9 + 0.05;
+        vec3 col = vType < 0.5 ? vec3(0.76, 0.88, 1.0)
+                 : vType < 1.5 ? vec3(0.52, 0.94, 1.0)
+                 : vType < 2.5 ? vec3(1.0, 0.84, 0.56)
+                 : vec3(1.85, 0.58, 0.14);
+        // Incandescent breach throat fading into sunlit vacuum mist
+        col += mix(vec3(0.95, 0.85, 0.72), vec3(1.6, 0.95, 0.45), step(2.5, vType)) * exp(-t * 15.0);
         float a = body * edge * wisps * vStrength;
         gl_FragColor = vec4(col * a * uIntensity, 1.0);
       }`,
@@ -646,6 +656,152 @@ function clearSmokeSlot(S0, S1, S2, slot) {
   S0[o + 3] = 1e9;
 }
 
+/** Clip a 3D polygon (array of [x, y, z]) against the half-space sign * p[axis] <= limit. */
+function clipPolyPlane(poly, axis, sign, limit) {
+  const n = poly.length;
+  if (n < 3) return [];
+  const out = [];
+  let a = poly[n - 1];
+  let da = limit - sign * a[axis];
+  for (let i = 0; i < n; i++) {
+    const b = poly[i];
+    const db = limit - sign * b[axis];
+    if (db >= 0) {
+      if (da < 0) {
+        const t = da / (da - db);
+        out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
+      }
+      out.push(b);
+    } else if (da >= 0) {
+      const t = da / (da - db);
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
+    }
+    a = b;
+    da = db;
+  }
+  return out;
+}
+
+/**
+ * Project a crater decal onto the hull's own triangle mesh via Sutherland-Hodgman
+ * clipping against the oriented decal box [-radius, +radius]^2 x [-depth, +depth].
+ * Every emitted vertex lies strictly on an outward-facing hull facet (lifted by
+ * tiny `eps` along that facet's own normal), so craters wrap cleanly around bevels
+ * and pointy prows and never float past sharp edges into empty space.
+ */
+export function projectCraterTriangles(parts, center, normal, angle, radius, depth, eps, { allowFallback = false } = {}) {
+  let nx = normal.x, ny = normal.y, nz = normal.z;
+  const nl = Math.hypot(nx, ny, nz) || 1;
+  nx /= nl; ny /= nl; nz /= nl;
+  // Build orthonormal tangent frame (T, B, N) rotated by `angle`
+  const rx = Math.abs(nx) < 0.85 ? 1 : 0, ry = Math.abs(nx) < 0.85 ? 0 : 1, rz = 0;
+  let t0x = ry * nz - rz * ny, t0y = rz * nx - rx * nz, t0z = rx * ny - ry * nx;
+  const t0l = Math.hypot(t0x, t0y, t0z) || 1;
+  t0x /= t0l; t0y /= t0l; t0z /= t0l;
+  const b0x = ny * t0z - nz * t0y, b0y = nz * t0x - nx * t0z, b0z = nx * t0y - ny * t0x;
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  const tx = t0x * ca + b0x * sa, ty = t0y * ca + b0y * sa, tz = t0z * ca + b0z * sa;
+  const bx = -t0x * sa + b0x * ca, by = -t0y * sa + b0y * ca, bz = -t0z * sa + b0z * ca;
+
+  const cx = center.x, cy = center.y, cz = center.z;
+  const hx = Math.abs(tx) * radius + Math.abs(bx) * radius + Math.abs(nx) * depth;
+  const hy = Math.abs(ty) * radius + Math.abs(by) * radius + Math.abs(ny) * depth;
+  const hz = Math.abs(tz) * radius + Math.abs(bz) * radius + Math.abs(nz) * depth;
+  const minX = cx - hx, maxX = cx + hx;
+  const minY = cy - hy, maxY = cy + hy;
+  const minZ = cz - hz, maxZ = cz + hz;
+
+  const posOut = [];
+  const uvOut = [];
+  const invR = 0.5 / Math.max(radius, 1e-6);
+
+  for (let pi = 0; pi < (parts?.length || 0); pi++) {
+    const geom = parts[pi].geom;
+    const pos = geom?.attributes?.position;
+    if (!pos) continue;
+    const bb = geom.boundingBox;
+    if (bb && (bb.max.x < minX || bb.min.x > maxX || bb.max.y < minY || bb.min.y > maxY || bb.max.z < minZ || bb.min.z > maxZ)) {
+      continue;
+    }
+    const idx = geom.index;
+    const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+    const arr = pos.array;
+    const iarr = idx ? idx.array : null;
+    for (let ti = 0; ti < triCount; ti++) {
+      const i0 = (iarr ? iarr[ti * 3] : ti * 3) * 3;
+      const i1 = (iarr ? iarr[ti * 3 + 1] : ti * 3 + 1) * 3;
+      const i2 = (iarr ? iarr[ti * 3 + 2] : ti * 3 + 2) * 3;
+      const x0 = arr[i0], y0 = arr[i0 + 1], z0 = arr[i0 + 2];
+      const x1 = arr[i1], y1 = arr[i1 + 1], z1 = arr[i1 + 2];
+      const x2 = arr[i2], y2 = arr[i2 + 1], z2 = arr[i2 + 2];
+      if (Math.max(x0, x1, x2) < minX || Math.min(x0, x1, x2) > maxX
+        || Math.max(y0, y1, y2) < minY || Math.min(y0, y1, y2) > maxY
+        || Math.max(z0, z1, z2) < minZ || Math.min(z0, z1, z2) > maxZ) continue;
+      // Outward triangle normal; skip back-facing or nearly perpendicular facets
+      const e1x = x1 - x0, e1y = y1 - y0, e1z = z1 - z0;
+      const e2x = x2 - x0, e2y = y2 - y0, e2z = z2 - z0;
+      let tnx = e1y * e2z - e1z * e2y;
+      let tny = e1z * e2x - e1x * e2z;
+      let tnz = e1x * e2y - e1y * e2x;
+      const tnl = Math.hypot(tnx, tny, tnz);
+      if (tnl < 1e-10) continue;
+      tnx /= tnl; tny /= tnl; tnz /= tnl;
+      // Skip back-facing or steep grazing facets (> ~56 deg) so craters wrap
+      // cleanly over 45-deg chamfers without stretching along near-parallel faces
+      if (tnx * nx + tny * ny + tnz * nz < 0.55) continue;
+
+      // Transform triangle into decal-local coordinates
+      const d0x = x0 - cx, d0y = y0 - cy, d0z = z0 - cz;
+      const d1x = x1 - cx, d1y = y1 - cy, d1z = z1 - cz;
+      const d2x = x2 - cx, d2y = y2 - cy, d2z = z2 - cz;
+      let poly = [
+        [d0x * tx + d0y * ty + d0z * tz, d0x * bx + d0y * by + d0z * bz, d0x * nx + d0y * ny + d0z * nz],
+        [d1x * tx + d1y * ty + d1z * tz, d1x * bx + d1y * by + d1z * bz, d1x * nx + d1y * ny + d1z * nz],
+        [d2x * tx + d2y * ty + d2z * tz, d2x * bx + d2y * by + d2z * bz, d2x * nx + d2y * ny + d2z * nz]
+      ];
+      poly = clipPolyPlane(poly, 0, 1, radius);
+      poly = clipPolyPlane(poly, 0, -1, radius);
+      poly = clipPolyPlane(poly, 1, 1, radius);
+      poly = clipPolyPlane(poly, 1, -1, radius);
+      poly = clipPolyPlane(poly, 2, 1, depth);
+      poly = clipPolyPlane(poly, 2, -1, depth);
+      if (poly.length < 3) continue;
+
+      const ox = tnx * eps, oy = tny * eps, oz = tnz * eps;
+      const emit = (v) => {
+        posOut.push(
+          cx + tx * v[0] + bx * v[1] + nx * v[2] + ox,
+          cy + ty * v[0] + by * v[1] + ny * v[2] + oy,
+          cz + tz * v[0] + bz * v[1] + nz * v[2] + oz
+        );
+        uvOut.push(v[0] * invR + 0.5, v[1] * invR + 0.5);
+      };
+      for (let k = 1; k < poly.length - 1; k++) {
+        emit(poly[0]);
+        emit(poly[k]);
+        emit(poly[k + 1]);
+      }
+    }
+  }
+
+  // Fallback only for hits on external fittings not in `parts` (or bare test
+  // mocks with no part meshes); hull marks with no intersecting triangles are
+  // dropped rather than rendered as floating quads in empty space.
+  if (!posOut.length && (allowFallback || !parts || !parts.length)) {
+    const r = radius * 0.55;
+    const ox = nx * eps, oy = ny * eps, oz = nz * eps;
+    const q = (sx, sy) => [
+      cx + tx * sx * r + bx * sy * r + ox,
+      cy + ty * sx * r + by * sy * r + oy,
+      cz + tz * sx * r + bz * sy * r + oz
+    ];
+    const p00 = q(-1, -1), p10 = q(1, -1), p11 = q(1, 1), p01 = q(-1, 1);
+    posOut.push(...p00, ...p10, ...p11, ...p00, ...p11, ...p01);
+    uvOut.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1);
+  }
+  return { pos: new Float32Array(posOut), uv: new Float32Array(uvOut) };
+}
+
 // ---------------------------------------------------------------------------
 // Per-ship view: craters, vents, sparks, arcs, smoke, flicker, radiators
 // ---------------------------------------------------------------------------
@@ -664,22 +820,21 @@ class ShipView {
     this.ventMarks = sd.marks.filter(m => m.vent);
     this._buildPartIndex();
 
-    // Craters: instanced decals in ship-local space
+    // Craters: single conformal hull-projected decal mesh per ship
     const cap = Math.max(1, Math.min(CRATER_CAP, sd.marks.length));
     this.craterCap = cap;
-    const cg = new THREE.InstancedBufferGeometry();
-    const plane = fx.planeGeom;
-    cg.index = plane.index;
-    cg.setAttribute('position', plane.attributes.position);
-    cg.setAttribute('uv', plane.attributes.uv);
-    const ca = new Float32Array(cap * 4);
-    for (let i = 0; i < cap; i++) ca[i * 4] = 1e9;
-    this.craterAttr = new THREE.InstancedBufferAttribute(ca, 4);
-    cg.setAttribute('aCrater', this.craterAttr);
-    this.craters = new THREE.InstancedMesh(cg, fx.craterMat, cap);
+    this.craterSlots = new Array(cap).fill(null);
+    this.craterVertCap = 256;
+    this.craterVertCount = 0;
+    const cg = new THREE.BufferGeometry();
+    cg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.craterVertCap * 3), 3));
+    cg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(this.craterVertCap * 2), 2));
+    cg.setAttribute('aCrater', new THREE.BufferAttribute(new Float32Array(this.craterVertCap * 4), 4));
+    cg.setDrawRange(0, 0);
+    this.craters = new THREE.Mesh(cg, fx.craterDecalMat || fx.craterMat);
     this.craters.frustumCulled = false;
     this.craters.renderOrder = 6;
-    this.craters.count = 0;
+    this.craters.visible = false;
     this.craters.userData.damageFx = true;
     group.add(this.craters);
 
@@ -805,7 +960,27 @@ class ShipView {
     const hx = Math.max(Math.abs(bb.min.x), bb.max.x), hy = Math.max(Math.abs(bb.min.y), bb.max.y);
     const o = new THREE.Vector3(), d = new THREE.Vector3();
     let hit = null;
-    if (m.aim.end !== 0) {
+    // When the recording carries exact 3D body-frame impact geometry (hitPos +
+    // hitDir), cast along the actual incoming ray through that hull point so
+    // the crater, vent, and damage cone share one exact strike location.
+    if (Array.isArray(m.hitPos) && Array.isArray(m.hitDir)) {
+      const len = bb.max.z - bb.min.z;
+      const mid = (bb.max.z + bb.min.z) / 2;
+      d.set(m.hitDir[0], m.hitDir[1], m.hitDir[2]);
+      if (d.lengthSq() > 1e-6) {
+        d.normalize();
+        const standOff = len + hx + hy + 1;
+        for (const shrink of [1, 0.65, 0.3]) {
+          const tx = m.hitPos[0] * hx * shrink;
+          const ty = m.hitPos[1] * hy * shrink;
+          const tz = mid + m.hitPos[2] * (len * 0.5) * shrink;
+          o.set(tx - d.x * standOff, ty - d.y * standOff, tz - d.z * standOff);
+          hit = this._cast(o, d);
+          if (hit) break;
+        }
+      }
+    }
+    if (!hit && m.aim.end !== 0) {
       for (const shrink of [1, 0.55, 0.2]) {
         const r = m.aim.radial * shrink;
         o.set(ca * r * hx, sa * r * hy, m.aim.end > 0 ? bb.max.z + 1 : bb.min.z - 1);
@@ -813,7 +988,7 @@ class ShipView {
         hit = this._cast(o, d);
         if (hit) break;
       }
-    } else {
+    } else if (!hit) {
       const len = bb.max.z - bb.min.z;
       const mid = (bb.max.z + bb.min.z) / 2;
       for (const shrink of [1, 0.7, 0.4, 0]) {
@@ -822,6 +997,12 @@ class ShipView {
         d.set(-ca, -sa, 0);
         hit = this._cast(o, d);
         if (hit) break;
+      }
+      if (!hit) {
+        // Slender hulls (e.g. frigate waist/taper): aim inward toward the hull centre
+        o.set(ca * (hx + 1), sa * (hy + 1), mid + m.aim.axial * len * 0.5);
+        d.set(-o.x, -o.y, mid - o.z).normalize();
+        hit = this._cast(o, d);
       }
     }
     if (!hit) {
@@ -879,11 +1060,25 @@ class ShipView {
 
   /**
    * Where a round that entered at `res` (hull-local point + outward
-   * normal) comes out of the far side, going straight through: {p, n}
-   * with n pointing out of the exit, or null when the hull is too deep
-   * along that line for a penetrator to get through (EXIT_MAX_BEAMS).
+   * normal) comes out of the far side: follows the recorded 3D penetration
+   * direction `m.hitDir` when available (else straight along `-res.n` for
+   * legacy recordings). Returns {p, n} with n pointing out of the exit, or
+   * null when the hull is too deep along that line.
    */
-  exitPoint(res) {
+  exitPoint(res, m = null) {
+    let travel = null;
+    if (m && Array.isArray(m.hitDir) && m.hitDir.length === 3) {
+      const td = new THREE.Vector3(m.hitDir[0], m.hitDir[1], m.hitDir[2]);
+      if (td.lengthSq() > 1e-6) travel = td.normalize();
+    }
+    if (travel) {
+      const o = new THREE.Vector3().copy(res.p).addScaledVector(travel, (this.L + this.W) * 2);
+      const hit = this._cast(o, travel.clone().negate());
+      if (!hit) return null;
+      const depth = hit.p.distanceTo(res.p);
+      if (depth < this.W * 0.18 || depth > (this.L + this.W) * 1.05) return null;
+      return { p: hit.p, n: travel };
+    }
     const o = new THREE.Vector3().copy(res.p).addScaledVector(res.n, -(this.L + this.W) * 2);
     const hit = this._cast(o, res.n.clone());
     if (!hit) return null;
@@ -903,10 +1098,7 @@ class ShipView {
       wroteCrater = true;
       if (m.vent && this.vents) wroteVent = this._writeVent(m, res) || wroteVent;
     }
-    if (wroteCrater) {
-      this.craters.instanceMatrix.needsUpdate = true;
-      this.craterAttr.needsUpdate = true;
-    }
+    if (wroteCrater) this._rebuildCraterGeometry();
     if (wroteVent) {
       this.vents.instanceMatrix.needsUpdate = true;
       this.ventAttr.needsUpdate = true;
@@ -921,19 +1113,68 @@ class ShipView {
     // dozen pixels long; a torpedo strike gouges wider than a slug
     const radius = W * (m.kind === 'pop' ? 0.16 : m.kind === 'torpedo' ? 0.15 : m.kind === 'scorch' ? 0.2 :
       m.kind === 'cookoff' ? 0.19 : 0.095) * (0.7 + 0.9 * m.severity);
-    _q.setFromUnitVectors(_Z, res.n);
-    _q2.setFromAxisAngle(_Z, hash01(m.seed, 11) * Math.PI * 2);
-    _q.multiply(_q2);
-    _v.copy(res.p).addScaledVector(res.n, W * 0.012 + radius * 0.06);
-    _s.set(radius * 2, radius * 2, 1);
-    _m.compose(_v, _q, _s);
-    this.craters.setMatrixAt(slot, _m);
-    const a = this.craterAttr.array;
-    a[slot * 4] = m.t;
-    a[slot * 4 + 1] = m.severity;
-    a[slot * 4 + 2] = hash01(m.seed, 12) * 97.0;
-    a[slot * 4 + 3] = m.penetrated ? 1 : 0;
-    this.craters.count = Math.max(this.craters.count, slot + 1);
+    let decal = m._decal && m._decalGroup === this.group ? m._decal : null;
+    if (!decal) {
+      const angle = hash01(m.seed, 11) * Math.PI * 2;
+      const depth = Math.max(radius * 0.85, W * 0.08);
+      const eps = Math.max(W * 0.0018, 1e-4);
+      decal = projectCraterTriangles(this.parts, res.p, res.n, angle, radius, depth, eps, { allowFallback: !!m.fitting });
+      m._decal = decal;
+      m._decalGroup = this.group;
+    }
+    this.craterSlots[slot] = {
+      pos: decal.pos,
+      uv: decal.uv,
+      t: m.t,
+      sev: m.severity,
+      seed: hash01(m.seed, 12) * 97.0,
+      breached: m.penetrated ? 1 : 0
+    };
+  }
+
+  _rebuildCraterGeometry() {
+    let total = 0;
+    for (let i = 0; i < this.craterSlots.length; i++) {
+      const s = this.craterSlots[i];
+      if (s) total += s.pos.length / 3;
+    }
+    this.craterVertCount = total;
+    const cg = this.craters.geometry;
+    if (total === 0) {
+      cg.setDrawRange(0, 0);
+      return;
+    }
+    if (total > this.craterVertCap) {
+      let cap = this.craterVertCap;
+      while (cap < total) cap *= 2;
+      this.craterVertCap = cap;
+      cg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(cap * 3), 3));
+      cg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cap * 2), 2));
+      cg.setAttribute('aCrater', new THREE.BufferAttribute(new Float32Array(cap * 4), 4));
+    }
+    const posArr = cg.attributes.position.array;
+    const uvArr = cg.attributes.uv.array;
+    const infoArr = cg.attributes.aCrater.array;
+    let vOff = 0;
+    for (let i = 0; i < this.craterSlots.length; i++) {
+      const s = this.craterSlots[i];
+      if (!s) continue;
+      const n = s.pos.length / 3;
+      posArr.set(s.pos, vOff * 3);
+      uvArr.set(s.uv, vOff * 2);
+      for (let k = 0; k < n; k++) {
+        const o = (vOff + k) * 4;
+        infoArr[o] = s.t;
+        infoArr[o + 1] = s.sev;
+        infoArr[o + 2] = s.seed;
+        infoArr[o + 3] = s.breached;
+      }
+      vOff += n;
+    }
+    cg.attributes.position.needsUpdate = true;
+    cg.attributes.uv.needsUpdate = true;
+    cg.attributes.aCrater.needsUpdate = true;
+    cg.setDrawRange(0, total);
   }
 
   _writeVent(m, res) {
@@ -941,9 +1182,22 @@ class ShipView {
     if (vi < 0) return false;
     const slot = vi % this.ventCap;
     const W = this.W;
-    // jet axis: surface normal, kicked sideways a little
-    _v.set(hash01(m.seed, 21) - 0.5, hash01(m.seed, 22) - 0.5, hash01(m.seed, 23) - 0.5).multiplyScalar(0.7);
-    _v2.copy(res.n).add(_v).normalize();
+    // jet axis: when the recording carries the physical breach thrust normal
+    // (m.ventDir), align the escaping gas plume with the real thrust vector
+    // while keeping it outward from the hull facet; legacy recordings use a
+    // seeded jitter around the surface normal.
+    if (Array.isArray(m.ventDir) && m.ventDir.length === 3) {
+      _v2.set(m.ventDir[0], m.ventDir[1], m.ventDir[2]);
+      if (_v2.lengthSq() > 1e-6) {
+        _v2.normalize();
+        if (_v2.dot(res.n) < 0.15) _v2.lerp(res.n, 0.45).normalize();
+      } else {
+        _v2.copy(res.n);
+      }
+    } else {
+      _v.set(hash01(m.seed, 21) - 0.5, hash01(m.seed, 22) - 0.5, hash01(m.seed, 23) - 0.5).multiplyScalar(0.7);
+      _v2.copy(res.n).add(_v).normalize();
+    }
     _q.setFromUnitVectors(_Y, _v2);
     const len = W * (0.5 + 0.8 * m.ventSize) * (m.vent === 'fire' ? 0.6 : 1);
     const wid = len * (m.vent === 'fire' ? 0.22 : 0.17);
@@ -1291,8 +1545,9 @@ class ShipView {
           e.pd = true;
           e.normal = new THREE.Vector3(p.x, p.y, 0);
           if (e.normal.lengthSq() < 1e-6) e.normal.set(0, 1, 0); else e.normal.normalize();
-          e.size = Math.max(this.W * 0.07, (e.rig?.s || 0.4) * 0.55);
-          e.local = new THREE.Vector3(p.x, p.y, p.z).addScaledVector(e.normal, e.size * 0.25);
+          e.size = Math.max(this.W * 0.055, (e.rig?.s || 0.4) * 0.42);
+          e.local = new THREE.Vector3(p.x, p.y, p.z).addScaledVector(e.normal, e.size * 0.06);
+          e.onRig = true;
         }
       } else if (w.kind === 'launcher') {
         // Torpedo tube: its launch door when the hull has them, else a
@@ -1302,7 +1557,12 @@ class ShipView {
         if (door?.closed) {
           e.normal = new THREE.Vector3(door.closed.x, door.closed.y, 0);
           if (e.normal.lengthSq() < 1e-6) e.normal.set(0, 1, 0); else e.normal.normalize();
-          e.local = door.closed.clone().addScaledVector(e.normal, this.W * 0.03);
+          // Raycast inward onto the actual launcher box skin so the scorch sits flush
+          const castO = door.closed.clone().addScaledVector(e.normal, this.W * 0.25);
+          const castD = e.normal.clone().negate();
+          const hit = this._cast(castO, castD);
+          if (hit) { e.local = hit.p.clone(); e.normal = hit.n.clone(); }
+          else e.local = door.closed.clone();
         } else {
           const az = hash01(this.seed, 1500 + (w.index || 0)) * Math.PI * 2;
           const z = (hash01(this.seed, 1600 + (w.index || 0)) - 0.4) * this.L * 0.5;
@@ -1325,13 +1585,24 @@ class ShipView {
           e.rig = rig;
           const rz = rig.mount.rotation.z;
           e.normal = new THREE.Vector3(-Math.sin(rz), Math.cos(rz), 0);
-          e.local = rig.mount.position.clone().addScaledVector(e.normal, (rig.s || 0.5) * 0.3);
-          e.size = (rig.s || 0.5) * 0.75;
+          e.local = rig.mount.position.clone().addScaledVector(e.normal, (rig.s || 0.5) * 0.14);
+          e.size = (rig.s || 0.5) * 0.48;
+          e.onRig = true;
         }
       } else if (w.kind === 'spinal') {
-        e.local = spinalMuzzleInto(ud, this.W, this.L, new THREE.Vector3());
-        e.normal = new THREE.Vector3(0, -0.45, 1).normalize();
-        e.size = this.W * 0.16;
+        // Snap spinal mount scorch onto actual hull/muzzle geometry: hulls
+        // without a spinal barrel (e.g. cruiser_torpedo) must never place a
+        // decal at the fallback muzzle point floating ahead of the nose.
+        const muzzle = ud.spinalMuzzle ? spinalMuzzleInto(ud, this.W, this.L, new THREE.Vector3()) : null;
+        const castO = muzzle
+          ? new THREE.Vector3(muzzle.x, muzzle.y, Math.max(muzzle.z, this.bbox.max.z) + 0.5)
+          : new THREE.Vector3(0, 0, this.bbox.max.z + 1.0);
+        const hit = this._cast(castO, new THREE.Vector3(0, 0, -1));
+        if (hit) {
+          e.local = hit.p.clone();
+          e.normal = hit.n.clone();
+          e.size = this.W * 0.14;
+        }
       } else if (w.kind === 'radiator' && panels.length) {
         const [sx, sy] = RADIATOR_SIDE[w.side] || RADIATOR_SIDE.dorsal;
         let best = -1, bd = -Infinity;
@@ -1344,30 +1615,48 @@ class ShipView {
       }
       if (e.local || e.rig || e.panel >= 0) this.wrecks.push(e);
     });
-    // scorch decals on the wrecked mounts (crater shader, time-gated by t0)
+    // scorch decals on the wrecked mounts (projected conformally onto the hull
+    // where possible so no scorch ever floats off a nose, edge, or removed gun)
     const decals = this.wrecks.filter(e => e.local);
     if (decals.length) {
       const n = Math.min(WRECK_CAP, decals.length);
-      const g = new THREE.InstancedBufferGeometry();
-      g.index = this.fx.planeGeom.index;
-      g.setAttribute('position', this.fx.planeGeom.attributes.position);
-      g.setAttribute('uv', this.fx.planeGeom.attributes.uv);
-      const a = new Float32Array(n * 4);
-      this.scorch = new THREE.InstancedMesh(g, this.fx.craterMat, n);
+      const eps = Math.max(this.W * 0.002, 1e-4);
+      const chunks = [];
+      let totalVerts = 0;
       for (let i = 0; i < n; i++) {
         const e = decals[i];
-        _q.setFromUnitVectors(Zl, e.normal);
-        _v.copy(e.local).addScaledVector(e.normal, this.W * 0.012);
-        _s.set(e.size * 2, e.size * 2, 1);
-        _m.compose(_v, _q, _s);
-        this.scorch.setMatrixAt(i, _m);
-        a[i * 4] = e.t; a[i * 4 + 1] = 1.5; a[i * 4 + 2] = hash01(this.seed, 1400 + i) * 97; a[i * 4 + 3] = 1;
+        const angle = hash01(this.seed, 1450 + i) * Math.PI * 2;
+        const depth = Math.max(e.size * 0.85, this.W * 0.08);
+        const dec = projectCraterTriangles(this.parts, e.local, e.normal, angle, e.size, depth, eps, { allowFallback: !!e.onRig });
+        if (!dec.pos.length) continue;
+        chunks.push({ pos: dec.pos, uv: dec.uv, t: e.t, seed: hash01(this.seed, 1400 + i) * 97 });
+        totalVerts += dec.pos.length / 3;
       }
-      g.setAttribute('aCrater', new THREE.InstancedBufferAttribute(a, 4));
-      this.scorch.frustumCulled = false;
-      this.scorch.renderOrder = 6;
-      this.scorch.userData.damageFx = true;
-      this.group.add(this.scorch);
+      if (totalVerts > 0) {
+        const pos = new Float32Array(totalVerts * 3);
+        const uv = new Float32Array(totalVerts * 2);
+        const info = new Float32Array(totalVerts * 4);
+        let vOff = 0;
+        for (const ch of chunks) {
+          const vn = ch.pos.length / 3;
+          pos.set(ch.pos, vOff * 3);
+          uv.set(ch.uv, vOff * 2);
+          for (let k = 0; k < vn; k++) {
+            const o = (vOff + k) * 4;
+            info[o] = ch.t; info[o + 1] = 1.5; info[o + 2] = ch.seed; info[o + 3] = 1;
+          }
+          vOff += vn;
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+        g.setAttribute('aCrater', new THREE.BufferAttribute(info, 4));
+        this.scorch = new THREE.Mesh(g, this.fx.craterDecalMat || this.fx.craterMat);
+        this.scorch.frustumCulled = false;
+        this.scorch.renderOrder = 6;
+        this.scorch.userData.damageFx = true;
+        this.group.add(this.scorch);
+      }
     }
   }
 
@@ -1409,7 +1698,7 @@ class ShipView {
     const visible = this.group.visible;
     this._updateSmoke(now);
     if (!visible) return;
-    this.craters.visible = this.craters.count > 0;
+    this.craters.visible = this.craterVertCount > 0;
 
     // sparks and arcs once the hull is failing
     if (st.sparks > 0.01) {
@@ -1437,7 +1726,6 @@ class ShipView {
     if (this.washGroup) { this.group.remove(this.washGroup); this.washMat.dispose(); this.washGroup = null; }
     this.group.remove(this.craters);
     this.craters.geometry.dispose();
-    this.craters.dispose();   // instance matrix buffer
     if (this.vents) { this.group.remove(this.vents); this.vents.geometry.dispose(); this.vents.dispose(); }
     if (this.sparks) {
       this.group.remove(this.sparks);
@@ -1454,7 +1742,7 @@ class ShipView {
       this.radDamage.clone.dispose();
     }
     this.wear?.dispose();
-    if (this.scorch) { this.group.remove(this.scorch); this.scorch.geometry.dispose(); this.scorch.dispose(); }
+    if (this.scorch) { this.group.remove(this.scorch); this.scorch.geometry.dispose(); }
     for (const e of this.wrecks || []) if (e.rig?.pitch) e.rig.pitch.visible = true;
   }
 }
@@ -1503,9 +1791,10 @@ export class DamageFX {
     this.lastNow = -Infinity;
 
     this.planeGeom = new THREE.PlaneGeometry(1, 1);
-    this.coneGeom = new THREE.CylinderGeometry(1, 0.16, 1, 14, 8, true).translate(0, 0.5, 0);
+    this.coneGeom = new THREE.CylinderGeometry(1, 0.16, 1, 24, 10, true).translate(0, 0.5, 0);
     this.chunkGeom = chunkGeometry();
-    this.craterMat = craterMaterial(this.uNow);
+    this.craterMat = craterMaterial(this.uNow, { instanced: true });
+    this.craterDecalMat = craterMaterial(this.uNow, { instanced: false });
     this.ventMat = ventMaterial(this.uNow, this.uTime);
     this.sparkMat = sparkMaterial(this.uNow);
     this.smokeMat = smokeMaterial(this.uNow);
@@ -1543,6 +1832,11 @@ export class DamageFX {
     cg.setAttribute('uv', this.planeGeom.attributes.uv);
     cg.setAttribute('aCrater', new THREE.InstancedBufferAttribute(new Float32Array(4), 4));
     warm.add(new THREE.InstancedMesh(cg, this.craterMat, 1));
+    const cdg = new THREE.BufferGeometry();
+    cdg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+    cdg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2));
+    cdg.setAttribute('aCrater', new THREE.BufferAttribute(new Float32Array(12), 4));
+    warm.add(new THREE.Mesh(cdg, this.craterDecalMat));
     const vg = new THREE.InstancedBufferGeometry();
     vg.index = this.coneGeom.index;
     for (const k of ['position', 'normal', 'uv']) vg.setAttribute(k, this.coneGeom.attributes[k]);
@@ -1764,9 +2058,12 @@ export class DamageFX {
         position: P, anchor, shipId: m.shipId, dir: strikeSpallDir(m, N, new THREE.Vector3()), kind: m.strike, category: 'damage',
         spawnTime: m.t, scale: impactScale(m, v.W), baseVel
       });
-      // A torpedo that goes through a narrow hull comes out the far side
-      if (m.strike === 'breach') {
-        const ex = v.exitPoint(res);
+      // A round that punches clean through the hull exits out the far side
+      // along its true 3D trajectory (or legacy torpedo breach on narrow hulls)
+      const shouldExit = m.throughPenetration === true
+        || (m.throughPenetration === undefined && m.strike === 'breach');
+      if (shouldExit) {
+        const ex = v.exitPoint(res, m);
         if (ex) {
           const XP = new THREE.Vector3(), XN = new THREE.Vector3();
           this.markWorld(m, ex, XP, XN, 1);
@@ -1923,7 +2220,7 @@ export class DamageFX {
     this.spall.mesh.dispose();
     this.spall.dispose();
     if (this._warm) { this.scene.remove(this._warm); this._warm = null; }
-    for (const m of [this.craterMat, this.ventMat, this.sparkMat, this.smokeMat, this.debrisMat, this.edgeMat, this.probe.material, this._warmWear]) m.dispose();
+    for (const m of [this.craterMat, this.craterDecalMat, this.ventMat, this.sparkMat, this.smokeMat, this.debrisMat, this.edgeMat, this.probe.material, this._warmWear]) m.dispose();
     for (const g of [this.planeGeom, this.coneGeom, this.chunkGeom]) g.dispose();
     if (this.scene.userData.damageFX === this) delete this.scene.userData.damageFX;
     this.timeline = null;

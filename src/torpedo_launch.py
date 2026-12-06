@@ -293,8 +293,8 @@ def launcher_mount(sim: Any, ship: Any, launcher_index: int):
 
 def pick_round(sim: Any, ship: Any, launcher_index: int, tube: Any, target: Any,
                time_s: float = 0.0) -> int:
-    """Which of the tube's magazine rounds leaves next: of the rounds not yet
-    fired, the one nearest the target's side of the hull (its body position
+    """Which of the tube's magazine rounds leaves next: of the occupied
+    cells, the one nearest the target's side of the hull (its body position
     along the line of sight), then the one farthest from the nearest
     friendly hull, then the lowest index. Geometry, not a fixed order, so a
     fleet and its mirror image (rotated OR reflected: fixed-fleet battles
@@ -303,7 +303,8 @@ def pick_round(sim: Any, ship: Any, launcher_index: int, tube: Any, target: Any,
     if mount is None or not mount.rounds:
         return len(getattr(tube, "fired_rounds", None) or ())
     fired = set(getattr(tube, "fired_rounds", None) or ())
-    left = [i for i in range(len(mount.rounds)) if i not in fired]
+    lost = getattr(tube, "lost_rounds", ())
+    left = [i for i in range(len(mount.rounds)) if i not in fired and i not in lost]
     if not left:
         return len(fired) % len(mount.rounds)
     frame = body_frame(ship, time_s)

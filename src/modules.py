@@ -42,24 +42,27 @@ CRITICAL_MODULE_TYPES: set[ModuleType] = {ModuleType.REACTOR, ModuleType.BRIDGE}
 @dataclass
 class ModulePosition:
     """
-    Position of a module within the ship structure.
+    3D position of a module within the ship structure (body frame).
 
     Attributes:
         layer_index: Depth layer from nose (0 = nose, higher = toward tail).
         lateral_offset: Lateral offset from ship centerline in meters.
-            Positive = starboard, negative = port, 0 = centerline.
+            Positive = starboard (+right), negative = port (-right), 0 = centerline.
+        vertical_offset: Vertical offset from ship centerline in meters.
+            Positive = dorsal (+up), negative = ventral (-up), 0 = centerline.
+        axial_offset: Fine axial offset within the layer in meters.
+            Positive = toward bow (+fwd), negative = toward stern (-fwd).
     """
     layer_index: int
     lateral_offset: float = 0.0
+    vertical_offset: float = 0.0
+    axial_offset: float = 0.0
 
     def distance_from_center(self) -> float:
         """
-        Calculate distance from the ship's central axis.
-
-        Returns:
-            Absolute lateral distance in meters.
+        Calculate radial distance from the ship's central axis (meters).
         """
-        return abs(self.lateral_offset)
+        return math.hypot(self.lateral_offset, self.vertical_offset)
 
 
 @dataclass
@@ -187,7 +190,12 @@ class ModuleLayer:
 
     def add_module(self, module: Module) -> None:
         """Add a module to this layer."""
-        module.position = ModulePosition(self.layer_index, module.position.lateral_offset)
+        module.position = ModulePosition(
+            self.layer_index,
+            module.position.lateral_offset,
+            module.position.vertical_offset,
+            module.position.axial_offset,
+        )
         self.modules.append(module)
 
     def get_modules_at_offset(self, lateral_offset: float, tolerance: float = 5.0) -> list[Module]:
@@ -311,34 +319,23 @@ class ModuleLayout:
         angle_deg: float,
         direction_vector: tuple[float, float, float] = (0.0, 0.0, 1.0),
         ship_right: Optional[tuple[float, float, float]] = None,
-        entry_layer_index: Optional[int] = None
+        entry_layer_index: Optional[int] = None,
+        entry_pos_body: Optional[tuple[float, float, float]] = None,
+        travel_dir_body: Optional[tuple[float, float, float]] = None,
     ) -> list[Module]:
         """
         Get modules that would be hit by a damage cone from an entry point.
 
-        This simulates projectile fragmentation or explosion damage spreading
-        through the ship structure. Damage is physically constrained:
-        - Nose hits: Can reach from nose toward tail
-        - Tail hits: Can reach from tail toward nose (engine first)
-        - Lateral hits: Only affect middle sections (cannot reach nose/tail extremes)
+        When ``entry_pos_body`` and ``travel_dir_body`` are supplied (in the
+        ship's body frame: x=+fwd/bow, y=+right/starboard, z=+up/dorsal),
+        projects a true 3D ray-oriented penetration cone from the exact hull
+        strike point along the projectile's internal trajectory — so oblique
+        nose/tail shots rake diagonally out the far flank, port hits strike
+        port bulkheads before the centerline, and dorsal/ventral hits punch
+        vertically through the struck axial station.
 
-        Args:
-            entry_point: Where the damage enters (nose, lateral, tail).
-            angle_deg: Cone half-angle in degrees (spread of damage).
-            direction_vector: Direction of damage propagation (x, y, z), in the
-                same (world) frame as ``ship_right``.
-            ship_right: The ship's local starboard axis expressed in the same
-                frame as ``direction_vector``. Supplying it lets a lateral hit
-                resolve which SIDE the projectile came in on, so near-side
-                modules are damaged before far-side ones. Without it the lateral
-                cone is treated as side-agnostic (outer modules first, then
-                inward) - which is symmetric and frame-independent rather than
-                keyed off an arbitrary world axis.
-            entry_layer_index: Axial layer the lateral hit entered at. Defaults
-                to the middle of the laterally-reachable layers.
-
-        Returns:
-            List of modules in the damage cone, ordered by distance from entry.
+        Without ``entry_pos_body`` / ``travel_dir_body``, falls back to the
+        legacy section-based cone (nose/tail/lateral) for backward compatibility.
         """
         num_layers = len(self.layers)
 
@@ -346,19 +343,26 @@ class ModuleLayout:
         angle_rad = math.radians(angle_deg)
         cone_spread_factor = math.tan(angle_rad)
 
+        if entry_pos_body is not None and travel_dir_body is not None:
+            return self._ray_modules_in_cone(
+                entry_pos_body, travel_dir_body, cone_spread_factor
+            )
+
         if entry_point == HitLocation.LATERAL:
             return self._lateral_modules_in_cone(
                 cone_spread_factor, direction_vector, ship_right, entry_layer_index
             )
 
-        affected_modules: list[tuple[float, Module]] = []
+        affected_modules: list[tuple[float, float, Module]] = []
 
         if entry_point == HitLocation.NOSE:
             # Nose hits travel from front to back
             layer_range = range(num_layers)
+            axial_sign = -1.0  # +axial_offset (Forward bulkhead) is closer to nose
         else:  # TAIL
             # Tail hits travel from back to front - engine first, then forward
             layer_range = range(num_layers - 1, -1, -1)
+            axial_sign = 1.0   # -axial_offset (Aft bulkhead) is closer to tail
 
         for i, layer_idx in enumerate(layer_range):
             layer = self.layers[layer_idx]
@@ -369,13 +373,15 @@ class ModuleLayout:
 
             for module in layer.modules:
                 # For nose/tail hits, all centerline and nearby modules can be hit
-                lateral_distance = module.position.distance_from_center()
-                if lateral_distance <= cone_radius + (module.size_m2 ** 0.5):
-                    affected_modules.append((distance_from_entry, module))
+                radial_distance = module.position.distance_from_center()
+                if radial_distance <= cone_radius + (module.size_m2 ** 0.5):
+                    sub_depth = axial_sign * module.position.axial_offset
+                    affected_modules.append((distance_from_entry, sub_depth, module))
 
-        # Sort by depth into the ship (closer layers first)
-        affected_modules.sort(key=lambda x: x[0])
-        return [m for _, m in affected_modules]
+        # Sort by depth into the ship (closer layers first; within a layer,
+        # forward/aft citadel bulkheads shield the core module).
+        affected_modules.sort(key=lambda x: (x[0], x[1]))
+        return [m for _, _, m in affected_modules]
 
     def _lateral_modules_in_cone(
         self,
@@ -470,6 +476,99 @@ class ModuleLayout:
         # modules later.
         affected_modules.sort(key=lambda x: x[0])
         return [m for _, m in affected_modules]
+
+    def _ray_modules_in_cone(
+        self,
+        entry_pos_body: tuple[float, float, float],
+        travel_dir_body: tuple[float, float, float],
+        cone_spread_factor: float,
+    ) -> list[Module]:
+        """
+        True 3D body-frame ray-cone intersection against internal modules.
+
+        Body frame convention: x = +bow/forward (m), y = +starboard/right (m),
+        z = +dorsal/up (m). Layers span [+L/2 .. -L/2] from nose to tail;
+        each module sits at (x_layer, lateral_offset, 0.0).
+        """
+        if not self.layers:
+            return []
+
+        dx, dy, dz = travel_dir_body
+        d_mag = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if d_mag < 1e-9:
+            return []
+        dx, dy, dz = dx / d_mag, dy / d_mag, dz / d_mag
+        ex, ey, ez = entry_pos_body
+
+        total_length = sum(layer.depth_m for layer in self.layers)
+        if total_length <= 0.0:
+            return []
+        half_l = total_length * 0.5
+
+        affected: list[tuple[float, float, str, Module]] = []
+        nearest_fallback: Optional[tuple[float, float, str, Module]] = None
+        cum_depth = 0.0
+
+        for layer in self.layers:
+            # Layer 0 is at the bow (+half_l); layer N-1 is at the stern (-half_l).
+            x_layer = half_l - (cum_depth + 0.5 * layer.depth_m)
+            cum_depth += layer.depth_m
+
+            for module in layer.modules:
+                mx = x_layer + float(module.position.axial_offset)
+                my = float(module.position.lateral_offset)
+                mz = float(module.position.vertical_offset)
+                # Effective compartment radius from module cross-sectional area
+                r_mod = max(1.5, 0.75 * math.sqrt(max(module.size_m2, 1.0)))
+
+                vx = mx - ex
+                vy = my - ey
+                vz = mz - ez
+
+                # Along-ray penetration depth (m)
+                s = vx * dx + vy * dy + vz * dz
+                if s < -r_mod:
+                    continue  # Behind the entry point
+
+                # Perpendicular distance from the penetration ray axis
+                px = vx - s * dx
+                py = vy - s * dy
+                pz = vz - s * dz
+                perp = math.sqrt(px * px + py * py + pz * pz)
+
+                # Armored citadel bulkheads are planar walls oriented along their
+                # outward normal from the core (axial_offset, lateral_offset, vertical_offset).
+                # A penetrator traveling parallel to a side wall (e.g. a bow-to-stern
+                # shot passing beside Port/Starboard/Dorsal/Ventral walls) engages
+                # the Forward/Aft bulkheads, not the 4 parallel side walls.
+                if module.module_type == ModuleType.ARMOR:
+                    nx = float(module.position.axial_offset)
+                    ny = float(module.position.lateral_offset)
+                    nz = float(module.position.vertical_offset)
+                    n_mag = math.sqrt(nx * nx + ny * ny + nz * nz)
+                    if n_mag > 1e-6:
+                        cos_inc = abs((dx * nx + dy * ny + dz * nz) / n_mag)
+                        if cos_inc < 0.25 and perp > 1.5:
+                            continue
+
+                cone_radius = max(0.0, s) * cone_spread_factor
+                if perp <= cone_radius + r_mod:
+                    # True 3D distance from the entry breach: naturally hits
+                    # on-axis modules in a layer before peripheral flanking
+                    # modules at the same axial depth, while keeping near-side
+                    # -> centerline -> far-side ordering on broadsides.
+                    dist_3d = math.hypot(max(0.0, s), perp)
+                    affected.append((dist_3d, perp, module.name, module))
+
+                cand = (perp, max(0.0, s), module.name, module)
+                if nearest_fallback is None or cand < nearest_fallback:
+                    nearest_fallback = cand
+
+        if not affected and nearest_fallback is not None:
+            return [nearest_fallback[3]]
+
+        affected.sort(key=lambda item: (item[0], item[1], item[2]))
+        return [item[3] for item in affected]
 
     def apply_penetrating_damage(
         self,
@@ -582,6 +681,39 @@ class ModuleLayout:
         return layout_factory(ship_type, ship_data, ship_length, crew_count)
 
 
+def _add_citadel_bulkheads(
+    layer: ModuleLayer,
+    prefix: str,
+    radial_offset_m: float,
+    layer_depth_m: float,
+    armor_rating: float,
+    size_m2: float,
+) -> None:
+    """
+    Wrap a critical centerline compartment (Bridge or Reactor) in armored
+    bulkheads on all 6 sides: Port (-y), Starboard (+y), Dorsal (+z),
+    Ventral (-z), Forward (+x), and Aft (-x).
+    """
+    li = layer.layer_index
+    ax = layer_depth_m * 0.42
+    specs = (
+        ("Port", -radial_offset_m, 0.0, 0.0),
+        ("Starboard", radial_offset_m, 0.0, 0.0),
+        ("Dorsal", 0.0, radial_offset_m, 0.0),
+        ("Ventral", 0.0, -radial_offset_m, 0.0),
+        ("Forward", 0.0, 0.0, ax),
+        ("Aft", 0.0, 0.0, -ax),
+    )
+    for face, lat, vert, axial in specs:
+        layer.add_module(Module(
+            name=f"{prefix} Armored Bulkhead {face}",
+            module_type=ModuleType.ARMOR,
+            armor_rating=armor_rating,
+            position=ModulePosition(li, lat, vert, axial),
+            size_m2=size_m2,
+        ))
+
+
 def _create_corvette_layout(
     ship_type: str,
     ship_data: dict,
@@ -589,98 +721,115 @@ def _create_corvette_layout(
     crew_count: int
 ) -> ModuleLayout:
     """
-    Create a 6-layer corvette layout with hull compartments.
+    Create a 6-layer 3D corvette (torpedo boat) layout (65 m).
 
-    Corvette layout (nose to tail):
-    - Layer 0: Sensors (nose)
-    - Layer 1: Forward Hull (protects bridge from nose)
-    - Layer 2: Bridge + Crew
-    - Layer 3: Reactor
-    - Layer 4: Aft Hull (protects reactor from tail)
-    - Layer 5: Engine + Fuel
+    Nose to tail:
+    - L0: Primary Sensor Array + Torpedo Launcher Bay (bow)
+    - L1: Forward Hull Section + Torpedo Magazine
+    - L2: Command Bridge (midships center) + 6-side Bridge Bulkheads + Crew Quarters
+    - L3: Main Fuel Tank + Reserve Fuel Tank + PD Laser Dorsal
+    - L4: Main Reactor (adjacent to drive) + 6-side Reactor Bulkheads
+    - L5: Main Engine Assembly (stern)
     """
     layout = ModuleLayout(ship_type, ship_length)
     layer_depth = ship_length / 6
 
-    # Layer 0: Sensors (nose)
     layer0 = ModuleLayer(0, depth_m=layer_depth)
     layer0.add_module(Module(
         name="Primary Sensor Array",
         module_type=ModuleType.SENSOR,
         armor_rating=0.1,
-        position=ModulePosition(0, 0.0),
-        size_m2=15.0
+        position=ModulePosition(0, 0.0, 2.0),
+        size_m2=14.0
+    ))
+    layer0.add_module(Module(
+        name="Torpedo Launcher Bay",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.15,
+        position=ModulePosition(0, 0.0, -2.0),
+        size_m2=18.0
     ))
     layout.add_layer(layer0)
 
-    # Layer 1: Forward Hull (protects bridge from nose hits)
     layer1 = ModuleLayer(1, depth_m=layer_depth)
     layer1.add_module(Module(
         name="Forward Hull Section",
         module_type=ModuleType.HULL,
         armor_rating=0.25,
-        position=ModulePosition(1, 0.0),
-        size_m2=25.0
+        position=ModulePosition(1, 0.0, 0.0),
+        size_m2=24.0
+    ))
+    layer1.add_module(Module(
+        name="Torpedo Magazine",
+        module_type=ModuleType.MAGAZINE,
+        armor_rating=0.15,
+        position=ModulePosition(1, 0.0, -3.5),
+        size_m2=16.0
     ))
     layout.add_layer(layer1)
 
-    # Layer 2: Bridge + Crew
     layer2 = ModuleLayer(2, depth_m=layer_depth)
     layer2.add_module(Module(
         name="Command Bridge",
         module_type=ModuleType.BRIDGE,
         armor_rating=0.3,
-        position=ModulePosition(2, 0.0),
-        size_m2=20.0,
+        position=ModulePosition(2, 0.0, 0.0),
+        size_m2=18.0,
         is_critical=True
     ))
+    _add_citadel_bulkheads(layer2, "Bridge", 4.5, layer_depth, armor_rating=0.35, size_m2=10.0)
     layer2.add_module(Module(
         name="Crew Quarters",
         module_type=ModuleType.CREW,
         armor_rating=0.1,
-        position=ModulePosition(2, 3.0),
-        size_m2=15.0
+        position=ModulePosition(2, 0.0, 3.0),
+        size_m2=14.0
     ))
     layout.add_layer(layer2)
 
-    # Layer 3: Reactor
     layer3 = ModuleLayer(3, depth_m=layer_depth)
     layer3.add_module(Module(
-        name="Main Reactor",
-        module_type=ModuleType.REACTOR,
-        armor_rating=0.4,
-        position=ModulePosition(3, 0.0),
-        size_m2=30.0,
-        is_critical=True
+        name="Main Fuel Tank",
+        module_type=ModuleType.FUEL_TANK,
+        armor_rating=0.15,
+        position=ModulePosition(3, 0.0, 0.0),
+        size_m2=24.0
+    ))
+    layer3.add_module(Module(
+        name="Reserve Fuel Tank",
+        module_type=ModuleType.FUEL_TANK,
+        armor_rating=0.15,
+        position=ModulePosition(3, 0.0, -3.5),
+        size_m2=14.0
+    ))
+    layer3.add_module(Module(
+        name="PD Laser Dorsal",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.1,
+        position=ModulePosition(3, 0.0, 5.0),
+        size_m2=8.0
     ))
     layout.add_layer(layer3)
 
-    # Layer 4: Aft Hull (protects reactor from tail hits)
     layer4 = ModuleLayer(4, depth_m=layer_depth)
     layer4.add_module(Module(
-        name="Aft Hull Section",
-        module_type=ModuleType.HULL,
-        armor_rating=0.25,
-        position=ModulePosition(4, 0.0),
-        size_m2=25.0
+        name="Main Reactor",
+        module_type=ModuleType.REACTOR,
+        armor_rating=0.4,
+        position=ModulePosition(4, 0.0, 0.0),
+        size_m2=28.0,
+        is_critical=True
     ))
+    _add_citadel_bulkheads(layer4, "Reactor", 4.5, layer_depth, armor_rating=0.4, size_m2=11.0)
     layout.add_layer(layer4)
 
-    # Layer 5: Engine + Fuel (tail)
     layer5 = ModuleLayer(5, depth_m=layer_depth)
     layer5.add_module(Module(
         name="Main Engine Assembly",
         module_type=ModuleType.ENGINE,
         armor_rating=0.2,
-        position=ModulePosition(5, 0.0),
-        size_m2=40.0
-    ))
-    layer5.add_module(Module(
-        name="Fuel Tank",
-        module_type=ModuleType.FUEL_TANK,
-        armor_rating=0.15,
-        position=ModulePosition(5, 4.0),
-        size_m2=20.0
+        position=ModulePosition(5, 0.0, 0.0),
+        size_m2=38.0
     ))
     layout.add_layer(layer5)
 
@@ -694,191 +843,167 @@ def _create_destroyer_layout(
     crew_count: int
 ) -> ModuleLayout:
     """
-    Create an 8-layer destroyer layout with hull compartments protecting critical modules.
+    Create an 8-layer 3D destroyer layout (125 m).
 
-    Destroyer layout (nose to tail):
-    - Layer 0: Spinal Weapon (nose-mounted main gun)
-    - Layer 1: Forward Hull + Magazine (protects bridge from nose)
-    - Layer 2: Bridge + Sensors + Lateral Armor
-    - Layer 3: Central Hull (between bridge and reactor)
-    - Layer 4: Reactor + Crew + Lateral Armor
-    - Layer 5: Aft Hull (protects reactor from tail)
-    - Layer 6: Fuel Storage + PD
-    - Layer 7: Engine
+    Nose to tail:
+    - L0: Spinal Coiler Mount (bow)
+    - L1: Forward Hull Section + Main Magazine + Dorsal Turret Mount (+z)
+    - L2: Primary Sensor Array (+z) + Targeting Computer (-z) + Crew Quarters (port/stbd)
+    - L3: Command Bridge (center) + 6-side Bridge Bulkheads
+    - L4: Central Hull Section + PD Laser Dorsal (+z) + PD Laser Ventral (-z)
+    - L5: Main Fuel Tank + Reserve Fuel Tank + Secondary Reactor
+    - L6: Main Reactor (adjacent to drive) + 6-side Reactor Bulkheads
+    - L7: Main Engine Assembly (stern)
     """
     layout = ModuleLayout(ship_type, ship_length)
     layer_depth = ship_length / 8
 
-    # Layer 0: Spinal Weapon (nose-mounted main gun)
     layer0 = ModuleLayer(0, depth_m=layer_depth)
     layer0.add_module(Module(
         name="Spinal Coiler Mount",
         module_type=ModuleType.WEAPON,
-        position=ModulePosition(0, 0.0),
+        armor_rating=0.2,
+        position=ModulePosition(0, 0.0, 0.0),
         size_m2=35.0
     ))
     layout.add_layer(layer0)
 
-    # Layer 1: Forward Hull Section + Magazine (protects bridge from nose hits)
     layer1 = ModuleLayer(1, depth_m=layer_depth)
     layer1.add_module(Module(
         name="Forward Hull Section",
         module_type=ModuleType.HULL,
         armor_rating=0.3,
-        position=ModulePosition(1, 0.0),
+        position=ModulePosition(1, 0.0, 0.0),
         size_m2=40.0
     ))
     layer1.add_module(Module(
         name="Main Magazine",
         module_type=ModuleType.MAGAZINE,
-        position=ModulePosition(1, 5.0),
-        size_m2=30.0
+        armor_rating=0.2,
+        position=ModulePosition(1, 0.0, -2.0),
+        size_m2=28.0
     ))
     layer1.add_module(Module(
         name="Dorsal Turret Mount",
         module_type=ModuleType.WEAPON,
-        position=ModulePosition(1, -5.0),
-        size_m2=15.0
+        armor_rating=0.2,
+        position=ModulePosition(1, 0.0, 7.0),
+        size_m2=16.0
     ))
     layout.add_layer(layer1)
 
-    # Layer 2: Bridge + Sensors (armored bulkheads on sides)
     layer2 = ModuleLayer(2, depth_m=layer_depth)
-    layer2.add_module(Module(
-        name="Command Bridge",
-        module_type=ModuleType.BRIDGE,
-        armor_rating=0.35,
-        position=ModulePosition(2, 0.0),
-        size_m2=25.0,
-        is_critical=True
-    ))
     layer2.add_module(Module(
         name="Primary Sensor Array",
         module_type=ModuleType.SENSOR,
-        position=ModulePosition(2, 4.0),
-        size_m2=20.0
+        armor_rating=0.12,
+        position=ModulePosition(2, 0.0, 6.0),
+        size_m2=18.0
     ))
     layer2.add_module(Module(
         name="Targeting Computer",
         module_type=ModuleType.SENSOR,
-        position=ModulePosition(2, -4.0),
-        size_m2=10.0
-    ))
-    # Armored bulkheads protect bridge from lateral hits
-    layer2.add_module(Module(
-        name="Bridge Armored Bulkhead Port",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.5,
-        position=ModulePosition(2, 8.0),
-        size_m2=15.0
+        armor_rating=0.15,
+        position=ModulePosition(2, 0.0, -6.0),
+        size_m2=12.0
     ))
     layer2.add_module(Module(
-        name="Bridge Armored Bulkhead Starboard",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.5,
-        position=ModulePosition(2, -8.0),
-        size_m2=15.0
+        name="Crew Quarters",
+        module_type=ModuleType.CREW,
+        armor_rating=0.12,
+        position=ModulePosition(2, 5.0, 0.0),
+        size_m2=24.0
+    ))
+    layer2.add_module(Module(
+        name="Forward Cargo Bay",
+        module_type=ModuleType.CARGO,
+        armor_rating=0.12,
+        position=ModulePosition(2, -5.0, 0.0),
+        size_m2=24.0
     ))
     layout.add_layer(layer2)
 
-    # Layer 3: Central Hull Section (between bridge and reactor)
+    # Layer 3: Command Bridge Citadel (geometric center, 6-side bulkheads)
     layer3 = ModuleLayer(3, depth_m=layer_depth)
     layer3.add_module(Module(
+        name="Command Bridge",
+        module_type=ModuleType.BRIDGE,
+        armor_rating=0.35,
+        position=ModulePosition(3, 0.0, 0.0),
+        size_m2=25.0,
+        is_critical=True
+    ))
+    _add_citadel_bulkheads(layer3, "Bridge", 8.0, layer_depth, armor_rating=0.5, size_m2=16.0)
+    layout.add_layer(layer3)
+
+    layer4 = ModuleLayer(4, depth_m=layer_depth)
+    layer4.add_module(Module(
         name="Central Hull Section",
         module_type=ModuleType.HULL,
         armor_rating=0.3,
-        position=ModulePosition(3, 0.0),
-        size_m2=45.0
-    ))
-    layer3.add_module(Module(
-        name="Crew Quarters",
-        module_type=ModuleType.CREW,
-        position=ModulePosition(3, 5.0),
-        size_m2=25.0
-    ))
-    layout.add_layer(layer3)
-
-    # Layer 4: Reactor (armored bulkheads on sides)
-    layer4 = ModuleLayer(4, depth_m=layer_depth)
-    layer4.add_module(Module(
-        name="Main Reactor",
-        module_type=ModuleType.REACTOR,
-        armor_rating=0.45,
-        position=ModulePosition(4, 0.0),
-        size_m2=50.0,
-        is_critical=True
-    ))
-    # Armored bulkheads protect reactor from lateral hits
-    layer4.add_module(Module(
-        name="Reactor Armored Bulkhead Port",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.5,
-        position=ModulePosition(4, 8.0),
-        size_m2=18.0
+        position=ModulePosition(4, 0.0, 0.0),
+        size_m2=42.0
     ))
     layer4.add_module(Module(
-        name="Reactor Armored Bulkhead Starboard",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.5,
-        position=ModulePosition(4, -8.0),
-        size_m2=18.0
+        name="PD Laser Dorsal",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.15,
+        position=ModulePosition(4, 0.0, 8.0),
+        size_m2=10.0
+    ))
+    layer4.add_module(Module(
+        name="PD Laser Ventral",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.15,
+        position=ModulePosition(4, 0.0, -8.0),
+        size_m2=10.0
     ))
     layout.add_layer(layer4)
 
-    # Layer 5: Aft Hull Section (protects reactor from tail hits)
     layer5 = ModuleLayer(5, depth_m=layer_depth)
     layer5.add_module(Module(
-        name="Aft Hull Section",
-        module_type=ModuleType.HULL,
-        armor_rating=0.3,
-        position=ModulePosition(5, 0.0),
+        name="Main Fuel Tank",
+        module_type=ModuleType.FUEL_TANK,
+        armor_rating=0.15,
+        position=ModulePosition(5, 0.0, 0.0),
         size_m2=40.0
+    ))
+    layer5.add_module(Module(
+        name="Reserve Fuel Tank",
+        module_type=ModuleType.FUEL_TANK,
+        armor_rating=0.15,
+        position=ModulePosition(5, -5.5, 0.0),
+        size_m2=20.0
     ))
     layer5.add_module(Module(
         name="Secondary Reactor",
         module_type=ModuleType.REACTOR,
         armor_rating=0.3,
-        position=ModulePosition(5, 5.0),
+        position=ModulePosition(5, 5.5, 0.0),
         size_m2=20.0,
         is_critical=False
     ))
     layout.add_layer(layer5)
 
-    # Layer 6: Fuel Storage + PD Lasers
+    # Layer 6: Main Reactor Citadel (immediately forward of drive, 6-side bulkheads)
     layer6 = ModuleLayer(6, depth_m=layer_depth)
     layer6.add_module(Module(
-        name="Main Fuel Tank",
-        module_type=ModuleType.FUEL_TANK,
-        position=ModulePosition(6, 0.0),
-        size_m2=40.0
+        name="Main Reactor",
+        module_type=ModuleType.REACTOR,
+        armor_rating=0.45,
+        position=ModulePosition(6, 0.0, 0.0),
+        size_m2=48.0,
+        is_critical=True
     ))
-    layer6.add_module(Module(
-        name="Reserve Fuel Tank",
-        module_type=ModuleType.FUEL_TANK,
-        position=ModulePosition(6, -5.0),
-        size_m2=20.0
-    ))
-    layer6.add_module(Module(
-        name="PD Laser Dorsal",
-        module_type=ModuleType.WEAPON,
-        position=ModulePosition(6, 6.0),
-        size_m2=8.0
-    ))
-    layer6.add_module(Module(
-        name="PD Laser Ventral",
-        module_type=ModuleType.WEAPON,
-        position=ModulePosition(6, -6.0),
-        size_m2=8.0
-    ))
+    _add_citadel_bulkheads(layer6, "Reactor", 8.0, layer_depth, armor_rating=0.55, size_m2=18.0)
     layout.add_layer(layer6)
 
-    # Layer 7: Engine
     layer7 = ModuleLayer(7, depth_m=layer_depth)
     layer7.add_module(Module(
         name="Main Engine Assembly",
         module_type=ModuleType.ENGINE,
         armor_rating=0.25,
-        position=ModulePosition(7, 0.0),
+        position=ModulePosition(7, 0.0, 0.0),
         size_m2=60.0
     ))
     layout.add_layer(layer7)
@@ -893,282 +1018,260 @@ def _create_dreadnought_layout(
     crew_count: int
 ) -> ModuleLayout:
     """
-    Create a 12-layer dreadnought layout with hull compartments.
+    Create a 12-layer 3D dreadnought / siege dreadnought layout (275 m).
 
-    Dreadnought layout (nose to tail):
-    - Layer 0: Spinal Weapon (nose-mounted)
-    - Layer 1: Forward Hull (protects bridge from nose)
-    - Layer 2: Magazine + Forward Weapons Bay
-    - Layer 3: Bridge + Sensors + Lateral Armor
-    - Layer 4: Central Hull (between bridge and reactor)
-    - Layer 5: Main Reactor + Lateral Armor
-    - Layer 6: Aft Hull (protects reactor from tail)
-    - Layer 7: Ammunition Storage + Cargo
-    - Layer 8: Crew Quarters
-    - Layer 9: Secondary Weapons
-    - Layer 10: Fuel Storage
-    - Layer 11: Engine Room
+    Nose to tail:
+    - L0: Spinal Coiler Mount (bow)
+    - L1: Forward Hull Section
+    - L2: Magazine Forward + Heavy Coilgun Battery A (+z) & B (-z)
+    - L3: Heavy Coilgun Battery C (+y) & D (-y) + Long Range Sensor Array (+z) + Fire Control Radar (-z)
+    - L4: Heavy Coilgun Battery E (+z) + Coilgun Battery F (-z) + Combat Information Center
+    - L5: Command Bridge (geometric center) + 6-side Bridge Bulkheads
+    - L6: Central Hull Section + Main Magazine + Missile Magazine
+    - L7: Main Cargo Bay + Crew Quarters A (+y) & B (-y)
+    - L8: Aft Hull Section + Point Defense Array
+    - L9: Main Fuel Tank + Reserve Fuel Tank A (+y) & B (-y) + Secondary Reactor (+z)
+    - L10: Main Fusion Reactor (adjacent to drive) + 6-side Reactor Bulkheads
+    - L11: Main Engine Assembly + Maneuvering Thrusters
     """
     layout = ModuleLayout(ship_type, ship_length)
     layer_depth = ship_length / 12
 
-    # Layer 0: Spinal Weapon (nose-mounted main gun)
     layer0 = ModuleLayer(0, depth_m=layer_depth)
     layer0.add_module(Module(
         name="Spinal Coiler Mount",
         module_type=ModuleType.WEAPON,
         armor_rating=0.3,
-        position=ModulePosition(0, 0.0),
+        position=ModulePosition(0, 0.0, 0.0),
         size_m2=60.0
     ))
     layout.add_layer(layer0)
 
-    # Layer 1: Forward Hull (protects bridge from nose)
     layer1 = ModuleLayer(1, depth_m=layer_depth)
     layer1.add_module(Module(
         name="Forward Hull Section",
         module_type=ModuleType.HULL,
         armor_rating=0.45,
-        position=ModulePosition(1, 0.0),
+        position=ModulePosition(1, 0.0, 0.0),
         size_m2=80.0
     ))
     layout.add_layer(layer1)
 
-    # Layer 2: Magazine + Forward Weapons Bay
     layer2 = ModuleLayer(2, depth_m=layer_depth)
     layer2.add_module(Module(
         name="Magazine Forward",
         module_type=ModuleType.MAGAZINE,
-        armor_rating=0.25,
-        position=ModulePosition(2, 0.0),
-        size_m2=35.0
+        armor_rating=0.28,
+        position=ModulePosition(2, 0.0, 0.0),
+        size_m2=36.0
     ))
     layer2.add_module(Module(
         name="Heavy Coilgun Battery A",
         module_type=ModuleType.WEAPON,
         armor_rating=0.25,
-        position=ModulePosition(2, 8.0),
+        position=ModulePosition(2, 0.0, 12.0),
         size_m2=35.0
     ))
     layer2.add_module(Module(
         name="Heavy Coilgun Battery B",
         module_type=ModuleType.WEAPON,
         armor_rating=0.25,
-        position=ModulePosition(2, -8.0),
+        position=ModulePosition(2, 0.0, -12.0),
         size_m2=35.0
     ))
     layout.add_layer(layer2)
 
-    # Layer 3: Bridge + Sensors (armored bulkheads on sides)
     layer3 = ModuleLayer(3, depth_m=layer_depth)
     layer3.add_module(Module(
-        name="Command Bridge",
-        module_type=ModuleType.BRIDGE,
-        armor_rating=0.5,
-        position=ModulePosition(3, 0.0),
-        size_m2=40.0,
-        is_critical=True
+        name="Heavy Coilgun Battery C",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.25,
+        position=ModulePosition(3, 12.0, 0.0),
+        size_m2=35.0
+    ))
+    layer3.add_module(Module(
+        name="Heavy Coilgun Battery D",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.25,
+        position=ModulePosition(3, -12.0, 0.0),
+        size_m2=35.0
     ))
     layer3.add_module(Module(
         name="Long Range Sensor Array",
         module_type=ModuleType.SENSOR,
         armor_rating=0.15,
-        position=ModulePosition(3, 6.0),
-        size_m2=30.0
+        position=ModulePosition(3, 0.0, 10.0),
+        size_m2=28.0
     ))
     layer3.add_module(Module(
         name="Fire Control Radar",
         module_type=ModuleType.SENSOR,
         armor_rating=0.2,
-        position=ModulePosition(3, -6.0),
-        size_m2=15.0
-    ))
-    layer3.add_module(Module(
-        name="Combat Information Center",
-        module_type=ModuleType.SENSOR,
-        armor_rating=0.4,
-        position=ModulePosition(3, 4.0),
-        size_m2=20.0
-    ))
-    layer3.add_module(Module(
-        name="Bridge Armored Bulkhead Port",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.65,
-        position=ModulePosition(3, 15.0),
-        size_m2=30.0
-    ))
-    layer3.add_module(Module(
-        name="Bridge Armored Bulkhead Starboard",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.65,
-        position=ModulePosition(3, -15.0),
-        size_m2=30.0
+        position=ModulePosition(3, 0.0, -10.0),
+        size_m2=18.0
     ))
     layout.add_layer(layer3)
 
-    # Layer 4: Central Hull (between bridge and reactor)
     layer4 = ModuleLayer(4, depth_m=layer_depth)
     layer4.add_module(Module(
-        name="Central Hull Section",
-        module_type=ModuleType.HULL,
-        armor_rating=0.45,
-        position=ModulePosition(4, 0.0),
-        size_m2=85.0
+        name="Combat Information Center",
+        module_type=ModuleType.SENSOR,
+        armor_rating=0.4,
+        position=ModulePosition(4, 0.0, 0.0),
+        size_m2=24.0
+    ))
+    layer4.add_module(Module(
+        name="Heavy Coilgun Battery E",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.25,
+        position=ModulePosition(4, 0.0, 12.0),
+        size_m2=35.0
+    ))
+    layer4.add_module(Module(
+        name="Coilgun Battery F",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.25,
+        position=ModulePosition(4, 0.0, -12.0),
+        size_m2=28.0
     ))
     layout.add_layer(layer4)
 
-    # Layer 5: Main Reactor (armored bulkheads on sides)
+    # Layer 5: Command Bridge Citadel (geometric center, 6-side bulkheads)
     layer5 = ModuleLayer(5, depth_m=layer_depth)
     layer5.add_module(Module(
-        name="Main Fusion Reactor",
-        module_type=ModuleType.REACTOR,
-        armor_rating=0.55,
-        position=ModulePosition(5, 0.0),
-        size_m2=80.0,
+        name="Command Bridge",
+        module_type=ModuleType.BRIDGE,
+        armor_rating=0.5,
+        position=ModulePosition(5, 0.0, 0.0),
+        size_m2=40.0,
         is_critical=True
     ))
-    layer5.add_module(Module(
-        name="Secondary Reactor",
-        module_type=ModuleType.REACTOR,
-        armor_rating=0.4,
-        position=ModulePosition(5, 8.0),
-        size_m2=30.0,
-        is_critical=False
-    ))
-    layer5.add_module(Module(
-        name="Reactor Armored Bulkhead Port",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.65,
-        position=ModulePosition(5, 15.0),
-        size_m2=35.0
-    ))
-    layer5.add_module(Module(
-        name="Reactor Armored Bulkhead Starboard",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.65,
-        position=ModulePosition(5, -15.0),
-        size_m2=35.0
-    ))
+    _add_citadel_bulkheads(layer5, "Bridge", 15.0, layer_depth, armor_rating=0.65, size_m2=30.0)
     layout.add_layer(layer5)
 
-    # Layer 6: Aft Hull (protects reactor from tail)
     layer6 = ModuleLayer(6, depth_m=layer_depth)
     layer6.add_module(Module(
-        name="Aft Hull Section",
+        name="Central Hull Section",
         module_type=ModuleType.HULL,
         armor_rating=0.45,
-        position=ModulePosition(6, 0.0),
+        position=ModulePosition(6, 0.0, 0.0),
         size_m2=80.0
+    ))
+    layer6.add_module(Module(
+        name="Main Magazine",
+        module_type=ModuleType.MAGAZINE,
+        armor_rating=0.3,
+        position=ModulePosition(6, 9.0, 0.0),
+        size_m2=45.0
+    ))
+    layer6.add_module(Module(
+        name="Missile Magazine",
+        module_type=ModuleType.MAGAZINE,
+        armor_rating=0.25,
+        position=ModulePosition(6, -9.0, 0.0),
+        size_m2=30.0
     ))
     layout.add_layer(layer6)
 
-    # Layer 7: Ammunition Storage + Cargo
     layer7 = ModuleLayer(7, depth_m=layer_depth)
-    layer7.add_module(Module(
-        name="Main Magazine",
-        module_type=ModuleType.CARGO,
-        armor_rating=0.3,
-        position=ModulePosition(7, 0.0),
-        size_m2=50.0
-    ))
-    layer7.add_module(Module(
-        name="Missile Magazine",
-        module_type=ModuleType.CARGO,
-        armor_rating=0.25,
-        position=ModulePosition(7, 8.0),
-        size_m2=30.0
-    ))
     layer7.add_module(Module(
         name="Main Cargo Bay",
         module_type=ModuleType.CARGO,
         armor_rating=0.15,
-        position=ModulePosition(7, -8.0),
-        size_m2=60.0
+        position=ModulePosition(7, 0.0, -8.0),
+        size_m2=55.0
     ))
-    layout.add_layer(layer7)
-
-    # Layer 8: Crew Quarters
-    layer8 = ModuleLayer(8, depth_m=layer_depth)
-    layer8.add_module(Module(
+    layer7.add_module(Module(
         name="Crew Quarters A",
         module_type=ModuleType.CREW,
         armor_rating=0.15,
-        position=ModulePosition(8, 5.0),
-        size_m2=40.0
+        position=ModulePosition(7, 8.0, 4.0),
+        size_m2=38.0
     ))
-    layer8.add_module(Module(
+    layer7.add_module(Module(
         name="Crew Quarters B",
         module_type=ModuleType.CREW,
         armor_rating=0.15,
-        position=ModulePosition(8, -5.0),
-        size_m2=40.0
+        position=ModulePosition(7, -8.0, 4.0),
+        size_m2=38.0
     ))
-    layout.add_layer(layer8)
+    layout.add_layer(layer7)
 
-    # Layer 9: Secondary Weapons
-    layer9 = ModuleLayer(9, depth_m=layer_depth)
-    layer9.add_module(Module(
-        name="Heavy Coilgun Battery C",
-        module_type=ModuleType.WEAPON,
-        armor_rating=0.25,
-        position=ModulePosition(9, 6.0),
-        size_m2=35.0
+    layer8 = ModuleLayer(8, depth_m=layer_depth)
+    layer8.add_module(Module(
+        name="Aft Hull Section",
+        module_type=ModuleType.HULL,
+        armor_rating=0.45,
+        position=ModulePosition(8, 0.0, 0.0),
+        size_m2=75.0
     ))
-    layer9.add_module(Module(
-        name="Heavy Coilgun Battery D",
-        module_type=ModuleType.WEAPON,
-        armor_rating=0.25,
-        position=ModulePosition(9, -6.0),
-        size_m2=35.0
-    ))
-    layer9.add_module(Module(
+    layer8.add_module(Module(
         name="Point Defense Array",
         module_type=ModuleType.WEAPON,
         armor_rating=0.2,
-        position=ModulePosition(9, 0.0),
-        size_m2=20.0
+        position=ModulePosition(8, 0.0, 12.0),
+        size_m2=24.0
     ))
-    layout.add_layer(layer9)
+    layout.add_layer(layer8)
 
-    # Layer 10: Fuel Storage
-    layer10 = ModuleLayer(10, depth_m=layer_depth)
-    layer10.add_module(Module(
+    layer9 = ModuleLayer(9, depth_m=layer_depth)
+    layer9.add_module(Module(
         name="Main Fuel Tank",
         module_type=ModuleType.FUEL_TANK,
         armor_rating=0.2,
-        position=ModulePosition(10, 0.0),
-        size_m2=70.0
+        position=ModulePosition(9, 0.0, 0.0),
+        size_m2=65.0
     ))
-    layer10.add_module(Module(
+    layer9.add_module(Module(
         name="Reserve Fuel Tank A",
         module_type=ModuleType.FUEL_TANK,
         armor_rating=0.15,
-        position=ModulePosition(10, 10.0),
+        position=ModulePosition(9, 11.0, 0.0),
         size_m2=30.0
     ))
-    layer10.add_module(Module(
+    layer9.add_module(Module(
         name="Reserve Fuel Tank B",
         module_type=ModuleType.FUEL_TANK,
         armor_rating=0.15,
-        position=ModulePosition(10, -10.0),
+        position=ModulePosition(9, -11.0, 0.0),
         size_m2=30.0
     ))
+    layer9.add_module(Module(
+        name="Secondary Reactor",
+        module_type=ModuleType.REACTOR,
+        armor_rating=0.4,
+        position=ModulePosition(9, 0.0, 10.0),
+        size_m2=28.0,
+        is_critical=False
+    ))
+    layout.add_layer(layer9)
+
+    # Layer 10: Main Fusion Reactor Citadel (immediately forward of drive, 6-side bulkheads)
+    layer10 = ModuleLayer(10, depth_m=layer_depth)
+    layer10.add_module(Module(
+        name="Main Fusion Reactor",
+        module_type=ModuleType.REACTOR,
+        armor_rating=0.55,
+        position=ModulePosition(10, 0.0, 0.0),
+        size_m2=80.0,
+        is_critical=True
+    ))
+    _add_citadel_bulkheads(layer10, "Reactor", 15.0, layer_depth, armor_rating=0.68, size_m2=35.0)
     layout.add_layer(layer10)
 
-    # Layer 11: Engine Room
     layer11 = ModuleLayer(11, depth_m=layer_depth)
     layer11.add_module(Module(
         name="Main Engine Assembly",
         module_type=ModuleType.ENGINE,
         armor_rating=0.3,
-        position=ModulePosition(11, 0.0),
+        position=ModulePosition(11, 0.0, 0.0),
         size_m2=100.0
     ))
     layer11.add_module(Module(
         name="Maneuvering Thrusters",
         module_type=ModuleType.ENGINE,
         armor_rating=0.2,
-        position=ModulePosition(11, 12.0),
+        position=ModulePosition(11, 0.0, -10.0),
         size_m2=25.0
     ))
     layout.add_layer(layer11)
@@ -1182,11 +1285,7 @@ def _create_default_layout(
     ship_length: float,
     crew_count: int
 ) -> ModuleLayout:
-    """
-    Create a default layout for unspecified ship types.
-
-    Default is a 6-layer layout similar to a destroyer.
-    """
+    """Create a default layout for unspecified ship types."""
     return _create_destroyer_layout(ship_type, ship_data, ship_length, crew_count)
 
 
@@ -1197,116 +1296,134 @@ def _create_frigate_layout(
     crew_count: int
 ) -> ModuleLayout:
     """
-    Create a 7-layer frigate layout with hull compartments.
+    Create a 7-layer 3D frigate layout (100 m).
 
-    Frigate layout (nose to tail):
-    - Layer 0: Sensors (nose)
-    - Layer 1: Forward Hull (protects bridge from nose)
-    - Layer 2: Bridge + Crew
-    - Layer 3: Central Hull (between bridge and reactor)
-    - Layer 4: Reactor + Weapons
-    - Layer 5: Aft Hull (protects reactor from tail)
-    - Layer 6: Engine + Fuel
+    Nose to tail:
+    - L0: Primary Sensor Array (bow)
+    - L1: Forward Hull Section + Main Magazine
+    - L2: Coilgun Battery (+z) + PD Laser Dorsal (+z) + PD Laser Ventral (-z)
+    - L3: Command Bridge (exact center) + 6-side Bridge Bulkheads + Crew Quarters
+    - L4: Central Hull Section + Main Fuel Tank + Reserve Fuel Tank
+    - L5: Main Reactor (adjacent to drive) + 6-side Reactor Bulkheads
+    - L6: Main Engine Assembly (stern)
     """
     layout = ModuleLayout(ship_type, ship_length)
     layer_depth = ship_length / 7
 
-    # Layer 0: Sensors (nose)
     layer0 = ModuleLayer(0, depth_m=layer_depth)
     layer0.add_module(Module(
         name="Primary Sensor Array",
         module_type=ModuleType.SENSOR,
         armor_rating=0.1,
-        position=ModulePosition(0, 0.0),
+        position=ModulePosition(0, 0.0, 0.0),
         size_m2=18.0
     ))
     layout.add_layer(layer0)
 
-    # Layer 1: Forward Hull (protects bridge from nose)
     layer1 = ModuleLayer(1, depth_m=layer_depth)
     layer1.add_module(Module(
         name="Forward Hull Section",
         module_type=ModuleType.HULL,
         armor_rating=0.25,
-        position=ModulePosition(1, 0.0),
+        position=ModulePosition(1, 0.0, 0.0),
         size_m2=30.0
+    ))
+    layer1.add_module(Module(
+        name="Main Magazine",
+        module_type=ModuleType.MAGAZINE,
+        armor_rating=0.15,
+        position=ModulePosition(1, 0.0, -4.0),
+        size_m2=18.0
     ))
     layout.add_layer(layer1)
 
-    # Layer 2: Bridge + Crew
     layer2 = ModuleLayer(2, depth_m=layer_depth)
     layer2.add_module(Module(
-        name="Command Bridge",
-        module_type=ModuleType.BRIDGE,
-        armor_rating=0.3,
-        position=ModulePosition(2, 0.0),
-        size_m2=22.0,
-        is_critical=True
-    ))
-    layer2.add_module(Module(
-        name="Crew Quarters",
-        module_type=ModuleType.CREW,
-        armor_rating=0.1,
-        position=ModulePosition(2, 4.0),
-        size_m2=20.0
-    ))
-    layout.add_layer(layer2)
-
-    # Layer 3: Central Hull (between bridge and reactor)
-    layer3 = ModuleLayer(3, depth_m=layer_depth)
-    layer3.add_module(Module(
-        name="Central Hull Section",
-        module_type=ModuleType.HULL,
-        armor_rating=0.25,
-        position=ModulePosition(3, 0.0),
-        size_m2=30.0
-    ))
-    layout.add_layer(layer3)
-
-    # Layer 4: Reactor + Weapons
-    layer4 = ModuleLayer(4, depth_m=layer_depth)
-    layer4.add_module(Module(
-        name="Main Reactor",
-        module_type=ModuleType.REACTOR,
-        armor_rating=0.4,
-        position=ModulePosition(4, 0.0),
-        size_m2=35.0,
-        is_critical=True
-    ))
-    layer4.add_module(Module(
         name="Coilgun Battery",
         module_type=ModuleType.WEAPON,
         armor_rating=0.2,
-        position=ModulePosition(4, 5.0),
+        position=ModulePosition(2, 0.0, 5.5),
         size_m2=20.0
     ))
-    layout.add_layer(layer4)
+    layer2.add_module(Module(
+        name="PD Laser Dorsal",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.12,
+        position=ModulePosition(2, 4.5, 4.5),
+        size_m2=8.0
+    ))
+    layer2.add_module(Module(
+        name="PD Laser Ventral",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.12,
+        position=ModulePosition(2, -4.5, -4.5),
+        size_m2=8.0
+    ))
+    layout.add_layer(layer2)
 
-    # Layer 5: Aft Hull (protects reactor from tail)
-    layer5 = ModuleLayer(5, depth_m=layer_depth)
-    layer5.add_module(Module(
-        name="Aft Hull Section",
+    # Layer 3: Command Bridge Citadel (exact center of 7 layers, 6-side bulkheads)
+    layer3 = ModuleLayer(3, depth_m=layer_depth)
+    layer3.add_module(Module(
+        name="Command Bridge",
+        module_type=ModuleType.BRIDGE,
+        armor_rating=0.3,
+        position=ModulePosition(3, 0.0, 0.0),
+        size_m2=22.0,
+        is_critical=True
+    ))
+    _add_citadel_bulkheads(layer3, "Bridge", 6.0, layer_depth, armor_rating=0.4, size_m2=12.0)
+    layer3.add_module(Module(
+        name="Crew Quarters",
+        module_type=ModuleType.CREW,
+        armor_rating=0.1,
+        position=ModulePosition(3, 0.0, -3.5),
+        size_m2=18.0
+    ))
+    layout.add_layer(layer3)
+
+    layer4 = ModuleLayer(4, depth_m=layer_depth)
+    layer4.add_module(Module(
+        name="Central Hull Section",
         module_type=ModuleType.HULL,
         armor_rating=0.25,
-        position=ModulePosition(5, 0.0),
+        position=ModulePosition(4, 0.0, 0.0),
         size_m2=30.0
     ))
-    layer5.add_module(Module(
+    layer4.add_module(Module(
         name="Fuel Tank",
         module_type=ModuleType.FUEL_TANK,
         armor_rating=0.15,
-        position=ModulePosition(5, 4.0),
-        size_m2=30.0
+        position=ModulePosition(4, 4.5, 0.0),
+        size_m2=24.0
     ))
+    layer4.add_module(Module(
+        name="Reserve Fuel Tank",
+        module_type=ModuleType.FUEL_TANK,
+        armor_rating=0.15,
+        position=ModulePosition(4, -4.5, 0.0),
+        size_m2=16.0
+    ))
+    layout.add_layer(layer4)
+
+    # Layer 5: Main Reactor Citadel (immediately forward of drive, 6-side bulkheads)
+    layer5 = ModuleLayer(5, depth_m=layer_depth)
+    layer5.add_module(Module(
+        name="Main Reactor",
+        module_type=ModuleType.REACTOR,
+        armor_rating=0.4,
+        position=ModulePosition(5, 0.0, 0.0),
+        size_m2=35.0,
+        is_critical=True
+    ))
+    _add_citadel_bulkheads(layer5, "Reactor", 6.0, layer_depth, armor_rating=0.45, size_m2=14.0)
     layout.add_layer(layer5)
 
-    # Layer 6: Engine
     layer6 = ModuleLayer(6, depth_m=layer_depth)
     layer6.add_module(Module(
         name="Main Engine Assembly",
         module_type=ModuleType.ENGINE,
         armor_rating=0.2,
-        position=ModulePosition(6, 0.0),
+        position=ModulePosition(6, 0.0, 0.0),
         size_m2=45.0
     ))
     layout.add_layer(layer6)
@@ -1321,194 +1438,413 @@ def _create_cruiser_layout(
     crew_count: int
 ) -> ModuleLayout:
     """
-    Create a 10-layer cruiser layout with hull compartments.
+    Create a 10-layer 3D gun cruiser / battlecruiser layout (175 m).
 
-    Cruiser layout (nose to tail):
-    - Layer 0: Spinal Weapon (nose-mounted)
-    - Layer 1: Forward Hull (protects bridge from nose)
-    - Layer 2: Magazine
-    - Layer 3: Bridge + Sensors + Lateral Armor
-    - Layer 4: Central Hull (between bridge and reactor)
-    - Layer 5: Reactor + Lateral Armor
-    - Layer 6: Aft Hull (protects reactor from tail)
-    - Layer 7: Weapons Bay + Cargo
-    - Layer 8: Crew + Fuel
-    - Layer 9: Engine
+    Nose to tail:
+    - L0: Spinal Coiler Mount (bow)
+    - L1: Forward Hull Section
+    - L2: Main Magazine + Coilgun Battery A (+z) + Coilgun Battery B (-z)
+    - L3: Primary Sensor Array (+z) + Targeting Sensors (-z) + Crew Quarters
+    - L4: Command Bridge (center) + 6-side Bridge Bulkheads
+    - L5: Central Hull Section + Cargo Bay
+    - L6: PD Laser Dorsal (+z) + PD Laser Ventral (-z) + Aft Hull Section
+    - L7: Main Fuel Tank + Reserve Fuel Tank Port (-y) + Reserve Fuel Tank Starboard (+y)
+    - L8: Main Reactor (adjacent to drive) + 6-side Reactor Bulkheads
+    - L9: Main Engine Assembly (stern)
     """
     layout = ModuleLayout(ship_type, ship_length)
     layer_depth = ship_length / 10
 
-    # Layer 0: Spinal Weapon (nose-mounted main gun)
     layer0 = ModuleLayer(0, depth_m=layer_depth)
     layer0.add_module(Module(
         name="Spinal Coiler Mount",
         module_type=ModuleType.WEAPON,
         armor_rating=0.28,
-        position=ModulePosition(0, 0.0),
+        position=ModulePosition(0, 0.0, 0.0),
         size_m2=45.0
     ))
     layout.add_layer(layer0)
 
-    # Layer 1: Forward Hull (protects bridge from nose)
     layer1 = ModuleLayer(1, depth_m=layer_depth)
     layer1.add_module(Module(
         name="Forward Hull Section",
         module_type=ModuleType.HULL,
         armor_rating=0.35,
-        position=ModulePosition(1, 0.0),
+        position=ModulePosition(1, 0.0, 0.0),
         size_m2=50.0
     ))
     layout.add_layer(layer1)
 
-    # Layer 2: Magazine
     layer2 = ModuleLayer(2, depth_m=layer_depth)
     layer2.add_module(Module(
         name="Main Magazine",
         module_type=ModuleType.MAGAZINE,
         armor_rating=0.25,
-        position=ModulePosition(2, 0.0),
+        position=ModulePosition(2, 0.0, 0.0),
         size_m2=30.0
+    ))
+    layer2.add_module(Module(
+        name="Coilgun Battery A",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.22,
+        position=ModulePosition(2, 0.0, 8.5),
+        size_m2=25.0
+    ))
+    layer2.add_module(Module(
+        name="Coilgun Battery B",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.22,
+        position=ModulePosition(2, 0.0, -8.5),
+        size_m2=25.0
     ))
     layout.add_layer(layer2)
 
-    # Layer 3: Bridge + Sensors (armored bulkheads on sides)
     layer3 = ModuleLayer(3, depth_m=layer_depth)
-    layer3.add_module(Module(
-        name="Command Bridge",
-        module_type=ModuleType.BRIDGE,
-        armor_rating=0.4,
-        position=ModulePosition(3, 0.0),
-        size_m2=30.0,
-        is_critical=True
-    ))
     layer3.add_module(Module(
         name="Primary Sensor Array",
         module_type=ModuleType.SENSOR,
         armor_rating=0.15,
-        position=ModulePosition(3, 4.0),
-        size_m2=25.0
+        position=ModulePosition(3, 0.0, 7.0),
+        size_m2=24.0
     ))
     layer3.add_module(Module(
         name="Targeting Sensors",
         module_type=ModuleType.SENSOR,
         armor_rating=0.15,
-        position=ModulePosition(3, -4.0),
-        size_m2=12.0
+        position=ModulePosition(3, 0.0, -7.0),
+        size_m2=14.0
     ))
     layer3.add_module(Module(
-        name="Bridge Armored Bulkhead Port",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.55,
-        position=ModulePosition(3, 10.0),
-        size_m2=20.0
-    ))
-    layer3.add_module(Module(
-        name="Bridge Armored Bulkhead Starboard",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.55,
-        position=ModulePosition(3, -10.0),
-        size_m2=20.0
+        name="Crew Quarters",
+        module_type=ModuleType.CREW,
+        armor_rating=0.12,
+        position=ModulePosition(3, 6.0, 0.0),
+        size_m2=32.0
     ))
     layout.add_layer(layer3)
 
-    # Layer 4: Central Hull (between bridge and reactor)
+    # Layer 4: Command Bridge Citadel (midships center, 6-side bulkheads)
     layer4 = ModuleLayer(4, depth_m=layer_depth)
     layer4.add_module(Module(
+        name="Command Bridge",
+        module_type=ModuleType.BRIDGE,
+        armor_rating=0.4,
+        position=ModulePosition(4, 0.0, 0.0),
+        size_m2=30.0,
+        is_critical=True
+    ))
+    _add_citadel_bulkheads(layer4, "Bridge", 10.0, layer_depth, armor_rating=0.55, size_m2=20.0)
+    layout.add_layer(layer4)
+
+    layer5 = ModuleLayer(5, depth_m=layer_depth)
+    layer5.add_module(Module(
         name="Central Hull Section",
         module_type=ModuleType.HULL,
         armor_rating=0.35,
-        position=ModulePosition(4, 0.0),
+        position=ModulePosition(5, 0.0, 0.0),
         size_m2=55.0
     ))
-    layout.add_layer(layer4)
-
-    # Layer 5: Reactor (armored bulkheads on sides)
-    layer5 = ModuleLayer(5, depth_m=layer_depth)
     layer5.add_module(Module(
-        name="Main Reactor",
-        module_type=ModuleType.REACTOR,
-        armor_rating=0.5,
-        position=ModulePosition(5, 0.0),
-        size_m2=60.0,
-        is_critical=True
-    ))
-    layer5.add_module(Module(
-        name="Reactor Armored Bulkhead Port",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.55,
-        position=ModulePosition(5, 10.0),
-        size_m2=22.0
-    ))
-    layer5.add_module(Module(
-        name="Reactor Armored Bulkhead Starboard",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.55,
-        position=ModulePosition(5, -10.0),
-        size_m2=22.0
+        name="Cargo Bay",
+        module_type=ModuleType.CARGO,
+        armor_rating=0.1,
+        position=ModulePosition(5, -6.0, 0.0),
+        size_m2=32.0
     ))
     layout.add_layer(layer5)
 
-    # Layer 6: Aft Hull (protects reactor from tail)
     layer6 = ModuleLayer(6, depth_m=layer_depth)
     layer6.add_module(Module(
         name="Aft Hull Section",
         module_type=ModuleType.HULL,
         armor_rating=0.35,
-        position=ModulePosition(6, 0.0),
-        size_m2=50.0
+        position=ModulePosition(6, 0.0, 0.0),
+        size_m2=48.0
+    ))
+    layer6.add_module(Module(
+        name="PD Laser Dorsal",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.15,
+        position=ModulePosition(6, 0.0, 9.0),
+        size_m2=10.0
+    ))
+    layer6.add_module(Module(
+        name="PD Laser Ventral",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.15,
+        position=ModulePosition(6, 0.0, -9.0),
+        size_m2=10.0
     ))
     layout.add_layer(layer6)
 
-    # Layer 7: Weapons Bay + Cargo
     layer7 = ModuleLayer(7, depth_m=layer_depth)
     layer7.add_module(Module(
-        name="Coilgun Battery A",
-        module_type=ModuleType.WEAPON,
-        armor_rating=0.22,
-        position=ModulePosition(7, 5.0),
-        size_m2=25.0
-    ))
-    layer7.add_module(Module(
-        name="Coilgun Battery B",
-        module_type=ModuleType.WEAPON,
-        armor_rating=0.22,
-        position=ModulePosition(7, -5.0),
-        size_m2=25.0
-    ))
-    layer7.add_module(Module(
-        name="Cargo Bay",
-        module_type=ModuleType.CARGO,
-        armor_rating=0.1,
-        position=ModulePosition(7, 0.0),
-        size_m2=35.0
-    ))
-    layout.add_layer(layer7)
-
-    # Layer 8: Crew + Fuel
-    layer8 = ModuleLayer(8, depth_m=layer_depth)
-    layer8.add_module(Module(
-        name="Crew Quarters",
-        module_type=ModuleType.CREW,
-        armor_rating=0.12,
-        position=ModulePosition(8, 5.0),
-        size_m2=35.0
-    ))
-    layer8.add_module(Module(
         name="Main Fuel Tank",
         module_type=ModuleType.FUEL_TANK,
         armor_rating=0.18,
-        position=ModulePosition(8, -5.0),
-        size_m2=50.0
+        position=ModulePosition(7, 0.0, 0.0),
+        size_m2=48.0
     ))
+    layer7.add_module(Module(
+        name="Reserve Fuel Tank Port",
+        module_type=ModuleType.FUEL_TANK,
+        armor_rating=0.15,
+        position=ModulePosition(7, -7.0, 0.0),
+        size_m2=24.0
+    ))
+    layer7.add_module(Module(
+        name="Reserve Fuel Tank Starboard",
+        module_type=ModuleType.FUEL_TANK,
+        armor_rating=0.15,
+        position=ModulePosition(7, 7.0, 0.0),
+        size_m2=24.0
+    ))
+    layout.add_layer(layer7)
+
+    # Layer 8: Main Reactor Citadel (immediately forward of drive, 6-side bulkheads)
+    layer8 = ModuleLayer(8, depth_m=layer_depth)
+    layer8.add_module(Module(
+        name="Main Reactor",
+        module_type=ModuleType.REACTOR,
+        armor_rating=0.5,
+        position=ModulePosition(8, 0.0, 0.0),
+        size_m2=60.0,
+        is_critical=True
+    ))
+    _add_citadel_bulkheads(layer8, "Reactor", 10.0, layer_depth, armor_rating=0.58, size_m2=22.0)
     layout.add_layer(layer8)
 
-    # Layer 9: Engine
     layer9 = ModuleLayer(9, depth_m=layer_depth)
     layer9.add_module(Module(
         name="Main Engine Assembly",
         module_type=ModuleType.ENGINE,
         armor_rating=0.25,
-        position=ModulePosition(9, 0.0),
+        position=ModulePosition(9, 0.0, 0.0),
+        size_m2=70.0
+    ))
+    layout.add_layer(layer9)
+
+    return layout
+
+
+def _create_cruiser_torpedo_layout(
+    ship_type: str,
+    ship_data: dict,
+    ship_length: float,
+    crew_count: int
+) -> ModuleLayout:
+    """
+    Create a dedicated 10-layer 3D torpedo cruiser layout (175 m) matching its
+    4x torpedo launcher + 4x PD laser loadout (no phantom spinal/coilguns).
+
+    Nose to tail:
+    - L0: Primary Sensor Array (+z) + Targeting Sensors (-z)
+    - L1: Forward Hull Section + Torpedo Launcher Bay A (-y) & B (+y)
+    - L2: Main Magazine (forward torpedo mag) + Torpedo Launcher Bay C (+z) & D (-z)
+    - L3: Aft Torpedo Magazine + Crew Quarters
+    - L4: Command Bridge (center) + 6-side Bridge Bulkheads
+    - L5: Central Hull Section + Cargo Bay
+    - L6: PD Laser Dorsal (+z), Ventral (-z), Port (-y), Starboard (+y)
+    - L7: Main Fuel Tank + Reserve Fuel Tanks Port/Starboard
+    - L8: Main Reactor (adjacent to drive) + 6-side Reactor Bulkheads
+    - L9: Main Engine Assembly (stern)
+    """
+    layout = ModuleLayout(ship_type, ship_length)
+    layer_depth = ship_length / 10
+
+    layer0 = ModuleLayer(0, depth_m=layer_depth)
+    layer0.add_module(Module(
+        name="Primary Sensor Array",
+        module_type=ModuleType.SENSOR,
+        armor_rating=0.18,
+        position=ModulePosition(0, 0.0, 4.0),
+        size_m2=26.0
+    ))
+    layer0.add_module(Module(
+        name="Targeting Sensors",
+        module_type=ModuleType.SENSOR,
+        armor_rating=0.18,
+        position=ModulePosition(0, 0.0, -4.0),
+        size_m2=16.0
+    ))
+    layout.add_layer(layer0)
+
+    layer1 = ModuleLayer(1, depth_m=layer_depth)
+    layer1.add_module(Module(
+        name="Forward Hull Section",
+        module_type=ModuleType.HULL,
+        armor_rating=0.35,
+        position=ModulePosition(1, 0.0, 0.0),
+        size_m2=46.0
+    ))
+    layer1.add_module(Module(
+        name="Torpedo Launcher Bay A",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.22,
+        position=ModulePosition(1, -7.5, 0.0),
+        size_m2=24.0
+    ))
+    layer1.add_module(Module(
+        name="Torpedo Launcher Bay B",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.22,
+        position=ModulePosition(1, 7.5, 0.0),
+        size_m2=24.0
+    ))
+    layout.add_layer(layer1)
+
+    layer2 = ModuleLayer(2, depth_m=layer_depth)
+    layer2.add_module(Module(
+        name="Main Magazine",
+        module_type=ModuleType.MAGAZINE,
+        armor_rating=0.25,
+        position=ModulePosition(2, 0.0, 0.0),
+        size_m2=34.0
+    ))
+    layer2.add_module(Module(
+        name="Torpedo Launcher Bay C",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.22,
+        position=ModulePosition(2, 0.0, 7.5),
+        size_m2=24.0
+    ))
+    layer2.add_module(Module(
+        name="Torpedo Launcher Bay D",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.22,
+        position=ModulePosition(2, 0.0, -7.5),
+        size_m2=24.0
+    ))
+    layout.add_layer(layer2)
+
+    layer3 = ModuleLayer(3, depth_m=layer_depth)
+    layer3.add_module(Module(
+        name="Aft Torpedo Magazine",
+        module_type=ModuleType.MAGAZINE,
+        armor_rating=0.25,
+        position=ModulePosition(3, 0.0, 0.0),
+        size_m2=30.0
+    ))
+    layer3.add_module(Module(
+        name="Crew Quarters",
+        module_type=ModuleType.CREW,
+        armor_rating=0.12,
+        position=ModulePosition(3, 6.5, 0.0),
+        size_m2=30.0
+    ))
+    layout.add_layer(layer3)
+
+    # Layer 4: Command Bridge Citadel (midships center, 6-side bulkheads)
+    layer4 = ModuleLayer(4, depth_m=layer_depth)
+    layer4.add_module(Module(
+        name="Command Bridge",
+        module_type=ModuleType.BRIDGE,
+        armor_rating=0.4,
+        position=ModulePosition(4, 0.0, 0.0),
+        size_m2=30.0,
+        is_critical=True
+    ))
+    _add_citadel_bulkheads(layer4, "Bridge", 10.0, layer_depth, armor_rating=0.55, size_m2=20.0)
+    layout.add_layer(layer4)
+
+    layer5 = ModuleLayer(5, depth_m=layer_depth)
+    layer5.add_module(Module(
+        name="Central Hull Section",
+        module_type=ModuleType.HULL,
+        armor_rating=0.35,
+        position=ModulePosition(5, 0.0, 0.0),
+        size_m2=55.0
+    ))
+    layer5.add_module(Module(
+        name="Cargo Bay",
+        module_type=ModuleType.CARGO,
+        armor_rating=0.1,
+        position=ModulePosition(5, -6.0, 0.0),
+        size_m2=30.0
+    ))
+    layout.add_layer(layer5)
+
+    layer6 = ModuleLayer(6, depth_m=layer_depth)
+    layer6.add_module(Module(
+        name="Aft Hull Section",
+        module_type=ModuleType.HULL,
+        armor_rating=0.35,
+        position=ModulePosition(6, 0.0, 0.0),
+        size_m2=45.0
+    ))
+    layer6.add_module(Module(
+        name="PD Laser Dorsal",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.15,
+        position=ModulePosition(6, 0.0, 9.0),
+        size_m2=10.0
+    ))
+    layer6.add_module(Module(
+        name="PD Laser Ventral",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.15,
+        position=ModulePosition(6, 0.0, -9.0),
+        size_m2=10.0
+    ))
+    layer6.add_module(Module(
+        name="PD Laser Port",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.15,
+        position=ModulePosition(6, -9.0, 0.0),
+        size_m2=10.0
+    ))
+    layer6.add_module(Module(
+        name="PD Laser Starboard",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.15,
+        position=ModulePosition(6, 9.0, 0.0),
+        size_m2=10.0
+    ))
+    layout.add_layer(layer6)
+
+    layer7 = ModuleLayer(7, depth_m=layer_depth)
+    layer7.add_module(Module(
+        name="Main Fuel Tank",
+        module_type=ModuleType.FUEL_TANK,
+        armor_rating=0.18,
+        position=ModulePosition(7, 0.0, 0.0),
+        size_m2=48.0
+    ))
+    layer7.add_module(Module(
+        name="Reserve Fuel Tank Port",
+        module_type=ModuleType.FUEL_TANK,
+        armor_rating=0.15,
+        position=ModulePosition(7, -7.0, 0.0),
+        size_m2=24.0
+    ))
+    layer7.add_module(Module(
+        name="Reserve Fuel Tank Starboard",
+        module_type=ModuleType.FUEL_TANK,
+        armor_rating=0.15,
+        position=ModulePosition(7, 7.0, 0.0),
+        size_m2=24.0
+    ))
+    layout.add_layer(layer7)
+
+    # Layer 8: Main Reactor Citadel (immediately forward of drive, 6-side bulkheads)
+    layer8 = ModuleLayer(8, depth_m=layer_depth)
+    layer8.add_module(Module(
+        name="Main Reactor",
+        module_type=ModuleType.REACTOR,
+        armor_rating=0.5,
+        position=ModulePosition(8, 0.0, 0.0),
+        size_m2=60.0,
+        is_critical=True
+    ))
+    _add_citadel_bulkheads(layer8, "Reactor", 10.0, layer_depth, armor_rating=0.58, size_m2=22.0)
+    layout.add_layer(layer8)
+
+    layer9 = ModuleLayer(9, depth_m=layer_depth)
+    layer9.add_module(Module(
+        name="Main Engine Assembly",
+        module_type=ModuleType.ENGINE,
+        armor_rating=0.25,
+        position=ModulePosition(9, 0.0, 0.0),
         size_m2=70.0
     ))
     layout.add_layer(layer9)
@@ -1522,10 +1858,8 @@ def _create_battlecruiser_layout(
     ship_length: float,
     crew_count: int
 ) -> ModuleLayout:
-    """Create an 8-layer battlecruiser layout (similar to cruiser with more weapons)."""
-    # Use cruiser as base with modifications for more weapon focus
-    layout = _create_cruiser_layout(ship_type, ship_data, ship_length, crew_count)
-    return layout
+    """Create a 10-layer 3D battlecruiser layout (175 m)."""
+    return _create_cruiser_layout(ship_type, ship_data, ship_length, crew_count)
 
 
 def _create_battleship_layout(
@@ -1535,220 +1869,206 @@ def _create_battleship_layout(
     crew_count: int
 ) -> ModuleLayout:
     """
-    Create an 11-layer battleship layout with hull compartments.
+    Create an 11-layer 3D battleship layout (200 m).
 
-    Battleship layout (nose to tail):
-    - Layer 0: Spinal Weapon (nose-mounted)
-    - Layer 1: Forward Hull (protects bridge from nose)
-    - Layer 2: Magazine + Forward Weapons
-    - Layer 3: Bridge + Sensors + Lateral Armor
-    - Layer 4: Central Hull (between bridge and reactor)
-    - Layer 5: Reactor + Lateral Armor
-    - Layer 6: Aft Hull (protects reactor from tail)
-    - Layer 7: Secondary Weapons + Cargo
-    - Layer 8: Crew Quarters
-    - Layer 9: Fuel Storage
-    - Layer 10: Engine
+    Nose to tail:
+    - L0: Spinal Coiler Mount (bow)
+    - L1: Forward Hull Section
+    - L2: Forward Magazine + Heavy Coilgun Battery A (+z) & B (-z)
+    - L3: Long Range Sensor Array (+z) + Fire Control Radar (-z) + Heavy Coilgun Battery C (+y) + Coilgun Battery D (-y)
+    - L4: Crew Quarters + Point Defense Array
+    - L5: Command Bridge (exact center) + 6-side Bridge Bulkheads
+    - L6: Central Hull Section + Main Magazine (MAGAZINE)
+    - L7: Aft Hull Section + Cargo Bay
+    - L8: Main Fuel Tank + Reserve Fuel Tanks Port/Starboard
+    - L9: Main Fusion Reactor (adjacent to drive) + 6-side Reactor Bulkheads
+    - L10: Main Engine Assembly (stern)
     """
     layout = ModuleLayout(ship_type, ship_length)
     layer_depth = ship_length / 11
 
-    # Layer 0: Spinal Weapon (nose-mounted main gun)
     layer0 = ModuleLayer(0, depth_m=layer_depth)
     layer0.add_module(Module(
         name="Spinal Coiler Mount",
         module_type=ModuleType.WEAPON,
         armor_rating=0.3,
-        position=ModulePosition(0, 0.0),
+        position=ModulePosition(0, 0.0, 0.0),
         size_m2=55.0
     ))
     layout.add_layer(layer0)
 
-    # Layer 1: Forward Hull (protects bridge from nose)
     layer1 = ModuleLayer(1, depth_m=layer_depth)
     layer1.add_module(Module(
         name="Forward Hull Section",
         module_type=ModuleType.HULL,
         armor_rating=0.4,
-        position=ModulePosition(1, 0.0),
+        position=ModulePosition(1, 0.0, 0.0),
         size_m2=65.0
     ))
     layout.add_layer(layer1)
 
-    # Layer 2: Magazine + Forward Weapons
     layer2 = ModuleLayer(2, depth_m=layer_depth)
     layer2.add_module(Module(
         name="Forward Magazine",
         module_type=ModuleType.MAGAZINE,
         armor_rating=0.28,
-        position=ModulePosition(2, 0.0),
+        position=ModulePosition(2, 0.0, 0.0),
         size_m2=35.0
     ))
     layer2.add_module(Module(
         name="Heavy Coilgun Battery A",
         module_type=ModuleType.WEAPON,
         armor_rating=0.25,
-        position=ModulePosition(2, 6.0),
+        position=ModulePosition(2, 0.0, 9.5),
         size_m2=32.0
     ))
     layer2.add_module(Module(
         name="Heavy Coilgun Battery B",
         module_type=ModuleType.WEAPON,
         armor_rating=0.25,
-        position=ModulePosition(2, -6.0),
+        position=ModulePosition(2, 0.0, -9.5),
         size_m2=32.0
     ))
     layout.add_layer(layer2)
 
-    # Layer 3: Bridge + Sensors (armored bulkheads on sides)
     layer3 = ModuleLayer(3, depth_m=layer_depth)
-    layer3.add_module(Module(
-        name="Command Bridge",
-        module_type=ModuleType.BRIDGE,
-        armor_rating=0.48,
-        position=ModulePosition(3, 0.0),
-        size_m2=38.0,
-        is_critical=True
-    ))
     layer3.add_module(Module(
         name="Long Range Sensor Array",
         module_type=ModuleType.SENSOR,
         armor_rating=0.15,
-        position=ModulePosition(3, 5.0),
+        position=ModulePosition(3, 0.0, 8.5),
         size_m2=28.0
     ))
     layer3.add_module(Module(
         name="Fire Control Radar",
         module_type=ModuleType.SENSOR,
         armor_rating=0.18,
-        position=ModulePosition(3, -5.0),
-        size_m2=14.0
+        position=ModulePosition(3, 0.0, -8.5),
+        size_m2=16.0
     ))
     layer3.add_module(Module(
-        name="Bridge Armored Bulkhead Port",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.6,
-        position=ModulePosition(3, 12.0),
-        size_m2=25.0
-    ))
-    layer3.add_module(Module(
-        name="Bridge Armored Bulkhead Starboard",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.6,
-        position=ModulePosition(3, -12.0),
-        size_m2=25.0
-    ))
-    layout.add_layer(layer3)
-
-    # Layer 4: Central Hull (between bridge and reactor)
-    layer4 = ModuleLayer(4, depth_m=layer_depth)
-    layer4.add_module(Module(
-        name="Central Hull Section",
-        module_type=ModuleType.HULL,
-        armor_rating=0.4,
-        position=ModulePosition(4, 0.0),
-        size_m2=70.0
-    ))
-    layout.add_layer(layer4)
-
-    # Layer 5: Reactor (armored bulkheads on sides)
-    layer5 = ModuleLayer(5, depth_m=layer_depth)
-    layer5.add_module(Module(
-        name="Main Fusion Reactor",
-        module_type=ModuleType.REACTOR,
-        armor_rating=0.52,
-        position=ModulePosition(5, 0.0),
-        size_m2=70.0,
-        is_critical=True
-    ))
-    layer5.add_module(Module(
-        name="Reactor Armored Bulkhead Port",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.6,
-        position=ModulePosition(5, 12.0),
-        size_m2=28.0
-    ))
-    layer5.add_module(Module(
-        name="Reactor Armored Bulkhead Starboard",
-        module_type=ModuleType.ARMOR,
-        armor_rating=0.6,
-        position=ModulePosition(5, -12.0),
-        size_m2=28.0
-    ))
-    layout.add_layer(layer5)
-
-    # Layer 6: Aft Hull (protects reactor from tail)
-    layer6 = ModuleLayer(6, depth_m=layer_depth)
-    layer6.add_module(Module(
-        name="Aft Hull Section",
-        module_type=ModuleType.HULL,
-        armor_rating=0.4,
-        position=ModulePosition(6, 0.0),
-        size_m2=65.0
-    ))
-    layout.add_layer(layer6)
-
-    # Layer 7: Secondary Weapons + Cargo
-    layer7 = ModuleLayer(7, depth_m=layer_depth)
-    layer7.add_module(Module(
         name="Heavy Coilgun Battery C",
         module_type=ModuleType.WEAPON,
         armor_rating=0.25,
-        position=ModulePosition(7, 5.0),
+        position=ModulePosition(3, 9.5, 0.0),
         size_m2=32.0
     ))
-    layer7.add_module(Module(
-        name="Point Defense Array",
+    layer3.add_module(Module(
+        name="Coilgun Battery D",
         module_type=ModuleType.WEAPON,
-        armor_rating=0.2,
-        position=ModulePosition(7, -5.0),
-        size_m2=18.0
+        armor_rating=0.25,
+        position=ModulePosition(3, -9.5, 0.0),
+        size_m2=26.0
     ))
-    layer7.add_module(Module(
-        name="Main Magazine",
-        module_type=ModuleType.CARGO,
-        armor_rating=0.28,
-        position=ModulePosition(7, 0.0),
-        size_m2=45.0
-    ))
-    layout.add_layer(layer7)
+    layout.add_layer(layer3)
 
-    # Layer 8: Crew Quarters
-    layer8 = ModuleLayer(8, depth_m=layer_depth)
-    layer8.add_module(Module(
+    layer4 = ModuleLayer(4, depth_m=layer_depth)
+    layer4.add_module(Module(
         name="Crew Quarters",
         module_type=ModuleType.CREW,
         armor_rating=0.15,
-        position=ModulePosition(8, 0.0),
+        position=ModulePosition(4, 0.0, -6.0),
         size_m2=45.0
     ))
-    layout.add_layer(layer8)
+    layer4.add_module(Module(
+        name="Point Defense Array",
+        module_type=ModuleType.WEAPON,
+        armor_rating=0.2,
+        position=ModulePosition(4, 0.0, 9.5),
+        size_m2=20.0
+    ))
+    layout.add_layer(layer4)
 
-    # Layer 9: Fuel Storage
-    layer9 = ModuleLayer(9, depth_m=layer_depth)
-    layer9.add_module(Module(
+    # Layer 5: Command Bridge Citadel (exact center of 11 layers, 6-side bulkheads)
+    layer5 = ModuleLayer(5, depth_m=layer_depth)
+    layer5.add_module(Module(
+        name="Command Bridge",
+        module_type=ModuleType.BRIDGE,
+        armor_rating=0.48,
+        position=ModulePosition(5, 0.0, 0.0),
+        size_m2=38.0,
+        is_critical=True
+    ))
+    _add_citadel_bulkheads(layer5, "Bridge", 12.0, layer_depth, armor_rating=0.6, size_m2=25.0)
+    layout.add_layer(layer5)
+
+    layer6 = ModuleLayer(6, depth_m=layer_depth)
+    layer6.add_module(Module(
+        name="Central Hull Section",
+        module_type=ModuleType.HULL,
+        armor_rating=0.4,
+        position=ModulePosition(6, 0.0, 0.0),
+        size_m2=65.0
+    ))
+    layer6.add_module(Module(
+        name="Main Magazine",
+        module_type=ModuleType.MAGAZINE,
+        armor_rating=0.28,
+        position=ModulePosition(6, 0.0, -7.0),
+        size_m2=42.0
+    ))
+    layout.add_layer(layer6)
+
+    layer7 = ModuleLayer(7, depth_m=layer_depth)
+    layer7.add_module(Module(
+        name="Aft Hull Section",
+        module_type=ModuleType.HULL,
+        armor_rating=0.4,
+        position=ModulePosition(7, 0.0, 0.0),
+        size_m2=60.0
+    ))
+    layer7.add_module(Module(
+        name="Cargo Bay",
+        module_type=ModuleType.CARGO,
+        armor_rating=0.15,
+        position=ModulePosition(7, -7.0, 0.0),
+        size_m2=35.0
+    ))
+    layout.add_layer(layer7)
+
+    layer8 = ModuleLayer(8, depth_m=layer_depth)
+    layer8.add_module(Module(
         name="Main Fuel Tank",
         module_type=ModuleType.FUEL_TANK,
         armor_rating=0.2,
-        position=ModulePosition(9, 0.0),
+        position=ModulePosition(8, 0.0, 0.0),
         size_m2=60.0
     ))
-    layer9.add_module(Module(
-        name="Reserve Fuel Tank",
+    layer8.add_module(Module(
+        name="Reserve Fuel Tank Port",
         module_type=ModuleType.FUEL_TANK,
         armor_rating=0.15,
-        position=ModulePosition(9, 8.0),
-        size_m2=25.0
+        position=ModulePosition(8, -8.5, 0.0),
+        size_m2=26.0
     ))
+    layer8.add_module(Module(
+        name="Reserve Fuel Tank Starboard",
+        module_type=ModuleType.FUEL_TANK,
+        armor_rating=0.15,
+        position=ModulePosition(8, 8.5, 0.0),
+        size_m2=26.0
+    ))
+    layout.add_layer(layer8)
+
+    # Layer 9: Main Fusion Reactor Citadel (immediately forward of drive, 6-side bulkheads)
+    layer9 = ModuleLayer(9, depth_m=layer_depth)
+    layer9.add_module(Module(
+        name="Main Fusion Reactor",
+        module_type=ModuleType.REACTOR,
+        armor_rating=0.52,
+        position=ModulePosition(9, 0.0, 0.0),
+        size_m2=70.0,
+        is_critical=True
+    ))
+    _add_citadel_bulkheads(layer9, "Reactor", 12.0, layer_depth, armor_rating=0.62, size_m2=28.0)
     layout.add_layer(layer9)
 
-    # Layer 10: Engine
     layer10 = ModuleLayer(10, depth_m=layer_depth)
     layer10.add_module(Module(
         name="Main Engine Assembly",
         module_type=ModuleType.ENGINE,
         armor_rating=0.28,
-        position=ModulePosition(10, 0.0),
+        position=ModulePosition(10, 0.0, 0.0),
         size_m2=85.0
     ))
     layout.add_layer(layer10)
@@ -1762,6 +2082,7 @@ _SHIP_LAYOUT_FACTORIES = {
     "frigate": _create_frigate_layout,
     "destroyer": _create_destroyer_layout,
     "cruiser": _create_cruiser_layout,
+    "cruiser_torpedo": _create_cruiser_torpedo_layout,
     "battlecruiser": _create_battlecruiser_layout,
     "battleship": _create_battleship_layout,
     "dreadnought": _create_dreadnought_layout,

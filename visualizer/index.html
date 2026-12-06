@@ -224,31 +224,29 @@
         <!-- Fittings (src/FittingsHud.js): gun mounts, torpedo tubes, PD turrets, drive; pass-5 recordings only -->
         <div class="fit-card hidden" id="fitCard" aria-label="Fittings"></div>
 
-        <!-- Armor Schematic -->
+        <!-- 3D Armor & Internal Cutaway -->
         <div class="armor-section">
-          <span class="section-label">ARMOR STATUS</span>
-          <div class="armor-schematic">
-            <div class="ship-silhouette">
-              <!-- Ship outline SVG -->
-              <svg viewBox="0 0 120 80" class="ship-outline">
-                <defs>
-                  <linearGradient id="armorGradient" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" style="stop-color:var(--armor-color);stop-opacity:0.8" />
-                    <stop offset="100%" style="stop-color:var(--armor-color);stop-opacity:0.3" />
-                  </linearGradient>
-                </defs>
-                <!-- Ship body shape -->
-                <polygon class="ship-body" points="100,40 85,20 35,15 15,40 35,65 85,60" />
-                <!-- Nose section highlight -->
-                <polygon id="armorNose" class="armor-face nose" points="100,40 85,20 85,60" />
-                <!-- Lateral section highlight -->
-                <polygon id="armorLateral" class="armor-face lateral" points="85,20 35,15 35,65 85,60" />
-                <!-- Tail section highlight -->
-                <polygon id="armorTail" class="armor-face tail" points="35,15 15,40 35,65" />
-                <!-- Direction indicator -->
-                <polygon class="direction-arrow" points="108,40 100,36 100,44" />
-              </svg>
+          <div class="cutaway-header">
+            <span class="section-label">3D ARMOR &amp; INTERNALS</span>
+            <div class="cutaway-modes" id="cutawayModes">
+              <button type="button" class="cutaway-btn active" data-mode="xray" title="Translucent armor shell + internal 3D modules">X-RAY</button>
+              <button type="button" class="cutaway-btn" data-mode="armor" title="Solid sectioned armor plating">ARMOR</button>
+              <button type="button" class="cutaway-btn" data-mode="internals" title="Wireframe hull + internal modules &amp; citadels">INT</button>
             </div>
+          </div>
+          <div class="cutaway-stage">
+            <canvas id="shipCutawayCanvas" class="cutaway-canvas" width="248" height="172"></canvas>
+            <div class="cutaway-presets" id="cutawayPresets">
+              <button type="button" class="cutaway-preset" data-preset="iso">ISO</button>
+              <button type="button" class="cutaway-preset" data-preset="port">PORT</button>
+              <button type="button" class="cutaway-preset" data-preset="stbd">STBD</button>
+              <button type="button" class="cutaway-preset" data-preset="top">TOP</button>
+              <button type="button" class="cutaway-preset" data-preset="bow">BOW</button>
+              <button type="button" class="cutaway-preset active" id="cutawaySpinBtn" title="Toggle auto-rotate">↻</button>
+            </div>
+            <div class="cutaway-readout" id="cutawayReadout">DRAG TO ORBIT · HOVER TO INSPECT</div>
+          </div>
+          <div class="armor-schematic">
             <div class="armor-readings">
               <div class="armor-reading nose">
                 <span class="armor-label">NOSE</span>
@@ -279,6 +277,7 @@
               </div>
             </div>
           </div>
+          <div class="armor-panel-grid hidden" id="armorPanelGrid"></div>
         </div>
 
         <!-- Module Status -->

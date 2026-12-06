@@ -180,3 +180,84 @@ test('a backward seek replays vent slots even when craters never wrap', async ()
   // crater wrap alone: last 16 marks up to t=40.5 -> from mark 25
   assert.equal(rewindStart(marks, [], 40.5, 60, 16, 40), 25);
 });
+
+test('conformal crater decals clip flush onto a pointy wedge prow with zero overhang', async () => {
+  const THREE = await import('three');
+  const { HullKit } = await import('../src/render/Hulls.js');
+  const { projectCraterTriangles } = await import('../src/render/DamageFX.js');
+  const kit = new HullKit({ length: 10, width: 2 }, 42);
+  const prow = kit.prow('hull', 1, 0.8, 3, 4);
+  prow.computeBoundingBox();
+  const bb = prow.boundingBox;
+  // Hit right near the pointy tip of the wedge prow on the angled port-nose face
+  const center = new THREE.Vector3(0.18, 0.15, bb.max.z - 0.15);
+  const normal = new THREE.Vector3(0.75, 0.35, 0.56).normalize();
+  const eps = 0.004;
+  const { pos, uv } = projectCraterTriangles([{ geom: prow }], center, normal, 0.4, 0.9, 0.75, eps);
+  assert.ok(pos.length >= 9, 'emits clipped hull triangles');
+  assert.equal(uv.length / 2, pos.length / 3);
+  // Every projected vertex stays tightly within the prow bounding box (+ eps lift)
+  for (let i = 0; i < pos.length; i += 3) {
+    assert.ok(pos[i] >= bb.min.x - eps - 1e-4 && pos[i] <= bb.max.x + eps + 1e-4, `x=${pos[i]}`);
+    assert.ok(pos[i + 1] >= bb.min.y - eps - 1e-4 && pos[i + 1] <= bb.max.y + eps + 1e-4, `y=${pos[i + 1]}`);
+    assert.ok(pos[i + 2] >= bb.min.z - eps - 1e-4 && pos[i + 2] <= bb.max.z + eps + 1e-4, `z=${pos[i + 2]}`);
+  }
+  prow.dispose();
+});
+
+test('recorded physical breach vent metadata overrides heuristic vent kind, tau, and direction', () => {
+  const rec = recording();
+  rec.events.push({
+    timestamp: 10,
+    event_type: 'penetration',
+    ship_id: 'beta',
+    data: {
+      location: 'lateral',
+      remaining_energy_gj: 7.5,
+      ordnance_id: 'torp_1',
+      vent_kind: 'coolant',
+      vent_tau_s: 42.5,
+      vent_size: 0.78,
+      vent_local_dir: [0, 1, 0.1],
+      vent_axial: -0.25,
+    },
+  });
+  const tl = buildDamageTimeline(rec);
+  const m = tl.ships.get('beta').marks.find(x => x.ordnanceId === 'torp_1');
+  assert.ok(m, 'torpedo mark exists');
+  assert.equal(m.vent, 'coolant');
+  assert.equal(m.ventSize, 0.78);
+  assert.equal(m.ventTau, 42.5);
+  assert.deepEqual(m.ventDir, [0, 1, 0.1]);
+  assert.ok(Math.abs(m.aim.azimuth - Math.PI / 2) < 1e-6);
+  assert.ok(Math.abs(m.aim.axial - (-0.25)) < 1e-6);
+});
+
+test('recorded 3D hit_local_pos and hit_local_dir align craters and through-penetration exits', () => {
+  const rec = recording();
+  rec.events[0].data.hit_local_pos = [0.6, 0.8, 0.4];
+  rec.events[0].data.hit_local_dir = [-0.4, -0.5, -0.768];
+  rec.events[0].data.hit_flank = 'nose';
+  rec.events.push({
+    timestamp: 10,
+    event_type: 'penetration',
+    ship_id: 'beta',
+    data: {
+      location: 'lateral',
+      remaining_energy_gj: 12.0,
+      ordnance_id: 'torp_1',
+      hit_local_pos: [1.0, 0.0, 0.2],
+      hit_local_dir: [-0.866, 0.0, -0.5],
+      hit_axial: 0.1,
+      through_penetration: true,
+    },
+  });
+  const tl = buildDamageTimeline(rec);
+  const slug = tl.ships.get('beta').marks.find(x => x.ordnanceId === 'p1');
+  assert.deepEqual(slug.hitPos, [0.6, 0.8, 0.4]);
+  assert.deepEqual(slug.hitDir, [-0.4, -0.5, -0.768]);
+  const torp = tl.ships.get('beta').marks.find(x => x.ordnanceId === 'torp_1');
+  assert.equal(torp.throughPenetration, true);
+  assert.deepEqual(torp.hitDir, [-0.866, 0.0, -0.5]);
+  assert.ok(Math.abs(torp.aim.axial - 0.1) < 1e-6);
+});

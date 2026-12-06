@@ -68,9 +68,9 @@ export const SUN_INTENSITY = 4.4;
 // the shadow side can take real fill without going flat: a cool lobe
 // opposite the sun, the gas giant's warm bounce from where the planet
 // actually is, and a low floor so no face is ever pure black.
-export const ENV_FILL = [0.2, 0.3, 0.52];
-export const ENV_BOUNCE = [0.5, 0.33, 0.19];
-export const ENV_AMBIENT = [0.035, 0.045, 0.07];
+export const ENV_FILL = [0.24, 0.36, 0.62];
+export const ENV_BOUNCE = [0.58, 0.38, 0.22];
+export const ENV_AMBIENT = [0.038, 0.05, 0.08];
 
 export class Environment {
   constructor(scene, renderer) {
@@ -285,64 +285,68 @@ export class Environment {
 
           // --- Milky Way ---------------------------------------------------
           float bulge = exp(-lon * lon / (2.0 * 0.5 * 0.5));
-          float thick = 0.07 + 0.12 * bulge;
+          float thick = 0.068 + 0.115 * bulge;
           float disk = exp(-lat * lat / (2.0 * thick * thick));
-          float along = 0.25 + 0.75 * exp(-lon * lon / (2.0 * 1.3 * 1.3));
-          float core = exp(-(lat * lat * 2.5 + lon * lon) / (2.0 * 0.17 * 0.17));
-          float clouds = fbm(dw * 3.3, 6);
-          float fine = fbm(dw * 12.0 + 5.0, 4);
-          float light = disk * along * (0.25 + 1.3 * pow(clouds, 2.4)) * (0.7 + 0.6 * fine) + core * 1.6;
+          float along = 0.22 + 0.78 * exp(-lon * lon / (2.0 * 1.3 * 1.3));
+          float core = exp(-(lat * lat * 2.6 + lon * lon) / (2.0 * 0.16 * 0.16));
+          float clouds = fbm(dw * 3.5, 6);
+          float fine = fbm(dw * 14.0 + 5.0, 4);
+          float micro = fbm(dw * 28.0 + 13.0, 3);
+          float grain = (0.58 + 0.58 * fine) * (0.78 + 0.44 * micro);
+          float light = disk * along * (0.2 + 1.45 * pow(clouds, 2.4)) * grain + core * 1.55 * (0.78 + 0.4 * fine);
 
-          // Dust lanes: ridged filaments hugging the mid-plane (a Great
-          // Rift) plus patchy dark clouds, reddening what they don't block
+          // Dust lanes: crisp multi-scale ridged filaments hugging the mid-plane
+          // (Great Rift + fine dark absorption tendrils that hold detail close up)
           float laneBand = exp(-lat * lat / (2.0 * pow(thick * 0.5, 2.0)));
-          float lanes = smoothstep(0.42, 0.8, ridged(dw * 4.0 + 2.0, 6)) * laneBand;
-          float patches = smoothstep(0.55, 0.78, fbm(dw * 6.5 + 9.0, 5)) * exp(-lat * lat / (2.0 * thick * thick));
-          float absorb = clamp(max(lanes, patches * 0.85), 0.0, 0.94);
+          float riftMain = smoothstep(0.4, 0.78, ridged(dw * 4.2 + 2.0, 6));
+          float riftFine = smoothstep(0.46, 0.84, ridged(dw * 11.5 + 14.3, 5));
+          float lanes = max(riftMain, riftFine * 0.82) * laneBand;
+          float patches = smoothstep(0.54, 0.78, fbm(dw * 7.5 + 9.0, 5)) * (0.7 + 0.5 * riftFine) * exp(-lat * lat / (2.0 * thick * thick));
+          float absorb = clamp(max(lanes, patches * 0.88), 0.0, 0.96);
 
-          vec3 mwCol = mix(vec3(0.7, 0.78, 1.0), vec3(1.0, 0.86, 0.68), clamp(bulge * 0.8 + core, 0.0, 1.0));
+          vec3 mwCol = mix(vec3(0.62, 0.74, 1.0), vec3(1.0, 0.84, 0.64), clamp(bulge * 0.75 + core, 0.0, 1.0));
           vec3 mw = mwCol * light * (1.0 - absorb);
-          mw *= mix(vec3(1.0), vec3(1.0, 0.8, 0.62), clamp(absorb * 0.9, 0.0, 1.0));
+          mw *= mix(vec3(1.0), vec3(1.0, 0.76, 0.54), clamp(absorb * 0.92, 0.0, 1.0));
 
-          // HII regions (pink knots) and blue reflection wisps along the band
-          float hii = smoothstep(0.64, 0.86, fbm(d * 7.5 + 21.0, 5)) * disk * along * (1.0 - absorb * 0.6);
-          float refl = smoothstep(0.62, 0.86, fbm(dw * 5.0 + 31.0, 4)) * disk * (1.0 - absorb);
-          vec3 emis = vec3(1.0, 0.26, 0.36) * hii * 1.4 + vec3(0.35, 0.55, 1.0) * refl * 0.5;
+          // HII regions (magenta-rose knots) and sapphire reflection wisps along the band
+          float hii = smoothstep(0.66, 0.88, fbm(d * 8.5 + 21.0, 5)) * (0.6 + 0.6 * micro) * disk * along * (1.0 - absorb * 0.65);
+          float refl = smoothstep(0.6, 0.85, fbm(dw * 5.8 + 31.0, 4)) * disk * (1.0 - absorb);
+          vec3 emis = vec3(1.0, 0.22, 0.36) * hii * 1.5 + vec3(0.28, 0.54, 1.0) * refl * 0.6;
 
           // --- Off-band nebula complex: teal/magenta, with dark globules --
           float fa = max(0.0, dot(d, uNebA));
           float neb = pow(fa, 7.0);
-          float shape = fbm(dw * 4.2 + 40.0, 6);
+          float shape = fbm(dw * 4.4 + 40.0, 6);
           float mask = neb * smoothstep(0.4, 0.82, shape);
-          vec3 nebCol = mix(vec3(0.12, 0.55, 0.65), vec3(0.9, 0.24, 0.62),
+          vec3 nebCol = mix(vec3(0.10, 0.58, 0.70), vec3(0.92, 0.22, 0.60),
                             smoothstep(0.42, 0.72, fbm(d * 3.0 + 55.0, 4)));
-          vec3 nebula = nebCol * mask * 1.6;
-          nebula *= 1.0 - 0.85 * smoothstep(0.62, 0.84, ridged(d * 8.0 + 60.0, 4)) * smoothstep(0.1, 0.5, neb);
+          vec3 nebula = nebCol * mask * 1.65;
+          nebula *= 1.0 - 0.88 * smoothstep(0.6, 0.84, ridged(d * 9.0 + 60.0, 4)) * smoothstep(0.1, 0.5, neb);
           // a faint wide glow so the complex does not end in a hard cut
-          nebula += nebCol * pow(fa, 4.0) * 0.06 * shape;
+          nebula += nebCol * pow(fa, 4.0) * 0.055 * shape;
 
           // --- Second complex: a blue reflection nebula with a warm, dusty
           // heart, on the planet's side of the sky (depth behind close-ups)
           float fb = max(0.0, dot(d, uNebB));
-          float shapeB = fbm(dw * 3.1 + 83.0, 6);
+          float shapeB = fbm(dw * 3.2 + 83.0, 6);
           float maskB = pow(fb, 5.0) * smoothstep(0.36, 0.8, shapeB);
-          vec3 nebB = mix(vec3(0.22, 0.4, 1.0), vec3(1.0, 0.5, 0.26), pow(fb, 26.0) * shapeB * 1.6);
-          nebula += nebB * maskB * 1.25 * (1.0 - 0.7 * smoothstep(0.55, 0.8, ridged(d * 6.0 + 17.0, 4)));
+          vec3 nebB = mix(vec3(0.20, 0.42, 1.0), vec3(1.0, 0.48, 0.24), pow(fb, 26.0) * shapeB * 1.6);
+          nebula += nebB * maskB * 1.3 * (1.0 - 0.72 * smoothstep(0.54, 0.8, ridged(d * 6.5 + 17.0, 4)));
 
           // --- Galactic cirrus: faint all-sky wisps, so no part of the sky
           // is a featureless void
-          float ci = fbm(dw * 2.3 + 70.0, 5);
-          vec3 cirrus = mix(vec3(0.2, 0.3, 0.55), vec3(0.5, 0.33, 0.24), smoothstep(0.35, 0.7, shape))
-                      * pow(ci, 3.0) * (0.35 + 0.65 * disk);
+          float ci = fbm(dw * 2.5 + 70.0, 5);
+          vec3 cirrus = mix(vec3(0.18, 0.28, 0.55), vec3(0.48, 0.30, 0.22), smoothstep(0.35, 0.7, shape))
+                      * pow(ci, 3.0) * (0.32 + 0.68 * disk);
 
           // --- Stars too faint to resolve -----------------------------------
-          float sd = 0.2 + 1.4 * disk * along * (1.0 - absorb * 0.9);
-          vec3 stars = starDust(d, 120.0, 0.55, 3.0) * sd
-                     + starDust(d + 0.37, 190.0, 0.7, 4.0) * sd * 0.8;
+          float sd = 0.22 + 1.65 * disk * along * (1.0 - absorb * 0.92);
+          vec3 stars = starDust(d, 130.0, 0.58, 3.0) * sd
+                     + starDust(d + 0.37, 210.0, 0.72, 4.0) * sd * 0.9;
 
-          vec3 col = vec3(0.0010, 0.0012, 0.0021)
-                   + mw * 0.078 + emis * 0.04 + nebula * 0.046 + cirrus * 0.012
-                   + stars * 0.115 * uDustGain;
+          vec3 col = vec3(0.0008, 0.0011, 0.0022)
+                   + mw * 0.072 + emis * 0.044 + nebula * 0.048 + cirrus * 0.011
+                   + stars * 0.135 * uDustGain;
           // gamma-2 encoding: 8-bit cube without banding in the blacks
           gl_FragColor = vec4(sqrt(max(col, vec3(0.0))), 1.0);
         }`,
@@ -599,27 +603,28 @@ export class Environment {
           ${LOG_DEPTH_F_MAIN}
           vec3 n = normalize(vNormal);
           vec3 v = normalize(cameraPosition - vWorld);
-          // Flow detail: the band lookup is warped by two finer scales of
-          // the same map (v mirrored so the warp is continuous), which
-          // breaks the straight belts into eddies and festoons
+          // Flow detail: three scales of zonal shear curl the belts into crisp
+          // jet-stream eddies, festoons and turbulent cloud tops
           vec2 q1 = vec2(vUv.x * 5.0 + 0.13, abs(fract(vUv.y * 2.0 + 0.2) * 2.0 - 1.0));
           vec2 q2 = vec2(vUv.x * 13.0 + 0.57, abs(fract(vUv.y * 5.5 + 0.4) * 2.0 - 1.0));
+          vec2 q3 = vec2(vUv.x * 27.0 + 0.31, abs(fract(vUv.y * 11.0 + 0.7) * 2.0 - 1.0));
           vec3 w1 = texture2D(uMap, q1).rgb;
           vec3 w2 = texture2D(uMap, q2).rgb;
-          float lum1 = dot(w1, vec3(0.5, 0.4, 0.1)), lum2 = dot(w2, vec3(0.5, 0.4, 0.1));
-          vec2 uv = vUv + vec2((lum1 - 0.4) * 0.016, (w1.r - w1.b - 0.12) * 0.03 + (lum2 - 0.4) * 0.011);
+          vec3 w3 = texture2D(uMap, q3).rgb;
+          float lum1 = dot(w1, vec3(0.5, 0.4, 0.1)), lum2 = dot(w2, vec3(0.5, 0.4, 0.1)), lum3 = dot(w3, vec3(0.5, 0.4, 0.1));
+          vec2 uv = vUv + vec2((lum1 - 0.4) * 0.018 + (lum3 - 0.45) * 0.004,
+                               (w1.r - w1.b - 0.12) * 0.032 + (lum2 - 0.4) * 0.012);
           vec3 albedo = texture2D(uMap, uv).rgb;
-          albedo *= 0.8 + 0.5 * lum2;
-          // deeper, more saturated belts
+          albedo *= 0.76 + 0.46 * lum2 + 0.14 * lum3;
+          // deeper, richer zonal belts with warm-cool cloud stratification
           float al = dot(albedo, vec3(0.3, 0.5, 0.2));
-          albedo = max(mix(vec3(al), albedo, 1.35), 0.0) * mix(0.78, 1.12, smoothstep(0.2, 0.6, al));
+          albedo = max(mix(vec3(al), albedo, 1.42), 0.0) * mix(0.75, 1.15, smoothstep(0.18, 0.62, al));
           float ndl = dot(n, uSunDir);
           float mu = max(dot(n, v), 0.0);
-          // Thick atmosphere: Lambert with limb DARKENING (the disc must
-          // read as a ball), a soft reddened terminator
-          float lit = pow(max(ndl, 0.0), 0.9) * (0.38 + 0.62 * pow(mu, 0.55));
-          float term = smoothstep(-0.06, 0.2, ndl);
-          vec3 tint = mix(vec3(1.0, 0.5, 0.3), vec3(1.0), smoothstep(0.0, 0.38, ndl));
+          // Thick atmosphere: Minnaert-like limb darkening + warm amber sunset terminator
+          float lit = pow(max(ndl, 0.0), 0.88) * (0.34 + 0.66 * pow(mu, 0.55));
+          float term = smoothstep(-0.08, 0.22, ndl);
+          vec3 tint = mix(vec3(1.0, 0.44, 0.22), vec3(1.0), smoothstep(-0.02, 0.36, ndl));
           // Ring shadow: where the ray toward the sun crosses the ring plane
           vec3 rel = vWorld - uCenter;
           float denom = dot(uSunDir, uRingN);
@@ -628,18 +633,20 @@ export class Environment {
             float t = -dot(rel, uRingN) / denom;
             if (t > 0.0) {
               float u = (length(rel + uSunDir * t) - uRingIn) / (uRingOut - uRingIn);
-              if (u > 0.0 && u < 1.0) shadow = 1.0 - 0.9 * texture2D(uRingTex, vec2(u, 0.5)).a;
+              if (u > 0.0 && u < 1.0) shadow = 1.0 - 0.92 * texture2D(uRingTex, vec2(u, 0.5)).a;
             }
           }
-          vec3 col = albedo * uSunColor * lit * term * tint * shadow * 0.78;
-          col += albedo * vec3(0.5, 0.7, 1.0) * 0.004;        // night side: starlight
-          // Rayleigh haze: a blue-white veil that thickens toward the limb
-          // on the day side, and a thin forward-scattered arc that wraps a
-          // little past the terminator
-          float rimF = pow(max(1.0 - mu, 0.0), 3.0);   // mu can round past 1
-          col += uAtmo * rimF * smoothstep(-0.18, 0.5, ndl) * 0.55;
-          col += uAtmo * pow(max(1.0 - mu, 0.0), 6.0) * smoothstep(-0.4, 0.05, ndl)
-               * pow(max(dot(-v, uSunDir), 0.0), 3.0) * 1.6;
+          vec3 col = albedo * uSunColor * lit * term * tint * shadow * 0.82;
+          // Night side: faint ring-shine + deep cosmic starlight
+          col += albedo * vec3(0.42, 0.62, 0.95) * 0.0045;
+          // Atmospheric Rayleigh + sunset Mie veil: electric azure along the sunlit
+          // limb and a warm golden-amber scattering band hugging the twilight arc
+          float rimF = pow(max(1.0 - mu, 0.0), 2.8);   // mu can round past 1
+          float twilight = smoothstep(-0.22, 0.14, ndl) * (1.0 - smoothstep(0.08, 0.44, ndl));
+          vec3 limbCol = mix(vec3(1.0, 0.54, 0.24), uAtmo, smoothstep(-0.05, 0.32, ndl));
+          col += limbCol * rimF * smoothstep(-0.22, 0.45, ndl) * (0.68 + 0.35 * twilight) * (0.35 + 0.65 * shadow);
+          col += uAtmo * pow(max(1.0 - mu, 0.0), 5.5) * smoothstep(-0.4, 0.08, ndl)
+               * pow(max(dot(-v, uSunDir), 0.0), 3.0) * 1.9;
           gl_FragColor = vec4(col, 1.0);
         }`
     });
@@ -648,9 +655,9 @@ export class Environment {
     this.planet.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), ringN);
     this.planetGroup.add(this.planet);
 
-    // Limb halo: thin bright scattering layer just outside the disc, lit side only
+    // Limb halo: two-layer Rayleigh + Mie exosphere glow just outside the disc
     const haloMat = new THREE.ShaderMaterial({
-      uniforms: { ...common(), uAtmo: { value: new THREE.Color(0.5, 0.68, 1.0) } },
+      uniforms: { ...common(), uAtmo: { value: new THREE.Color(0.42, 0.72, 1.0) } },
       vertexShader: worldVert,
       fragmentShader: /* glsl */`
         uniform vec3 uSunDir;
@@ -667,18 +674,20 @@ export class Environment {
           float b = length(closest - uCenter) / uR;      // impact parameter
           if (b < 1.0) discard;
           float h = b - 1.0;
-          float halo = exp(-h / 0.006) * 0.9 + exp(-h / 0.03) * 0.18;
-          float lit = smoothstep(-0.3, 0.4, dot(normalize(closest - uCenter), uSunDir));
-          gl_FragColor = vec4(uAtmo * halo * lit, 1.0);
+          float halo = exp(-h / 0.008) * 1.15 + exp(-h / 0.036) * 0.28;
+          float nds = dot(normalize(closest - uCenter), uSunDir);
+          float lit = smoothstep(-0.34, 0.42, nds);
+          vec3 atmoCol = mix(vec3(1.0, 0.56, 0.26), uAtmo, smoothstep(-0.18, 0.28, nds));
+          gl_FragColor = vec4(atmoCol * halo * lit, 1.0);
         }`,
       transparent: true,
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
-    this.planetHalo = new THREE.Mesh(new THREE.SphereGeometry(R * 1.09, 96, 48), haloMat);
+    this.planetHalo = new THREE.Mesh(new THREE.SphereGeometry(R * 1.12, 96, 48), haloMat);
     this.planetGroup.add(this.planetHalo);
 
-    // Rings: radial density texture, lit face vs back-lit face, planet shadow
+    // Rings: radial density texture, azimuthal ice shimmer, lit vs backlit face, planet shadow
     const ringGeom = new THREE.RingGeometry(ringIn, ringOut, 256, 1);
     const uv = ringGeom.attributes.uv;
     const p = ringGeom.attributes.position;
@@ -705,25 +714,29 @@ export class Environment {
           vec3 rel = vWorld - uCenter;
           float along = dot(rel, uSunDir);
           vec3 perp = rel - uSunDir * along;
-          // the planet's shadow across the far arc (soft penumbra)
+          // the planet's shadow across the far arc (crisp soft penumbra)
           float shadow = along < 0.0 ? smoothstep(uR * 0.985, uR * 1.03, length(perp)) : 1.0;
           vec3 rd = normalize(vWorld - cameraPosition);
           float a = t.a;
           float sunSide = sign(dot(uSunDir, uRingN));
           float camSide = sign(dot(cameraPosition - uCenter, uRingN));
           float ndl = abs(dot(uSunDir, uRingN));
+          // Subtle azimuthal ice-clump sheen (breaks uniform flat radial arcs)
+          vec3 rDir = rel * inversesqrt(max(dot(rel, rel), 1e-12));
+          float az = sin(dot(rDir, vec3(29.0, 17.0, 41.0)) + vUv.x * 110.0) * 0.5 + 0.5;
+          float ice = 0.92 + 0.16 * az;
           // Lit face: dense bands reflect, thin ones are dim. Unlit face:
-          // only light that made it THROUGH shows - the dense B ring goes
-          // dark and the thin rings glow.
-          float reflectF = (0.3 + 0.7 * a) * (0.4 + 0.6 * ndl);
-          float transF = 4.0 * a * (1.0 - a) * 0.42 + (1.0 - a) * 0.1;
+          // only light that made it THROUGH shows - dense B ring goes dark,
+          // translucent gaps glow warm-ivory.
+          float reflectF = (0.32 + 0.72 * a) * (0.42 + 0.58 * ndl) * ice;
+          float transF = (4.0 * a * (1.0 - a) * 0.46 + (1.0 - a) * 0.12) * ice;
           float face = sunSide == camSide ? reflectF : transF;
           // forward scattering by fine ring dust when looking up-sun, and an
           // opposition surge with the sun behind the viewer
-          float fwd = pow(max(dot(rd, uSunDir), 0.0), 5.0) * (1.0 - a) * 1.3;
-          float opp = pow(max(dot(-rd, uSunDir), 0.0), 10.0) * 0.3;
-          vec3 col = t.rgb * uSunColor * (0.012 + shadow * (face * (0.85 + opp) + fwd));
-          gl_FragColor = vec4(col, a * 0.94);
+          float fwd = pow(max(dot(rd, uSunDir), 0.0), 5.0) * (1.0 - a) * 1.45;
+          float opp = pow(max(dot(-rd, uSunDir), 0.0), 10.0) * 0.38;
+          vec3 col = t.rgb * uSunColor * (0.01 + shadow * (face * (0.9 + opp) + fwd));
+          gl_FragColor = vec4(col, a * 0.95);
         }`,
       transparent: true,
       side: THREE.DoubleSide,
@@ -732,7 +745,54 @@ export class Environment {
     this.rings = new THREE.Mesh(ringGeom, ringMat);
     this.rings.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), ringN);
     this.planetGroup.add(this.rings);
-    for (const m of [this.planet, this.planetHalo, this.rings]) m.frustumCulled = false;
+
+    // Companion icy/rocky moon orbiting just outside the outer ring arc:
+    // catches crisp solar crescent + warm ochre planet-shine on its night side
+    const moonR = R * 0.105;
+    const ringU = new THREE.Vector3().crossVectors(ringN, toPlanet).normalize();
+    const ringV = new THREE.Vector3().crossVectors(ringN, ringU).normalize();
+    const moonOffset = ringU.clone().multiplyScalar(R * 2.15)
+      .addScaledVector(ringV, -R * 1.35)
+      .addScaledVector(ringN, R * 0.42);
+    const moonMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uSunDir: { value: this.sunDir },
+        uSunColor: { value: this.sunColor },
+        uCenter: { value: center }
+      },
+      vertexShader: worldVert,
+      fragmentShader: /* glsl */`
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform vec3 uCenter;
+        varying vec3 vNormal;
+        varying vec3 vWorld;
+        varying vec2 vUv;
+        ${LOG_DEPTH_F}
+        void main() {
+          ${LOG_DEPTH_F_MAIN}
+          vec3 n = normalize(vNormal);
+          vec3 v = normalize(cameraPosition - vWorld);
+          // Procedural icy-regolith maria & crater albedo from spherical harmonics
+          float m1 = sin(vUv.x * 18.85 + sin(vUv.y * 12.56)) * cos(vUv.y * 15.7 + 0.7);
+          float m2 = sin(vUv.x * 43.98 - vUv.y * 28.27) * sin(vUv.y * 37.7 + vUv.x * 12.56);
+          float maria = smoothstep(-0.2, 0.55, m1 * 0.65 + m2 * 0.35);
+          vec3 albedo = mix(vec3(0.32, 0.33, 0.36), vec3(0.68, 0.66, 0.63), maria);
+          float ndl = max(dot(n, uSunDir), 0.0);
+          float mu = max(dot(n, v), 0.0);
+          // Lommel-Seeliger-like dusty regolith reflectance (brighter near limb)
+          float reg = ndl / (ndl + mu * 0.65 + 0.18);
+          vec3 toP = uCenter - vWorld;
+          vec3 pDir = toP * inversesqrt(max(dot(toP, toP), 1e-12));
+          float pBounce = max(dot(n, pDir), 0.0) * 0.09;
+          vec3 col = albedo * (uSunColor * reg * 1.15 + vec3(0.95, 0.68, 0.42) * pBounce + vec3(0.008, 0.011, 0.018));
+          gl_FragColor = vec4(col, 1.0);
+        }`
+    });
+    this.moon = new THREE.Mesh(new THREE.SphereGeometry(moonR, 36, 24), moonMat);
+    this.moon.position.copy(moonOffset);
+    this.planetGroup.add(this.moon);
+    for (const m of [this.planet, this.planetHalo, this.rings, this.moon]) m.frustumCulled = false;
   }
 
   // -------------------------------------------------------------------------

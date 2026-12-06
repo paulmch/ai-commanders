@@ -49,7 +49,7 @@ test('torch shader keeps the renderer contracts', () => {
 // Gun classes: tracer / muzzle looks and the light pop
 // ---------------------------------------------------------------------------
 import { shotClass, GUN_CLASSES } from '../src/render/WeaponTimeline.js';
-import { SLUG_LOOK, MUZZLE_LOOK, muzzlePop, POP_LIGHTS } from '../src/render/GunLooks.js';
+import { SLUG_LOOK, MUZZLE_LOOK, MUZZLE_CHARGE_MAX, muzzlePop, muzzleCharge, plasmaDrift, POP_LIGHTS } from '../src/render/GunLooks.js';
 
 test('gun class comes from the weapon name and defaults to battery', () => {
   assert.equal(shotClass({ weapon_name: 'Coilgun Battery Mk3' }), 0);
@@ -67,9 +67,23 @@ test('bigger guns throw bigger tracers and flashes; the pop is a pure envelope',
   assert.equal(MUZZLE_LOOK.length, 4);
   for (let c = 1; c < 4; c++) {
     for (const k of ['width', 'length', 'gain', 'head', 'headPx']) assert.ok(SLUG_LOOK[c][k] > SLUG_LOOK[c - 1][k], `slug ${k}`);
-    for (const k of ['size', 'jet', 'sparks', 'spray', 'light', 'reach']) assert.ok(MUZZLE_LOOK[c][k] > MUZZLE_LOOK[c - 1][k], `muzzle ${k}`);
+    for (const k of ['size', 'jet', 'sparks', 'spray', 'light', 'reach', 'cloudLife', 'cloudSize', 'puffs', 'charge']) {
+      assert.ok(MUZZLE_LOOK[c][k] > MUZZLE_LOOK[c - 1][k], `muzzle ${k}`);
+    }
     assert.ok(MUZZLE_LOOK[c].rings >= MUZZLE_LOOK[c - 1].rings);
+    assert.ok(MUZZLE_LOOK[c].vents >= MUZZLE_LOOK[c - 1].vents);
   }
+  assert.ok(MUZZLE_CHARGE_MAX >= MUZZLE_LOOK[3].charge);
+  // pre-fire coil charge ramps quadratically into t=0 and is 0 outside [-charge, 0)
+  assert.equal(muzzleCharge(-0.25, 0.2), 0);
+  assert.equal(muzzleCharge(0, 0.2), 0);
+  assert.equal(muzzleCharge(0.05, 0.2), 0);
+  assert.ok(muzzleCharge(-0.02, 0.2) > muzzleCharge(-0.1, 0.2));
+  assert.ok(muzzleCharge(-0.1, 0.2) > 0 && muzzleCharge(-0.001, 0.2) < 1);
+  // decelerating plasma drift is monotonic and saturates cleanly
+  assert.equal(plasmaDrift(0, 10), 0);
+  assert.ok(plasmaDrift(0.4, 10) > plasmaDrift(0.1, 10));
+  assert.ok(plasmaDrift(0.4, 10) - plasmaDrift(0.2, 10) < plasmaDrift(0.2, 10));
   // battery fire keeps the pass-4 tracer width and level
   assert.equal(SLUG_LOOK[0].width, 0.045);
   assert.equal(SLUG_LOOK[0].gain, 1);

@@ -571,16 +571,21 @@ export class BattleLoader {
     // placeholder armor values no matter how ablated the hull actually was.
     for (const shipId of Object.keys(this.ships)) {
       let initialArmor = { ...DEFAULT_ARMOR };
+      let initialArmorPanels = null;
       if (firstFrame?.ships?.[shipId]?.armor) {
         const frameArmor = firstFrame.ships[shipId].armor;
         if (frameArmor.nose !== undefined) initialArmor.nose = frameArmor.nose;
         if (frameArmor.lateral !== undefined) initialArmor.lateral = frameArmor.lateral;
         if (frameArmor.tail !== undefined) initialArmor.tail = frameArmor.tail;
       }
+      if (firstFrame?.ships?.[shipId]?.armor_panels) {
+        initialArmorPanels = { ...firstFrame.ships[shipId].armor_panels };
+      }
 
       this.shipDamageState.set(shipId, {
         moduleEvents: [], // [{timestamp, module_name, event_type}]
         initialArmor: initialArmor,
+        initialArmorPanels: initialArmorPanels,
         weapons: weaponsById[shipId] || {}
       });
     }
@@ -679,6 +684,7 @@ export class BattleLoader {
     if (!state) return null;
 
     const initialArmor = state.initialArmor;
+    const initialArmorPanels = state.initialArmorPanels || null;
 
     // Get armor from sim_trace at current time
     const frameData = this.getFrameAt(time);
@@ -687,6 +693,7 @@ export class BattleLoader {
       lateral: initialArmor.lateral,
       tail: initialArmor.tail
     };
+    let armorPanels = initialArmorPanels ? { ...initialArmorPanels } : null;
 
     // Try to get armor from the frame (interpolate between frame0 and frame1)
     if (frameData) {
@@ -719,6 +726,25 @@ export class BattleLoader {
         for (const section of ['nose', 'lateral', 'tail']) {
           if (ship0.armor[section] !== undefined) {
             armorRemaining[section] = ship0.armor[section];
+          }
+        }
+      }
+
+      // Sectioned multi-sided lateral armor panels (when recorded)
+      const p0 = ship0?.armor_panels;
+      const p1 = ship1?.armor_panels;
+      if (p0 || p1) {
+        const keys = Object.keys(p1 || p0);
+        armorPanels = {};
+        for (const k of keys) {
+          const v0 = p0?.[k];
+          const v1 = p1?.[k];
+          if (v0 !== undefined && v1 !== undefined) {
+            armorPanels[k] = v0 + (v1 - v0) * alpha;
+          } else if (v1 !== undefined) {
+            armorPanels[k] = v1;
+          } else if (v0 !== undefined) {
+            armorPanels[k] = v0;
           }
         }
       }
@@ -798,6 +824,8 @@ export class BattleLoader {
     return {
       armor: armorRemaining,
       initialArmor: initialArmor,
+      armorPanels: armorPanels,
+      initialArmorPanels: initialArmorPanels,
       modules: modules
     };
   }

@@ -201,6 +201,7 @@ with `cause: "magazine_cookoff"`) come between the two.
 |---|---|---|
 | `module_name` | string | the magazine module |
 | `torpedoes_lost` | int | torpedoes burned: half (rounded up) of each tube's remaining rounds |
+| `lost_rounds_by_mount` | object, optional | Launcher slots mapped to the rack or cell indices lost in this cook-off. Uses the same indices as `torpedo_launched.round`. Older recordings carry only the total. |
 | `torpedoes_remaining` | int | rounds left on the ship |
 | `gun_rounds_lost` | int | coilgun rounds burned: half of each gun's remaining ammunition |
 | `secondary_gj` | float | secondary explosion energy: 0.75 GJ per torpedo lost, capped at 6 GJ; 1.5 GJ for a gun magazine |

@@ -48,9 +48,11 @@ this module only.
   a hull (muzzles, PD lenses, flashes, impact sparks), `freeK(point)` for a
   round in flight (torpedo body, plume, RCS, tracer glow). Never bake a
   scaled value: in `auto` the scale follows the camera.
-- `Projectiles.lift()` pushes a fresh torpedo out of its launcher's hull as
-  drawn (fading to zero by 2x hull radius), so on the cinematic scale launches
-  are not hidden inside the oversize mesh for ~10 s.
+- A recorded launch sequence begins on its drawn rail or cell. At true scale
+  the round follows its recorded position. A magnified hull stretches the
+  separation near the rack and the extra offset fades with distance, so the
+  round keeps pulling away as the camera watches from fleet range. Older
+  recordings use `Projectiles.lift()` to bring a fresh round clear of the mesh.
 - Muzzles: a hull kit may expose `ship.userData.weaponMounts[weapon_slot]`
   (Object3D); otherwise the turret rig in `userData.gunTurrets` whose `slot`
   matches the shot's `weapon_slot` (barrel tip computed from the rig's fixed

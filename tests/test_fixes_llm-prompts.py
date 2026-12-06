@@ -114,7 +114,11 @@ class TestThermalClaimsMatchTheSimulation:
 
         import src.simulation as simulation
 
-        engine_source = inspect.getsource(simulation.CombatSimulation)
+        engine_source = "\n".join(
+            inspect.getsource(cls)
+            for cls in simulation.CombatSimulation.__mro__
+            if cls is not object
+        )
         radiator_damage_is_live = (
             "apply_radiator_damage" in engine_source
             or "resolve_radiator_hit" in engine_source

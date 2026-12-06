@@ -503,19 +503,17 @@ class TestWallOfShips:
         return sim.metrics.total_torpedo_hits
 
     def test_leakage_decreases_with_escort_count(self, fleet_data):
-        """4-round salvo at an evading battleship, 1200 km out. Measured with the
-        crab-angle light-off (thrust along the nose): hits behind 0 / 4 / 8
-        escorts are 4 / 3 / 1 (seed 21), 4 / 3 / 2 (seeds 25, 29). Before it:
-        4 / 4 / 3 on every seed (instant-flip engine: 4 / 3 / 2). With weapon
-        arcs about half the turrets bear on one direction. Pinned on three
-        seeds."""
-        expected = {21: (4, 3, 1), 25: (4, 3, 2), 29: (4, 3, 2)}
+        """4-round salvo at an evading battleship, 1200 km out. Measured with
+        fleet-coordinated focus-fire PD and 11 m/s seeker-kill cutoff
+        deflection: hits behind 0 / 4 / 8 escorts are 4 / 2 / 0 (seeds 21, 29)
+        and 4 / 2 / 1 (seed 25). A lone capital ship still takes all 4; 4
+        escorts cut leakage in half and 8 escorts drop it to 0-1."""
+        expected = {21: (4, 2, 0), 25: (4, 2, 1), 29: (4, 2, 0)}
         for seed, (alone, screen, wall) in expected.items():
             hits_alone = self._salvo_defense(fleet_data, 0, seed=seed)
             hits_screen = self._salvo_defense(fleet_data, 4, seed=seed)
             hits_wall = self._salvo_defense(fleet_data, 8, seed=seed)
             assert hits_alone == alone, "torpedoes must still get through against a lone capital ship"
-            # was: 4 escorts stopped no round (4 == 4); now 3 of 4 get through
             assert hits_screen == screen
             assert hits_wall == wall
             assert hits_wall <= hits_alone, "an 8-escort wall must reduce leakage"
