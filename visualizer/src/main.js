@@ -41,7 +41,7 @@ import { TimelineMarkers } from './TimelineMarkers.js';
 import { showLightbox } from './hudDom.js';
 import { freeViewFrame, viewInsets } from './ViewInsets.js';
 import { ShipCutaway3D } from './ShipCutaway3D.js';
-import { marksUpTo } from './DamageTimeline.js';
+import { detonationTime, marksUpTo, shipDetonationTime } from './DamageTimeline.js';
 
 const SCALE_LABELS = { auto: 'AUTO', true: 'TRUE', cinematic: 'CINE' };
 const SCALE_TITLES = {
@@ -1609,6 +1609,28 @@ class BattleVisualizer {
   }
 
   /**
+   * Compute live reactor meltdown / detonation state for a ship at currentTime,
+   * locked to DamageTimeline.shipDetonationTime so the 3D cutaway blast fires
+   * in exact sync with the 3D scene explosion.
+   */
+  getShipReactorState(shipId, currentTime, shipState = null) {
+    const timeline = this.scene?.damageFX?.timeline;
+    const sd = timeline?.ships?.get(shipId);
+    const death = this.scene?.deathInfo?.[shipId] || null;
+    const detTime = death
+      ? shipDetonationTime(death, sd?.deathTime ?? null)
+      : detonationTime(sd);
+    const blastAge = detTime !== null && currentTime >= detTime ? currentTime - detTime : null;
+    const ttd = detTime !== null && currentTime < detTime ? detTime - currentTime : null;
+    const dying = Boolean(
+      shipState?.dying ||
+      (sd?.dyingStart !== null && sd?.dyingStart !== undefined && currentTime >= sd.dyingStart && blastAge === null)
+    );
+    const destroyed = Boolean(shipState?.destroyed || blastAge !== null);
+    return { dying, destroyed, detTime, blastAge, ttd };
+  }
+
+  /**
    * Update ship telemetry panel
    */
   updateShipTelemetry(state) {
@@ -1625,6 +1647,10 @@ class BattleVisualizer {
         this.elements.targetValue.textContent = '-';
       }
       this.fitCard.update(null);
+      if (this.selectedShipId && this.loader) {
+        this.updateArmorDisplay(this.selectedShipId, null);
+        this.updateModuleDisplay(this.selectedShipId, null);
+      }
       return;
     }
 
@@ -1669,8 +1695,8 @@ class BattleVisualizer {
 
     // Update armor and module status
     if (this.selectedShipId && this.loader) {
-      this.updateArmorDisplay(this.selectedShipId);
-      this.updateModuleDisplay(this.selectedShipId);
+      this.updateArmorDisplay(this.selectedShipId, state);
+      this.updateModuleDisplay(this.selectedShipId, state);
       this.fitCard.update(fittingsAt(this.loader.hud?.fittings, this.selectedShipId, this.timeController?.currentTime || 0),
         !!(state.dying || state.destroyed));
     }
@@ -1679,12 +1705,14 @@ class BattleVisualizer {
   /**
    * Update armor schematic display
    */
-  updateArmorDisplay(shipId) {
+  updateArmorDisplay(shipId, shipState = null) {
     const currentTime = this.timeController?.currentTime || 0;
     const damageState = this.loader.getShipDamageAt(shipId, currentTime);
 
     if (!damageState) return;
 
+    const reactorState = this.getShipReactorState(shipId, currentTime, shipState);
+    const blown = reactorState.blastAge !== null && reactorState.blastAge >= 0.35;
     const { armor, initialArmor, armorPanels, initialArmorPanels } = damageState;
 
     // Update each armor section
@@ -1696,7 +1724,7 @@ class BattleVisualizer {
     };
 
     for (const section of sections) {
-      const remaining = armor[section];
+      const remaining = blown ? 0 : armor[section];
       const initial = initialArmor[section] || 100;
       const percent = (remaining / initial) * 100;
       const el = elements[section];
@@ -1739,7 +1767,7 @@ class BattleVisualizer {
       const sd = timeline?.ships?.get(shipId);
       const count = sd?.marks ? marksUpTo(sd.marks, currentTime) : 0;
       const marks = count > 0 ? sd.marks.slice(Math.max(0, count - 14), count) : [];
-      this.shipCutaway3D.update(shipId, shipType, damageState, marks, currentTime);
+      this.shipCutaway3D.update(shipId, shipType, damageState, marks, currentTime, reactorState);
     }
 
     // Update sectioned multi-sided lateral armor belt grid when present
@@ -1764,7 +1792,7 @@ class BattleVisualizer {
           let cells = `<span class="armor-panel-face">${label}</span>`;
           for (const band of bands) {
             const key = `${faceKey}_${band}`;
-            const cur = Number(armorPanels[key] ?? 0);
+            const cur = blown ? 0 : Number(armorPanels[key] ?? 0);
             const init = Number(initialArmorPanels?.[key] ?? fallbackInit) || 1;
             const pct = (cur / init) * 100;
             const cls = cur <= 0.05 ? 'breached' : pct < 25 ? 'critical' : pct < 65 ? 'damaged' : '';
@@ -1780,12 +1808,14 @@ class BattleVisualizer {
   /**
    * Update module status display
    */
-  updateModuleDisplay(shipId) {
+  updateModuleDisplay(shipId, shipState = null) {
     const currentTime = this.timeController?.currentTime || 0;
     const damageState = this.loader.getShipDamageAt(shipId, currentTime);
 
     if (!damageState || !this.elements.moduleGrid) return;
 
+    const reactorState = this.getShipReactorState(shipId, currentTime, shipState);
+    const reactorBlown = reactorState.blastAge !== null && reactorState.blastAge >= 0;
     const { modules } = damageState;
 
     // Clear existing modules
@@ -1817,8 +1847,8 @@ class BattleVisualizer {
     for (const [key, module] of sortedModules) {
       const icon = getModuleIcon(key);
       const displayName = key.replace(/_/g, ' ').toUpperCase();
-      const status = module.status || 'operational';
-      const health = module.health ?? 100;
+      const status = reactorBlown ? 'destroyed' : (module.status || 'operational');
+      const health = reactorBlown ? 0 : (module.health ?? 100);
 
       const item = document.createElement('div');
       item.className = `module-item ${status}`;

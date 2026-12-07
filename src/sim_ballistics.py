@@ -1323,37 +1323,30 @@ class _SimBallisticsMixin:
             self, target, hit_location, effective_ke_gj, proj_flight.source_ship_id)
 
         if penetrated:
-            # Identify internal modules along the exact 3D body-frame penetration
-            # cone so near-side bulkheads shield the centerline, oblique shots
-            # rake diagonally out the far flank, and the gas vent matches struck
-            # compartments.
-            hit_modules = []
-            if target.module_layout and remaining_energy_gj > 0.1:
+            # Propagate primary hypervelocity cone + 45° breach-entry spalling
+            # cone + module-destruction secondary shrapnel through the space-
+            # filling 3D compartments (no artificial 2-module cap).
+            damage_events = []
+            residual_energy_gj = remaining_energy_gj
+            if target.module_layout and remaining_energy_gj > 0.05:
                 cone_angle = 15.0 if effective_ke_gj > 5.0 else 25.0
                 _, ship_right, _ = impact_physics.body_basis(target)
-                all_modules = target.module_layout.get_modules_in_cone(
+                damage_events, residual_energy_gj = target.module_layout.apply_3d_penetration_and_spall(
                     entry_point=hit_location,
-                    angle_deg=cone_angle,
+                    remaining_energy_gj=remaining_energy_gj,
+                    primary_cone_deg=cone_angle,
+                    entry_pos_body=hit_geom.local_pos.to_tuple(),
+                    travel_dir_body=hit_geom.local_dir.to_tuple(),
                     direction_vector=impact_vector.to_tuple(),
                     ship_right=ship_right.to_tuple(),
                     entry_layer_index=hit_geom.entry_layer_index(target.module_layout.total_layers),
-                    entry_pos_body=hit_geom.local_pos.to_tuple(),
-                    travel_dir_body=hit_geom.local_dir.to_tuple(),
+                    spall_factor=0.25,
+                    spall_cone_deg=45.0,
+                    secondary_shrapnel_factor=0.18,
                 )
-                modules = [m for m in all_modules if not m.is_destroyed]
-                max_modules = min(len(modules), max(2, int(effective_ke_gj / 2) + 1))
-                hit_modules = modules[:max_modules]
 
-            # Estimate whether residual energy exits the far side of the hull
-            est_rem = remaining_energy_gj
-            for m in hit_modules:
-                if est_rem < 0.1:
-                    break
-                ar = min(max(m.armor_rating, 0.0), 1.0)
-                eff = est_rem * (1.0 - ar)
-                lost_hp = min(m.health_percent, eff * 50.0)
-                est_rem = max(0.0, est_rem - lost_hp / 50.0)
-            through_pen = bool(hit_geom.exit_local_pos is not None and est_rem > 0.25)
+            hit_modules = [m for m, _, _ in damage_events]
+            through_pen = bool(hit_geom.exit_local_pos is not None and residual_energy_gj > 0.25)
 
             vent_meta = impact_physics.open_breach_vent(
                 target,
@@ -1380,33 +1373,66 @@ class _SimBallisticsMixin:
                 **(vent_meta or {}),
             })
 
-            # Propagate damage through modules
-            # High-energy kinetic penetrators travel through the ship
-            if hit_modules and remaining_energy_gj > 0.1:
-                for module in hit_modules:
-                    if remaining_energy_gj < 0.1:
-                        break
-                    # Apply full energy to module - module.damage() handles absorption
-                    # and returns remaining energy that passes through
-                    energy_before = remaining_energy_gj
-                    remaining_energy_gj = module.damage(remaining_energy_gj)
-                    energy_applied = energy_before - remaining_energy_gj
-                    was_destroyed = module.is_destroyed
-                    self._log_event(SimulationEventType.MODULE_DAMAGED, target.ship_id, data={
-                        'module_name': module.name,
-                        'damage_gj': energy_applied,
-                        'destroyed': was_destroyed,
-                        'health_pct': round(module.health_percent, 1),
+            for module, energy_applied, was_destroyed in damage_events:
+                self._log_event(SimulationEventType.MODULE_DAMAGED, target.ship_id, data={
+                    'module_name': module.name,
+                    'damage_gj': energy_applied,
+                    'destroyed': was_destroyed,
+                    'health_pct': round(module.health_percent, 1),
+                })
+                if was_destroyed:
+                    self._log_event(SimulationEventType.MODULE_DESTROYED, target.ship_id, data={
+                        'module_name': module.name
                     })
-                    if was_destroyed:
-                        self._log_event(SimulationEventType.MODULE_DESTROYED, target.ship_id, data={
-                            'module_name': module.name
+                    self._echo(f"  !!! [{target.ship_id}] MODULE DESTROYED: {module.name}")
+                    # Disable corresponding weapon if weapon module destroyed
+                    self._disable_weapon_for_module(target, module.name)
+                    battle_damage.resolve_magazine_cookoff(
+                        self, target, module, proj_flight.source_ship_id)
+        elif (
+            target.module_layout
+            and armor_section is not None
+            and getattr(armor_section, 'original_thickness_cm', 0.0) > 0.0
+            and 0.0 < armor_section.thickness_cm <= 0.25 * armor_section.original_thickness_cm
+            and effective_ke_gj >= 1.5
+        ):
+            # Back-face shock spalling from heavy kinetic hits on severely
+            # thinned armor (<=25% remaining): flakes off inner armor plating
+            # into the immediate compartment behind the struck panel.
+            backface_spall_gj = effective_ke_gj * 0.12
+            _, ship_right, _ = impact_physics.body_basis(target)
+            spall_mods = target.module_layout.get_modules_in_cone(
+                entry_point=hit_location,
+                angle_deg=35.0,
+                direction_vector=impact_vector.to_tuple(),
+                ship_right=ship_right.to_tuple(),
+                entry_layer_index=hit_geom.entry_layer_index(target.module_layout.total_layers),
+                entry_pos_body=hit_geom.local_pos.to_tuple(),
+                travel_dir_body=hit_geom.local_dir.to_tuple(),
+            )
+            live_spall = [m for m in spall_mods if not m.is_destroyed][:2]
+            if live_spall:
+                share = backface_spall_gj / len(live_spall)
+                for module in live_spall:
+                    was_alive = not module.is_destroyed
+                    rem = module.damage(share)
+                    applied = share - rem
+                    if applied > 1e-4:
+                        was_destroyed = was_alive and module.is_destroyed
+                        self._log_event(SimulationEventType.MODULE_DAMAGED, target.ship_id, data={
+                            'module_name': module.name,
+                            'damage_gj': applied,
+                            'destroyed': was_destroyed,
+                            'health_pct': round(module.health_percent, 1),
                         })
-                        self._echo(f"  !!! [{target.ship_id}] MODULE DESTROYED: {module.name}")
-                        # Disable corresponding weapon if weapon module destroyed
-                        self._disable_weapon_for_module(target, module.name)
-                        battle_damage.resolve_magazine_cookoff(
-                            self, target, module, proj_flight.source_ship_id)
+                        if was_destroyed:
+                            self._log_event(SimulationEventType.MODULE_DESTROYED, target.ship_id, data={
+                                'module_name': module.name
+                            })
+                            self._echo(f"  !!! [{target.ship_id}] MODULE DESTROYED (spall): {module.name}")
+                            self._disable_weapon_for_module(target, module.name)
+                            battle_damage.resolve_magazine_cookoff(
+                                self, target, module, proj_flight.source_ship_id)
 
         # A hit on an already-dying hulk vents more of the failing reactor
         # containment: the detonation comes forward in proportion to the

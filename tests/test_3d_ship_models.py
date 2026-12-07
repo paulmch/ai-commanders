@@ -271,3 +271,53 @@ class TestSectionedLateralArmor:
         # Impact event carries exact armor_panel key
         imp = next(e for e in sim.events if e.event_type.name == "PROJECTILE_IMPACT")
         assert imp.data["armor_panel"] == "starboard_fwd"
+
+
+class TestSpaceFillingVolumesAndSpalling:
+    """Verify 100% space-filling 3D compartment boxes and 3D breach spalling."""
+
+    @pytest.mark.parametrize("ship_type", ALL_SHIP_TYPES)
+    def test_compartments_fill_100_percent_of_hull_volume_with_zero_air_space(self, fleet_data, ship_type):
+        layout = create_module_layout(ship_type, FLEET_JSON)
+        half_l = layout.ship_length_m * 0.5
+        cum = 0.0
+        for layer in layout.layers:
+            depth = layer.depth_m
+            x_c = half_l - (cum + 0.5 * depth)
+            cum += depth
+            r_loc = layout.hull_radius_m * layout._hull_radius_scale(x_c / half_l)
+            env_vol = depth * (2.0 * r_loc) * (2.0 * r_loc)
+            mod_vol = 0.0
+            for m in layer.modules:
+                assert m.box_center is not None and m.box_half_extents is not None
+                hx, hy, hz = m.box_half_extents
+                assert hx > 0.0 and hy > 0.0 and hz > 0.0
+                mod_vol += 8.0 * hx * hy * hz
+            assert mod_vol == pytest.approx(env_vol, rel=1e-5), (
+                f"{ship_type} L{layer.layer_index} left air space: {mod_vol} vs {env_vol}"
+            )
+
+    def test_breached_broadside_spall_cone_damages_multiple_adjacent_compartments(self, fleet_data):
+        layout = create_module_layout("dreadnought", FLEET_JSON)
+        # Enter starboard midships at (x=0, y=+R, z=0) travelling -Y into the hull
+        events, residual = layout.apply_3d_penetration_and_spall(
+            entry_point=HitLocation.LATERAL,
+            remaining_energy_gj=3.8,
+            primary_cone_deg=25.0,
+            entry_pos_body=(12.0, layout.hull_radius_m, 0.0),
+            travel_dir_body=(0.0, -1.0, 0.0),
+            spall_factor=0.25,
+            spall_cone_deg=45.0,
+        )
+        # No artificial 2-module cap: primary ray + 45° breach spall damage >= 3 compartments
+        assert len(events) >= 3
+        assert sum(e for _, e, _ in events) > 2.5
+        assert residual < 3.8
+
+    def test_open_breach_panel_couples_85_percent_of_ke_into_hull(self):
+        from src.combat import Armor
+        panel = Armor(armor_type="Titanium", thickness_cm=45.0, baryonic_half_cm=15.0, chip_resist=0.3)
+        panel.thickness_cm = 0.0
+        ablation, to_hull, _ = panel.apply_energy_damage(energy_gj=4.0, flat_chipping=0.35, impact_area_m2=0.15)
+        assert ablation == 0.0
+        assert to_hull == pytest.approx(3.4, rel=1e-6)
