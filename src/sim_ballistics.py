@@ -1115,38 +1115,21 @@ class _SimBallisticsMixin:
             impact_vector = rel_impact_velocity.normalized()
         else:
             impact_vector = proj.velocity.normalized()
-        hit_location = HitLocation.LATERAL
-
+        # Coarse angle-based fallback location (used only if no 3D ray offset exists)
+        fallback_location = HitLocation.LATERAL
         if target.geometry:
-            hit_location = target.geometry.calculate_hit_location(
+            fallback_location = target.geometry.calculate_hit_location(
                 impact_vector, target.forward
             )
 
-        # Calculate angle for debugging and effective armor
-        import math
-        angle_deg = math.degrees(impact_vector.angle_to(target.forward))
-
-        # Calculate impact angle from surface normal for armor effectiveness
-        # Surface normal varies by hit location:
-        # - NOSE: normal points forward (same as ship forward)
-        # - TAIL: normal points backward (opposite to ship forward)
-        # - LATERAL: normal is radial (perpendicular to ship axis)
-        if hit_location == HitLocation.NOSE:
-            # For nose hit, normal is ship forward
-            # Projectile coming from ahead has velocity opposite to normal
-            # Impact angle = 180 - angle_to_forward (0° = perpendicular)
-            impact_angle_from_normal = 180.0 - angle_deg
-        elif hit_location == HitLocation.TAIL:
-            # For tail hit, normal is -ship forward
-            # Impact angle = angle_to_forward
-            impact_angle_from_normal = angle_deg
-        else:
-            # For lateral hit, assume roughly perpendicular (simplified)
-            # In reality, would depend on exact hit point on cylinder
-            impact_angle_from_normal = abs(90.0 - angle_deg) if angle_deg <= 90 else abs(angle_deg - 90.0)
-
-        # Clamp to 0-89 degrees
-        impact_angle_from_normal = max(0.0, min(89.0, impact_angle_from_normal))
+        # Resolve exact 3D hull-surface strike point, struck face, and surface
+        # normal FIRST so armor panel selection, obliquity, penetration, and
+        # internal/cutaway rays all agree on the exact same 3D struck face.
+        hit_geom = impact_physics.resolve_impact_geometry(
+            target, rel_impact_velocity, fallback_location, rel_offset_world=rel_offset_world
+        )
+        hit_location = hit_geom.hit_location
+        impact_angle_from_normal = hit_geom.impact_angle_deg
 
         # Calculate kinetic energy accounting for PD ablation
         # If PD has ablated some mass, the remaining slug has less energy
@@ -1175,11 +1158,6 @@ class _SimBallisticsMixin:
         self._echo(f"  >>> [{proj_flight.source_ship_id}] HIT {target.ship_id} "
               f"({hit_location.value}): {effective_ke_gj:.1f} GJ, flight: {flight_time:.1f}s")
 
-        # Physical impact geometry (exact 3D hull-surface strike point & ray)
-        # resolved before armor so lateral strikes hit the exact side/axial panel.
-        hit_geom = impact_physics.resolve_impact_geometry(
-            target, rel_impact_velocity, hit_location, rel_offset_world=rel_offset_world
-        )
         panel_key = (
             target.armor.resolve_panel_key(
                 hit_location, flank=hit_geom.lateral_face, axial_frac=hit_geom.axial_frac
@@ -1202,8 +1180,10 @@ class _SimBallisticsMixin:
                 hit_location, flank=hit_geom.lateral_face, axial_frac=hit_geom.axial_frac
             )
             if armor_section:
-                # Check for critical hit through chipped armor
-                critical_through_chip = armor_section.roll_critical_through_chipping(self.rng)
+                # Extreme grazing ricochets (>= 70 deg from the struck surface
+                # normal) skim intact armor instead of diving through a chip.
+                if impact_angle_from_normal < 70.0 or armor_section.is_penetrated():
+                    critical_through_chip = armor_section.roll_critical_through_chipping(self.rng)
 
                 # Calculate impact area based on projectile mass
                 # High-velocity impacts create larger craters than the projectile size
@@ -1212,16 +1192,17 @@ class _SimBallisticsMixin:
                 impact_area_m2 = 0.1 + (remaining_mass / 100) * 0.1  # 0.1-0.2 m²
                 impact_area_m2 = min(0.3, max(0.1, impact_area_m2))  # Clamp to 0.1-0.3 m²
 
-                # Account for impact angle - oblique hits are less effective
-                # At 45°, projectile must travel through 1.41x more armor
-                # Energy transferred is reduced by cos(angle) factor
+                # Account for impact angle against the ACTUAL struck surface normal:
+                # An oblique hypervelocity impact couples normal energy (cos θ)
+                # across a stretched crater footprint (area / cos θ), so depth
+                # scales as cos²(θ): 0° = 100%, 45° = 50%, 67° = 15%, 75° = 7%.
                 import math
                 angle_rad = math.radians(impact_angle_from_normal)
-                cos_angle = max(0.1736, math.cos(angle_rad))  # Cap at 80° (5.76x armor)
+                cos_angle = max(0.10, math.cos(angle_rad))  # Cap at ~84° grazing
 
-                # Effective energy is reduced at oblique angles (projectile deflects/skips)
-                angle_efficiency = cos_angle  # 0° = 100%, 45° = 71%, 60° = 50%
+                angle_efficiency = cos_angle
                 angled_ke_gj = effective_ke_gj * angle_efficiency
+                oblique_area_m2 = impact_area_m2 / cos_angle
 
                 # Apply physics-based damage using Terra Invicta formula.
                 # Use the firing weapon's flat_chipping stat from
@@ -1235,8 +1216,8 @@ class _SimBallisticsMixin:
 
                 armor_ablation_cm, energy_to_hull_gj, chipping_added = armor_section.apply_energy_damage(
                     energy_gj=angled_ke_gj,
-                    flat_chipping=flat_chipping,
-                    impact_area_m2=impact_area_m2
+                    flat_chipping=flat_chipping * (angle_efficiency ** 2),
+                    impact_area_m2=oblique_area_m2
                 )
                 target.armor.sync_lateral_aggregate()
 

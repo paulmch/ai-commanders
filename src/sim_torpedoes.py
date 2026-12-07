@@ -1125,15 +1125,17 @@ class _SimTorpedoMixin:
 
         target.damage_taken_gj += total_damage_gj
 
-        # Determine hit location and exact 3D body-frame entry geometry
-        hit_location = HitLocation.LATERAL
+        # Determine exact 3D body-frame entry geometry and derive hit_location
+        # from the actual struck hull face so armor panel & 3D ray always agree.
+        fallback_location = HitLocation.LATERAL
         if target.geometry:
-            hit_location = target.geometry.calculate_hit_location(
+            fallback_location = target.geometry.calculate_hit_location(
                 impact_vector, target.forward
             )
         hit_geom = impact_physics.resolve_impact_geometry(
-            target, rel_velocity, hit_location, rel_offset_world=rel_offset_world
+            target, rel_velocity, fallback_location, rel_offset_world=rel_offset_world
         )
+        hit_location = hit_geom.hit_location
         hit_vis_fields = hit_geom.visualizer_fields()
         panel_key = (
             target.armor.resolve_panel_key(

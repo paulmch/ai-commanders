@@ -98,6 +98,22 @@ class ImpactGeometry:
         return max(0, min(num_layers - 1, idx))
 
     @property
+    def hit_location(self) -> HitLocation:
+        """Map the actual 3D struck hull face to its armor HitLocation."""
+        if self.flank == "nose":
+            return HitLocation.NOSE
+        if self.flank == "tail":
+            return HitLocation.TAIL
+        return HitLocation.LATERAL
+
+    @property
+    def impact_angle_deg(self) -> float:
+        """True incidence angle (0..89 deg) from the actual struck surface normal."""
+        in_dir = self.local_dir * -1.0
+        cos_inc = max(0.0, min(1.0, in_dir.dot(self.local_out_dir)))
+        return min(89.0, math.degrees(math.acos(cos_inc)))
+
+    @property
     def lateral_face(self) -> str:
         """Return the radial belt face ('port'|'starboard'|'dorsal'|'ventral') for this impact."""
         if self.flank in ("port", "starboard", "dorsal", "ventral"):
@@ -417,10 +433,10 @@ def _intersect_hull_cylinder(
 
 
 def _classify_flank(pos: Vector3D, normal: Vector3D, half_l: float) -> str:
-    """Classify the struck hull face from body-frame entry position and outward normal."""
-    if normal.x > 0.7 or pos.x >= 0.92 * half_l:
+    """Classify the struck hull face from the actual 3D entry outward normal."""
+    if normal.x > 0.7:
         return "nose"
-    if normal.x < -0.7 or pos.x <= -0.92 * half_l:
+    if normal.x < -0.7:
         return "tail"
     if abs(normal.y) >= abs(normal.z):
         return "starboard" if normal.y >= 0.0 else "port"

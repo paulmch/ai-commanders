@@ -354,3 +354,71 @@ def test_ray_cylinder_hit_geometry_is_180_degree_symmetric():
         travel_dir_body=gb.local_dir.to_tuple(),
     )
     assert [m.name for m in ma] == [m.name for m in mb]
+
+
+def test_grazing_side_hit_never_penetrates_via_breached_nose():
+    """
+    Regression (OCS Sledge-2): when a ship's nose is breached (0 cm) but its
+    side armor is intact (43 cm), a round approaching 20 deg off the bow whose
+    3D flight line strikes the starboard cylinder wall must hit the starboard
+    side panel at ~70 deg grazing obliquity and bounce off — NOT be classified
+    as a nose hit and penetrate straight through intact green side armor.
+    """
+    from src.projectile import Projectile
+    from src.sim_types import ProjectileInFlight
+
+    sim = CombatSimulation(time_step=1.0, decision_interval=30.0, seed=7)
+    target = _make_ship("beta_2", "dreadnought_siege", faction="beta", pos=Vector3D.zero())
+    attacker = _make_ship("alpha_1", "dreadnought", faction="alpha", pos=Vector3D(100_000.0, 0.0, 0.0))
+    sim.add_ship(target)
+    sim.add_ship(attacker)
+
+    # Breach the nose completely while keeping lateral belt armor 100% intact
+    target.armor.get_section(HitLocation.NOSE).thickness_cm = 0.0
+    stbd_mid_before = target.armor.get_panel(HitLocation.LATERAL, flank="starboard", axial_frac=0.0).thickness_cm
+    assert stbd_mid_before > 30.0
+
+    # Round approaches at 20 deg off bow (+X) from starboard (right = fwd x up = (0,-1,0) for fwd=+X, up=+Z)
+    # so travel dir in body frame is (-cos 20, -sin 20, 0) -> world (-cos 20, +sin 20, 0)
+    speed = 6500.0
+    ang = math.radians(20.0)
+    vel = Vector3D(-speed * math.cos(ang), speed * math.sin(ang), 0.0)
+    # Impact offset midships on the starboard flank (body y = +R -> world y = -R)
+    _, r_m = impact_physics.ship_dimensions_m(target)
+    impact_pt_side = Vector3D(0.0, -r_m, 0.0)
+    proj = Projectile(position=impact_pt_side, velocity=vel, mass_kg=90.0)
+    proj.weapon_slot = "weapon_1"
+    pf = ProjectileInFlight(
+        projectile=proj,
+        projectile_id="proj_graze",
+        source_ship_id="alpha_1",
+        target_ship_id="beta_2",
+        launch_time=0.0,
+    )
+    sim._resolve_projectile_hit(pf, target, impact_point=impact_pt_side, target_position=Vector3D.zero())
+
+    imp = [e for e in sim.events if e.event_type == SimulationEventType.PROJECTILE_IMPACT][-1]
+    assert imp.data["hit_location"] == "lateral"
+    assert imp.data["armor_panel"].startswith("starboard_")
+    assert imp.data["impact_angle_deg"] >= 65.0
+    assert imp.data["penetrated"] is False
+    assert imp.data["armor_ablation_cm"] < 1.0
+
+    # Complementary check: a round at the same 20 deg angle striking the nose cap DOES hit the breached nose
+    l_m, _ = impact_physics.ship_dimensions_m(target)
+    impact_pt_nose = Vector3D(l_m * 0.5, 0.0, 0.0)
+    proj2 = Projectile(position=impact_pt_nose, velocity=vel, mass_kg=90.0)
+    proj2.weapon_slot = "weapon_1"
+    pf2 = ProjectileInFlight(
+        projectile=proj2,
+        projectile_id="proj_nose",
+        source_ship_id="alpha_1",
+        target_ship_id="beta_2",
+        launch_time=0.0,
+    )
+    sim._resolve_projectile_hit(pf2, target, impact_point=impact_pt_nose, target_position=Vector3D.zero())
+    imp2 = [e for e in sim.events if e.event_type == SimulationEventType.PROJECTILE_IMPACT][-1]
+    assert imp2.data["hit_location"] == "nose"
+    assert imp2.data["armor_panel"] == "nose"
+    assert imp2.data["impact_angle_deg"] == pytest.approx(20.0, abs=1.5)
+    assert imp2.data["penetrated"] is True
