@@ -884,31 +884,55 @@ class CombatSimulation(
             return True
 
         thermal.radiator_mode = 'manual'
+        if mode in ('partial', 'half') or command.get('extension') is not None:
+            raw_ext = command.get('extension')
+            target = 0.5 if raw_ext is None else max(0.0, min(1.0, float(raw_ext)))
+            if thermal.radiators_forced and target < 0.99:
+                return False
+            self._set_radiators(ship, target > 0.01, target_extension=target)
+            return True
+
         extend = command.get('extend', True)
         if extend:
-            self._set_radiators(ship, True)
+            self._set_radiators(ship, True, target_extension=1.0)
         else:
             if thermal.radiators_forced:
                 return False
-            self._set_radiators(ship, False)
+            self._set_radiators(ship, False, target_extension=0.0)
 
         return True
 
     def _set_radiators(self, ship: ShipCombatState, extend: bool,
-                       reason: Optional[str] = None) -> None:
-        """Extend/retract every surviving panel and log the change if any panel moved."""
+                       reason: Optional[str] = None,
+                       target_extension: Optional[float] = None) -> None:
+        """
+        Command every surviving panel toward target_extension (0.0 retracted,
+        0.5 partial, 1.0 full) over RADIATOR_TRANSITION_TIME_S (30 s full travel)
+        and log the change if the target changed.
+        """
         radiators = ship.thermal_system.radiators
-        if extend:
-            if not radiators.any_retracted:
+        target = (1.0 if extend else 0.0) if target_extension is None else max(0.0, min(1.0, float(target_extension)))
+        prev_target = radiators.target_extension
+        if abs(target - prev_target) <= 1e-4:
+            # No-op if already commanded to the same target (check surviving panels)
+            if target >= 0.99 and not radiators.any_retracted and not any(
+                r.state == RadiatorState.PARTIAL for r in radiators.radiators.values()
+            ):
                 return
-            radiators.extend_all()
-            data = {'reason': reason} if reason else None
+            if target <= 0.01 and not radiators.any_extended:
+                return
+            if 0.01 < target < 0.99 and abs(prev_target - target) <= 1e-4:
+                return
+
+        moved = radiators.command_extension(target, instant=False)
+        if moved <= 0:
+            return
+        data: Dict[str, Any] = {'target_extension': round(target, 3)}
+        if reason:
+            data['reason'] = reason
+        if target > prev_target:
             self._log_event(SimulationEventType.RADIATOR_EXTENDED, ship.ship_id, data=data)
         else:
-            if not radiators.any_extended:
-                return
-            radiators.retract_all()
-            data = {'reason': reason} if reason else None
             self._log_event(SimulationEventType.RADIATOR_RETRACTED, ship.ship_id, data=data)
 
     def _guns_heat_limited(self, ship: ShipCombatState) -> bool:

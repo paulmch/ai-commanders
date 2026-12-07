@@ -220,8 +220,10 @@ CAPTAIN_TOOLS_BASE = [
         "function": {
             "name": "set_radiators",
             "description": (
-                "Radiator control. Manual: extend=true (cooling, panels exposed to fire) or "
-                "extend=false (protected, no cooling). Or mode='auto' to hand them to the "
+                "Radiator control (30 s full deploy/retract travel; 15 s for half). "
+                "Manual: extend=true (full cooling, exposed), extend=false (retracted, "
+                "protected, no cooling), or mode='partial' (half-extended: 50% cooling, "
+                "halfway reduced hit exposure). Or mode='auto' to hand them to the "
                 f"ship: it extends at auto_extend_pct heat (default {_AUTO_PCT:.0f}) and "
                 "retracts while a torpedo is inbound. Whatever you choose, radiators are "
                 f"FORCED out at {_FORCED_PCT:.0f}% heat and cannot be retracted until heat "
@@ -233,18 +235,25 @@ CAPTAIN_TOOLS_BASE = [
                     "extend": {
                         "type": "boolean",
                         "description": (
-                            "Manual control. True: extend for cooling (vulnerable to damage). "
+                            "Manual control. True: extend for full cooling (vulnerable to damage). "
                             "False: retract for protection (no cooling)."
                         )
                     },
                     "mode": {
                         "type": "string",
-                        "enum": ["manual", "auto"],
+                        "enum": ["manual", "partial", "auto"],
                         "description": (
                             "'auto' lets the ship manage radiators every tick (extend when "
-                            "heat >= auto_extend_pct, retract under torpedo fire). 'manual' "
+                            "heat >= auto_extend_pct, retract under torpedo fire). 'partial' "
+                            "sets half-extended (50% cooling, reduced exposure). 'manual' "
                             "(default) uses extend."
                         )
+                    },
+                    "extension": {
+                        "type": "number",
+                        "description": "Optional target extension fraction 0.0 (retracted) to 1.0 (full); 0.5 = half-extended.",
+                        "minimum": 0.0,
+                        "maximum": 1.0
                     },
                     "auto_extend_pct": {
                         "type": "number",
@@ -768,8 +777,10 @@ def radiator_command_from_args(args: Dict[str, Any]) -> Dict[str, Any]:
     """
     Normalise set_radiators tool arguments into the engine command.
 
-    mode='auto' -> {'type': 'set_radiators', 'mode': 'auto', 'auto_extend_pct': X}
-    otherwise   -> {'type': 'set_radiators', 'extend': bool}
+    mode='auto'          -> {'type': 'set_radiators', 'mode': 'auto', 'auto_extend_pct': X}
+    mode='partial'/'half' or extension=0..1
+                         -> {'type': 'set_radiators', 'mode': 'partial', 'extension': f, 'extend': f > 0}
+    otherwise            -> {'type': 'set_radiators', 'extend': bool}
     Shared by LLM captains, heuristic captains and MCP so all get the same rules.
     """
     args = args or {}
@@ -784,9 +795,24 @@ def radiator_command_from_args(args: Dict[str, Any]) -> Dict[str, Any]:
             pct = _AUTO_PCT
         return {"type": "set_radiators", "mode": "auto",
                 "auto_extend_pct": max(0.0, min(100.0, pct))}
+    raw_ext = args.get("extension")
+    if mode in ("partial", "half") or raw_ext is not None:
+        try:
+            frac = float(raw_ext) if raw_ext is not None else 0.5
+        except (TypeError, ValueError):
+            frac = 0.5
+        frac = max(0.0, min(1.0, frac))
+        if frac <= 0.01:
+            return {"type": "set_radiators", "extend": False}
+        if frac >= 0.99:
+            return {"type": "set_radiators", "extend": True}
+        return {"type": "set_radiators", "mode": "partial", "extension": frac, "extend": True}
     extend = args.get("extend", False)
     if isinstance(extend, str):
-        extend = extend.strip().strip(quotes).strip().lower() in (
+        extend_low = extend.strip().strip(quotes).strip().lower()
+        if extend_low in ("partial", "half", "0.5"):
+            return {"type": "set_radiators", "mode": "partial", "extension": 0.5, "extend": True}
+        extend = extend_low in (
             "true", "1", "yes", "extend", "extended")
     return {"type": "set_radiators", "extend": bool(extend)}
 

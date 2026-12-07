@@ -476,6 +476,11 @@ class TestTelemetry:
         sim.inject_command("a", {"type": "set_radiators", "extend": True})
         sim.step()
         f = _thermal_trace_fields(a)
+        assert 0.02 < f["rad"] < 0.05  # 30 s linear deploy ramp (1/30 on tick 1)
+        assert f["rad_out"] > 0.0
+        for _ in range(30):
+            sim.step()
+        f = _thermal_trace_fields(a)
         assert f["rad"] == 1
         assert f["rad_out"] == pytest.approx(0.780, abs=0.001)
         assert f["heat_rate"] < 0  # cooling

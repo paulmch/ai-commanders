@@ -247,6 +247,144 @@ export class SceneManager {
     this.scene.add(this.tacticalOverlay);
   }
 
+  /**
+   * Show or remove the 3D Orbital Relay Objective capture sphere (e.g. 250 km
+   * radius) and central pulsing beacon in the main 3D tactical battle scene.
+   */
+  setOrbitalObjective(objective, approachMeta = null) {
+    if (this.relayGroup) {
+      this.scene.remove(this.relayGroup);
+      disposeTree(this.relayGroup);
+      this.relayGroup = null;
+      this.relayConfig = null;
+    }
+    if (!objective) return;
+
+    const r = Math.max(10, Number(objective.radius_km ?? 250));
+    const group = new THREE.Group();
+    group.name = 'orbitalRelayObjective';
+
+    // Subtle translucent geodesic wireframe shell (depthWrite:false so ships shine cleanly through)
+    const sphereGeo = new THREE.IcosahedronGeometry(r, 2);
+    const wireGeo = new THREE.WireframeGeometry(sphereGeo);
+    sphereGeo.dispose();
+    const wireMat = new THREE.LineBasicMaterial({
+      color: 0xffc857,
+      transparent: true,
+      opacity: 0.11,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const wireMesh = new THREE.LineSegments(wireGeo, wireMat);
+    group.add(wireMesh);
+
+    // Equatorial (XY in orbital approach plane + XZ visual horizon) capture rings
+    const ringMat = new THREE.LineBasicMaterial({
+      color: 0xffd066,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const makeRing = (axis) => {
+      const pts = [];
+      const segs = 128;
+      for (let i = 0; i <= segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const c = Math.cos(a) * r;
+        const s = Math.sin(a) * r;
+        if (axis === 'xy') pts.push(new THREE.Vector3(c, s, 0));
+        else if (axis === 'xz') pts.push(new THREE.Vector3(c, 0, s));
+        else pts.push(new THREE.Vector3(0, c, s));
+      }
+      return new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), ringMat);
+    };
+    const eqRingXY = makeRing('xy');
+    const eqRingXZ = makeRing('xz');
+    group.add(eqRingXY);
+    group.add(eqRingXZ);
+
+    // Central orbital relay station beacon (octahedron + halo sprite)
+    const beaconMat = new THREE.MeshBasicMaterial({
+      color: 0xffe28a,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(Math.max(2.2, r * 0.012), 0), beaconMat);
+    group.add(beacon);
+
+    const haloMat = new THREE.SpriteMaterial({
+      map: getGlowTexture(),
+      color: 0xffc857,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const halo = new THREE.Sprite(haloMat);
+    halo.scale.set(r * 0.14, r * 0.14, 1);
+    group.add(halo);
+
+    // Position at T+0 handoff mission time
+    const pos0 = objective.position_km || [0, 0, 0];
+    const vel = objective.velocity_kps || [0, 0, 0];
+    const handoffTimeS = Number(approachMeta?.handoff_time_s ?? 0);
+    group.position.set(
+      Number(pos0[0] || 0) + Number(vel[0] || 0) * handoffTimeS,
+      Number(pos0[1] || 0) + Number(vel[1] || 0) * handoffTimeS,
+      Number(pos0[2] || 0) + Number(vel[2] || 0) * handoffTimeS
+    );
+
+    this.scene.add(group);
+    this.relayGroup = group;
+    this.relayConfig = {
+      pos0: [Number(pos0[0] || 0), Number(pos0[1] || 0), Number(pos0[2] || 0)],
+      vel: [Number(vel[0] || 0), Number(vel[1] || 0), Number(vel[2] || 0)],
+      handoffTimeS,
+      radiusKm: r,
+      wireMat,
+      ringMat,
+      beaconMat,
+      haloMat,
+      beacon,
+    };
+  }
+
+  /** Animate the 3D Orbital Relay Objective zone (position drift, scoring pulse, leader tint). */
+  updateOrbitalObjective(currentTime, relayState = null) {
+    const cfg = this.relayConfig;
+    if (!this.relayGroup || !cfg) return;
+
+    const missionT = cfg.handoffTimeS + Math.max(0, Number(currentTime) || 0);
+    this.relayGroup.position.set(
+      cfg.pos0[0] + cfg.vel[0] * missionT,
+      cfg.pos0[1] + cfg.vel[1] * missionT,
+      cfg.pos0[2] + cfg.vel[2] * missionT
+    );
+
+    // Slow beacon spin
+    cfg.beacon.rotation.y = this.elapsed * 0.7;
+    cfg.beacon.rotation.x = this.elapsed * 0.35;
+
+    const inWindow = Boolean(relayState?.inWindow);
+    const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * (inWindow ? 3.4 : 1.4));
+
+    // Color tint: amber-gold by default, subtly tinted toward leading faction during active scoring
+    let hex = 0xffc857;
+    if (inWindow && relayState?.leader === 'alpha') hex = 0x52e0ff;
+    else if (inWindow && relayState?.leader === 'beta') hex = 0xff944d;
+
+    cfg.wireMat.color.setHex(hex);
+    cfg.ringMat.color.setHex(hex);
+    cfg.haloMat.color.setHex(hex);
+
+    cfg.wireMat.opacity = inWindow ? 0.08 + 0.05 * pulse : 0.05 + 0.02 * pulse;
+    cfg.ringMat.opacity = inWindow ? 0.44 + 0.22 * pulse : 0.26 + 0.08 * pulse;
+    cfg.haloMat.opacity = inWindow ? 0.65 + 0.25 * pulse : 0.42 + 0.12 * pulse;
+  }
+
   // ===========================================================================
   // Scale (render/Scale.js)
   // ===========================================================================

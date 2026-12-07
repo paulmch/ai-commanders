@@ -10,24 +10,23 @@ def _thermal_trace_fields(ship: Any) -> Dict[str, Any]:
     """
     sim_trace heat telemetry (data contract, all optional):
       heat      stored heat / sink capacity (3 dp, may exceed 1.0)
-      rad       1 radiators extended / 0 retracted - flips on the frame the
-                command or the ladder's auto-extend takes effect (the sim
-                deploys instantly; the viewer animates the transition)
+      rad       physical radiator extension in [0, 1] (0 retracted, 0.5 partial,
+                1 full extended, ramping linearly over RADIATOR_TRANSITION_TIME_S)
       heat_rate smoothed net change of stored heat, GW (signed, 3 dp)
       rad_out   GW the radiators actually rejected this frame (3 dp; 0 when
-                retracted, when nothing is left to reject, or once the ship
-                is dying/destroyed and its thermal plant has stopped)
+                fully retracted, when nothing is left to reject, or once the
+                ship is dying/destroyed and its thermal plant has stopped)
     """
     thermal = getattr(ship, 'thermal_system', None)
     if thermal is None:
         return {}
     alive = not ship.is_destroyed and not getattr(ship, 'is_dying', False)
-    extended = thermal.radiators_extended
+    ext = thermal.radiator_extension
     return {
         "heat": round(thermal.heat_fraction, 3),
-        "rad": 1 if extended else 0,
+        "rad": 0 if ext <= 0.0 else (1 if ext >= 1.0 else round(ext, 3)),
         "heat_rate": round(thermal.heat_rate_gw, 3) if alive else 0.0,
-        "rad_out": round(thermal.rad_out_gw, 3) if (alive and extended) else 0.0,
+        "rad_out": round(thermal.rad_out_gw, 3) if (alive and thermal.rad_out_gw > 0.0) else 0.0,
     }
 
 
@@ -186,6 +185,11 @@ class BattleConfig:
     # in the recording's provenance. Never shown to a model.
     label: Optional[str] = None
 
+    # Pre-battle reactive orbital approach phase (3 x 300 s admiral turns +
+    # Orbital Relay Objective). Off by default so existing battles are unchanged.
+    enable_approach: bool = False
+    approach_config: Optional[Any] = None
+
     def __post_init__(self) -> None:
         validate_battle_options(self)
         if self.captain_order in ("", "auto"):
@@ -243,5 +247,10 @@ class BattleResult:
     # RNG seed the battle actually ran with (None = unseeded, not reproducible).
     # Recorded so a run can be replayed.
     seed: Optional[int] = None
+
+    # Pre-battle orbital approach summary and Orbital Relay Objective scores
+    # when enable_approach=True.
+    approach_result: Optional[Dict[str, Any]] = None
+    objective_result: Optional[Dict[str, Any]] = None
 
 

@@ -20,6 +20,7 @@ from typing import List, Optional
 class RadiatorState(Enum):
     """Operational state of a droplet radiator."""
     RETRACTED = "retracted"
+    PARTIAL = "partial"
     EXTENDED = "extended"
     DAMAGED = "damaged"
     DESTROYED = "destroyed"
@@ -44,6 +45,11 @@ class RadiatorPosition(Enum):
 
 # Radiator extension angle - angled backwards toward engine
 RADIATOR_EXTENSION_ANGLE_DEG = 45.0
+
+# Linear travel time (seconds) for full radiator deployment/retraction (0 -> 1
+# or 1 -> 0). Half-extension (0 <-> 0.5 or 0.5 <-> 1.0) takes half as long (15 s).
+RADIATOR_TRANSITION_TIME_S = 30.0
+RADIATOR_PARTIAL_EXTENSION = 0.5
 
 
 # =============================================================================
@@ -164,54 +170,150 @@ class DropletRadiator:
     mass_tons: float
     state: RadiatorState = RadiatorState.RETRACTED
     health_percent: float = 100.0
+    extension_fraction: float = 0.0
+    target_extension: float = 0.0
+
+    def __post_init__(self) -> None:
+        # Respect explicit initial state when extension_fraction was left at default 0.0
+        if self.extension_fraction == 0.0 and self.target_extension == 0.0:
+            if self.state in (RadiatorState.EXTENDED, RadiatorState.DAMAGED):
+                self.extension_fraction = 1.0
+                self.target_extension = 1.0
+            elif self.state == RadiatorState.PARTIAL:
+                self.extension_fraction = RADIATOR_PARTIAL_EXTENSION
+                self.target_extension = RADIATOR_PARTIAL_EXTENSION
+
+    @property
+    def effective_extension(self) -> float:
+        """Current physical extension fraction (0.0 retracted .. 1.0 full)."""
+        if self.state == RadiatorState.DESTROYED:
+            return 0.0
+        # Backwards-compat if external code mutated state directly without set_target_extension
+        if self.extension_fraction == 0.0 and self.target_extension == 0.0:
+            if self.state in (RadiatorState.EXTENDED, RadiatorState.DAMAGED):
+                return 1.0
+            if self.state == RadiatorState.PARTIAL:
+                return RADIATOR_PARTIAL_EXTENSION
+        return max(0.0, min(1.0, self.extension_fraction))
+
+    @property
+    def is_transitioning(self) -> bool:
+        """True while the panel is still physically traveling toward target_extension."""
+        if self.state == RadiatorState.DESTROYED:
+            return False
+        return abs(self.extension_fraction - self.target_extension) > 1e-4
 
     @property
     def current_dissipation_kw(self) -> float:
         """
-        Calculate current heat dissipation rate based on state and health.
+        Calculate current heat dissipation rate based on physical extension and health.
 
         Returns:
             Current dissipation rate in kilowatts.
-            - 0 if retracted or destroyed
-            - max_dissipation_kw * health_factor if extended or damaged
+            - 0 if fully retracted or destroyed
+            - max_dissipation_kw * health_factor * effective_extension otherwise
         """
-        if self.state == RadiatorState.RETRACTED:
-            return 0.0
         if self.state == RadiatorState.DESTROYED:
             return 0.0
-
-        # Damaged radiators operate at reduced efficiency
+        ext = self.effective_extension
+        if ext <= 0.0:
+            return 0.0
         health_factor = self.health_percent / 100.0
-        return self.max_dissipation_kw * health_factor
+        return self.max_dissipation_kw * health_factor * ext
 
-    def extend(self) -> bool:
+    def set_target_extension(self, target: float, instant: bool = False) -> bool:
+        """
+        Command this panel to a target extension fraction in [0.0, 1.0].
+
+        Args:
+            target: 0.0 (retracted), 0.5 (partial), or 1.0 (full extended).
+            instant: When True, snap extension_fraction immediately (legacy/setup);
+                when False, transition linearly at 1 / RADIATOR_TRANSITION_TIME_S.
+
+        Returns:
+            True if accepted, False if destroyed.
+        """
+        if self.state == RadiatorState.DESTROYED:
+            return False
+        target = max(0.0, min(1.0, float(target)))
+        self.target_extension = target
+        if instant:
+            self.extension_fraction = target
+        if target <= 0.01:
+            self.state = RadiatorState.RETRACTED
+        elif target < 0.99:
+            self.state = RadiatorState.PARTIAL
+        elif self.health_percent < 100.0:
+            self.state = RadiatorState.DAMAGED
+        else:
+            self.state = RadiatorState.EXTENDED
+        return True
+
+    def advance_extension(
+        self,
+        dt_seconds: float,
+        transition_time_s: float = RADIATOR_TRANSITION_TIME_S,
+    ) -> float:
+        """
+        Advance physical panel travel toward target_extension over dt_seconds.
+
+        Returns the trapezoidal mean extension_fraction over this step so
+        heat rejection during a 30 s deploy/retract ramp is integrated exactly.
+        """
+        if self.state == RadiatorState.DESTROYED:
+            self.extension_fraction = 0.0
+            self.target_extension = 0.0
+            return 0.0
+        start = self.effective_extension
+        # Sync if state was directly mutated without touching target_extension
+        if self.extension_fraction == 0.0 and self.target_extension == 0.0 and start > 0.0:
+            self.extension_fraction = start
+            self.target_extension = start
+        target = self.target_extension
+        if dt_seconds <= 0.0 or abs(target - start) <= 1e-6:
+            return start
+        if transition_time_s <= 0.0:
+            self.extension_fraction = target
+            return target
+        rate = 1.0 / transition_time_s
+        delta = target - start
+        max_step = rate * dt_seconds
+        if abs(delta) <= max_step:
+            t_move = abs(delta) / rate
+            t_hold = dt_seconds - t_move
+            mean_ext = (0.5 * (start + target) * t_move + target * t_hold) / dt_seconds
+            self.extension_fraction = target
+            return mean_ext
+        end = start + math.copysign(max_step, delta)
+        self.extension_fraction = max(0.0, min(1.0, end))
+        return 0.5 * (start + self.extension_fraction)
+
+    def extend(self, instant: bool = True) -> bool:
         """
         Extend the radiator for maximum heat dissipation.
 
         Returns:
             True if successfully extended, False if destroyed.
         """
-        if self.state == RadiatorState.DESTROYED:
-            return False
+        return self.set_target_extension(1.0, instant=instant)
 
-        if self.health_percent < 100.0:
-            self.state = RadiatorState.DAMAGED
-        else:
-            self.state = RadiatorState.EXTENDED
-        return True
+    def set_partial(self, fraction: float = RADIATOR_PARTIAL_EXTENSION, instant: bool = True) -> bool:
+        """
+        Set the radiator to half-extended (partial) posture.
 
-    def retract(self) -> bool:
+        Returns:
+            True if accepted, False if destroyed.
+        """
+        return self.set_target_extension(fraction, instant=instant)
+
+    def retract(self, instant: bool = True) -> bool:
         """
         Retract the radiator for protection during combat.
 
         Returns:
             True if successfully retracted, False if destroyed.
         """
-        if self.state == RadiatorState.DESTROYED:
-            return False
-
-        self.state = RadiatorState.RETRACTED
-        return True
+        return self.set_target_extension(0.0, instant=instant)
 
     def damage(self, energy_gj: float) -> float:
         """
@@ -233,7 +335,9 @@ class DropletRadiator:
         if self.health_percent <= 0:
             self.state = RadiatorState.DESTROYED
             self.health_percent = 0.0
-        elif self.health_percent < 100.0 and self.state != RadiatorState.RETRACTED:
+            self.extension_fraction = 0.0
+            self.target_extension = 0.0
+        elif self.health_percent < 100.0 and self.state == RadiatorState.EXTENDED:
             self.state = RadiatorState.DAMAGED
 
         return self.health_percent
@@ -296,31 +400,88 @@ class RadiatorArray:
         """
         return sum(r.current_dissipation_kw for r in self.radiators.values())
 
-    def extend_all(self) -> int:
+    def command_extension(self, target: float, instant: bool = False) -> int:
+        """
+        Command every non-destroyed radiator to target extension in [0.0, 1.0].
+
+        Args:
+            target: 0.0 (retracted), 0.5 (partial), or 1.0 (full).
+            instant: Snap immediately when True; transition linearly over
+                RADIATOR_TRANSITION_TIME_S when False.
+        """
+        count = 0
+        for radiator in self.radiators.values():
+            if radiator.set_target_extension(target, instant=instant):
+                count += 1
+        return count
+
+    def extend_all(self, instant: bool = True) -> int:
         """
         Extend all non-destroyed radiators.
 
         Returns:
             Number of radiators successfully extended.
         """
-        count = 0
-        for radiator in self.radiators.values():
-            if radiator.extend():
-                count += 1
-        return count
+        return self.command_extension(1.0, instant=instant)
 
-    def retract_all(self) -> int:
+    def partial_all(
+        self,
+        fraction: float = RADIATOR_PARTIAL_EXTENSION,
+        instant: bool = True,
+    ) -> int:
+        """
+        Set all non-destroyed radiators to half-extended (partial) posture.
+
+        Returns:
+            Number of radiators successfully updated.
+        """
+        return self.command_extension(fraction, instant=instant)
+
+    def retract_all(self, instant: bool = True) -> int:
         """
         Retract all non-destroyed radiators.
 
         Returns:
             Number of radiators successfully retracted.
         """
-        count = 0
-        for radiator in self.radiators.values():
-            if radiator.retract():
-                count += 1
-        return count
+        return self.command_extension(0.0, instant=instant)
+
+    def advance_extension(
+        self,
+        dt_seconds: float,
+        transition_time_s: float = RADIATOR_TRANSITION_TIME_S,
+    ) -> float:
+        """
+        Advance physical travel on all surviving panels and return their
+        combined mean dissipation capacity (kW) across this time step.
+        """
+        total_kw = 0.0
+        for r in self.radiators.values():
+            mean_ext = r.advance_extension(dt_seconds, transition_time_s)
+            if r.state != RadiatorState.DESTROYED and mean_ext > 0.0:
+                total_kw += r.max_dissipation_kw * (r.health_percent / 100.0) * mean_ext
+        return total_kw
+
+    @property
+    def extension_fraction(self) -> float:
+        """Mean physical extension (0.0..1.0) across surviving panels."""
+        alive = [r for r in self.radiators.values() if r.state != RadiatorState.DESTROYED]
+        if not alive:
+            return 0.0
+        return sum(r.effective_extension for r in alive) / len(alive)
+
+    @property
+    def target_extension(self) -> float:
+        """Mean commanded target extension (0.0..1.0) across surviving panels."""
+        alive = [r for r in self.radiators.values() if r.state != RadiatorState.DESTROYED]
+        if not alive:
+            return 0.0
+        return sum(r.target_extension for r in alive) / len(alive)
+
+    @property
+    def is_transitioning(self) -> bool:
+        """True if any surviving panel is mid-deploy or mid-retract."""
+        return any(r.is_transitioning for r in self.radiators.values())
 
     @property
     def nominal_dissipation_kw(self) -> float:
@@ -338,9 +499,9 @@ class RadiatorArray:
 
     @property
     def any_extended(self) -> bool:
-        """True if any surviving panel is out (EXTENDED, or DAMAGED while out)."""
+        """True if any surviving panel is commanded out (EXTENDED, PARTIAL, or DAMAGED)."""
         return any(
-            r.state in (RadiatorState.EXTENDED, RadiatorState.DAMAGED)
+            r.state in (RadiatorState.EXTENDED, RadiatorState.PARTIAL, RadiatorState.DAMAGED)
             for r in self.radiators.values()
         )
 
@@ -499,6 +660,7 @@ class ThermalSystem:
     drive_heat_full_kw: float = 0.0
     radiator_mode: str = "manual"
     auto_extend_pct: float = AUTO_RADIATOR_DEFAULT_PCT
+    radiator_transition_time_s: float = RADIATOR_TRANSITION_TIME_S
 
     # Telemetry, refreshed by update(). heat_rate_gw is the smoothed net change
     # of STORED heat (signed); rad_out_gw is what the radiators actually
@@ -573,8 +735,33 @@ class ThermalSystem:
 
     @property
     def radiators_extended(self) -> bool:
-        """True if any surviving radiator panel is out."""
+        """True if any surviving radiator panel is commanded out (partial or full)."""
         return self.radiators.any_extended
+
+    @property
+    def radiator_extension(self) -> float:
+        """Mean physical radiator extension (0.0 retracted .. 1.0 full)."""
+        return self.radiators.extension_fraction
+
+    @property
+    def radiator_target_extension(self) -> float:
+        """Mean commanded target radiator extension (0.0, 0.5, or 1.0)."""
+        return self.radiators.target_extension
+
+    @property
+    def radiators_transitioning(self) -> bool:
+        """True while radiator panels are still traveling toward target_extension."""
+        return self.radiators.is_transitioning
+
+    @property
+    def radiator_posture(self) -> str:
+        """Commanded radiator posture: 'retracted', 'partial', or 'extended'."""
+        tgt = self.radiator_target_extension
+        if tgt <= 0.01:
+            return "retracted"
+        if tgt < 0.99:
+            return "partial"
+        return "extended"
 
     @property
     def is_overheating(self) -> bool:
@@ -703,9 +890,10 @@ class ThermalSystem:
             self._heat_at_last_update_gj = before_gj - self._impulse_pending_gj
 
         heat_gen_gj = (self.get_total_heat_generation_kw() / 1_000_000.0) * dt
-        dissipation_capacity_gj = (
-            self.radiators.total_dissipation_kw / 1_000_000.0
-        ) * dt
+        mean_dissipation_kw = self.radiators.advance_extension(
+            dt, self.radiator_transition_time_s
+        )
+        dissipation_capacity_gj = (mean_dissipation_kw / 1_000_000.0) * dt
         heat_dissipated = min(dissipation_capacity_gj, before_gj + heat_gen_gj)
         self.heatsink.current_heat_gj = max(
             0.0, before_gj + heat_gen_gj - heat_dissipated
@@ -796,6 +984,10 @@ class ThermalSystem:
             "net_rate_mw": self.heat_rate_gw * 1000.0,
             "load_mw": load * 1000.0,
             "radiators_extended": self.radiators_extended,
+            "radiator_extension": self.radiator_extension,
+            "radiator_target_extension": self.radiator_target_extension,
+            "radiators_transitioning": self.radiators_transitioning,
+            "radiator_posture": self.radiator_posture,
             "radiator_mode": self.radiator_mode,
             "auto_extend_pct": self.auto_extend_pct,
             "radiator_rating_mw": self.radiators.nominal_dissipation_kw / 1000.0,
@@ -851,14 +1043,14 @@ class ThermalSystem:
 
     def is_radiator_extended(self, position: RadiatorPosition) -> bool:
         """
-        Check if a radiator at the given position is extended.
+        Check if a radiator at the given position is physically exposed (> 1% out).
 
         Args:
             position: The radiator position to check.
 
         Returns:
-            True if the radiator is extended (or damaged but still active),
-            False if retracted or destroyed.
+            True if the radiator is physically extended (partially, fully, or
+            still mid-retraction), False if fully retracted or destroyed.
 
         Raises:
             KeyError: If the position is not a recognised radiator position.
@@ -867,7 +1059,17 @@ class ThermalSystem:
         if radiator is None:
             return False
 
-        return radiator.state in (RadiatorState.EXTENDED, RadiatorState.DAMAGED)
+        return (
+            radiator.effective_extension > 0.01
+            or radiator.state in (RadiatorState.EXTENDED, RadiatorState.PARTIAL, RadiatorState.DAMAGED)
+        )
+
+    def get_radiator_extension(self, position: RadiatorPosition) -> float:
+        """Return physical extension fraction (0.0..1.0) of the radiator at position."""
+        radiator = self.radiators.radiators.get(coerce_radiator_position(position))
+        if radiator is None:
+            return 0.0
+        return radiator.effective_extension
 
     def get_radiator_dissipation(self, position: RadiatorPosition) -> float:
         """

@@ -8,6 +8,7 @@ Also supports MCP-controlled fleets for external control (e.g., Claude Code).
 
 import asyncio
 import json
+import math
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -117,6 +118,8 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
         self._admiral_deliveries: Dict[str, List[str]] = {}  # faction -> msg ids due at its admiral
         self._admiral_inbox_cp: Dict[str, int] = {}  # faction -> checkpoint its inbox was handed over
         self._mcp_chat_cursor = 0
+        self.approach_result = None
+        self.objective_tracker = None
 
     def _seed_rng(self) -> None:
         """
@@ -226,6 +229,8 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
                 beta_ship=beta_ship,
             )
             self.recorder.recording.first_checkpoint_s = self.FIRST_CHECKPOINT_S
+            if self.approach_result is not None:
+                self.recorder.recording.provenance["approach_phase"] = self.approach_result.to_dict()
 
         # Register the event callback unconditionally: it also feeds captain
         # combat feedback (shots fired, damage taken), which must not depend on
@@ -353,32 +358,120 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
 
         # Store fleet_data on the runner
         self.fleet_data = fleet_data
+        self.approach_result = None
+        self.objective_tracker = None
+
+        # Optional Pre-Battle Reactive Orbital Approach Phase
+        handoff_states: Dict[str, Any] = {}
+        if getattr(self.config, "enable_approach", False):
+            from .orbital_approach import (
+                ApproachConfig,
+                HeuristicApproachAdmiral,
+                LLMApproachAdmiral,
+                ObjectiveTracker,
+                run_orbital_approach,
+            )
+            acfg = self.config.approach_config or ApproachConfig(
+                seed=self.config.seed if self.config.seed is not None else 42,
+                tactical_window_s=self.fleet_config.time_limit_s or self.config.time_limit_s,
+            )
+            a_adm_cfg = self.fleet_config.alpha_fleet.admiral
+            b_adm_cfg = self.fleet_config.beta_fleet.admiral
+            a_app = (
+                LLMApproachAdmiral("alpha", a_adm_cfg.model, self.client, a_adm_cfg.name)
+                if (a_adm_cfg and a_adm_cfg.enabled and self.client is not None)
+                else HeuristicApproachAdmiral(
+                    "alpha",
+                    doctrine=(self.config.heuristic_doctrine or {}).get("alpha", "tactical"),
+                )
+            )
+            b_app = (
+                LLMApproachAdmiral("beta", b_adm_cfg.model, self.client, b_adm_cfg.name)
+                if (b_adm_cfg and b_adm_cfg.enabled and self.client is not None)
+                else HeuristicApproachAdmiral(
+                    "beta",
+                    doctrine=(self.config.heuristic_doctrine or {}).get("beta", "tactical"),
+                )
+            )
+            self.approach_result = run_orbital_approach(
+                alpha_fleet=self.fleet_config.alpha_fleet,
+                beta_fleet=self.fleet_config.beta_fleet,
+                fleet_data=fleet_data,
+                config=acfg,
+                alpha_admiral=a_app,
+                beta_admiral=b_app,
+            )
+            handoff_states = self.approach_result.ship_states
+            self.objective_tracker = ObjectiveTracker(
+                objective=acfg.objective,
+                mission_deadline_s=acfg.mission_deadline_s,
+            )
+            self.simulation.objective_tracker = self.objective_tracker
+            self.simulation.approach_handoff_time_s = self.approach_result.handoff_time_s
+            # Fixed absolute mission deadline: early vanguard contact expands
+            # the tactical window rather than shortening the mission clock.
+            rem_s = self.approach_result.remaining_mission_time_s
+            self.fleet_config.time_limit_s = rem_s
+            self.config.time_limit_s = rem_s
+            interval = max(1.0, float(self.fleet_config.decision_interval_s or self.config.decision_interval_s))
+            needed_cp = int(math.ceil(rem_s / interval)) + 1
+            if self.config.max_checkpoints < needed_cp:
+                self.config.max_checkpoints = needed_cp
+            if self.config.verbose:
+                ar = self.approach_result
+                print(
+                    f"\n[ORBITAL APPROACH] Handoff at T+{ar.handoff_time_s:.0f}s "
+                    f"({ar.handoff_reason}, min range {ar.handoff_range_km:.0f} km, "
+                    f"closing {ar.closing_speed_at_handoff_kps:.1f} km/s, "
+                    f"tactical window {ar.remaining_mission_time_s:.0f}s)"
+                )
+
+        def _apply_handoff_state(ship_obj: Any, ship_id: str) -> None:
+            hs = handoff_states.get(ship_id)
+            if hs is None:
+                return
+            th = getattr(ship_obj, "thermal_system", None)
+            if th is not None:
+                th.heatsink.current_heat_gj = hs.heat_gj
+                th.radiator_mode = hs.radiator_mode
+                for r in th.radiators.radiators.values():
+                    r.set_target_extension(hs.radiator_target, instant=False)
+                    r.extension_fraction = hs.radiator_extension
+            # Reflect pre-battle Δv burned into remaining propellant mass (rocket eq.)
+            ks = getattr(ship_obj, "kinematic_state", None)
+            if ks is not None and hs.delta_v_used_kps > 0.0 and getattr(ks, "exhaust_velocity_ms", 0.0) > 0.0:
+                dv_ms = hs.delta_v_used_kps * 1000.0
+                ratio = math.exp(-dv_ms / ks.exhaust_velocity_ms)
+                new_mass = max(ks.dry_mass_kg, ks.mass_kg * ratio)
+                ks.mass_kg = new_mass
 
         # Create alpha fleet ships
         alpha_ship_ids = []
         for i, ship_config in enumerate(self.fleet_config.alpha_fleet.ships):
-            # Use config position or calculate based on index
-            if ship_config.position:
-                # Config positions are km; the fallbacks must be km too (they
-                # used to be metres and got the *1000 again, flying any ship
-                # with a partial position dict 1000x too far out).
-                pos = Vector3D(
-                    ship_config.position.get('x', -half_dist / 1000.0) * 1000,
-                    ship_config.position.get('y', i * 5.0) * 1000,
-                    ship_config.position.get('z', 0.0) * 1000,
-                )
+            hs = handoff_states.get(ship_config.ship_id)
+            if hs is not None:
+                pos = hs.position_m
+                vel = hs.velocity_ms
+                fwd = hs.forward
             else:
-                # Spread ships vertically
-                pos = Vector3D(-half_dist, i * 5000, 0)
+                fwd = Vector3D(1, 0, 0)
+                if ship_config.position:
+                    pos = Vector3D(
+                        ship_config.position.get('x', -half_dist / 1000.0) * 1000,
+                        ship_config.position.get('y', i * 5.0) * 1000,
+                        ship_config.position.get('z', 0.0) * 1000,
+                    )
+                else:
+                    pos = Vector3D(-half_dist, i * 5000, 0)
 
-            if ship_config.velocity:
-                vel = Vector3D(
-                    ship_config.velocity.get('x', 0) * 1000,
-                    ship_config.velocity.get('y', 0) * 1000,
-                    ship_config.velocity.get('z', 0) * 1000,
-                )
-            else:
-                vel = Vector3D(0, 0, 0)
+                if ship_config.velocity:
+                    vel = Vector3D(
+                        ship_config.velocity.get('x', 0) * 1000,
+                        ship_config.velocity.get('y', 0) * 1000,
+                        ship_config.velocity.get('z', 0) * 1000,
+                    )
+                else:
+                    vel = Vector3D(0, 0, 0)
 
             ship = self._create_ship(
                 ship_id=ship_config.ship_id,
@@ -387,8 +480,9 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
                 fleet_data=fleet_data,
                 position=pos,
                 velocity=vel,
-                forward=Vector3D(1, 0, 0),
+                forward=fwd,
             )
+            _apply_handoff_state(ship, ship_config.ship_id)
             # Set ship name
             ship.name = ship_config.ship_name
             self.simulation.add_ship(ship)
@@ -417,26 +511,30 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
         # Create beta fleet ships
         beta_ship_ids = []
         for i, ship_config in enumerate(self.fleet_config.beta_fleet.ships):
-            # Use config position or calculate based on index
-            if ship_config.position:
-                # km fallbacks - see the alpha loop above.
-                pos = Vector3D(
-                    ship_config.position.get('x', half_dist / 1000.0) * 1000,
-                    ship_config.position.get('y', i * 5.0) * 1000,
-                    ship_config.position.get('z', 0.0) * 1000,
-                )
+            hs = handoff_states.get(ship_config.ship_id)
+            if hs is not None:
+                pos = hs.position_m
+                vel = hs.velocity_ms
+                fwd = hs.forward
             else:
-                # Spread ships vertically
-                pos = Vector3D(half_dist, i * 5000, 0)
+                fwd = Vector3D(-1, 0, 0)
+                if ship_config.position:
+                    pos = Vector3D(
+                        ship_config.position.get('x', half_dist / 1000.0) * 1000,
+                        ship_config.position.get('y', i * 5.0) * 1000,
+                        ship_config.position.get('z', 0.0) * 1000,
+                    )
+                else:
+                    pos = Vector3D(half_dist, i * 5000, 0)
 
-            if ship_config.velocity:
-                vel = Vector3D(
-                    ship_config.velocity.get('x', 0) * 1000,
-                    ship_config.velocity.get('y', 0) * 1000,
-                    ship_config.velocity.get('z', 0) * 1000,
-                )
-            else:
-                vel = Vector3D(0, 0, 0)
+                if ship_config.velocity:
+                    vel = Vector3D(
+                        ship_config.velocity.get('x', 0) * 1000,
+                        ship_config.velocity.get('y', 0) * 1000,
+                        ship_config.velocity.get('z', 0) * 1000,
+                    )
+                else:
+                    vel = Vector3D(0, 0, 0)
 
             ship = self._create_ship(
                 ship_id=ship_config.ship_id,
@@ -445,8 +543,9 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
                 fleet_data=fleet_data,
                 position=pos,
                 velocity=vel,
-                forward=Vector3D(-1, 0, 0),
+                forward=fwd,
             )
+            _apply_handoff_state(ship, ship_config.ship_id)
             # Set ship name
             ship.name = ship_config.ship_name
             self.simulation.add_ship(ship)
@@ -606,6 +705,8 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
                 beta_admiral=self.beta_admiral,
             )
             self.recorder.recording.first_checkpoint_s = self.FIRST_CHECKPOINT_S
+            if self.approach_result is not None:
+                self.recorder.recording.provenance["approach_phase"] = self.approach_result.to_dict()
 
         # Register the event callback unconditionally - see setup_battle().
         self._install_call_policy()
@@ -806,11 +907,18 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
             if fleet_mode and now < pre_snapshot_time - 1e-9:
                 step_end = min(step_end, pre_snapshot_time)
             nominal_dt = self.simulation.time_step
-            self.simulation.time_step = min(nominal_dt, step_end - now)
+            actual_dt = min(nominal_dt, step_end - now)
+            self.simulation.time_step = actual_dt
             try:
                 self.simulation.step()
             finally:
                 self.simulation.time_step = nominal_dt
+            if getattr(self, "objective_tracker", None) is not None and getattr(self, "approach_result", None) is not None:
+                self.objective_tracker.update(
+                    self.approach_result.handoff_time_s + self.simulation.current_time,
+                    actual_dt,
+                    list(self.simulation.ships.values()),
+                )
             yield
 
     def run_battle(self, fleet_data: Dict[str, Any]) -> BattleResult:

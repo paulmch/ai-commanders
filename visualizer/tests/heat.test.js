@@ -182,3 +182,20 @@ test('an overheat meltdown detonates at once, flagged for the meltdown blast', a
   loader.events = [loader.events[1]];
   assert.equal(loader.buildDeathInfo().a.meltdown, true);
 });
+
+test('fractional rad values drive 30 s smooth travel and half-extended (0.5) radiator wings', () => {
+  const trace = [
+    { t: 0, ships: { a: { heat: 0.4, rad: 0.0, rad_out: 0.0 } } },
+    { t: 15, ships: { a: { heat: 0.35, rad: 0.5, rad_out: 0.39 } } },
+    { t: 30, ships: { a: { heat: 0.3, rad: 0.5, rad_out: 0.39 } } },
+    { t: 45, ships: { a: { heat: 0.2, rad: 1.0, rad_out: 0.78 } } },
+  ];
+  const tl = buildHeatTimelines(trace, []).get('a');
+  assert.equal(tl.hasFractionalRad, true);
+  assert.ok(Math.abs(deployProgress(tl, 7.5) - 0.25) < 1e-3);
+  assert.ok(Math.abs(deployProgress(tl, 20) - 0.5) < 1e-3);
+  assert.equal(radiatorsExtendedAt(tl, 20), true);
+  assert.ok(Math.abs(radiatorFraction(tl, 20) - 0.5) < 1e-3);
+  assert.ok(Math.abs(deployProgress(tl, 45) - 1.0) < 1e-3);
+  assert.ok(Math.abs(radiatorFraction(tl, 45) - 1.0) < 1e-3);
+});

@@ -547,12 +547,24 @@ async def run(args):
                 max_checkpoints=args.turns, seed=args.seed, personality_selection=False,
                 record_battle=True, record_sim_trace=True, use_notebooks=False)
         write_json(report_dir / 'fleet_config.json', asdict(fc))
+        approach_cfg = None
+        if args.approach:
+            from src.llm.orbital_approach import ApproachConfig
+            state.stage = 'Orbital approach phase (3 reactive turns)'
+            approach_cfg = ApproachConfig(
+                initial_separation_km=args.approach_distance,
+                nominal_closing_kps=args.approach_closing,
+                tactical_window_s=args.turns * 30,
+                seed=args.seed,
+            )
         runner = LiveDraftRunner(
             BattleConfig.from_fleet_config(fc, recording_dir=str(report_dir), verbose=not args.quiet,
                                            effort_policy=parse_effort_specs(args.effort),
                                            quiet_turns=args.quiet_turns, label=args.label,
                                            captain_order=(None if args.captain_order in (None, 'auto')
-                                                          else args.captain_order)),
+                                                          else args.captain_order),
+                                           enable_approach=args.approach,
+                                           approach_config=approach_cfg),
             LLMCaptainConfig('Alpha', 'Alpha'), LLMCaptainConfig('Beta', 'Beta'), client, fc)
         runner.configure_live(server, state, draft_recorders, output, args.sim_step_delay,
                               ticker=ticker, vision_dir=report_dir / 'vision',
@@ -704,6 +716,13 @@ def main():
                              'record the summary per model_call (thinking_summary; audit only, never '
                              'fed back). Billed the same as the default omitted display')
     parser.add_argument('--seed', type=int, default=20260906)
+    parser.add_argument('--approach', action='store_true',
+                        help='Run the 3-turn reactive pre-battle orbital approach phase '
+                             'with an Orbital Relay Objective before T+0 tactical combat')
+    parser.add_argument('--approach-distance', type=float, default=6850.0,
+                        help='Initial approach separation in km when --approach is set (default 6850)')
+    parser.add_argument('--approach-closing', type=float, default=7.0,
+                        help='Nominal orbital closing speed in km/s when --approach is set (default 7.0)')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--sim-step-delay', type=float, default=0.04)
     parser.add_argument('--name', default='live_draft_' + datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S'))

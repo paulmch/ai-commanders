@@ -107,6 +107,11 @@
     </div>
 
     <div id="viewControls" class="view-controls hidden" aria-label="Battle view">
+      <div id="relayBadge" class="relay-badge hidden" title="Orbital Relay Objective status (final 180s scoring window)">
+        <span class="relay-dot">◎</span>
+        <span class="relay-text" id="relayBadgeText">RELAY</span>
+      </div>
+      <button id="approachBtn" class="hidden" aria-expanded="false" aria-controls="approachOverlay" title="Pre-battle orbital approach plot (O)">APPROACH <kbd>O</kbd></button>
       <button id="fleetViewBtn" title="Frame active fleets (F)">FLEET VIEW <kbd>F</kbd></button>
       <button id="commsBtn" aria-pressed="false" aria-controls="commsFeed" title="Command net: directives, orders, reports and messages (N)">NET <kbd>N</kbd></button>
       <button id="decisionsBtn" aria-expanded="false" aria-controls="decisionPanel" title="Explore decisions and consequences (D)">DECISIONS <kbd>D</kbd></button>
@@ -395,6 +400,47 @@
         </div>
       </div>
     </footer>
+
+    <!-- Pre-Battle Tactical Orbital Approach Overlay (src/ApproachView.js) -->
+    <div id="approachOverlay" class="approach-overlay hidden" role="dialog" aria-label="Pre-battle tactical orbital approach">
+      <div class="approach-modal">
+        <div class="approach-header">
+          <div class="approach-title-wrap">
+            <span class="approach-kicker">PRE-ENGAGEMENT //</span>
+            <h2>TACTICAL ORBITAL APPROACH</h2>
+            <div class="approach-stats" id="approachStatsBar"></div>
+          </div>
+          <div class="approach-header-actions">
+            <button type="button" class="approach-enter-btn" id="approachEnterBattleBtn" title="Close overlay and jump to T+0 tactical battle">ENTER 3D BATTLE (T+0)</button>
+            <button type="button" class="approach-close-btn" id="approachCloseBtn" aria-label="Close approach view">&times;</button>
+          </div>
+        </div>
+        <div class="approach-body">
+          <div class="approach-map-col">
+            <div class="approach-canvas-wrap">
+              <canvas id="approachCanvas"></canvas>
+            </div>
+            <div class="approach-controls">
+              <button type="button" class="approach-ctrl-btn" id="approachPlayBtn">▶ PLAY</button>
+              <button type="button" class="approach-ctrl-btn" id="approachResetBtn" title="Reset to T=0s">⟲</button>
+              <input type="range" id="approachScrubber" class="approach-scrubber" min="0" max="1000" value="1000" aria-label="Approach timeline">
+              <span class="approach-time-readout" id="approachTimeReadout">T+0 HANDOFF</span>
+              <div class="approach-jumps" id="approachTurnJumps"></div>
+              <div class="approach-speeds" id="approachSpeedGroup">
+                <button type="button" data-speed="15">15×</button>
+                <button type="button" data-speed="30" class="active">30×</button>
+                <button type="button" data-speed="60">60×</button>
+              </div>
+            </div>
+          </div>
+          <aside class="approach-sidebar">
+            <div class="approach-sidebar-title">REACTIVE ADMIRAL ORDERS &amp; RATIONALES</div>
+            <div class="approach-turns-list" id="approachTurnsList"></div>
+            <div class="approach-handoff-summary" id="approachHandoffSummary"></div>
+          </aside>
+        </div>
+      </div>
+    </div>
 
     <!-- Loading Overlay -->
     <div id="loading" class="overlay">

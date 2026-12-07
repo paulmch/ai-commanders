@@ -878,16 +878,23 @@ Be authentic to how you would command a fleet as {model_name}."""
             intent_only=bool(getattr(self.config, "intent_only", False)),
         )
 
+        obj_tracker = getattr(simulation, "objective_tracker", None)
+        obj_line = ""
+        if obj_tracker is not None:
+            handoff_t = float(getattr(simulation, "approach_handoff_time_s", 0.0) or 0.0)
+            obj_line = obj_tracker.format_tactical_status(handoff_t + now, list(simulation.ships.values())) + "\n\n"
+
         user_text = (f"ADMIRAL CHECKPOINT {self.decision_count + 1}. "
                      "Set your fleet directive (overall strategy). "
                      "You will issue individual ship orders next.\n\n"
+                     + obj_line
                      + messages[1]["content"])
         # --- cmdrun experiment hunk: intent-only admiral (off by default) ---
         intent_only = bool(getattr(self.config, "intent_only", False))
         if intent_only:
             user_text = (f"ADMIRAL CHECKPOINT {self.decision_count + 1}. "
                          "Set your fleet directive (overall strategy). " + INTENT_ONLY_NOTE
-                         + "\n\n" + messages[1]["content"])
+                         + "\n\n" + obj_line + messages[1]["content"])
         salvo_orders: Dict[str, Dict[str, Any]] = {}
         # --- end cmdrun hunk ---
 

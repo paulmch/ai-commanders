@@ -807,12 +807,27 @@ class ShipArmor:
         return total
 
 
-def radiator_hit_chance(hit_location: "HitLocation", extended: bool) -> float:
-    """Chance that a hull hit at hit_location also strikes a radiator panel."""
+def radiator_hit_chance(
+    hit_location: "HitLocation",
+    extended: bool,
+    extension_fraction: Optional[float] = None,
+) -> float:
+    """
+    Chance that a hull hit at hit_location also strikes a radiator panel.
+
+    When extension_fraction in [0.0, 1.0] is provided, linearly interpolates
+    between the retracted and full-extended hit probabilities so half-extended
+    (0.5) and mid-transition panels carry proportionally scaled exposure.
+    """
+    if extension_fraction is None:
+        ext = 1.0 if extended else 0.0
+    else:
+        ext = max(0.0, min(1.0, float(extension_fraction)))
     if hit_location == HitLocation.NOSE:
-        return (RADIATOR_HIT_CHANCE_NOSE_EXTENDED if extended
-                else RADIATOR_HIT_CHANCE_NOSE_RETRACTED)
-    return RADIATOR_HIT_CHANCE_EXTENDED if extended else RADIATOR_HIT_CHANCE_RETRACTED
+        lo, hi = RADIATOR_HIT_CHANCE_NOSE_RETRACTED, RADIATOR_HIT_CHANCE_NOSE_EXTENDED
+    else:
+        lo, hi = RADIATOR_HIT_CHANCE_RETRACTED, RADIATOR_HIT_CHANCE_EXTENDED
+    return lo + (hi - lo) * ext
 
 
 class RadiatorHitResolver:
@@ -884,11 +899,13 @@ class RadiatorHitResolver:
         # Determine which radiator could potentially be hit
         radiator_position = self._determine_radiator_position(hit_location)
 
-        # Check if this radiator is extended or retracted
+        # Check physical extension fraction (supports partial 0.5 & 30s travel)
         is_extended = thermal_system.is_radiator_extended(radiator_position)
+        get_ext = getattr(thermal_system, "get_radiator_extension", None)
+        ext_frac = get_ext(radiator_position) if callable(get_ext) else None
 
-        # Determine hit chance based on hit location and radiator state
-        hit_chance = radiator_hit_chance(hit_location, is_extended)
+        # Determine hit chance based on hit location and radiator extension
+        hit_chance = radiator_hit_chance(hit_location, is_extended, ext_frac)
 
         # Roll for radiator hit (no roll at all when the panel is shadowed)
         if hit_chance <= 0.0 or self.rng.random() > hit_chance:

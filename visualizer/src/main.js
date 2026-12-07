@@ -41,6 +41,7 @@ import { TimelineMarkers } from './TimelineMarkers.js';
 import { showLightbox } from './hudDom.js';
 import { freeViewFrame, viewInsets } from './ViewInsets.js';
 import { ShipCutaway3D } from './ShipCutaway3D.js';
+import { ApproachView, computeRelayScoreAt } from './ApproachView.js';
 import { detonationTime, marksUpTo, shipDetonationTime } from './DamageTimeline.js';
 
 const SCALE_LABELS = { auto: 'AUTO', true: 'TRUE', cinematic: 'CINE' };
@@ -210,6 +211,7 @@ class BattleVisualizer {
    */
   setupEventListeners() {
     document.getElementById('fleetViewBtn').addEventListener('click', () => this.showFleetView());
+    document.getElementById('approachBtn')?.addEventListener('click', () => this.approachView?.toggle());
     document.getElementById('contactsBtn').addEventListener('click', () => this.cycleLabelMode());
     document.getElementById('scaleBtn')?.addEventListener('click', () => this.cycleScaleMode());
     // File selection
@@ -329,6 +331,10 @@ class BattleVisualizer {
         this.showFleetView();
       } else if (e.code === 'KeyD' && this.isInitialized) {
         this.decisions.setOpen(!this.decisions.open);
+      } else if (e.code === 'KeyO' && this.isInitialized && this.approachView?.hasData()) {
+        this.approachView.toggle();
+      } else if (e.code === 'Escape' && this.approachView?.open) {
+        this.approachView.setOpen(false);
       } else if (e.code === 'Escape' && this.decisions.open) {
         this.decisions.setOpen(false);
       } else if (e.code === 'KeyC') {
@@ -470,6 +476,7 @@ class BattleVisualizer {
     this.populateShipLists();
     this.decisions.reset();
     this.resetHud();
+    this.setupApproachAndObjective();
     this.contacts.populate(this.loader.ships);
     document.getElementById('viewControls').classList.remove('hidden');
     this.populateTimelineMarkers();
@@ -496,7 +503,10 @@ class BattleVisualizer {
     if (replayParams.has('t') && Number.isFinite(startTime)) this.timeController.seek(startTime);
     const initialShip = replayParams.get('ship');
     if (initialShip && this.loader.ships[initialShip]) this.selectShip(initialShip);
-    if (replayParams.get('decisions') === '1') {
+    if (replayParams.get('approach') === '1' && this.approachView?.hasData()) {
+      this.approachView.setOpen(true);
+      this.timeController.pause();
+    } else if (replayParams.get('decisions') === '1') {
       this.decisions.setOpen(true);
       const decisionId = replayParams.get('decision');
       if (decisionId && this.loader.decisions.byId.has(decisionId)) this.decisions.pin(decisionId);
@@ -646,6 +656,7 @@ class BattleVisualizer {
 
         // Update fleet status
         this.updateFleetStatus();
+        this.updateRelayObjectiveHud(currentPlaybackTime);
         updateRegistryHeat(this.scene.heat, currentPlaybackTime);   // registry heat bars (HeatHud.js)
 
         // Process events
@@ -2033,6 +2044,79 @@ class BattleVisualizer {
       onImage: (src, caption) => showLightbox(document, src, caption)
     });
     $('commsBtn')?.addEventListener('click', () => this.toggleComms());
+    this.approachView = new ApproachView({
+      overlay: $('approachOverlay'),
+      onEnterBattle: () => {
+        if (!this.timeController) return;
+        this.timeController.seek(0);
+        this.timeController.play();
+        this.updatePlayPauseButton();
+      },
+      onOpenChange: (open) => {
+        const btn = $('approachBtn');
+        btn?.classList.toggle('active', open);
+        btn?.setAttribute('aria-expanded', String(open));
+      },
+    });
+  }
+
+  /** Configure pre-battle ApproachView, 3D Orbital Relay sphere, and HUD badge from recording provenance. */
+  setupApproachAndObjective() {
+    const prov = this.loader?.sourceData?.provenance || {};
+    const approachPhase = prov.approach_phase || null;
+    const objectiveResult = prov.objective_result || null;
+    this._relayLastHudTime = -999;
+
+    const hasApproach = this.approachView?.setData(approachPhase, objectiveResult, this.loader?.ships);
+    const approachBtn = document.getElementById('approachBtn');
+    approachBtn?.classList.toggle('hidden', !hasApproach);
+
+    const obj = approachPhase?.objective || objectiveResult?.objective || null;
+    this.scene?.setOrbitalObjective(obj, approachPhase);
+    const relayBadge = document.getElementById('relayBadge');
+    relayBadge?.classList.toggle('hidden', !obj);
+    if (obj) {
+      this.updateRelayObjectiveHud(0, true);
+    }
+  }
+
+  /** Update the live Orbital Relay HUD badge and 3D capture-zone animation for the active battle time. */
+  updateRelayObjectiveHud(currentTime, force = false) {
+    const prov = this.loader?.sourceData?.provenance || {};
+    const approachPhase = prov.approach_phase || null;
+    const objectiveResult = prov.objective_result || null;
+    if (!approachPhase?.objective && !objectiveResult?.objective) return;
+
+    // Throttle DOM text refresh to ~0.5 s battle steps while smoothly animating the 3D beacon every frame
+    let state = this._lastRelayState || null;
+    if (force || Math.abs(currentTime - (this._relayLastHudTime ?? -999)) >= 0.45) {
+      this._relayLastHudTime = currentTime;
+      state = computeRelayScoreAt(
+        this.loader?.simTrace,
+        this.loader?.ships,
+        approachPhase,
+        currentTime,
+        objectiveResult
+      );
+      this._lastRelayState = state;
+      const badge = document.getElementById('relayBadge');
+      const textEl = document.getElementById('relayBadgeText');
+      if (badge && textEl && state) {
+        badge.classList.toggle('active-window', state.inWindow);
+        badge.classList.toggle('leader-alpha', state.inWindow && state.leader === 'alpha');
+        badge.classList.toggle('leader-beta', state.inWindow && state.leader === 'beta');
+        const shortName = state.name.replace(/^Orbital\s+/i, '').toUpperCase();
+        if (state.inWindow) {
+          textEl.textContent = `${shortName} LIVE · A ${state.alphaPointSeconds.toLocaleString()} vs B ${state.betaPointSeconds.toLocaleString()} pt-s (${Math.ceil(state.secondsRemaining)}s)`;
+        } else {
+          const inZone = (state.alphaInsideCount || state.betaInsideCount)
+            ? ` · IN ZONE A:${state.alphaInsidePts} B:${state.betaInsidePts}pt`
+            : '';
+          textEl.textContent = `${shortName} · SCORES IN ${this.formatTime(state.secondsToWindow)}${inZone}`;
+        }
+      }
+    }
+    this.scene?.updateOrbitalObjective(currentTime, state);
   }
 
   /** Per-recording HUD setup (initializeBattle). */
@@ -2185,6 +2269,10 @@ class BattleVisualizer {
    */
   teardownBattle() {
     this.decisions.setOpen(false);
+    this.approachView?.setOpen(false);
+    this._lastRelayState = null;
+    document.getElementById('approachBtn')?.classList.add('hidden');
+    document.getElementById('relayBadge')?.classList.add('hidden');
     this.pendingEvidenceFocus = null;
     // Leaving live mode: stop polling, hide the HUD and checkpoint marker
     if (this.live) {

@@ -10,17 +10,18 @@ Watch the battle in a 3D live viewer, then rewind it to follow an order from the
 
 *A dreadnought burns at full thrust while its point-defense lasers pick off an inbound salvo. Every image on this page is an unretouched capture from the replay viewer.*
 
-[Watch a replay](#watch-a-replay) · [Run a live battle](#run-a-live-battle) · [Recorded battles](#recorded-battles) · [How it works](#how-it-works) · [Development](#development)
+[Watch a replay](#watch-a-replay) · [Pre-battle orbital approach](#pre-battle-orbital-approach) · [Run a live battle](#run-a-live-battle) · [Recorded battles](#recorded-battles) · [How it works](#how-it-works) · [Development](#development)
 
 ## What you can do
 
 - **Let the models build their own fleets.** Give both admirals a point budget and ship limit. Each independently chooses a composition and places its starting formation in 3D.
+- **Stage the orbital intercept before first contact.** Enable `--approach` for a 3-turn reactive pre-battle orbital approach from 6,850 km around an Orbital Relay Objective—splitting Main and Fast Flank groups, reading enemy torch plumes, managing heat with 30-second physical radiator staging (`extended` / `partial` / `retracted`), and handing ships into 3D combat at their exact closing speed and thermal state.
 - **Watch different command styles collide.** Use one model throughout a fleet, separate admiral and captain models, free heuristic captains, or an MCP client controlling a side directly.
 - **Follow intent into consequences.** Inspect model inputs, public responses, tool calls, accepted and rejected commands, queued launches, actual execution, and linked impacts.
 - **Listen to the chain of command.** Captains report back to their admiral (acknowledge, deviate with a reason, ask for support), coordinate with each other over a fleet net, and receive an automatic datalink of launches, kills and point-defense losses.
-- **Watch live or explore a recording.** An automatic camera director, a scoreboard and kill feed, the command net, ship cameras, tactical contacts, predicted paths, a combat log, and a timeline with salvo and kill markers share the same viewer.
-- **Fight with finite resources.** Acceleration, turning, propellant, magazines, capacitor charge, heat, and exposed armor facings all affect the outcome.
-- **Run without paid models.** Browse the included recordings or generate battles with deterministic heuristic captains.
+- **Watch live or explore a recording.** An automatic camera director, a pre-battle Tactical Orbital Approach View (`O`), a 3D Orbital Relay capture zone, a volumetric 3D ship cutaway with breach spalling, a scoreboard and kill feed, the command net, ship cameras, tactical contacts, predicted paths, a combat log, and a timeline with salvo and kill markers share the same viewer.
+- **Fight with finite resources.** Acceleration, turning, propellant, magazines, capacitor charge, heat, radiator travel time, and sectioned 3D armor facings all affect the outcome.
+- **Run without paid models.** Browse the included recordings or generate direct or `--approach` battles with deterministic heuristic commanders.
 
 ## Watch a replay
 
@@ -53,7 +54,9 @@ Open **[the 100-point mixed-fleet showcase](http://localhost:5173/?recording=/re
 | **Space** | Play or pause |
 | **← / →** | Seek backward or forward five seconds |
 | **F** | Frame the active fleets |
+| **O** | Open or close the pre-battle Tactical Orbital Approach View (shown on `--approach` recordings; `?approach=1` opens it directly on load) |
 | **D** | Open or close intent and consequence |
+| **Esc** | Close the open orbital approach overlay or decisions panel |
 | **L** | Cycle label density: auto (a short-name chip per ship, crowded ships of one side share a group chip, full cards only for the selected or dying ship; hover a chip or a registry row for the details), minimal (brackets only), full (every ship's card, every engagement line and track marker). `?labels=auto\|minimal\|full` sets it for one page load; the choice is remembered |
 | **C** | Hide or show all contact labels, torpedo-wave chips and engagement lines |
 | **N** | Open or close the command net (directives, orders, captain reports, fleet signals; closed by default in a replay, open in a live battle; the choice is remembered) |
@@ -147,9 +150,9 @@ Each of the nine hull classes has its own design, drawn to scale in faction live
 
 *A synchronised torpedo salvo lands on a battleship (cinematic scale).*
 
-**3D ship internals, sectioned multi-sided armor & physical impact momentum.** Every hull class is modelled in three dimensions: the **Command Bridge** sits at geometric center and the **Main Reactor** sits immediately forward of the drive assembly, each enclosed by **6-sided armored citadel bulkheads** (`Port`, `Starboard`, `Dorsal`, `Ventral`, `Forward`, `Aft`), alongside dorsal/ventral turrets, point-defense mounts, magazines, and fuel tanks. Side armor is subdivided into independent radial faces (`port`, `starboard`, `dorsal`, `ventral`) × 2 axial bands (`fwd`, `aft` = 8 side panels) on small hulls and × 3 axial bands (`fwd`, `mid`, `aft` = 12 side panels) on capital hulls, conserving total armor mass while rewarding flank management and roll. Kinetic slugs and torpedoes intersect the true 3D hull cylinder, impart real linear Δv and 3D angular stagger damped by RCS, clip conformal craters flush onto tapered bows, trace 3D internal damage cones, and open escaping-gas breach vents (`atmosphere`, `coolant`, `propellant`, `fire`) that apply decaying rocket reaction thrust and torque.
+**3D ship internals, breach spalling, sectioned armor & physical impact momentum.** Every hull class is packed with **100% space-filling volumetric 3D compartments**: the **Command Bridge** sits at geometric center and the **Main Reactor** sits immediately forward of the drive assembly, each enclosed by **6-sided armored citadel bulkheads** (`Port`, `Starboard`, `Dorsal`, `Ventral`, `Forward`, `Aft`), surrounded by batteries, spinal mounts, point-defense turrets, torpedo magazines, propellant tanks, capacitors, heat sinks, sensors, and crew spaces. Side armor is subdivided into independent radial faces (`port`, `starboard`, `dorsal`, `ventral`) × 2 axial bands (`fwd`, `aft` = 8 side panels) on small hulls and × 3 axial bands (`fwd`, `mid`, `aft` = 12 side panels) on capital hulls, conserving total armor mass while rewarding flank management and roll. Kinetic slugs and torpedoes intersect the true 3D hull cylinder, impart real linear Δv and 3D angular stagger damped by RCS, clip conformal craters flush onto tapered bows, project **45° breach spalling cones** (secondary shrapnel plus back-face shock spalling, with `0.85×` open-breach coupling), and open escaping-gas breach vents (`atmosphere`, `coolant`, `propellant`, `fire`) that apply decaying rocket reaction thrust and torque.
 
-Select any ship in the viewer to inspect its live **interactive 3D Armor & Internals Cutaway** (`X-RAY`, `ARMOR`, and `INT` modes, click-drag 360° orbit, hover readouts for every armor plate and internal module, and 3D penetration rays):
+Select any ship in the viewer to inspect its live **interactive 3D Armor & Internals Cutaway** (`X-RAY`, `ARMOR`, and `INT` modes, click-drag 360° orbit, hover readouts for every armor plate and volumetric compartment box, scrub-exact 3D penetration & spall fragment showers, thermal compartment hit flashes, and a frame-synced reactor detonation shockwave):
 
 ![The ship telemetry HUD showing a dying battleship beside its interactive 3D X-RAY cutaway: breached bow and ventral-mid armor plates, centered Command Bridge and aft Main Reactor citadels with 6-side bulkheads, and 3D penetration rays](docs/images/readme/cutaway-3d-armor.png)
 
@@ -180,6 +183,52 @@ Select any ship in the viewer to inspect its live **interactive 3D Armor & Inter
 ![Five-and-a-half-second auto-director clip following a destroyer and battleship through back-to-back reactor detonations](docs/images/readme/clip-director-kill.gif)
 
 *Automatic camera director tracking a fleet engagement through consecutive reactor detonations ([MP4](docs/images/readme/clip-director-kill.mp4)).*
+
+## Pre-battle orbital approach
+
+By default, battles spawn directly at `500 km` tactical range. Passing **`--approach`** adds a **3-turn reactive orbital intercept** (`3 × 300 s`, starting `6,850 km` apart at `7.0 km/s` nominal closure) centered on a `250 km` **Orbital Relay Objective** (`Orbital Relay Alpha-7`):
+
+- **Task groups & reactive turns.** Before `T+0`, each admiral splits their fleet into up to two task groups (`main` line + optional fast `flank` wing) and issues per-turn burn vectors (`accel_g`, fixed-frame direction, `burn_s`) and radiator schedules (including an optional mid-turn `switch_at_s`).
+- **Real orbital intel without cheating.** Between turns, admirals see enemy tracks plus **turn-integrated torch plume histories** (so you cannot burn for 299 s and coast for 1 s to spoof a cold approach) and visible **IR radiator posture**, while exact enemy internal heat remains hidden.
+- **30-second physical radiator staging & `partial` mode.** Radiators telescope linearly over **30 seconds** in both the approach phase and 3D combat, and support **`extended` (100%)**, **`partial` (50% area, 50% hit cross-section, 50% cooling)**, **`retracted` (0%)**, and **`auto`**. Pushing heat past 90% holds gun fire; hitting 100% forces an emergency auto-extend.
+- **Unified tactical handoff & Orbital Relay scoring.** Swept inter-tick contact detection hands all ships into one 3D tactical battle at their exact positions, velocities, delta-v spent, heat levels, and radiator states once either ≥50% of both fleets' draft points enter the speed-scaled handoff radius (`550–950 km`), any opposing pair closes inside `350 km` hard contact, or Turn 3 ends. A fixed absolute mission clock gives the final `180 s` as a live **Orbital Relay capture window** (operational draft-point-seconds inside the `250 km` zone), rewarding timing and speed control—and preventing infinite kiting or overshooting at 14 km/s.
+
+![The pre-battle Tactical Orbital Approach View at T+0 handoff: Alpha and Beta main and flank trajectories from 6,850 km with glowing torch-burn segments, dashed coast arcs, Orbital Relay Alpha-7 (250 km) capture ring, timeline scrubber, and turn-by-turn admiral orders and rationales](docs/images/readme/orbital-approach-view.png)
+
+*Tactical Orbital Approach View (**`O`** or **`APPROACH O`**, also `?approach=1`): scrub or animate the 3-turn orbital intercept from 6,850 km to T+0 handoff, inspect torch-burn vs coast arcs, radiator transitions (`RAD EXT → HALF → RET`), and each admiral's turn-by-turn reasoning before jumping straight into the 3D battle.*
+
+![Main 3D tactical battle view during the live scoring window showing the glowing 250 km 3D Orbital Relay Alpha-7 geodesic sphere, equatorial capture rings, central beacon, live Relay HUD badge, and ships fighting inside the zone](docs/images/readme/orbital-relay-3d.png)
+
+*Inside the 3D battle: the `250 km` **Orbital Relay Alpha-7** geodesic capture sphere and top-bar live scoring badge (`RELAY ALPHA-7 LIVE · A 40,165 vs B 0 pt-s`) track control in real time as ships maneuver and fight across the zone.*
+
+### Launching an orbital approach battle
+
+**Live LLM battle with `--approach`** (supports mixing Anthropic API models like `claude-sonnet-5-5` with OpenRouter models like `qwen/qwen4-max`):
+
+```bash
+uv run python scripts/run_live_draft_battle.py \
+  --alpha-model claude-sonnet-5-5 \
+  --beta-model qwen/qwen4-max \
+  --points 300 --max-ships 8 --turns 30 \
+  --approach --spend-limit 20
+```
+
+**Free offline orbital approach battle** (automatic drafts + heuristic approach admirals and captains, no API key needed):
+
+```bash
+uv run python scripts/run_live_draft_battle.py \
+  --offline --points 200 --max-ships 8 --turns 20 --approach
+```
+
+**Headless / scripted draft battle** with custom starting distance or closing speed:
+
+```bash
+uv run python scripts/run_draft_battle.py \
+  --auto-draft --budget 200 --max-ships 8 \
+  --approach --approach-distance 6850 --approach-closing 7.0 --trace
+```
+
+Once loaded in the viewer, press **`O`** (or click **`APPROACH O`** in the top-right bar) to open the Tactical Orbital Approach View, or append `&approach=1` to the replay URL to open straight into the approach plot.
 
 ## Run a live battle
 
@@ -232,8 +281,8 @@ The battle plays at your chosen speed a few seconds behind the newest frame. At 
 | Commanders | Each captain uses its faction's model; the admiral issues fleet and individual orders |
 | Model settings | Per-model default effort (high for Sonnet 5.5 / Opus 5.5 / Fable 5.2, medium for Sonnet 5 / Haiku 5.5, high for OpenRouter ids), up to 8,192 output tokens per request, text observations |
 | Decision timing | 30 simulated seconds per turn; the final turn gets its execution window too |
-| Starting range | Fleet anchors begin 500 km apart; formations offset individual ships |
-| End conditions | Up to 40 turns; elimination, surrender, or an agreed draw can end it earlier |
+| Starting range | Fleet anchors begin 500 km apart (or 6,850 km with `--approach` for the 3-turn reactive orbital intercept) |
+| End conditions | Up to 40 turns; elimination, surrender, or an agreed draw can end it earlier; with `--approach`, the final 180 s scores operational draft-point-seconds inside the 250 km Orbital Relay zone |
 | Spending | One $8 ceiling shared by drafting, battle calls, and retries |
 | Recording | Progress saved after each turn; full simulation frames and decision evidence |
 
@@ -262,7 +311,7 @@ uv run python scripts/run_live_draft_battle.py \
   --offline --points 200 --max-ships 8 --turns 10
 ```
 
-Use the same live viewer link. Run one battle server at a time on the default port, 8765.
+Add `--approach` to include the 3-turn pre-battle orbital intercept and Orbital Relay Objective. Use the same live viewer link. Run one battle server at a time on the default port, 8765.
 
 ## From intent to consequence
 
@@ -315,22 +364,24 @@ For historical model trials and commander dialogue from earlier passes, see [bat
 
 ```mermaid
 flowchart LR
+    P["Optional: Orbital Approach (--approach, 3 x 300s)"] -.-> A
     A[Admiral: fleet plan and orders] --> C[Captains: tactical tool calls]
     C --> S[Simulation: motion, weapons, damage]
     S --> F[Execution feedback]
     F --> A
     F --> C
+    P -.-> R
     A --> R[Recording with linked event IDs]
     C --> R
     S --> R
-    R --> V[Live viewer and replay]
+    R --> V[Live viewer, 3D scene & approach view]
 ```
 
-**Admirals** see fleet state, engagement geometry and their captains' reports, maintain a standing battle plan, issue a fleet directive and orders to individual ships, and can communicate with the opposing admiral. Optional tactical images are available in fleet modes that enable admiral vision.
+**Admirals** see fleet state, engagement geometry, active Orbital Relay status (when `--approach` is enabled), and their captains' reports, maintain a standing battle plan, issue a fleet directive and orders to individual ships, and can communicate with the opposing admiral. Optional tactical images are available in fleet modes that enable admiral vision.
 
-**Captains** receive their own state, threats, fire solutions, admiral orders with engine checks, fleet traffic, and execution feedback. Their tools match their hull's equipment. They choose targets, maneuvers, firing policies, torpedo launches, radiator state, and communications. They report to their admiral, signal each other, and keep a private log for later turns.
+**Captains** receive their own state, threats, fire solutions, admiral orders with engine checks, fleet traffic, and execution feedback. Their tools match their hull's equipment. They choose targets, maneuvers, firing policies, torpedo launches, radiator posture (`extended`, `partial`, `retracted`, `auto` with 30-second physical travel), and communications. They report to their admiral, signal each other, and keep a private log for later turns.
 
-**The simulation** advances between decisions. Coasting preserves momentum; turning and acceleration take time. Ballistic rounds inherit their launcher's velocity. Guided torpedoes have finite fuel, can lose their seekers to point defense, and can retarget reachable enemies when their original target dies. Armor is divided into nose and tail caps plus an independent multi-sided lateral belt (`port`, `starboard`, `dorsal`, `ventral` × 2 axial bands on small hulls, × 3 bands on capital hulls), with 3D ray-oriented penetration cones damaging true 3D internal compartments (centered Command Bridge and aft Main Reactor citadels, each enclosed by 6-side armored bulkheads). Every impact transfers linear and angular momentum, and penetrating breaches open escaping-gas vents that exert real reaction thrust and torque. Hits can also wreck external fittings one at a time, a ship's death is a reactor blast that reaches its neighbours, and a ship flying through another's drive exhaust takes heat, damage and crew radiation. Both fleets are advanced from the same start-of-tick snapshot, so neither side gains from being processed first; mirror-symmetry tests guard it. Every battery and point-defense turret has a firing arc computed from the ship's own geometry and a traverse rate: a weapon fires only when its line is clear of the hull and the turret has swung onto the target, and ships roll about their thrust axis to unmask weapons.
+**The simulation** advances between decisions. Coasting preserves momentum; turning and acceleration take time. Ballistic rounds inherit their launcher's velocity. Guided torpedoes have finite fuel, can lose their seekers to point defense, and can retarget reachable enemies when their original target dies. Armor is divided into nose and tail caps plus an independent multi-sided lateral belt (`port`, `starboard`, `dorsal`, `ventral` × 2 axial bands on small hulls, × 3 bands on capital hulls). Penetrating hits project 45° breach spalling cones (with secondary shrapnel and back-face shock spalling) into 100% space-filling volumetric 3D internal compartments (including centered Command Bridge and aft Main Reactor citadels, each enclosed by 6-side armored bulkheads). Every impact transfers linear and angular momentum, and penetrating breaches open escaping-gas vents that exert real reaction thrust and torque. Hits can also wreck external fittings one at a time, a ship's death is a reactor blast that reaches its neighbours, and a ship flying through another's drive exhaust takes heat, damage and crew radiation. Radiators deploy and retract linearly over 30 seconds, including a 50% `partial` combat setting. Both fleets are advanced from the same start-of-tick snapshot, so neither side gains from being processed first; mirror-symmetry tests guard it. Every battery and point-defense turret has a firing arc computed from the ship's own geometry and a traverse rate: a weapon fires only when its line is clear of the hull and the turret has swung onto the target, and ships roll about their thrust axis to unmask weapons.
 
 It is a tactical game simulation: ordinary steps are one second, and gun hit resolution includes a probabilistic dispersion model. A fixed seed reproduces combat randomness for identical commands; it does not make live model responses deterministic. [Physics and targeting audit](docs/project-audit-2026-09-06.md)
 
@@ -339,14 +390,14 @@ It is a tactical game simulation: ordinary steps are one second, and gun hit res
 | Class | Draft points | Role |
 | --- | ---: | --- |
 | Frigate | 7 | Fast, lightly armored gunboat |
-| Corvette | 18 | Fast torpedo boat |
 | Destroyer | 18 | General-purpose gun platform |
 | Battlecruiser | 25 | Fast capital gunship |
+| Corvette | 27 | Fast torpedo boat |
 | Cruiser | 29 | Heavier armored gunship |
 | Battleship | 43 | Line-of-battle capital |
 | Dreadnought | 55 | Heavy fleet anchor |
 | Siege dreadnought | 56 | Dreadnought with a siege spinal weapon |
-| Torpedo cruiser | 65 | Four launchers, deep magazines, and escort point defense |
+| Torpedo cruiser | 121 | Four launchers, deep magazines, and escort point defense |
 
 Costs are derived from the current ship data and scoring formula. [Ship reference](docs/ships.md) · [Draft rules and cost model](docs/draft_mode.md)
 
@@ -414,7 +465,7 @@ npm test
 npm run build
 ```
 
-The current pass verifies the full Python simulation suite plus **459 viewer tests** (covering 3D ship cutaway rendering, conformal craters, physical impact vents, launch sequences, and HUD state) and a clean Vite production build.
+The current pass verifies the full Python simulation suite plus **470 viewer tests** (covering the Tactical Orbital Approach View & Orbital Relay scoring, 30-second radiator travel & partial mode, volumetric 3D ship cutaway & breach spalling, conformal craters, physical impact vents, launch sequences, and HUD state) and a clean Vite production build.
 
 For screenshots, install Playwright's browser once, stage a recording as above, then capture a frame:
 
@@ -436,11 +487,11 @@ The screenshot helper starts a local viewer if needed, or reuses the running one
 
 | Location | Contents |
 | --- | --- |
-| `src/simulation.py`, `src/physics.py` | Combat loop and ship motion |
+| `src/simulation.py`, `src/physics.py`, `src/thermal.py` | Combat loop, ship motion, and 30 s radiator / heat physics |
 | `src/trajectory_prediction.py` | Movement-only shadow sim behind the recorded trajectory predictions |
-| `src/llm/` | Captains, admirals, tools, drafts, recording, budgets, MCP |
+| `src/llm/` | Captains, admirals, pre-battle `orbital_approach.py` & relay objective, tools, drafts, recording, budgets, MCP |
 | `src/replay_evidence.py` | Command and ordnance execution provenance |
-| `visualizer/src/` | Three.js scene, replay loader, controls, decision and contact panels |
+| `visualizer/src/` | Three.js 3D scene & Orbital Relay zone, `ApproachView.js`, `ShipCutaway3D.js`, replay loader, decision & contact panels |
 | `scripts/` | Battle launchers, analysis tools, screenshot capture |
 | `data/fleet_ships.json` | Ship and equipment specifications |
 | `data/recordings/` | Archived battles and draft evidence |

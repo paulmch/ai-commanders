@@ -372,6 +372,11 @@ class _RunnerRecordingMixin:
 
             self._refresh_checkpoint_plans()
             self._record_torpedoes_in_flight()
+            if self.recorder.recording is not None:
+                if getattr(self, "approach_result", None) is not None:
+                    self.recorder.recording.provenance["approach_phase"] = self.approach_result.to_dict()
+                if getattr(self, "objective_tracker", None) is not None:
+                    self.recorder.recording.provenance["objective_result"] = self.objective_tracker.to_dict()
             self.recorder.end_recording(rec_result, self.simulation.current_time)
 
             # Save to file
@@ -416,6 +421,8 @@ class _RunnerRecordingMixin:
             is_fleet_battle=True,
             recording_file=self.recording_file,
             seed=self.config.seed,
+            approach_result=self.approach_result.to_dict() if getattr(self, "approach_result", None) is not None else None,
+            objective_result=self.objective_tracker.to_dict() if getattr(self, "objective_tracker", None) is not None else None,
         )
 
     def _is_battle_over(self, ignore_checkpoint_limit: bool = False) -> bool:
@@ -812,6 +819,24 @@ class _RunnerRecordingMixin:
             print(f"  Alpha fleet score: {alpha_score:.1f}")
             print(f"  Beta fleet score: {beta_score:.1f}")
 
+        # If an Orbital Relay Objective was active and scored during the final
+        # window, resolve mission victory by relay control (solving mutual
+        # avoidance / high-speed flyby ties cleanly).
+        tracker = getattr(self, "objective_tracker", None)
+        if tracker is not None and tracker.scoring_elapsed_s > 0.0:
+            relay_winner, relay_reason = tracker.winner()
+            if self.config.verbose:
+                print(
+                    f"  [ORBITAL RELAY] Alpha {tracker.alpha_point_seconds:.0f} pt-s "
+                    f"vs Beta {tracker.beta_point_seconds:.0f} pt-s -> {relay_reason}"
+                )
+            outcome = (
+                BattleOutcome.ALPHA_VICTORY
+                if relay_winner == "alpha"
+                else BattleOutcome.BETA_VICTORY
+            )
+            return (outcome, relay_winner, relay_reason)
+
         # Margin for draw (5% of higher score or minimum 5 points)
         margin = max(5.0, max(alpha_score, beta_score) * 0.05)
 
@@ -903,6 +928,11 @@ class _RunnerRecordingMixin:
 
             self._refresh_checkpoint_plans()
             self._record_torpedoes_in_flight()
+            if self.recorder.recording is not None:
+                if getattr(self, "approach_result", None) is not None:
+                    self.recorder.recording.provenance["approach_phase"] = self.approach_result.to_dict()
+                if getattr(self, "objective_tracker", None) is not None:
+                    self.recorder.recording.provenance["objective_result"] = self.objective_tracker.to_dict()
             self.recorder.end_recording(rec_result, self.simulation.current_time)
 
             # Save to file

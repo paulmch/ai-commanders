@@ -57,14 +57,28 @@ export function buildHeatTimelines(trace = [], events = []) {
   for (const f of trace) {
     for (const id in f.ships) {
       let r = raw.get(id);
-      if (!r) raw.set(id, r = { t: [], heat: [], radOut: [], rad: [], hasHeat: false, hasRad: false, hasRadOut: false });
+      if (!r) raw.set(id, r = {
+        t: [], heat: [], radOut: [], rad: [], radFrac: [],
+        hasHeat: false, hasRad: false, hasRadOut: false, hasFractionalRad: false
+      });
       const s = f.ships[id];
       r.t.push(f.t);
       const h = typeof s.heat === 'number' ? s.heat : NaN;
       const ro = typeof s.rad_out === 'number' ? s.rad_out : NaN;
       r.heat.push(h);
       r.radOut.push(ro);
-      r.rad.push(s.rad === 1 || s.rad === true ? 1 : s.rad === 0 || s.rad === false ? 0 : -1);
+      let radBin = -1;
+      let radVal = NaN;
+      if (typeof s.rad === 'number' && Number.isFinite(s.rad)) {
+        radVal = clamp(s.rad, 0, 1);
+        radBin = radVal > 0.01 ? 1 : 0;
+        if (radVal > 0.005 && radVal < 0.995) r.hasFractionalRad = true;
+      } else if (typeof s.rad === 'boolean') {
+        radVal = s.rad ? 1 : 0;
+        radBin = radVal;
+      }
+      r.rad.push(radBin);
+      r.radFrac.push(radVal);
       if (h === h) r.hasHeat = true;
       if (ro === ro) r.hasRadOut = true;
       if (s.rad !== undefined && s.rad !== null) r.hasRad = true;
@@ -79,13 +93,18 @@ export function buildHeatTimelines(trace = [], events = []) {
   const out = new Map();
   const ids = new Set([...raw.keys(), ...legacy.keys()]);
   for (const id of ids) {
-    const r = raw.get(id) || { t: [], heat: [], radOut: [], rad: [], hasHeat: false, hasRad: false, hasRadOut: false };
+    const r = raw.get(id) || {
+      t: [], heat: [], radOut: [], rad: [], radFrac: [],
+      hasHeat: false, hasRad: false, hasRadOut: false, hasFractionalRad: false
+    };
     const n = r.t.length;
     const tl = {
       t: Float64Array.from(r.t),
       heat: Float32Array.from(r.heat),
       radOut: Float32Array.from(r.radOut),
+      radFrac: Float32Array.from(r.radFrac),
       hasHeat: r.hasHeat, hasRad: r.hasRad, hasRadOut: r.hasRadOut,
+      hasFractionalRad: r.hasFractionalRad,
       maxHeat: 0, initial: 0, flips: []
     };
     for (let i = 0; i < n; i++) if (tl.heat[i] > tl.maxHeat) tl.maxHeat = tl.heat[i];
@@ -158,6 +177,10 @@ export function flipIndexAt(tl, t) {
  */
 export function deployProgress(tl, t) {
   if (!tl) return 0;
+  if (tl.hasFractionalRad) {
+    const v = sampleSeries(tl, tl.radFrac, t);
+    return v === v ? clamp(v, 0, 1) : 0;
+  }
   const i = flipIndexAt(tl, t);
   if (i < 0) return tl.initial ? 1 : 0;
   const f = tl.flips[i];
@@ -167,6 +190,7 @@ export function deployProgress(tl, t) {
 /** Commanded state (true = extended) at battle time t. */
 export function radiatorsExtendedAt(tl, t) {
   if (!tl) return false;
+  if (tl.hasFractionalRad) return deployProgress(tl, t) > 0.01;
   const i = flipIndexAt(tl, t);
   return i < 0 ? !!tl.initial : tl.flips[i].ext;
 }
@@ -197,9 +221,13 @@ export function heatAt(tl, t) {
  */
 export function radiatorFraction(tl, t) {
   if (!tl) return 0;
+  if (!tl.hasRadOut) return LEGACY_RAD_FRACTION;
+  if (tl.hasFractionalRad) {
+    const v = sampleSeries(tl, tl.radOut, t);
+    return v === v ? Math.max(0, v) / RAD_FULL_GW : 0;
+  }
   const i = flipIndexAt(tl, t);
   const ext = i < 0 ? !!tl.initial : tl.flips[i].ext;
-  if (!tl.hasRadOut) return LEGACY_RAD_FRACTION;
   if (ext) {
     const v = sampleSeries(tl, tl.radOut, t);
     return v === v ? Math.max(0, v) / RAD_FULL_GW : 0;

@@ -83,6 +83,13 @@ def main() -> int:
                         help="Checkpoint limit (default 25)")
     parser.add_argument("--seed", type=int, default=None,
                         help="RNG seed for reproducible combat rolls")
+    parser.add_argument("--approach", action="store_true",
+                        help="Run the 3-turn reactive pre-battle orbital approach phase "
+                             "with an Orbital Relay Objective before T+0 tactical combat")
+    parser.add_argument("--approach-distance", type=float, default=6850.0,
+                        help="Initial approach separation in km when --approach is set (default 6850)")
+    parser.add_argument("--approach-closing", type=float, default=7.0,
+                        help="Nominal orbital closing speed in km/s when --approach is set (default 7.0)")
     parser.add_argument("--trace", action="store_true",
                         help="Record full sim trace (for the 3D replay viewer)")
     parser.add_argument("--no-predictions", action="store_true",
@@ -193,6 +200,16 @@ def main() -> int:
         use_notebooks=args.notebooks,
     )
 
+    approach_cfg = None
+    if args.approach:
+        from src.llm.orbital_approach import ApproachConfig
+        approach_cfg = ApproachConfig(
+            initial_separation_km=args.approach_distance,
+            nominal_closing_kps=args.approach_closing,
+            tactical_window_s=args.time_limit,
+            seed=args.seed if args.seed is not None else 42,
+        )
+
     battle_config = BattleConfig(
         initial_distance_km=args.distance,
         time_limit_s=args.time_limit,
@@ -207,6 +224,8 @@ def main() -> int:
         seed=args.seed,
         heuristic_doctrine={"alpha": args.alpha_doctrine or args.doctrine,
                             "beta": args.beta_doctrine or args.doctrine},
+        enable_approach=args.approach,
+        approach_config=approach_cfg,
     )
 
     # The 1v1 captain configs are unused in fleet mode but required by the
