@@ -335,7 +335,10 @@ export function torpedoPower(a, b, dt, range, closure, disabled = false) {
 
 /** Numeric weapon slot ("weapon_2" -> 2) and spinal flag of a shot_fired payload. */
 export function shotSlot(d) { return Number(d.weapon_slot?.split('_').at(-1)) || 0; }
-export function shotSpinal(d) { return !!d.weapon_name?.toLowerCase().includes('spinal'); }
+export function shotSpinal(d) {
+  const n = String(d?.weapon_name || d?.weapon_type || '').toLowerCase();
+  return n.includes('spinal') || n.includes('siege');
+}
 
 /**
  * Gun class of a shot_fired payload, by weapon name: 0 battery (and light

@@ -6,7 +6,7 @@ import { Projectiles } from '../src/render/Projectiles.js';
 import { ribbonClip, RIBBON_NEAR_K, WeaponRibbons } from '../src/render/WeaponBatches.js';
 import {
   WeaponTimeline, makeSample, sampleTrack, tracerLength, missOpacity,
-  beamPulse, seedFor, torpedoPower, MISS_LIFE, TERMINAL_BEND_S
+  beamPulse, seedFor, torpedoPower, MISS_LIFE, TERMINAL_BEND_S, shotSpinal
 } from '../src/render/WeaponTimeline.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
@@ -362,5 +362,55 @@ test('coilgun muzzle emits pre-fire coil charge and lingering magnetic plasma ex
     // Seek backward to 2.05s: exact deterministic match
     fx.update(loader, 2.05);
     assert.deepEqual(snapshot(fx), snapEarly);
+  } finally { fx.dispose(); }
+});
+
+test('siege coilers count as spinal mounts and slugs from fast lateral ships align with the barrel, not world velocity', () => {
+  assert.equal(shotSpinal({ weapon_name: 'Heavy Siege Coiler Mk3' }), true);
+  assert.equal(shotSpinal({ weapon_name: 'Spinal Coiler Mk3' }), true);
+  assert.equal(shotSpinal({ weapon_name: 'Coilgun Battery Mk3' }), false);
+
+  // Alpha moves sideways (+Y at 2500 m/s) and fires straight along +X (muzzle 5000 m/s -> world vel [5000, 2500, 0]).
+  // In the ship's frame the slug travels strictly along +X; its tracer streak and wake must have zero Y crab angle.
+  const loader = new BattleLoader();
+  loader.simTrace = [
+    { t: 0, ships: { alpha: { pos: [0, 0, 0], vel: [0, 2500, 0], fwd: [1, 0, 0] }, beta: { pos: [200000, 0, 0], vel: [0, 0, 0], fwd: [-1, 0, 0] } } },
+    { t: 1, ships: { alpha: { pos: [0, 2500, 0], vel: [0, 2500, 0], fwd: [1, 0, 0] }, beta: { pos: [200000, 0, 0], vel: [0, 0, 0], fwd: [-1, 0, 0] } },
+      projectiles: [{ id: 's1', pos: [5000, 2500, 0], vel: [5000, 2500, 0], source: 'alpha', target: 'beta' }] },
+    { t: 2, ships: { alpha: { pos: [0, 5000, 0], vel: [0, 2500, 0], fwd: [1, 0, 0] }, beta: { pos: [200000, 0, 0], vel: [0, 0, 0], fwd: [-1, 0, 0] } },
+      projectiles: [{ id: 's1', pos: [10000, 5000, 0], vel: [5000, 2500, 0], source: 'alpha', target: 'beta' }] },
+  ];
+  loader.events = [
+    { timestamp: 0, event_type: 'shot_fired', ship_id: 'alpha',
+      data: { projectile_id: 's1', target_id: 'beta', weapon_slot: 'weapon_0', weapon_name: 'Heavy Siege Coiler Mk3' } }
+  ];
+  loader.buildProjectileHitMap(); loader.buildLastProjectileStates();
+  loader.buildTorpedoTimeline(); loader.buildPDBeamSegments();
+
+  const fx = renderer();
+  fx.manager.ships.get('alpha').userData.shipType = 'dreadnought_siege';
+  fx.manager.ships.get('alpha').userData.k = 0.013;
+  fx.manager.ships.get('alpha').userData.drawn = { length: 0.27, width: 0.07 };
+  try {
+    fx.update(loader, 0.20);
+    const aFrom = fx.ribbons.geometry.attributes.aFrom;
+    const aTo = fx.ribbons.geometry.attributes.aTo;
+    const aStyle = fx.ribbons.geometry.attributes.aStyle;
+    let checkedTracer = 0, checkedWake = 0;
+    for (let i = 0; i < fx.ribbons.count; i++) {
+      const kind = aStyle.getZ(i);
+      const dx = aFrom.getX(i) - aTo.getX(i);
+      const dy = aFrom.getY(i) - aTo.getY(i);
+      if (kind < 0.5 && Math.abs(dx) > 0.05) { // slug tracer (not short muzzle vent)
+        // Must point along +X (dx > 0, |dy / dx| < 0.02), NOT world vel (dy/dx = 0.5)
+        assert.ok(Math.abs(dy / dx) < 0.02, `slug tracer crabbed sideways: dy/dx=${(dy / dx).toFixed(3)}`);
+        checkedTracer++;
+      } else if (kind > 0.5 && kind < 1.5 && Math.hypot(dx, dy) > 1e-4) { // slug wake
+        assert.ok(Math.abs(dy / dx) < 0.02, `slug wake drifted sideways: dy/dx=${(dy / dx).toFixed(3)}`);
+        checkedWake++;
+      }
+    }
+    assert.ok(checkedTracer >= 1, 'expected slug tracer ribbon');
+    assert.ok(checkedWake >= 1, 'expected slug wake ribbons');
   } finally { fx.dispose(); }
 });

@@ -66,6 +66,7 @@ export class Projectiles {
     this.s1 = new THREE.Vector3(); this.s2 = new THREE.Vector3(); this.s3 = new THREE.Vector3();
     this.sample = makeSample(); this.history = makeSample(); this.shipSample = makeSample(); this.probe = makeSample();
     this.t1 = new THREE.Vector3(); this.t2 = new THREE.Vector3(); this.ej = new THREE.Vector3(); this.focus = new THREE.Vector3(); this.viewDist = Infinity;
+    this.refVel = new THREE.Vector3();
     // Torpedo thrusters: body frame, bell axis, per-jet scratch
     this.bodyQ = new THREE.Quaternion(); this.rollQ = new THREE.Quaternion();
     this.ex = new THREE.Vector3(); this.ey = new THREE.Vector3(); this.bellAxis = new THREE.Vector3();
@@ -191,6 +192,47 @@ export class Projectiles {
     return out.lengthSq() < 1e-10 ? out.set(0, 0, 1) : out.normalize();
   }
 
+  /**
+   * Galilean reference velocity (m/s) for a slug's shutter streak and ionised
+   * wake at battle time `time`:
+   *   - Leaving the shooter (0..1.5 s, fading out by 5 s): shooter's velocity at
+   *     launch so the streak and wake stay dead-straight out of the gun barrel
+   *     even when the ship is moving at km/s sideways (e.g. orbital approach).
+   *   - Arriving at the target (within 1.5 s of impact/pass, fading in from 5 s):
+   *     target's velocity so incoming fire streaks straight into the hull.
+   *   - Far mid-flight: world frame (0,0,0).
+   * Pure function of the recording and battle time (cached per slug track).
+   */
+  slugRefVelocity(tr, time, out) {
+    if (tr.refCached === undefined) {
+      tr.refCached = true;
+      const srcTrack = tr.source ? this.timeline.ships.get(tr.source) : null;
+      if (srcTrack && sampleTrack(srcTrack, tr.start, this.shipSample)) {
+        tr.srcVel = [this.shipSample.vel[0], this.shipSample.vel[1], this.shipSample.vel[2]];
+      } else {
+        tr.srcVel = null;
+      }
+      const targetId = tr.surfShip || tr.pass?.target || tr.samples[0]?.state?.target || null;
+      const tArrive = tr.impact ? tr.end : (tr.pass?.t1 ?? tr.missAt);
+      const tgtTrack = targetId && Number.isFinite(tArrive) ? this.timeline.ships.get(targetId) : null;
+      if (tgtTrack && sampleTrack(tgtTrack, tArrive, this.shipSample)) {
+        tr.tgtVel = [this.shipSample.vel[0], this.shipSample.vel[1], this.shipSample.vel[2]];
+        tr.tgtArrive = tArrive;
+      } else {
+        tr.tgtVel = null;
+        tr.tgtArrive = Infinity;
+      }
+    }
+    let wSrc = tr.srcVel ? 1 - THREE.MathUtils.smoothstep(time - tr.start, 1.5, 5.0) : 0;
+    let wTgt = tr.tgtVel ? 1 - THREE.MathUtils.smoothstep(Math.abs(tr.tgtArrive - time), 1.5, 5.0) : 0;
+    const sum = wSrc + wTgt;
+    if (sum > 1) { wSrc /= sum; wTgt /= sum; }
+    out.set(0, 0, 0);
+    if (wSrc > 0 && tr.srcVel) out.x += tr.srcVel[0] * wSrc, out.y += tr.srcVel[1] * wSrc, out.z += tr.srcVel[2] * wSrc;
+    if (wTgt > 0 && tr.tgtVel) out.x += tr.tgtVel[0] * wTgt, out.y += tr.tgtVel[1] * wTgt, out.z += tr.tgtVel[2] * wTgt;
+    return out;
+  }
+
   slug(tr, time) {
     tr.visible = time >= tr.start && time < tr.end;
     if (time < tr.start || time > tr.end + ION_LIFE) return;
@@ -201,9 +243,16 @@ export class Projectiles {
     this.point(this.a, this.sample);
     this.muzzleLift(tr, sampleTime, this.a);
     tr.position.copy(this.a);
-    this.direction(this.sample);
-    this.vel.fromArray(this.sample.vel).multiplyScalar(SCALE);
-    const speed = this.vel.length();
+    this.slugRefVelocity(tr, sampleTime, this.refVel);
+    this.vel.fromArray(this.sample.vel).sub(this.refVel).multiplyScalar(SCALE);
+    let speed = this.vel.length();
+    if (speed > 1e-6) {
+      this.dir.copy(this.vel).divideScalar(speed);
+    } else {
+      this.direction(this.sample);
+      this.vel.fromArray(this.sample.vel).multiplyScalar(SCALE);
+      speed = this.vel.length();
+    }
     const fade = missOpacity(time - tr.missAt);
     if (tr.visible) {
       // The look follows the gun that fired it (battery / heavy / spinal /
@@ -216,7 +265,7 @@ export class Projectiles {
       this.ribbons.add(this.a, this.b, look.width * fk, fade * look.gain, 0, tr.fseed ?? tr.seed, cls, cls);
       this.flashes.add(this.a, this.dir, Math.max(look.head * fk, px * look.headPx), 0.7 * fade * look.gain);
     }
-    this.trail(tr, time, sampleTime, ION_LIFE, 12, fade, false, TRAIL_CAP_PX.slug);
+    this.trail(tr, time, sampleTime, ION_LIFE, 12, fade, false, TRAIL_CAP_PX.slug, this.refVel);
   }
 
   /** Magnification of a ship's drawn hull over its real size (1 at true scale). */
@@ -307,12 +356,31 @@ export class Projectiles {
     const mz = tr.muzzle || (tr.muzzle = this.slugMuzzle(tr, ship, track));
     if (!mz) return p;
     this.e.fromArray(this.liftSample.pos).multiplyScalar(SCALE);
-    const reach = size.length * 2;
-    const w = 1 - THREE.MathUtils.smoothstep(p.distanceTo(this.e), 0, reach);
+    // Keep the slug strictly on the muzzle-tip ray through the close-up zone
+    // (4 hull lengths) before easing the muzzle offset out over 4..20 hull
+    // lengths, so close-ups never show the slug bending back toward ship centre.
+    const dist = p.distanceTo(this.e);
+    const hold = Math.min(size.length * 4, 2.0);
+    const reach = Math.max(size.length * 2, Math.min(size.length * 16, 12.0));
+    let w = 1 - THREE.MathUtils.smoothstep(dist, hold, Math.max(hold + 0.1, reach));
+    if (tr.end < Infinity) {
+      const fadeSpan = Math.min(TERMINAL_BEND_S, Math.max(0.05, (tr.end - tr.start) * 0.5));
+      w *= THREE.MathUtils.smoothstep(tr.end - t, 0, fadeSpan);
+    }
     if (w <= 0) return p;
-    this.hullQuaternion(this.liftSample.fwd, this.q2, this.liftSample.up);
+    // Lock the muzzle offset to the ship's orientation at launch (tr.start) so
+    // a ship that turns right after firing never sweeps the slug sideways.
+    if (!mz.launchOffset) {
+      const hasStart = sampleTrack(track, tr.start, this.shipSample);
+      this.hullQuaternion(
+        hasStart ? this.shipSample.fwd : this.liftSample.fwd,
+        this.q2,
+        hasStart ? this.shipSample.up : this.liftSample.up
+      );
+      mz.launchOffset = mz.pos.clone().applyQuaternion(this.q2);
+    }
     // (the muzzle is a hull-kit point: at the hull's draw scale)
-    return p.addScaledVector(this.u.copy(mz.pos).applyQuaternion(this.q2), w * this.shipK(ship));
+    return p.addScaledVector(mz.launchOffset, w * this.shipK(ship));
   }
 
   /** The recorded hull orientation (SceneManager.updateShip's lookAt). */
@@ -383,12 +451,16 @@ export class Projectiles {
       return out;
     }
     spinalMuzzleInto(ud, W, L, out.pos);
-    out.dir.copy(Z);
+    // Spinal & siege coilers have a nose gimbal (pivot_range_deg): align the
+    // muzzle flash, bore jet, and plasma cloud with the round's actual launch
+    // direction rather than hardcoding straight-ahead +Z.
+    if (aim && aim.lengthSq() > 1e-8 && aim.z > 0.1) out.dir.copy(aim).normalize();
+    else out.dir.copy(Z);
     out.rig = null;
     return out;
   }
 
-  trail(tr, time, newest, life, segments, intensity, poweredOnly, capPx = Infinity) {
+  trail(tr, time, newest, life, segments, intensity, poweredOnly, capPx = Infinity, driftVel = null) {
     if (newest <= Math.max(tr.start, time - life)) return;
     this.timeline.sample(tr, newest, this.history);
     this.point(this.c, this.history);
@@ -398,10 +470,13 @@ export class Projectiles {
     // capPx on screen, measured at the trail's point nearest the camera.
     intensity *= focusFade(this.c.distanceTo(this.focus), this.viewDist);
     if (intensity < 0.01) return;
-    const speed = Math.hypot(this.history.vel[0], this.history.vel[1], this.history.vel[2]) * SCALE;
+    const vx = this.history.vel[0] - (driftVel ? driftVel.x : 0);
+    const vy = this.history.vel[1] - (driftVel ? driftVel.y : 0);
+    const vz = this.history.vel[2] - (driftVel ? driftVel.z : 0);
+    const speed = Math.hypot(vx, vy, vz) * SCALE;
     if (capPx < Infinity && speed > 0) {
       const cam = this.manager.camera.position;
-      this.t1.fromArray(this.history.vel).multiplyScalar(-SCALE * life);   // head -> nominal tail
+      this.t1.set(vx, vy, vz).multiplyScalar(-SCALE * life);   // head -> nominal tail
       const len2 = this.t1.lengthSq();
       const s = len2 > 0 ? THREE.MathUtils.clamp(this.t2.subVectors(cam, this.c).dot(this.t1) / len2, 0, 1) : 0;
       this.t2.copy(this.c).addScaledVector(this.t1, s);
@@ -415,7 +490,11 @@ export class Projectiles {
       const t = newest + (oldest - newest) * i / segments;
       this.timeline.sample(tr, t, this.history);
       this.point(this.d, this.history);
-      if (tr.lift) this.torpPoint(tr, t, this.d, this.history); else this.muzzleLift(tr, t, this.d);
+      if (tr.lift) this.torpPoint(tr, t, this.d, this.history);
+      else {
+        this.muzzleLift(tr, t, this.d);
+        if (driftVel) this.d.addScaledVector(driftVel, (newest - t) * SCALE);
+      }
       const nx = this.history.next;
       const powered = !poweredOnly || (t < tr.disabledAt && !this.history.state.disabled
         && (nx.thr !== undefined ? nx.thr > 0 : (this.history.state.dv_remaining - nx.dv_remaining) > 0.002));
