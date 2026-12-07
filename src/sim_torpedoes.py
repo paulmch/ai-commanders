@@ -1252,35 +1252,30 @@ class _SimTorpedoMixin:
             geometry=hit_geom,
         )
 
-        # Identify internal modules along the exact 3D body-frame penetration
-        # cone, open escaping-gas vent, and log ARMOR_PENETRATED with synced
-        # physical hit & vent metadata.
-        hit_modules = []
+        # Propagate 3D torpedo penetration cone + breach spalling through the
+        # space-filling internal compartments, open escaping-gas vent, and log
+        # ARMOR_PENETRATED with synced physical hit & vent metadata.
+        damage_events = []
         if penetrated:
-            if target.module_layout and remaining_energy_gj > 0.1:
+            residual_energy_gj = remaining_energy_gj
+            if target.module_layout and remaining_energy_gj > 0.05:
                 _, ship_right, _ = impact_physics.body_basis(target)
-                all_modules = target.module_layout.get_modules_in_cone(
+                damage_events, residual_energy_gj = target.module_layout.apply_3d_penetration_and_spall(
                     entry_point=hit_location,
-                    angle_deg=45.0,  # Wide cone for torpedo penetrator / blast
+                    remaining_energy_gj=remaining_energy_gj,
+                    primary_cone_deg=45.0,  # Wide cone for torpedo penetrator / blast
+                    entry_pos_body=hit_geom.local_pos.to_tuple(),
+                    travel_dir_body=hit_geom.local_dir.to_tuple(),
                     direction_vector=impact_vector.to_tuple(),
                     ship_right=ship_right.to_tuple(),
                     entry_layer_index=hit_geom.entry_layer_index(target.module_layout.total_layers),
-                    entry_pos_body=hit_geom.local_pos.to_tuple(),
-                    travel_dir_body=hit_geom.local_dir.to_tuple(),
+                    spall_factor=0.15,
+                    spall_cone_deg=55.0,
+                    secondary_shrapnel_factor=0.15,
                 )
-                modules = [m for m in all_modules if not m.is_destroyed]
-                max_modules = min(len(modules), max(4, int(total_damage_gj / 2) + 1))
-                hit_modules = modules[:max_modules]
 
-            est_rem = remaining_energy_gj
-            for m in hit_modules:
-                if est_rem < 0.1:
-                    break
-                ar = min(max(m.armor_rating, 0.0), 1.0)
-                eff = est_rem * (1.0 - ar)
-                lost_hp = min(m.health_percent, eff * 50.0)
-                est_rem = max(0.0, est_rem - lost_hp / 50.0)
-            through_pen = bool(hit_geom.exit_local_pos is not None and est_rem > 0.5)
+            hit_modules = [m for m, _, _ in damage_events]
+            through_pen = bool(hit_geom.exit_local_pos is not None and residual_energy_gj > 0.5)
 
             vent_meta = impact_physics.open_breach_vent(
                 target,
@@ -1305,17 +1300,7 @@ class _SimTorpedoMixin:
                 **(vent_meta or {}),
             })
 
-        # Propagate internal damage if penetrated
-        # Torpedoes cause massive internal damage - kinetic penetrator + explosive
-        if hit_modules and penetrated and remaining_energy_gj > 0.1:
-            for module in hit_modules:
-                if remaining_energy_gj < 0.1:
-                    break
-                # Apply full energy to module - module.damage() handles absorption
-                energy_before = remaining_energy_gj
-                remaining_energy_gj = module.damage(remaining_energy_gj)
-                energy_applied = energy_before - remaining_energy_gj
-                was_destroyed = module.is_destroyed
+            for module, energy_applied, was_destroyed in damage_events:
                 self._log_event(SimulationEventType.MODULE_DAMAGED, target.ship_id, data={
                     'module_name': module.name,
                     'damage_gj': energy_applied,

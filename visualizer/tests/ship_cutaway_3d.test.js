@@ -6,8 +6,11 @@ import {
   CUTAWAY_PRESETS,
   ShipCutaway3D,
   buildArmorShellGeometry,
+  computeModuleHitFlash,
   panelHealth,
   projectPoint3D,
+  reactorBlastRadius,
+  resolveImpactGeometry,
 } from '../src/ShipCutaway3D.js';
 
 const ALL_CLASSES = [
@@ -74,6 +77,16 @@ test('panelHealth resolves sectioned panels, breached plates, and legacy aggrega
     initialArmor: { nose: 100, lateral: 40, tail: 30 },
   });
   assert.equal(legacy.pct, 0.25);
+});
+
+test('every ship in SHIP_MODULES_3D exports space-filling 3D compartment box half-extents (hx, hy, hz)', () => {
+  for (const st of ['corvette', 'frigate', 'destroyer', 'cruiser', 'cruiser_torpedo', 'battlecruiser', 'battleship', 'dreadnought', 'dreadnought_siege']) {
+    const spec = getModules3DForShipType(st);
+    assert.ok(spec && spec.modules.length > 0, st);
+    for (const m of spec.modules) {
+      assert.ok(m.hx > 0 && m.hy > 0 && m.hz > 0, `${st}/${m.name} missing 3D box extents`);
+    }
+  }
 });
 
 test('ShipCutaway3D projects finite coords across all presets and renders all 3 modes cleanly', () => {
@@ -143,5 +156,203 @@ test('ShipCutaway3D projects finite coords across all presets and renders all 3 
     view.setMode(mode);
     view.update('alpha_1', 'cruiser', dmg, marks, 20);
     assert.ok(drawCalls > 20, `mode ${mode} should draw hull & internals (${drawCalls})`);
+  }
+});
+
+test('resolveImpactGeometry handles DamageTimeline physHit, legacy aim fallback, and skips scorch/pop', () => {
+  // Real DamageTimeline mark shape (physHit + hitPos/hitDir)
+  const physMark = {
+    t: 42.5,
+    kind: 'slug',
+    penetrated: true,
+    energy: 4.5,
+    seed: 123456,
+    physHit: { pos: [1.0, 0.0, 0.05], dir: [-1.0, 0.0, 0.0], through: true, flank: 'port' },
+    throughPenetration: true,
+  };
+  const g1 = resolveImpactGeometry(physMark);
+  assert.ok(g1, 'physHit mark should resolve');
+  assert.equal(g1.penetrated, true);
+  assert.equal(g1.through, true);
+  // Port (+1 in hit_local_pos) maps to -Y in cutaway coords, dir into hull goes +Y (starboard)
+  assert.ok(g1.entry[1] < -0.4, `port entry should have negative Y (${g1.entry[1]})`);
+  assert.ok(g1.dir[1] > 0.8, `port-to-starboard ray should have +Y dir (${g1.dir[1]})`);
+
+  // Legacy recording mark (aim + approach only, no physHit)
+  const legacyMark = {
+    t: 55.0,
+    kind: 'torpedo',
+    penetrated: true,
+    energy: 14.0,
+    section: 'lateral',
+    aim: { end: 0, azimuth: 0, radial: 1, axial: 0.1 },
+    approach: [1, 0, 0],
+  };
+  const g2 = resolveImpactGeometry(legacyMark);
+  assert.ok(g2, 'legacy aim mark should resolve');
+  assert.equal(g2.isTorpedo, true);
+  assert.ok(g2.coneRad > 0.8, 'torpedo cone should be wider (~52 deg)');
+
+  // Ambient scorch/pop marks should be skipped
+  assert.equal(resolveImpactGeometry({ t: 10, kind: 'scorch', aim: { end: 0, azimuth: 0, axial: 0 } }), null);
+  assert.equal(resolveImpactGeometry({ t: 10, kind: 'pop', aim: { end: 0, azimuth: 0, axial: 0 } }), null);
+});
+
+test('computeModuleHitFlash illuminates struck compartments in 3D cone and decays over time', () => {
+  const spec = getModules3DForShipType('cruiser');
+  const bridge = spec.modules.find((m) => m.type === 'bridge');
+  const reactor = spec.modules.find((m) => m.type === 'reactor' && m.name.includes('Main'));
+  assert.ok(bridge && reactor);
+
+  // Port broadside penetrating right through the midship bridge
+  const imp = resolveImpactGeometry({
+    t: 10.0,
+    kind: 'slug',
+    penetrated: true,
+    energy: 4.5,
+    physHit: { pos: [1.0, 0.0, bridge.x], dir: [-1.0, 0.0, 0.0], through: false, flank: 'port' },
+  });
+
+  const flashBridgeFresh = computeModuleHitFlash(bridge, [{ ...imp, age: 0.25 }]);
+  const flashReactorFresh = computeModuleHitFlash(reactor, [{ ...imp, age: 0.25 }]);
+  const flashBridgeOld = computeModuleHitFlash(bridge, [{ ...imp, age: 3.0 }]);
+
+  assert.ok(flashBridgeFresh > 0.4, `struck bridge should flash brightly (${flashBridgeFresh})`);
+  assert.equal(flashReactorFresh, 0, `distant aft reactor should not flash (${flashReactorFresh})`);
+  assert.equal(flashBridgeOld, 0, 'flash should decay to 0 after 2.4s');
+});
+
+test('ShipCutaway3D renders active 3D spall shower streaks on fresh penetrating hits', () => {
+  let strokeCalls = 0;
+  const fakeCtx = {
+    save() {},
+    restore() {},
+    setTransform() {},
+    clearRect() {},
+    createRadialGradient() { return { addColorStop() {} }; },
+    fillRect() {},
+    strokeRect() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    closePath() {},
+    arc() {},
+    fill() {},
+    stroke() { strokeCalls++; },
+    setLineDash() {},
+    fillText() {},
+  };
+  const fakeCanvas = {
+    width: 248,
+    height: 172,
+    classList: { add() {}, remove() {} },
+    getContext() { return fakeCtx; },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 248, height: 172 }; },
+    addEventListener() {},
+  };
+  globalThis.window = { devicePixelRatio: 1 };
+
+  const view = new ShipCutaway3D(fakeCanvas, {});
+  view.autoRotate = false;
+  view.setMode('xray');
+  strokeCalls = 0;
+  view.update('alpha_1', 'battleship', null, [], 50.0);
+  const baseStrokes = strokeCalls;
+
+  strokeCalls = 0;
+  const freshHit = [
+    {
+      t: 49.65,
+      kind: 'slug',
+      penetrated: true,
+      energy: 4.5,
+      seed: 9991,
+      physHit: { pos: [1.0, 0.0, 0.05], dir: [-1.0, 0.0, 0.0], through: true, flank: 'port' },
+    },
+  ];
+  view.update('alpha_1', 'battleship', null, freshHit, 50.0);
+  const hitStrokes = strokeCalls;
+
+  assert.ok(
+    hitStrokes - baseStrokes >= 18,
+    `fresh penetrating hit should draw cone + spall shower streaks (+${hitStrokes - baseStrokes} strokes)`
+  );
+});
+
+test('reactor detonation blast sweeps outward from reactor, turns all modules red/destroyed, and draws blast rays', () => {
+  assert.equal(reactorBlastRadius(-1), -1);
+  assert.equal(reactorBlastRadius(0), 0);
+  const rMid = reactorBlastRadius(0.25);
+  const rFull = reactorBlastRadius(1.2);
+  assert.ok(rMid > 1.5 && rMid < 3.2, `mid-blast radius should sweep across midship (${rMid})`);
+  assert.ok(rFull > 3.8, `full blast radius should engulf entire hull (${rFull})`);
+
+  let strokeCalls = 0;
+  let gradCalls = 0;
+  const fakeCtx = {
+    save() {},
+    restore() {},
+    setTransform() {},
+    clearRect() {},
+    createRadialGradient() { gradCalls++; return { addColorStop() {} }; },
+    fillRect() {},
+    strokeRect() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    closePath() {},
+    arc() {},
+    fill() {},
+    stroke() { strokeCalls++; },
+    setLineDash() {},
+    fillText() {},
+  };
+  const fakeCanvas = {
+    width: 248,
+    height: 172,
+    classList: { add() {}, remove() {} },
+    getContext() { return fakeCtx; },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 248, height: 172 }; },
+    addEventListener() {},
+  };
+  const fakeTooltip = { textContent: '', className: '' };
+  globalThis.window = { devicePixelRatio: 1 };
+
+  const view = new ShipCutaway3D(fakeCanvas, { tooltipEl: fakeTooltip });
+  view.autoRotate = false;
+  view.setMode('xray');
+
+  // Baseline intact ship
+  strokeCalls = 0;
+  gradCalls = 0;
+  view.update('beta_2', 'battleship', null, [], 100.0, null);
+  const baseStrokes = strokeCalls;
+
+  // Mid-blast (0.35s after detonation): fireball + shockwave rings + 32 3D blast rays
+  strokeCalls = 0;
+  gradCalls = 0;
+  view.update('beta_2', 'battleship', null, [], 108.35, {
+    dying: false,
+    destroyed: true,
+    detTime: 108.0,
+    blastAge: 0.35,
+    ttd: null,
+  });
+  assert.ok(strokeCalls - baseStrokes >= 24, `reactor blast should add 3D blast rays & shockwave rings (+${strokeCalls - baseStrokes})`);
+  assert.ok(gradCalls >= 2, `reactor blast should render fireball gradient (${gradCalls})`);
+  assert.match(fakeTooltip.textContent, /REACTOR DETONATED/);
+
+  // After full wavefront sweep (1.5s): every single module in _hitMods must be destroyed
+  view.update('beta_2', 'battleship', null, [], 109.5, {
+    dying: false,
+    destroyed: true,
+    detTime: 108.0,
+    blastAge: 1.5,
+    ttd: null,
+  });
+  assert.ok(view._hitMods.length > 15);
+  for (const m of view._hitMods) {
+    assert.equal(m.status, 'destroyed', `${m.name} should turn red/destroyed after reactor detonation`);
+    assert.equal(m.hp, 0);
   }
 });

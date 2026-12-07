@@ -86,6 +86,10 @@ class Module:
     position: ModulePosition = field(default_factory=lambda: ModulePosition(0))
     size_m2: float = 10.0
     is_critical: bool | None = None  # None = auto-detect from module type
+    # Space-filling 3D compartment bounding box in ship body meters
+    # (x=+bow, y=+starboard, z=+dorsal), computed by ModuleLayout.pack_3d_volumes().
+    box_center: Optional[tuple[float, float, float]] = None
+    box_half_extents: Optional[tuple[float, float, float]] = None
 
     def __post_init__(self) -> None:
         """Set is_critical based on module type if not explicitly set."""
@@ -232,18 +236,31 @@ class ModuleLayout:
     propagation through layers and providing methods to query module positions.
     """
 
-    def __init__(self, ship_type: str = "unknown", ship_length_m: float = 100.0):
+    def __init__(
+        self,
+        ship_type: str = "unknown",
+        ship_length_m: float = 100.0,
+        hull_radius_m: Optional[float] = None,
+    ):
         """
         Initialize an empty module layout.
 
         Args:
             ship_type: Type identifier for this ship class.
             ship_length_m: Total ship length in meters.
+            hull_radius_m: Hull cross-section radius in meters (defaults to
+                0.12 * ship_length_m, matching src/impact_physics.py).
         """
         self.ship_type = ship_type
         self.ship_length_m = ship_length_m
+        self.hull_radius_m = (
+            float(hull_radius_m)
+            if hull_radius_m is not None and hull_radius_m > 0.5
+            else max(4.0, ship_length_m * 0.12)
+        )
         self.layers: list[ModuleLayer] = []
         self._module_cache: dict[str, Module] = {}
+        self._volumes_packed: bool = False
 
     def add_layer(self, layer: ModuleLayer) -> None:
         """
@@ -253,6 +270,7 @@ class ModuleLayout:
             layer: The module layer to add.
         """
         self.layers.append(layer)
+        self._volumes_packed = False
         # Update cache with new modules
         for module in layer.modules:
             self._module_cache[module.name] = module
@@ -477,21 +495,269 @@ class ModuleLayout:
         affected_modules.sort(key=lambda x: x[0])
         return [m for _, m in affected_modules]
 
+    @staticmethod
+    def _hull_radius_scale(u_axial: float) -> float:
+        """
+        Cross-section radius multiplier at normalized axial station u in [-1, +1]
+        (-1 = stern nozzle ring, +1 = bow tip), matching the 3D cutaway hull.
+        """
+        if u_axial > 0.78:
+            t = min(1.0, (u_axial - 0.78) / 0.22)
+            return max(0.32, 1.0 - 0.68 * t)
+        if u_axial < -0.78:
+            t = min(1.0, (-0.78 - u_axial) / 0.22)
+            return max(0.62, 1.0 - 0.38 * t)
+        return 1.0
+
+    @staticmethod
+    def _partition_rect_bsp(
+        modules: list[Module],
+        y0: float,
+        y1: float,
+        z0: float,
+        z1: float,
+        x_center: float,
+        hx: float,
+    ) -> None:
+        """
+        Recursively tile the 2D cross-section rectangle [y0, y1] x [z0, z1]
+        with flush, non-overlapping 3D compartment boxes weighted by size_m2,
+        leaving zero empty air space.
+        """
+        n = len(modules)
+        if n == 0:
+            return
+        if n == 1:
+            m = modules[0]
+            m.box_center = (x_center, 0.5 * (y0 + y1), 0.5 * (z0 + z1))
+            m.box_half_extents = (hx, max(0.25, 0.5 * (y1 - y0)), max(0.25, 0.5 * (z1 - z0)))
+            return
+
+        ys = [float(m.position.lateral_offset) for m in modules]
+        zs = [float(m.position.vertical_offset) for m in modules]
+        y_spread = max(ys) - min(ys)
+        z_spread = max(zs) - min(zs)
+        w_y = y1 - y0
+        w_z = z1 - z0
+
+        # Choose split axis: dominant coordinate spread, tie-breaking by wider rect side
+        if abs(y_spread - z_spread) > 1e-3:
+            split_y = y_spread > z_spread
+        else:
+            split_y = w_y >= w_z
+
+        if split_y:
+            ordered = sorted(
+                modules,
+                key=lambda m: (float(m.position.lateral_offset), float(m.position.vertical_offset), m.name),
+            )
+        else:
+            ordered = sorted(
+                modules,
+                key=lambda m: (float(m.position.vertical_offset), float(m.position.lateral_offset), m.name),
+            )
+
+        mid = n // 2
+        left = ordered[:mid]
+        right = ordered[mid:]
+        lo, hi = (y0, y1) if split_y else (z0, z1)
+        c_left = float(left[-1].position.lateral_offset if split_y else left[-1].position.vertical_offset)
+        c_right = float(right[0].position.lateral_offset if split_y else right[0].position.vertical_offset)
+        if abs(c_right - c_left) > 1e-3:
+            # Split right between the neighboring modules' real 3D coordinates
+            # (clamped to keep every compartment well-proportioned inside [lo, hi]).
+            margin = 0.18 * (hi - lo)
+            split_at = min(hi - margin, max(lo + margin, 0.5 * (c_left + c_right)))
+        else:
+            w_left = sum(max(1.0, float(m.size_m2)) for m in left)
+            w_right = sum(max(1.0, float(m.size_m2)) for m in right)
+            frac = min(0.80, max(0.20, w_left / max(1e-6, w_left + w_right)))
+            split_at = lo + (hi - lo) * frac
+
+        if split_y:
+            ModuleLayout._partition_rect_bsp(left, y0, split_at, z0, z1, x_center, hx)
+            ModuleLayout._partition_rect_bsp(right, split_at, y1, z0, z1, x_center, hx)
+        else:
+            ModuleLayout._partition_rect_bsp(left, y0, y1, z0, split_at, x_center, hx)
+            ModuleLayout._partition_rect_bsp(right, y0, y1, split_at, z1, x_center, hx)
+
+    def pack_3d_volumes(self) -> None:
+        """
+        Compute space-filling 3D compartment boxes (box_center, box_half_extents)
+        for every module so adjacent layers and compartments tile 100% of the
+        hull's interior volume with zero dead air space.
+        """
+        if not self.layers:
+            self._volumes_packed = True
+            return
+
+        total_length = sum(layer.depth_m for layer in self.layers)
+        if total_length <= 0.0:
+            self._volumes_packed = True
+            return
+        half_l = total_length * 0.5
+        base_r = max(4.0, self.hull_radius_m)
+
+        cum_depth = 0.0
+        for layer in self.layers:
+            depth = max(0.5, float(layer.depth_m))
+            hx = 0.5 * depth
+            x_layer = half_l - (cum_depth + hx)
+            cum_depth += depth
+            u_axial = x_layer / half_l
+            r_loc = base_r * self._hull_radius_scale(u_axial)
+
+            mods = layer.modules
+            if not mods:
+                continue
+
+            armors = [m for m in mods if m.module_type == ModuleType.ARMOR]
+            non_armors = [m for m in mods if m.module_type != ModuleType.ARMOR]
+            cores = [m for m in non_armors if m.module_type in (ModuleType.BRIDGE, ModuleType.REACTOR)]
+
+            if armors and len(cores) == 1:
+                # Armored citadel layer: core enclosed tightly on all 6 sides by
+                # thick flush armored bulkheads out to the hull skin (and any
+                # extra bays packed flush into the dorsal band).
+                core = cores[0]
+                extras = [m for m in non_armors if m is not core]
+                if extras:
+                    z_top_cit = 0.62 * r_loc
+                    self._partition_rect_bsp(extras, -r_loc, r_loc, z_top_cit, r_loc, x_layer, hx)
+                else:
+                    z_top_cit = r_loc
+
+                z_bot_cit = -r_loc
+                wall_x = max(0.35, 0.14 * depth)
+                core_hx = max(0.35, hx - wall_x)
+                wall_r = max(0.4, 0.22 * r_loc)
+                core_hy = max(0.4, r_loc - wall_r)
+                core_hz_pos = max(0.4, z_top_cit - wall_r)
+                core_hz_neg = max(0.4, r_loc - wall_r)
+                core_cz = 0.5 * (core_hz_pos - core_hz_neg)
+                core_hz = 0.5 * (core_hz_pos + core_hz_neg)
+
+                core.box_center = (x_layer, 0.0, core_cz)
+                core.box_half_extents = (core_hx, core_hy, core_hz)
+
+                for bh in armors:
+                    nx = float(bh.position.axial_offset)
+                    ny = float(bh.position.lateral_offset)
+                    nz = float(bh.position.vertical_offset)
+                    if abs(ny) >= abs(nz) and abs(ny) >= abs(nx):
+                        if ny < 0.0:  # Port (-y)
+                            y0_b, y1_b = -r_loc, -core_hy
+                        else:  # Starboard (+y)
+                            y0_b, y1_b = core_hy, r_loc
+                        bh.box_center = (x_layer, 0.5 * (y0_b + y1_b), 0.5 * (z_bot_cit + z_top_cit))
+                        bh.box_half_extents = (core_hx, max(0.2, 0.5 * (y1_b - y0_b)), 0.5 * (z_top_cit - z_bot_cit))
+                    elif abs(nz) >= abs(nx):
+                        if nz > 0.0:  # Dorsal (+z)
+                            z0_b, z1_b = core_hz_pos, z_top_cit
+                        else:  # Ventral (-z)
+                            z0_b, z1_b = z_bot_cit, -core_hz_neg
+                        bh.box_center = (x_layer, 0.0, 0.5 * (z0_b + z1_b))
+                        bh.box_half_extents = (core_hx, core_hy, max(0.2, 0.5 * (z1_b - z0_b)))
+                    else:
+                        if nx > 0.0:  # Forward (+x)
+                            x0_b, x1_b = x_layer + core_hx, x_layer + hx
+                        else:  # Aft (-x)
+                            x0_b, x1_b = x_layer - hx, x_layer - core_hx
+                        bh.box_center = (0.5 * (x0_b + x1_b), 0.0, 0.5 * (z_bot_cit + z_top_cit))
+                        bh.box_half_extents = (max(0.2, 0.5 * (x1_b - x0_b)), r_loc, 0.5 * (z_top_cit - z_bot_cit))
+            else:
+                # Regular layer: 2D BSP tiles 100% of [-r_loc, +r_loc]^2 flush
+                self._partition_rect_bsp(mods, -r_loc, r_loc, -r_loc, r_loc, x_layer, hx)
+
+        self._volumes_packed = True
+
+    @staticmethod
+    def _ray_aabb_cone_hit(
+        ex: float,
+        ey: float,
+        ez: float,
+        dx: float,
+        dy: float,
+        dz: float,
+        cx: float,
+        cy: float,
+        cz: float,
+        hx: float,
+        hy: float,
+        hz: float,
+        cone_spread_factor: float,
+    ) -> Optional[tuple[float, float]]:
+        """
+        Intersect a 3D ray+expanding-cone from (ex, ey, ez) along unit (dx, dy, dz)
+        against an axis-aligned compartment box [c-h, c+h].
+
+        Returns (s_hit, perp_dist) if the ray or expanding cone intersects the
+        compartment, else None. Direct ray piercings return perp_dist = 0.0 and
+        exact slab entry depth s_hit >= 0.
+        """
+        # 1. Exact slab test for direct ray intersection through the box
+        t_min = -1e9
+        t_max = 1e9
+        for e_c, d_c, c_c, h_c in ((ex, dx, cx, hx), (ey, dy, cy, hy), (ez, dz, cz, hz)):
+            lo = c_c - h_c
+            hi = c_c + h_c
+            if abs(d_c) < 1e-9:
+                if e_c < lo or e_c > hi:
+                    t_min = 1e9
+                    break
+            else:
+                inv = 1.0 / d_c
+                t1 = (lo - e_c) * inv
+                t2 = (hi - e_c) * inv
+                if t1 > t2:
+                    t1, t2 = t2, t1
+                if t1 > t_min:
+                    t_min = t1
+                if t2 < t_max:
+                    t_max = t2
+        if t_max >= max(0.0, t_min) and t_min < 1e8:
+            return (max(0.0, t_min), 0.0)
+
+        # 2. Expanding cone test: closest point on box to ray at box's projected s
+        s_c = (cx - ex) * dx + (cy - ey) * dy + (cz - ez) * dz
+        # Exact projected half-extent of the AABB along the ray direction
+        h_ray = abs(dx) * hx + abs(dy) * hy + abs(dz) * hz
+        if s_c < -h_ray:
+            return None
+        s_eval = max(0.0, s_c)
+        qx = ex + s_eval * dx
+        qy = ey + s_eval * dy
+        qz = ez + s_eval * dz
+        # Exact Euclidean distance from point Q on ray to the AABB
+        rx = max(0.0, abs(qx - cx) - hx)
+        ry = max(0.0, abs(qy - cy) - hy)
+        rz = max(0.0, abs(qz - cz) - hz)
+        perp = math.sqrt(rx * rx + ry * ry + rz * rz)
+        cone_radius = s_eval * cone_spread_factor
+        if perp <= cone_radius:
+            s_entry = max(0.0, s_c - h_ray)
+            return (s_entry, perp)
+        return None
+
     def _ray_modules_in_cone(
         self,
         entry_pos_body: tuple[float, float, float],
         travel_dir_body: tuple[float, float, float],
         cone_spread_factor: float,
+        max_depth_m: Optional[float] = None,
     ) -> list[Module]:
         """
-        True 3D body-frame ray-cone intersection against internal modules.
+        True 3D body-frame ray-cone intersection against space-filling internal
+        compartment boxes.
 
         Body frame convention: x = +bow/forward (m), y = +starboard/right (m),
-        z = +dorsal/up (m). Layers span [+L/2 .. -L/2] from nose to tail;
-        each module sits at (x_layer, lateral_offset, 0.0).
+        z = +dorsal/up (m). Every module owns a flush 3D bounding box tiling the
+        hull envelope so no penetrating ray slips through empty air space.
         """
         if not self.layers:
             return []
+        if not self._volumes_packed:
+            self.pack_3d_volumes()
 
         dx, dy, dz = travel_dir_body
         d_mag = math.sqrt(dx * dx + dy * dy + dz * dz)
@@ -500,47 +766,20 @@ class ModuleLayout:
         dx, dy, dz = dx / d_mag, dy / d_mag, dz / d_mag
         ex, ey, ez = entry_pos_body
 
-        total_length = sum(layer.depth_m for layer in self.layers)
-        if total_length <= 0.0:
-            return []
-        half_l = total_length * 0.5
-
         affected: list[tuple[float, float, str, Module]] = []
         nearest_fallback: Optional[tuple[float, float, str, Module]] = None
-        cum_depth = 0.0
 
         for layer in self.layers:
-            # Layer 0 is at the bow (+half_l); layer N-1 is at the stern (-half_l).
-            x_layer = half_l - (cum_depth + 0.5 * layer.depth_m)
-            cum_depth += layer.depth_m
-
             for module in layer.modules:
-                mx = x_layer + float(module.position.axial_offset)
-                my = float(module.position.lateral_offset)
-                mz = float(module.position.vertical_offset)
-                # Effective compartment radius from module cross-sectional area
-                r_mod = max(1.5, 0.75 * math.sqrt(max(module.size_m2, 1.0)))
+                if module.box_center is None or module.box_half_extents is None:
+                    continue
+                cx, cy, cz = module.box_center
+                hx, hy, hz = module.box_half_extents
 
-                vx = mx - ex
-                vy = my - ey
-                vz = mz - ez
-
-                # Along-ray penetration depth (m)
-                s = vx * dx + vy * dy + vz * dz
-                if s < -r_mod:
-                    continue  # Behind the entry point
-
-                # Perpendicular distance from the penetration ray axis
-                px = vx - s * dx
-                py = vy - s * dy
-                pz = vz - s * dz
-                perp = math.sqrt(px * px + py * py + pz * pz)
-
-                # Armored citadel bulkheads are planar walls oriented along their
-                # outward normal from the core (axial_offset, lateral_offset, vertical_offset).
-                # A penetrator traveling parallel to a side wall (e.g. a bow-to-stern
-                # shot passing beside Port/Starboard/Dorsal/Ventral walls) engages
-                # the Forward/Aft bulkheads, not the 4 parallel side walls.
+                # Planar armored citadel bulkheads oriented nearly parallel to the
+                # ray (e.g. bow-to-stern shot along centerline passing beside the
+                # port/stbd/dorsal/ventral walls) only engage if the ray directly
+                # pierces them or cones into their face.
                 if module.module_type == ModuleType.ARMOR:
                     nx = float(module.position.axial_offset)
                     ny = float(module.position.lateral_offset)
@@ -548,19 +787,33 @@ class ModuleLayout:
                     n_mag = math.sqrt(nx * nx + ny * ny + nz * nz)
                     if n_mag > 1e-6:
                         cos_inc = abs((dx * nx + dy * ny + dz * nz) / n_mag)
-                        if cos_inc < 0.25 and perp > 1.5:
-                            continue
+                        if cos_inc < 0.25:
+                            # Only include parallel wall if ray directly pierces its slab
+                            hit_direct = self._ray_aabb_cone_hit(
+                                ex, ey, ez, dx, dy, dz, cx, cy, cz, hx, hy, hz, 0.0
+                            )
+                            if hit_direct is None:
+                                continue
 
-                cone_radius = max(0.0, s) * cone_spread_factor
-                if perp <= cone_radius + r_mod:
-                    # True 3D distance from the entry breach: naturally hits
-                    # on-axis modules in a layer before peripheral flanking
-                    # modules at the same axial depth, while keeping near-side
-                    # -> centerline -> far-side ordering on broadsides.
-                    dist_3d = math.hypot(max(0.0, s), perp)
-                    affected.append((dist_3d, perp, module.name, module))
+                hit = self._ray_aabb_cone_hit(
+                    ex, ey, ez, dx, dy, dz, cx, cy, cz, hx, hy, hz, cone_spread_factor
+                )
+                if hit is not None:
+                    s_hit, perp = hit
+                    if max_depth_m is None or s_hit <= max_depth_m:
+                        # Direct piercings (perp == 0) sort ahead of peripheral
+                        # cone grazes at the same depth, preserving near-side
+                        # bulkhead -> core -> far-side ordering.
+                        affected.append((s_hit, perp, module.name, module))
 
-                cand = (perp, max(0.0, s), module.name, module)
+                s_c = max(0.0, (cx - ex) * dx + (cy - ey) * dy + (cz - ez) * dz)
+                qx, qy, qz = ex + s_c * dx, ey + s_c * dy, ez + s_c * dz
+                perp_fb = math.sqrt(
+                    max(0.0, abs(qx - cx) - hx) ** 2
+                    + max(0.0, abs(qy - cy) - hy) ** 2
+                    + max(0.0, abs(qz - cz) - hz) ** 2
+                )
+                cand = (perp_fb, s_c, module.name, module)
                 if nearest_fallback is None or cand < nearest_fallback:
                     nearest_fallback = cand
 
@@ -569,6 +822,146 @@ class ModuleLayout:
 
         affected.sort(key=lambda item: (item[0], item[1], item[2]))
         return [item[3] for item in affected]
+
+    def apply_3d_penetration_and_spall(
+        self,
+        entry_point: HitLocation,
+        remaining_energy_gj: float,
+        primary_cone_deg: float,
+        entry_pos_body: tuple[float, float, float],
+        travel_dir_body: tuple[float, float, float],
+        direction_vector: tuple[float, float, float] = (0.0, 0.0, 1.0),
+        ship_right: Optional[tuple[float, float, float]] = None,
+        entry_layer_index: Optional[int] = None,
+        spall_factor: float = 0.25,
+        spall_cone_deg: float = 45.0,
+        kinetic_dissipation_per_m: float = 0.005,
+        spall_dissipation_per_m: float = 0.03,
+        secondary_shrapnel_factor: float = 0.18,
+    ) -> tuple[list[tuple[Module, float, bool]], float]:
+        """
+        Propagate a penetrating hit through space-filling 3D internal modules
+        with realistic primary ray penetration, wide-angle breach spalling, and
+        module-destruction secondary fragmentation.
+
+        Returns:
+            (events, residual_energy_gj) where events is a list of
+            (module, energy_applied_gj, destroyed_now) tuples in damage order
+            and residual_energy_gj is leftover penetrator energy exiting the
+            far side of the hull.
+        """
+        if remaining_energy_gj <= 0.05 or not self.layers:
+            return [], max(0.0, remaining_energy_gj)
+        if not self._volumes_packed:
+            self.pack_3d_volumes()
+
+        initial_energy = float(remaining_energy_gj)
+        # Split energy budget: primary kinetic penetrator keeps the bulk while
+        # armor/hull breach spalling sprays superheated fragments in a 45° cone
+        # right behind the breach (matching src/damage.py SPALLING_ENERGY_FACTOR).
+        spall_budget = initial_energy * max(0.0, min(0.45, spall_factor))
+        primary_energy = initial_energy
+
+        primary_mods = self.get_modules_in_cone(
+            entry_point=entry_point,
+            angle_deg=primary_cone_deg,
+            direction_vector=direction_vector,
+            ship_right=ship_right,
+            entry_layer_index=entry_layer_index,
+            entry_pos_body=entry_pos_body,
+            travel_dir_body=travel_dir_body,
+        )
+
+        ex, ey, ez = entry_pos_body
+        dx, dy, dz = travel_dir_body
+        d_mag = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+        dx, dy, dz = dx / d_mag, dy / d_mag, dz / d_mag
+
+        damage_log: dict[str, tuple[Module, float, bool]] = {}
+
+        def _record(mod: Module, applied: float, destroyed_now: bool) -> None:
+            if applied <= 1e-6 and not destroyed_now:
+                return
+            prev = damage_log.get(mod.name)
+            if prev is None:
+                damage_log[mod.name] = (mod, applied, destroyed_now)
+            else:
+                damage_log[mod.name] = (mod, prev[1] + applied, prev[2] or destroyed_now)
+
+        def _depth_m(mod: Module) -> float:
+            if mod.box_center is None:
+                return 0.0
+            cx, cy, cz = mod.box_center
+            return max(0.0, (cx - ex) * dx + (cy - ey) * dy + (cz - ez) * dz)
+
+        # 1. Primary penetration ray through every compartment in the 3D cone
+        #    (no artificial 2-module cap: stops only when energy is expended or
+        #    the penetrator punches out the far side of the hull).
+        prev_depth = 0.0
+        for mod in primary_mods:
+            if primary_energy < 0.05:
+                break
+            if mod.is_destroyed:
+                continue
+            cur_depth = _depth_m(mod)
+            step_m = max(0.0, cur_depth - prev_depth)
+            if step_m > 0.0 and kinetic_dissipation_per_m > 0.0:
+                primary_energy *= math.exp(-kinetic_dissipation_per_m * step_m)
+            prev_depth = max(prev_depth, cur_depth)
+            if primary_energy < 0.05:
+                break
+
+            was_alive = not mod.is_destroyed
+            e_before = primary_energy
+            primary_energy = mod.damage(primary_energy)
+            applied = e_before - primary_energy
+            destroyed_now = was_alive and mod.is_destroyed
+            _record(mod, applied, destroyed_now)
+
+            # Module-destruction secondary shrapnel splashes surviving sibling
+            # compartments in the same axial layer.
+            if destroyed_now and secondary_shrapnel_factor > 0.0 and applied > 0.05:
+                li = mod.position.layer_index
+                if 0 <= li < len(self.layers):
+                    siblings = [
+                        s for s in self.layers[li].modules
+                        if s is not mod and not s.is_destroyed
+                    ]
+                    if siblings:
+                        shrap_total = applied * secondary_shrapnel_factor
+                        share = shrap_total / len(siblings)
+                        if share >= 0.02:
+                            for sib in siblings:
+                                s_alive = not sib.is_destroyed
+                                s_rem = sib.damage(share)
+                                _record(sib, share - s_rem, s_alive and sib.is_destroyed)
+
+        # 2. Breach-entry 45° spalling cone: superheated armor & hull fragments
+        #    shred compartments immediately behind the entry breach.
+        if spall_budget >= 0.05:
+            spall_reach_m = min(30.0, max(12.0, self.hull_radius_m * 1.6))
+            spall_mods = self._ray_modules_in_cone(
+                entry_pos_body,
+                travel_dir_body,
+                math.tan(math.radians(spall_cone_deg)),
+                max_depth_m=spall_reach_m,
+            )
+            live_spall = [m for m in spall_mods if not m.is_destroyed]
+            if live_spall:
+                weights = [
+                    math.exp(-spall_dissipation_per_m * _depth_m(m))
+                    for m in live_spall
+                ]
+                w_sum = sum(weights) or 1.0
+                for mod, w in zip(live_spall, weights):
+                    frag_e = spall_budget * (w / w_sum)
+                    if frag_e < 0.02:
+                        continue
+                    was_alive = not mod.is_destroyed
+                    rem = mod.damage(frag_e)
+                    _record(mod, frag_e - rem, was_alive and mod.is_destroyed)
+
+        return list(damage_log.values()), max(0.0, primary_energy)
 
     def apply_penetrating_damage(
         self,
@@ -678,7 +1071,9 @@ class ModuleLayout:
             _SHIP_LAYOUT_FACTORIES.get(hull_data.get("type"), _create_default_layout)
         )
 
-        return layout_factory(ship_type, ship_data, ship_length, crew_count)
+        layout = layout_factory(ship_type, ship_data, ship_length, crew_count)
+        layout.pack_3d_volumes()
+        return layout
 
 
 def _add_citadel_bulkheads(

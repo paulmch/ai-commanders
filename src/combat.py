@@ -526,7 +526,13 @@ class Armor:
             energy_spent_ablating_gj = effective_damage_gj * (realised / base_ablation)
 
         protection = self.protection
-        energy_to_hull_gj = max(0.0, damage_gj - energy_spent_ablating_gj) * (1.0 - protection)
+        if thickness_before_cm <= 0.0:
+            # Panel is already breached (0 cm left): no outer armor plate
+            # remains to vaporize into crater ejecta, so ~85% of the round's
+            # kinetic energy couples directly into internal structure & spall.
+            energy_to_hull_gj = max(0.0, energy_gj * 0.85)
+        else:
+            energy_to_hull_gj = max(0.0, damage_gj - energy_spent_ablating_gj) * (1.0 - protection)
 
         # Update chipping fraction (creates weak spots for future critical hits)
         if self.thickness_cm > 0:
