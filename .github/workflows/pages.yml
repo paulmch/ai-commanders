@@ -1,0 +1,51 @@
+name: Replay viewer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'visualizer/**'
+      - 'data/recordings/*.json.gz'
+      - 'docs/images/readme/hero.png'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: visualizer/package-lock.json
+      - name: Build static replay viewer
+        working-directory: visualizer
+        run: npm ci && npm run build:pages
+      - uses: actions/upload-pages-artifact@v5.0.0
+        with:
+          path: visualizer/dist-pages
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5.0.1

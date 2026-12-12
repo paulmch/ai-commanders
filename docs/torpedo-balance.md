@@ -64,7 +64,8 @@ npm ci
 npm run dev
 ```
 
-Open the [comparison and 3D replays](http://localhost:5173/recordings/relay-experiment/index.html).
+Open the generated comparison and 3D replays at
+`http://localhost:5173/recordings/relay-experiment/index.html` on your machine.
 The table covers every seed. The 3D links show the original seed, `20261212`.
 
 The 14-ship control matched the timing of all 48 launches, 29 impacts and

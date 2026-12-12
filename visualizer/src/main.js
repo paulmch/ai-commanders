@@ -6,6 +6,7 @@ import { DecisionPanel } from './DecisionPanel.js';
 
 import { BattleLoader } from './BattleLoader.js';
 import { fetchRecording, readRecordingFile } from './RecordingCodec.js';
+import { demos, setupReplayGallery } from './ReplayGallery.js';
 import { Interpolator } from './Interpolator.js';
 import { SceneManager } from './SceneManager.js';
 import { TimeController } from './TimeController.js';
@@ -108,8 +109,11 @@ class BattleVisualizer {
     // auto-loads a recording, skipping the file selector (used by the
     // launch scripts and the Playwright harness)
     const params = new URLSearchParams(window.location.search);
-    const autoUrl = params.get('recording');
-    if (params.get('live')) {
+    // Pages has no battle server. Public links can only load bundled demos.
+    const hosted = import.meta.env?.MODE === 'pages';
+    if (hosted) setupReplayGallery(this.elements.fileSelector);
+    const autoUrl = hosted ? demos.get(params.get('demo'))?.url.href : params.get('recording');
+    if (!hosted && params.get('live')) {
       this.startLiveMode(params.get('live_base') || '/live');
     } else if (autoUrl) {
       this.loadFromUrl(autoUrl);
@@ -2374,6 +2378,10 @@ class BattleVisualizer {
    */
   resetAndShowFileSelector() {
     this.teardownBattle();
+    if (import.meta.env?.MODE === 'pages') {
+      // Don't carry a demo's camera and time into a user-selected file.
+      window.history.replaceState(null, '', window.location.pathname);
+    }
     this.showFileSelector();
   }
 

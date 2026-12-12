@@ -25,7 +25,14 @@ Watch the battle in a 3D live viewer, then rewind it to follow an order from the
 
 ## Watch a replay
 
-The fastest way to try the project needs **Node.js and npm**, a WebGL-capable browser, and **no API key**.
+**[Open the replay viewer](https://paulmch.github.io/ai-commanders/)** in a WebGL-capable browser. No installation or API key is needed. You can also open a recording from your computer. The viewer reads it in your browser.
+
+- [100-point mixed fleet battle](https://paulmch.github.io/ai-commanders/?demo=fleet&gfx=high) — follow a battleship, a destroyer, frigates, and corvettes through armor breaches, magazine cook-offs, and reactor blasts.
+- [Torpedo strike](https://paulmch.github.io/ai-commanders/?demo=strike&gfx=high) — watch the launch sequence in a duel.
+- [Coilgun duel](https://paulmch.github.io/ai-commanders/?demo=duel&gfx=high) — follow the exchange of fire between two ships.
+
+<details>
+<summary>Run the viewer locally with Node.js and npm</summary>
 
 ```bash
 git clone https://github.com/paulmch/ai-commanders.git
@@ -39,23 +46,25 @@ npm ci
 npm run dev
 ```
 
-Open **[the 100-point mixed-fleet showcase](http://localhost:5173/?recording=/recordings/showcase_fleet_battle.json.gz&gfx=high)** (battleship, destroyer, frigate, and corvette engagement with sectioned 3D armor breaches, magazine cook-offs, and reactor blasts), **[the torpedo strike duel](http://localhost:5173/?recording=/recordings/p5_launch_sequence_demo.json.gz&gfx=high)**, or **[the coilgun duel](http://localhost:5173/?recording=/recordings/showcase_gun_duel.json.gz&gfx=high)**. Or open [localhost:5173](http://localhost:5173) and load any recording from `data/recordings/` with the file selector.
+Open `http://localhost:5173/` and select a recording from `data/recordings/`. Live battles also need the [local battle server](#run-a-live-battle).
+
+</details>
 
 ![The replay HUD during Claude Sonnet 5's torpedo swarm: the scoreboard, a kill toast for OCS Falchion-1, torpedoes streaming at DeepSeek's battle line, and the command net with the salvo orders](docs/images/readme/fleet-battle.png)
 
 *Claude Sonnet 5's eight-corvette torpedo swarm lands its first kill on DeepSeek V4.1 Flash's battle line, while the command net shows the synchronized salvo orders behind it.*
 
-[Watch ignition and the terminal burn in five seconds](docs/images/readme/torpedo-burn.mp4) or [open the terminal-burn demo in the viewer](http://localhost:5173/?recording=/recordings/terminal_burn_demo.json.gz&burn=terminal&gfx=high). This offline duel opens paused just after T+57s. Choose ¼× speed, then press **Space**. Use **H** for a clean shot.
+[Watch ignition and the terminal burn in five seconds](docs/images/readme/torpedo-burn.mp4) or [open the terminal-burn demo in the viewer](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&gfx=high). The replay opens paused just after T+57s. Choose ¼× speed, then press **Space**. Use **H** for a clean shot.
 
 [![A terminal burn with a white-hot nozzle and a translucent blue and amber vacuum plume](docs/images/readme/terminal-burn.png)](docs/images/readme/torpedo-burn.mp4)
 
 The first torpedo ignites at T+3s. The same round starts spending its terminal reserve at T+57s and hits at T+73s. The exhaust fans out continuously from the gimballed bell through course changes. In close-up the camera softens the background stars. Zoom out to bring them back into focus. New traces carry the main throttle and a terminal flag for each powered tick. Older recordings show **EST. TERMINAL** when the viewer infers that phase from the flight. A round can be coasting, disabled, or out of fuel at impact.
 
-[Inspect the heated metal at T+57.28s](http://localhost:5173/?recording=/recordings/terminal_burn_demo.json.gz&burn=terminal&burnFrame=body&gfx=high&hud=0). Add `&burnFrame=body` to an ignition or terminal link to frame the torpedo from bell to nose. The bell reddens during a burn and cools between pulses. At the nose, the laser heats a small patch of metal that fades after contact ends. These colours illustrate recorded activity and do not represent measured temperatures.
+[Inspect the heated metal at T+57.28s](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=body&gfx=high&hud=0). Add `&burnFrame=body` to an ignition or terminal link to frame the torpedo from bell to nose. The bell reddens during a burn and cools between pulses. At the nose, the laser heats a small patch of metal that fades after contact ends. These colours illustrate recorded activity and do not represent measured temperatures.
 
-[Look down the plume](http://localhost:5173/?recording=/recordings/terminal_burn_demo.json.gz&burn=terminal&burnFrame=rear&gfx=high&hud=0) or [inspect an RCS port](http://localhost:5173/?recording=/recordings/terminal_burn_demo.json.gz&burn=terminal&burnFrame=rcs&gfx=high&hud=0). Drag across the rear view to see the exhaust turn end-on. The viewer samples the gas along each line of sight in close-ups and uses a cheaper marker at fleet range. The RCS view centres on the rim of a recessed port on the aft ring. Both views leave orbit and zoom enabled.
+[Look down the plume](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=rear&gfx=high&hud=0) or [inspect an RCS port](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=rcs&gfx=high&hud=0). Drag across the rear view to see the exhaust turn end-on. The viewer samples the gas along each line of sight in close-ups and uses a cheaper marker at fleet range. The RCS view centres on the rim of a recessed port on the aft ring. Both views leave orbit and zoom enabled.
 
-**Recording files.** Battles are saved as gzip-compressed JSON (`battle_*.json.gz`, typically 15-37x smaller than plain indented `.json`), and the sample recordings in `data/recordings/` are stored that way too; pass `--plain-json` to the battle scripts for the old format, and `scripts/run_draft_battle.py --no-recording` for outcome-only sweeps. The viewer (URL, file selector, saved live replay) and every script read both formats, so `.json.gz` files can be copied into `visualizer/public/recordings/` and opened as `?recording=/recordings/<name>.json.gz`. `uv run python scripts/compress_recordings.py <dir> --dry-run` shows what gzipping an existing folder would save; without `--dry-run` it writes verified `.json.gz` copies (`--delete-originals` removes each original once its copy loads back identical).
+**Recording files.** Battles are saved as gzip-compressed JSON (`battle_*.json.gz`, typically 15-37x smaller than plain indented `.json`), and the sample recordings in `data/recordings/` are stored that way too; pass `--plain-json` to the battle scripts for the old format, and `scripts/run_draft_battle.py --no-recording` for outcome-only sweeps. The viewer (URL, file selector, saved live replay) and every script read both formats, so for local development `.json.gz` files can be copied into `visualizer/public/recordings/` and opened as `?recording=/recordings/<name>.json.gz`. `uv run python scripts/compress_recordings.py <dir> --dry-run` shows what gzipping an existing folder would save; without `--dry-run` it writes verified `.json.gz` copies (`--delete-originals` removes each original once its copy loads back identical).
 
 ### Viewer controls
 
@@ -96,7 +105,7 @@ Each of the nine hull classes has its own design, drawn to scale in faction live
 
 ### Inspect a hit
 
-[Open TIS Harpoon at T+148.35s](http://localhost:5173/?recording=/recordings/terminal_burn_demo.json.gz&ship=alpha&t=148.35&inspect=1). In any replay, select a ship and press **M** or click **HULL**. The inspector pauses the battle. Click a compartment to see it through the outer decks, drag to orbit, or switch between armor, X-ray, and internals. Each step lands on an impact time. The footer shows the most recent strike and, when recorded, the changes in velocity and angular velocity from that strike. The compartment list uses recorded health. The flash and debris paths illustrate the impact.
+[Open TIS Harpoon at T+148.35s](https://paulmch.github.io/ai-commanders/?demo=burn&ship=alpha&t=148.35&inspect=1). In any replay, select a ship and press **M** or click **HULL**. The inspector pauses the battle. Click a compartment to see it through the outer decks, drag to orbit, or switch between armor, X-ray, and internals. Each step lands on an impact time. The footer shows the most recent strike and, when recorded, the changes in velocity and angular velocity from that strike. The compartment list uses recorded health. The flash and debris paths illustrate the impact.
 
 ![TIS Harpoon after a bow breach with the command bridge selected in the 3D compartment view](docs/images/readme/hull-inspection.png)
 
@@ -264,7 +273,7 @@ Add your key to a local `.env` file, which is ignored by Git:
 OPENROUTER_API_KEY=your-key-here
 ```
 
-Start the viewer in one terminal with `cd visualizer && npm run dev`. In another terminal, from the repository root:
+Start the local viewer in one terminal with `cd visualizer && npm ci && npm run dev`. In another terminal, from the repository root:
 
 ```bash
 uv run python scripts/run_live_draft_battle.py \
@@ -287,7 +296,7 @@ uv run python scripts/run_live_draft_battle.py \
 
 Without `--reasoning` each Anthropic model runs at its battle default from `BATTLE_DEFAULT_EFFORT` in `src/llm/anthropic_client.py` (high for Sonnet 5.5, Opus 5.5 and Fable 5.2; medium for Sonnet 5 and Haiku 5.5): replaying 20 recorded turns, Sonnet 5.5 at medium thought on 9 of 60 calls and drafted an invalid fleet in 8 of 9 tries, at high on 60 of 60 and 0 of 9, at the same cost. `--reasoning` (or `--effort ROLE=LEVEL` per role and side) overrides it; the effort actually sent is recorded on every `model_call` (adaptive thinking, no sampling parameters). There is no default model: name both sides (`--require-provider anthropic` refuses any OpenRouter id). Spend is computed from token usage with the dated price table in `src/llm/anthropic_client.py`; the system prompt is cached with a 1-hour breakpoint. A refused turn issues no orders, is recorded as a `model_refusal` event, and is never re-run on another model. The recording's `provenance.llm` names the provider, exact model id, effort and SDK/API version of each side. `--mock-llm` runs the same path offline. Each request first reserves an upper bound on its cost (every prompt byte at the 1-hour cache-write rate plus the full output limit, about $0.35 for a Sonnet captain call), so set `--spend-limit` to the expected spend plus the reservations of one checkpoint's parallel calls (about $6 for 16 Sonnet captains).
 
-Open **[the live viewer](http://localhost:5173/?live=1&decisions=1)** before the draft finishes. It shows each sealed draft as it commits, with the admiral's reasoning and formation, then switches to the battle automatically.
+Open `http://localhost:5173/?live=1&decisions=1` before the draft finishes. The live viewer connects to your local battle server. It shows each sealed draft as it commits, with the admiral's reasoning and formation, then switches to the battle automatically.
 
 ![The live draft splash: both fleets committed, Claude Sonnet 5's eight corvettes beside DeepSeek's battleship line, with formation plots and each admiral's reasoning](docs/images/readme/draft-splash.png)
 
@@ -349,7 +358,7 @@ The **Decisions** panel connects those steps:
 
 Summaries use recorded events and only reveal evidence available at the current playhead. Optional model commentary is labeled **Model interpretation**; cited event IDs are validated. Legacy recordings still show the orders and context they contain. Captains and admirals receive execution feedback in their next prompts, so the same evidence also helps them adjust during a battle.
 
-After staging the sample recordings, [open the fleet showcase with Decisions enabled](http://localhost:5173/?recording=/recordings/showcase_fleet_battle.json.gz&decisions=1&gfx=high).
+[Open the fleet showcase with Decisions enabled](https://paulmch.github.io/ai-commanders/?demo=fleet&decisions=1&gfx=high).
 
 ## Command and communication
 
@@ -388,11 +397,11 @@ These compressed examples exercise different generations of the replay format.
 
 | Showcase | What happens | Recording |
 | --- | --- | --- |
-| **Burn and hull inspection** | Scripted duel with recorded terminal thrust, impact momentum and compartment damage | [Replay](data/recordings/terminal_burn_demo.json.gz) |
-| **100-Point Fleet Showcase** | Mixed-fleet tactical engagement (battleship, destroyer, frigates, corvettes): sectioned 8- and 12-panel lateral armor breaches, magazine cook-offs, gas vents, command net, and consecutive reactor blasts | [Replay](data/recordings/showcase_fleet_battle.json.gz) |
-| **Torpedo Strike Duel** | Torpedo cruiser vs corvette at 500 km ending in mutual destruction: 4-cell torpedo launches, aft torpedo magazine cook-off, bridge citadel breach, and stern reactor kill | [Replay](data/recordings/p5_launch_sequence_demo.json.gz) |
-| **Destroyer Gun Duel** | Close-range coilgun exchange showing ballistic lead, conformal hull craters, impact momentum, and flank ablation | [Replay](data/recordings/showcase_gun_duel.json.gz) |
-| **Torpedo Launch Showcase** | Four-cell torpedo cruiser salvo: cold ejection, thruster separation, orientation swing, and staggered torch ignition | [Replay](data/recordings/p5_plume2_launch_showcase.json.gz) |
+| **Burn and hull inspection** | Scripted duel with recorded terminal thrust, impact momentum and compartment damage | [Watch](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&gfx=high) · [File](data/recordings/terminal_burn_demo.json.gz) |
+| **100-Point Fleet Showcase** | Mixed-fleet tactical engagement (battleship, destroyer, frigates, corvettes): sectioned 8- and 12-panel lateral armor breaches, magazine cook-offs, gas vents, command net, and consecutive reactor blasts | [Watch](https://paulmch.github.io/ai-commanders/?demo=fleet&gfx=high) · [File](data/recordings/showcase_fleet_battle.json.gz) |
+| **Torpedo Strike Duel** | Torpedo cruiser vs corvette at 500 km ending in mutual destruction: 4-cell torpedo launches, aft torpedo magazine cook-off, bridge citadel breach, and stern reactor kill | [Watch](https://paulmch.github.io/ai-commanders/?demo=strike&gfx=high) · [File](data/recordings/p5_launch_sequence_demo.json.gz) |
+| **Destroyer Gun Duel** | Close-range coilgun exchange showing ballistic lead, conformal hull craters, impact momentum, and flank ablation | [Watch](https://paulmch.github.io/ai-commanders/?demo=duel&gfx=high) · [File](data/recordings/showcase_gun_duel.json.gz) |
+| **Torpedo Launch Showcase** | Four-cell torpedo cruiser salvo: cold ejection, thruster separation, orientation swing, and staggered torch ignition | [Watch](https://paulmch.github.io/ai-commanders/?demo=launch&gfx=high) · [File](data/recordings/p5_plume2_launch_showcase.json.gz) |
 
 For historical model trials and commander dialogue from earlier passes, see [battle stories](docs/battle-stories.md) and [pass-4 findings](docs/pass-4-findings.md).
 
@@ -502,6 +511,8 @@ npm run build
 ```
 
 The Python suite checks damage, collision geometry, scoring, and commander messages. The viewer tests cover playback, rendering math, and the decision ledger. See [fleet and weapon ideas](docs/ship-and-weapon-ideas.md) for design proposals that have no effect on existing battles.
+
+To preview the GitHub Pages site, run `npm run build:pages` and then `npm run preview -- --outDir dist-pages` from `visualizer/`. The [Pages workflow](.github/workflows/pages.yml) publishes the viewer on changes to `main` that affect the site. It bundles only the recordings listed in [ReplayGallery.js](visualizer/src/ReplayGallery.js) and excludes `visualizer/public/`.
 
 For screenshots, install Playwright's browser once, stage a recording as above, then capture a frame:
 

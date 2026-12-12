@@ -1,6 +1,10 @@
 import { defineConfig } from 'vite';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  // The local public/ folder may contain private recordings. Only bundle
+  // explicitly referenced assets for the project site under /ai-commanders/.
+  base: mode === 'pages' ? './' : '/',
+  publicDir: mode === 'pages' ? false : 'public',
   server: {
     port: 5173,
     open: true,
@@ -9,6 +13,6 @@ export default defineConfig({
     }
   },
   build: {
-    outDir: 'dist'
+    outDir: mode === 'pages' ? 'dist-pages' : 'dist'
   }
-});
+}));

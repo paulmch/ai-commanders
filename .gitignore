@@ -49,6 +49,7 @@ Thumbs.db
 
 # Node.js
 node_modules/
+visualizer/dist-pages/
 
 # Dev-server staging copies of recordings (duplicates of data/recordings)
 visualizer/public/recordings/
