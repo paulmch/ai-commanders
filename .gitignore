@@ -54,6 +54,12 @@ visualizer/dist-pages/
 # Dev-server staging copies of recordings (duplicates of data/recordings)
 visualizer/public/recordings/
 
+# Raw match directories contain local paths and model call logs. Keep
+# individual, reviewed showcase files at the root of data/recordings/.
+data/recordings/*/
+data/recordings/battle_*.json
+data/recordings/battle_*.json.gz
+
 # Cumulative spend ledger of paid runs (src/llm/spending.py SpendLedger)
 data/recordings/spend_ledger.jsonl
 data/recordings/spend_ledger.jsonl.lock

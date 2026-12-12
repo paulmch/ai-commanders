@@ -31,7 +31,10 @@ jobs:
           cache-dependency-path: visualizer/package-lock.json
       - name: Build static replay viewer
         working-directory: visualizer
-        run: npm ci && npm run build:pages
+        run: |
+          npm ci
+          node --test tests/replay_gallery.test.js
+          npm run build:pages
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: visualizer/dist-pages

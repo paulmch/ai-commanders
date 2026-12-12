@@ -2,15 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { demos } from '../src/ReplayGallery.js';
-import { parseRecordingBytes } from '../src/RecordingCodec.js';
+import { decodeRecordingText } from '../src/RecordingCodec.js';
 import { BattleLoader } from '../src/BattleLoader.js';
 
 test('every public demo is a readable, checked-in sample battle', async () => {
   const samples = new URL('../../data/recordings/', import.meta.url);
   for (const [id, { url }] of demos) {
     assert.equal(new URL('.', url).href, samples.href);
+    const text = await decodeRecordingText(readFileSync(url));
+    // Avoid printing the contents of a rejected recording in a public CI log.
+    const homePath = /\/(?:home|Users)\/|[a-z]:[\\/]+Users[\\/]/i;
+    assert.ok(!homePath.test(text), `${id} contains a local home directory`);
     const loader = new BattleLoader();
-    loader.parse(await parseRecordingBytes(readFileSync(url)));
+    loader.parse(JSON.parse(text));
     assert.ok(loader.duration > 0 && Object.keys(loader.ships).length >= 2, id);
   }
 });
