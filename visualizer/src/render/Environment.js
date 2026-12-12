@@ -435,24 +435,28 @@ export class Environment {
     geom.setAttribute('aSpike', new THREE.BufferAttribute(cat.spike, 1));
     geom.setDrawRange(0, Math.min(this.gfx.preset.starCount, STAR_MAX));
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uPixelRatio: { value: 1 } },
+      uniforms: { uPixelRatio: { value: 1 }, uDefocus: { value: 0 } },
       vertexShader: /* glsl */`
         attribute vec3 aColor;
         attribute float aSize;
         attribute float aSpike;
         uniform float uPixelRatio;
+        uniform float uDefocus;
         varying vec3 vColor;
         varying float vSpike;
         varying float vPx;
         ${LOG_DEPTH_V}
         void main() {
-          vColor = aColor;
+          // A shallow focus in the burn close-up keeps background stars
+          // from reading as bright pinholes in the transparent exhaust.
+          float blur = 1.0 + 0.7*uDefocus;
+          vColor = aColor * mix(1.0, 0.36, uDefocus) / (blur*blur);
           vSpike = aSpike;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mv;
           float s = aSize * (1.0 + 2.2 * aSpike);
-          gl_PointSize = s * uPixelRatio;
-          vPx = 0.5 * s;                  // sprite radius in CSS px
+          gl_PointSize = s * uPixelRatio * blur;
+          vPx = 0.5 * s;                  // unblurred radius in CSS px
           ${LOG_DEPTH_V_MAIN}
         }`,
       fragmentShader: /* glsl */`
@@ -841,6 +845,7 @@ export class Environment {
     this.skyMesh.position.copy(cp);
     this.stars.position.copy(cp);
     this.stars.material.uniforms.uPixelRatio.value = this.renderer.getPixelRatio();
+    this.stars.material.uniforms.uDefocus.value = camera.userData.burnFocus || 0;
     this.sun.position.copy(cp).addScaledVector(this.sunDir, SUN_DIST);
     this.planetGroup.position.copy(cp).addScaledVector(this.planetDir, PLANET_DIST);
     this.planetCenter.copy(this.planetGroup.position);

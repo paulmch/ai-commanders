@@ -627,6 +627,12 @@ class Maneuver:
     # torpedo (keeps closing, presents armor in the final seconds). With no
     # threat the base maneuver flies.
     evade: Optional[str] = field(default=None, metadata=OMIT_IF_NONE)
+    # Optional on a fixed HEADING or EVASIVE. A missing mode preserves the
+    # original autopilot in recorded commands. Continuous keeps the ordered
+    # drive setting throughout the turn, subject to normal ship limits.
+    burn_mode: Optional[str] = field(default=None, metadata=OMIT_IF_NONE)
+    # World-space centre of a continuous weave, retained across renewals.
+    _weave_axis: Optional[Vector3D] = field(default=None, repr=False)
     # Range-keeping runtime state, carried over when the same order is renewed
     # (see _carry_range_keeping): the phase (CLOSE/OPEN/ARRIVE/HOLD), the side
     # of the wanted range ARRIVE started from (+1 outside, -1 inside) and

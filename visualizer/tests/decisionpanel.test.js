@@ -95,3 +95,18 @@ test('admiral vision renders as a thumbnail and the raw JSON carries no base64',
   assert.match(panel.body.textContent, /report to admiral · DEVIATE/);
   assert.match(panel.body.textContent, /Lancer is closer\./);
 });
+
+test('pin follows the decision owner and rewinding within a second removes later evidence', () => {
+  const { panel } = panelFixture({ events: [
+    { event_id: 'a', sequence: 1, timestamp: 5, event_type: 'captain_decision', ship_id: 'beta_1', data: { maneuver_type: 'INTERCEPT', commands: [] } },
+    { event_id: 'b', sequence: 2, timestamp: 6.5, event_type: 'captain_report', ship_id: 'beta_1', data: { status: 'DEVIATE', reason: 'Too hot.' } },
+  ] });
+  panel.pin('a');
+  panel.selectedEventId = 'b';
+  panel.update(6.6);
+  assert.equal(panel.shipId, 'beta_1');
+  assert.equal(selected(panel), 'a');
+  assert.match(panel.body.textContent, /SELECTED EVIDENCE/);
+  panel.update(6.4);
+  assert.doesNotMatch(panel.body.textContent, /SELECTED EVIDENCE|Too hot/);
+});

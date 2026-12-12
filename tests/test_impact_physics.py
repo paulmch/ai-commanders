@@ -422,3 +422,87 @@ def test_grazing_side_hit_never_penetrates_via_breached_nose():
     assert imp2.data["armor_panel"] == "nose"
     assert imp2.data["impact_angle_deg"] == pytest.approx(20.0, abs=1.5)
     assert imp2.data["penetrated"] is True
+
+
+def test_equal_opposite_impulses_cancel_spin_even_on_a_dying_hull():
+    for dying in (False, True):
+        ship = _make_ship("test")
+        ship.is_dying = dying
+        lever = Vector3D(10, 0, 0)
+        impulse = Vector3D(0, 100000, 0)
+        rate = "dying_tumble_rate_rad_s" if dying else "angular_velocity_rad_s"
+        impact_physics.apply_impulse_to_ship(ship, impulse, lever)
+        assert getattr(ship, rate) > 0
+        impact_physics.apply_impulse_to_ship(ship, impulse * -1, lever)
+        assert getattr(ship, rate) == 0
+        assert ship.velocity.magnitude == pytest.approx(0)
+
+
+def test_same_tick_impulse_cannot_rewrite_the_completed_ship_motion(monkeypatch):
+    sim = CombatSimulation(time_step=1.0, decision_interval=30.0, seed=7)
+    ship = _make_ship("test", vel=Vector3D(20, 0, 0))
+    sim.add_ship(ship)
+    sim.add_ship(_make_ship("other", faction="beta", pos=Vector3D(100000, 0, 0)))
+    initial = ship.position
+    observed = []
+
+    def first_pass(dt):
+        impact_physics.apply_impulse_to_ship(ship, Vector3D(0, 100000, 0), Vector3D.zero())
+        observed.append(ship.position - sim._sweep_velocity(ship) * dt)
+
+    def second_pass(dt):
+        observed.append(ship.position - sim._sweep_velocity(ship) * dt)
+
+    monkeypatch.setattr(sim, "_update_projectiles", first_pass)
+    monkeypatch.setattr(sim, "_update_torpedoes", second_pass)
+    sim.step()
+    assert len(observed) == 2
+    for start in observed:
+        assert start.distance_to(initial) < 1e-8
+    assert sim._sweep_velocity(ship).y == ship.velocity.y > 0
+
+
+def test_cylinder_initial_overlap_tangent_and_moving_sphere_fallback():
+    sim = CombatSimulation(seed=19)
+    hull = _make_ship("test")
+    r = hull.geometry.radius_m
+    for end in (Vector3D.zero(), Vector3D(0, r * 2, 0)):
+        hit, p, t = sim._check_line_cylinder_intersection(Vector3D.zero(), end, hull)
+        assert hit and p.magnitude == 0 and t == 0
+    for z, expected in ((r, True), (r + 1e-5, False)):
+        hit, _, t = sim._check_line_cylinder_intersection(
+            Vector3D(0, -20, z), Vector3D(0, 20, z), hull)
+        assert hit == expected
+        if hit:
+            assert t == pytest.approx(0.5)
+    hull.geometry = None
+    hit, p, center = sim._check_moving_cylinder_intersection(
+        Vector3D(-100, 0, 0), Vector3D(120, 0, 0), hull,
+        Vector3D.zero(), Vector3D(20, 0, 0), 0)
+    assert hit and p.x == pytest.approx(-45) and center.x == pytest.approx(5)
+
+
+def test_two_coincident_arrivals_see_the_same_hull_despite_first_impulse(monkeypatch):
+    from src.projectile import KineticProjectile
+    from src.sim_types import ProjectileInFlight
+
+    sim = CombatSimulation(time_step=1.0, decision_interval=30.0, seed=7)
+    ship = _make_ship("test", vel=Vector3D(20, 0, 0))
+    sim.add_ship(ship)
+    sim.add_ship(_make_ship("other", faction="beta", pos=Vector3D(100000, 0, 0)))
+    monkeypatch.setattr(sim, "_update_point_defense", lambda dt: None)
+    for i in range(2):
+        proj = KineticProjectile(position=Vector3D(0, -1500, 0),
+                                 velocity=Vector3D(20, 2000, 0), mass_kg=10)
+        sim.projectiles.append(ProjectileInFlight(str(i), proj, "other", "test"))
+    contacts = []
+
+    def impact(flight, hull, point, center):
+        contacts.append((point.to_tuple(), center.to_tuple()))
+        impact_physics.apply_impulse_to_ship(hull, Vector3D(0, 100000, 0), Vector3D.zero())
+
+    monkeypatch.setattr(sim, "_resolve_projectile_hit_geometric", impact)
+    sim.step()
+    assert len(contacts) == 2
+    assert contacts[0] == contacts[1]
+    assert ship.velocity.y > 0

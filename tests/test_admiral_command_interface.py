@@ -163,6 +163,25 @@ class TestClock:
         assert f"SCORE IF THE BATTLE ENDED NOW (time-limit verdict): you {a:.0f} / them {b:.0f}" \
             in msgs[1]["content"]
 
+    def test_relay_replaces_generic_score_in_directive_orders_and_replies(self):
+        from src.llm.orbital_approach import ObjectiveTracker, OrbitalObjective
+        from src.llm.prompts import build_admiral_situation_brief
+        sim = battle_a_sim(180)
+        sim.objective_tracker = ObjectiveTracker(OrbitalObjective(attacker_faction="beta"), 520)
+        sim.approach_handoff_time_s = 200
+        admiral = make_admiral("alpha")
+        admiral.config.show_score = True
+        snap, msgs = directive_turn(admiral, sim)
+        row = snap.friendly_ships[0]
+        view = admiral._ship_view(sim, row.ship_id, snap)
+        order = build_admiral_ship_order_messages(
+            "A", row.ship_name, row.ship_type, "C", "Hold", snap, ship_view=view)
+        for turn in (msgs[1]["content"], order[1]["content"], build_admiral_situation_brief(snap)):
+            assert turn.count("SCORING LIVE (140s left)") == 1
+            assert "Alpha wins ties" in turn
+            assert "SCORE IF THE BATTLE ENDED NOW" not in turn
+        assert "if coasting from now" in order[1]["content"]
+
     def test_runner_verdict_is_the_pure_function(self):
         """battle_runner._evaluate_fleet_tactical_advantage now calls
         time_limit_scores; the reason string carries the same floats."""

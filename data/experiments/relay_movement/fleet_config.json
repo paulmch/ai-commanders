@@ -1,0 +1,266 @@
+{
+  "battle_name": "300-point draft: claude-opus-5-5 vs openai/gpt-6.2-sol",
+  "alpha_fleet": {
+    "ships": [
+      {
+        "ship_id": "alpha_1",
+        "ship_type": "dreadnought",
+        "model": "claude-sonnet-5-5",
+        "temperature": null,
+        "position": {
+          "x": -250.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "velocity": null,
+        "captain_name": "Captain Colossus-1",
+        "ship_name": "TIS Colossus-1",
+        "captain_personality": null
+      },
+      {
+        "ship_id": "alpha_2",
+        "ship_type": "dreadnought",
+        "model": "claude-sonnet-5-5",
+        "temperature": null,
+        "position": {
+          "x": -260.0,
+          "y": -55.0,
+          "z": 0.0
+        },
+        "velocity": null,
+        "captain_name": "Captain Colossus-2",
+        "ship_name": "TIS Colossus-2",
+        "captain_personality": null
+      },
+      {
+        "ship_id": "alpha_3",
+        "ship_type": "dreadnought",
+        "model": "claude-sonnet-5-5",
+        "temperature": null,
+        "position": {
+          "x": -260.0,
+          "y": 55.0,
+          "z": 0.0
+        },
+        "velocity": null,
+        "captain_name": "Captain Colossus-3",
+        "ship_name": "TIS Colossus-3",
+        "captain_personality": null
+      },
+      {
+        "ship_id": "alpha_4",
+        "ship_type": "dreadnought",
+        "model": "claude-sonnet-5-5",
+        "temperature": null,
+        "position": {
+          "x": -265.0,
+          "y": 0.0,
+          "z": 45.0
+        },
+        "velocity": null,
+        "captain_name": "Captain Colossus-4",
+        "ship_name": "TIS Colossus-4",
+        "captain_personality": null
+      },
+      {
+        "ship_id": "alpha_5",
+        "ship_type": "dreadnought",
+        "model": "claude-sonnet-5-5",
+        "temperature": null,
+        "position": {
+          "x": -265.0,
+          "y": 0.0,
+          "z": -45.0
+        },
+        "velocity": null,
+        "captain_name": "Captain Colossus-5",
+        "ship_name": "TIS Colossus-5",
+        "captain_personality": null
+      },
+      {
+        "ship_id": "alpha_6",
+        "ship_type": "frigate",
+        "model": "claude-sonnet-5-5",
+        "temperature": null,
+        "position": {
+          "x": -210.0,
+          "y": -35.0,
+          "z": 0.0
+        },
+        "velocity": null,
+        "captain_name": "Captain Ward-1",
+        "ship_name": "TIS Ward-1",
+        "captain_personality": null
+      },
+      {
+        "ship_id": "alpha_7",
+        "ship_type": "frigate",
+        "model": "claude-sonnet-5-5",
+        "temperature": null,
+        "position": {
+          "x": -210.0,
+          "y": 35.0,
+          "z": 0.0
+        },
+        "velocity": null,
+        "captain_name": "Captain Ward-2",
+        "ship_name": "TIS Ward-2",
+        "captain_personality": null
+      },
+      {
+        "ship_id": "alpha_8",
+        "ship_type": "frigate",
+        "model": "claude-sonnet-5-5",
+        "temperature": null,
+        "position": {
+          "x": -205.0,
+          "y": 8.0,
+          "z": 0.0
+        },
+        "velocity": null,
+        "captain_name": "Captain Ward-3",
+        "ship_name": "TIS Ward-3",
+        "captain_personality": null
+      }
+    ],
+    "faction": "alpha",
+    "admiral": {
+      "model": "claude-opus-5-5",
+      "enabled": true,
+      "temperature": null,
+      "vision": false,
+      "image_input": null,
+      "name": "Admiral claude-opus-5-5",
+      "personality": null,
+      "faction_name": null,
+      "notebook_text": null,
+      "show_score": true,
+      "intent_only": false
+    },
+    "mcp": null,
+    "effort": {}
+  },
+  "beta_fleet": {
+    "ships": [
+      {
+        "ship_id": "beta_1",
+        "ship_type": "cruiser_torpedo",
+        "model": "openai/gpt-6.1-terra",
+        "temperature": null,
+        "position": {
+          "x": 254.0,
+          "y": -0.0,
+          "z": 0.0
+        },
+        "velocity": null,
+        "captain_name": "Captain Marlin",
+        "ship_name": "OCS Marlin",
+        "captain_personality": null
+      },
+      {
+        "ship_id": "beta_2",
+        "ship_type": "battleship",
+        "model": "openai/gpt-6.1-terra",
+        "temperature": null,
+        "position": {
+          "x": 166.0,
+          "y": 26.0,
+          "z": 18.0
+        },
+        "velocity": null,
+        "captain_name": "Captain Monarch-1",
+        "ship_name": "OCS Monarch-1",
+        "captain_personality": null
+      },
+      {
+        "ship_id": "beta_3",
+        "ship_type": "battleship",
+        "model": "openai/gpt-6.1-terra",
+        "temperature": null,
+        "position": {
+          "x": 166.0,
+          "y": -26.0,
+          "z": -18.0
+        },
+        "velocity": null,
+        "captain_name": "Captain Monarch-2",
+        "ship_name": "OCS Monarch-2",
+        "captain_personality": null
+      },
+      {
+        "ship_id": "beta_4",
+        "ship_type": "battleship",
+        "model": "openai/gpt-6.1-terra",
+        "temperature": null,
+        "position": {
+          "x": 198.0,
+          "y": 39.0,
+          "z": -21.0
+        },
+        "velocity": null,
+        "captain_name": "Captain Monarch-3",
+        "ship_name": "OCS Monarch-3",
+        "captain_personality": null
+      },
+      {
+        "ship_id": "beta_5",
+        "ship_type": "battleship",
+        "model": "openai/gpt-6.1-terra",
+        "temperature": null,
+        "position": {
+          "x": 198.0,
+          "y": -39.0,
+          "z": 21.0
+        },
+        "velocity": null,
+        "captain_name": "Captain Monarch-4",
+        "ship_name": "OCS Monarch-4",
+        "captain_personality": null
+      },
+      {
+        "ship_id": "beta_6",
+        "ship_type": "frigate",
+        "model": "openai/gpt-6.1-terra",
+        "temperature": null,
+        "position": {
+          "x": 207.0,
+          "y": -12.0,
+          "z": 0.0
+        },
+        "velocity": null,
+        "captain_name": "Captain Picket",
+        "ship_name": "OCS Picket",
+        "captain_personality": null
+      }
+    ],
+    "faction": "beta",
+    "admiral": {
+      "model": "openai/gpt-6.2-sol",
+      "enabled": true,
+      "temperature": null,
+      "vision": false,
+      "image_input": null,
+      "name": "Admiral gpt-6.2-sol",
+      "personality": null,
+      "faction_name": null,
+      "notebook_text": null,
+      "show_score": true,
+      "intent_only": false
+    },
+    "mcp": null,
+    "effort": {}
+  },
+  "time_limit_s": 900,
+  "decision_interval_s": 30,
+  "initial_distance_km": 500,
+  "unlimited_mode": false,
+  "record_battle": true,
+  "record_sim_trace": true,
+  "personality_selection": false,
+  "use_notebooks": false,
+  "draft": null,
+  "max_checkpoints": 30,
+  "seed": 20261212,
+  "heuristic_doctrine": {},
+  "require_provider": null
+}

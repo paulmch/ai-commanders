@@ -64,7 +64,7 @@ export const MODE_RCS = 2;
 
 /**
  * Evasion state per frame: DODGE = the ship is jinking its course (EVADE,
- * WOBBLE, RUN), FACE = it is swinging armour onto a threat (PRESENT, TANK).
+ * WOBBLE, WEAVE, RUN), FACE = it is swinging armour onto a threat (PRESENT, TANK).
  * BRACE holds still and counts as neither - except on a burning order
  * (trace `swing`), where the overlay keeps the burn and swings the thrust
  * axis inside a cone around the burn line: a BRACE there swings armour (or
@@ -74,7 +74,7 @@ export const JINK_NONE = 0;
 export const JINK_DODGE = 1;
 export const JINK_FACE = 2;
 const JINK_OF = {
-  evade: JINK_DODGE, wobble: JINK_DODGE, run: JINK_DODGE,
+  evade: JINK_DODGE, wobble: JINK_DODGE, weave: JINK_DODGE, run: JINK_DODGE,
   present: JINK_FACE, tank: JINK_FACE
 };
 

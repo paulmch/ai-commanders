@@ -690,7 +690,12 @@ def test_the_formation_throttle_is_what_the_ship_flies():
 # (src/impact_physics.py): kinetic hits impart linear/angular momentum and
 # penetrating breaches/cook-offs vent gas with rocket reaction thrust; legacy
 # captain itself is unchanged.)
-LEGACY_GOLDEN_SHA256 = "8b6932bcfcdec2b99b3b7c91fda9d8e71a731ff08c9726ef53b44791fad40f07"
+# Volumetric compartments and spalling changed the first damaged module
+# on beta_2 at T+125 and added one module_damaged event. Verified against
+# the unmodified f46003f event stream and the previous c48e538 pin.
+# Freezing the motion of the completed tick across impacts first changes
+# range at T+69. All 1,672 event types, ship IDs and times still match f46003f.
+LEGACY_GOLDEN_SHA256 = "b2377a012c36c8c8503ffdf1d70a69998d58967355a89d7a0ffc1ae6dbe0c83e"
 
 
 def test_legacy_battle_event_stream_is_pinned(tmp_path):

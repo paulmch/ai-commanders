@@ -1,5 +1,23 @@
 # README screenshots
 
+## Burn, hull and relay captures
+
+The [scripted duel](../../../data/recordings/terminal_burn_demo.json.gz) supplies both
+`terminal-burn.png` and `hull-inspection.png`. Open the duel at 1360 × 768 with
+`&gfx=high&burn=terminal&hud=0` for the first image. For the second, use
+`&gfx=high&ship=alpha&t=148.35&inspect=1`, select **ISO**, then **Command Bridge**.
+
+`torpedo-burn.mp4` follows the same torpedo in two 60-frame shots at 960 × 540.
+The first starts at T+2.76 s in the ignition camera, the second at T+56.76 s
+in the terminal camera. Frames are sampled every 0.024 simulation seconds
+and played at 24 fps. The cut between the two shots skips 52.56 seconds.
+
+`relay-station.png` uses a local recording, `det_orbital_approach.json.gz`,
+at T+650 s in a 1440 × 830 viewport. To see the station in any
+`--approach` replay, click the relay badge twice, then press **H**.
+
+## Earlier captures
+
 Captured from the Three.js viewer on November 15, 2026 (pass-5 viewer: sun
 shadows, image-based fill, ambient occlusion, new hulls and effects) with
 headless Chromium (Playwright, SwiftShader WebGL) at 1600 × 900 with

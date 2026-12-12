@@ -347,7 +347,8 @@ def test_live_draft_state_shows_each_ready_fleet_and_rationale_after_both():
     assert summary["alpha"]["selection_rationale"] == "Alpha plan"
 
 
-def test_live_runner_stamps_battle_id_and_pending_registry(tmp_path):
+@pytest.mark.parametrize('approach', [False, True])
+def test_live_runner_stamps_battle_id_and_pending_registry(tmp_path, approach):
     state = LiveDraftState()
     state.drafts = {f: FleetDraft(faction=f, budget=7, points_spent=7,
                                   ships=name_drafted_ships(['frigate'], f)) for f in ('alpha', 'beta')}
@@ -356,13 +357,30 @@ def test_live_runner_stamps_battle_id_and_pending_registry(tmp_path):
         beta_fleet=draft_to_fleet_definition(state.drafts['beta'], 500), time_limit_s=60,
         max_checkpoints=1, decision_interval_s=30, seed=1, record_battle=True,
         record_sim_trace=True, personality_selection=False)
-    runner = LiveDraftRunner(BattleConfig.from_fleet_config(fc, verbose=False, recording_dir=str(tmp_path)),
+    runner = LiveDraftRunner(BattleConfig.from_fleet_config(fc, verbose=False, recording_dir=str(tmp_path),
+                                                           enable_approach=approach),
                              LLMCaptainConfig('A', 'A'), LLMCaptainConfig('B', 'B'), None, fc)
     server = Mock()
     server.battle_id = 'feedfacecafe'
     pending = PendingCalls()
     runner.configure_live(server, state, {}, tmp_path / 'live.json', 0, pending_calls=pending)
+    # Capture the opening spectator frame. Finalization writes the approach
+    # again, which can hide a missing plot throughout the live broadcast.
+    first_frame = {}
+
+    def capture_opening(status, *args, **kwargs):
+        if status == 'paused' and not first_frame:
+            first_frame.update(json.loads((tmp_path / 'live.json').read_text()))
+
+    server.set_battle_status.side_effect = capture_opening
     runner.run_battle(load_fleet_data())
+    assert first_frame['provenance']['battle_id'] == 'feedfacecafe'
+    if approach:
+        phase = first_frame['provenance']['approach_phase']
+        assert phase['turns'] and phase['group_tracks']
+        assert set(phase['handoff_ships']) == set(first_frame['sim_trace'][0]['ships'])
+    else:
+        assert 'approach_phase' not in first_frame['provenance']
     saved = json.loads((tmp_path / 'live.json').read_text())
     assert saved['provenance']['battle_id'] == 'feedfacecafe'
     assert runner.recorder.pending_calls is pending

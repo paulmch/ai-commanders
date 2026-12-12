@@ -156,3 +156,27 @@ describe('ApproachView pure helpers', () => {
     assert.equal(live.leader, 'alpha');
   });
 });
+
+it('seeks to completed scoring ticks and withholds legacy results until the deadline', () => {
+  const phase = {
+    handoff_time_s: 9, mission_deadline_s: 12, ship_point_costs: { scout: 7 },
+    objective: { scoring_window_s: 1.5, attacker_faction: 'beta' },
+  };
+  const meta = { a: { type: 'scout', faction: 'alpha' } };
+  const inside = { a: { pos: [0, 0, 0] } };
+  const trace = [{ t: 0, ships: {} }, { t: 2, ships: inside },
+    { t: 3, ships: { a: { ...inside.a, surrendered: true } } }];
+  const verdict = { alpha_point_seconds: 10, beta_point_seconds: 2 };
+  const seek = t => computeRelayScoreAt(trace, meta, phase, t, verdict);
+  assert.equal(seek(1.99).alphaPointSeconds, 0);
+  assert.equal(seek(2.8).alphaPointSeconds, 3.5);
+  assert.equal(seek(2.8).alphaInsidePts, 7);
+  assert.equal(seek(2.8).finalResult, null);
+  assert.equal(seek(3).alphaPointSeconds, 10);
+  assert.equal(seek(3).alphaInsidePts, 0);
+  assert.equal(seek(3).defender, 'alpha');
+  assert.equal(seek(3).windowProgress, 1);
+  trace[2].relay_pt_s = [3.5, 1.25];
+  assert.equal(seek(3).betaPointSeconds, 1.25);
+  assert.equal(seek(2.9).betaPointSeconds, 0);
+});

@@ -2026,6 +2026,7 @@ body {
   display: flex; gap: 6px;
 }
 .view-controls.hidden { display: none; }
+#app.clean-view > :not(#canvas, #approachOverlay) { display: none !important; }
 .view-controls button {
   padding: 6px 9px; border: 1px solid var(--border-subtle);
   background: rgba(5,13,21,0.9); color: var(--text-secondary);
@@ -2143,7 +2144,6 @@ body {
 }
 @media (prefers-reduced-motion: reduce) {
   .ship-contact.imminent .contact-bracket, .ship-contact.dying .contact-bracket { animation: none; }
-}
 }
 
 @media (max-width: 1200px) {
@@ -3136,7 +3136,8 @@ body.decisions-open .live-delib {
 
 
 /* ==================== Pre-Battle Orbital Approach View & Relay Badge ==================== */
-.relay-badge {
+.view-controls .relay-badge {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -3148,6 +3149,19 @@ body.decisions-open .live-delib {
   letter-spacing: 0.05em;
   white-space: nowrap;
 }
+.view-controls .relay-badge::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: var(--progress, 0%);
+  background: currentColor;
+}
+.view-controls .relay-badge:hover, .view-controls .relay-badge:focus-visible {
+  border-color: currentColor;
+  background: #2a2316;
+}
 .relay-badge.hidden, #approachBtn.hidden { display: none; }
 .relay-badge.active-window {
   border-color: rgba(255, 210, 90, 0.9);
@@ -3156,6 +3170,11 @@ body.decisions-open .live-delib {
 .relay-badge.leader-alpha { border-color: rgba(57, 213, 255, 0.75); color: #8be8ff; }
 .relay-badge.leader-beta { border-color: rgba(255, 138, 60, 0.75); color: #ffba82; }
 .relay-dot { font-size: 11px; line-height: 1; }
+@media (max-width: 1070px) {
+  .view-controls { max-width: calc(100vw - 24px); flex-wrap: wrap; justify-content: flex-end; }
+  .view-controls kbd { display: none; }
+  .view-controls button { padding: 5px 6px; }
+}
 
 #approachBtn {
   border-color: rgba(255, 200, 87, 0.42);
@@ -3485,4 +3504,65 @@ body.decisions-open .live-delib {
 @media (max-width: 1020px) {
   .approach-body { grid-template-columns: 1fr; grid-template-rows: 1.2fr 1fr; }
   .approach-map-col { border-right: none; border-bottom: 1px solid rgba(85, 175, 230, 0.2); }
+}
+
+.view-controls #burnBtn.hidden { display: none; }
+
+.inspect-hull { margin-left: auto; margin-right: 10px; padding: 5px 8px; color: var(--alpha-primary); font-size: 10px; }
+.inspect-hull kbd { color: var(--text-secondary); }
+#hullInspector {
+  width: min(1180px, 94vw);
+  padding: clamp(10px, 2vw, 24px);
+  margin: auto;
+  background: linear-gradient(135deg, #0b1c2a, #040b13 65%);
+  color: #e6f4ff;
+  border: 1px solid #29647d;
+  box-shadow: 0 25px 110px #000c;
+  font: 13px var(--font-mono);
+}
+#hullInspector::backdrop { background: #01060bd9; }
+#hullInspector header, #hullInspector footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+#hullInspector small { letter-spacing: .15em; color: #7fb7ca; }
+#hullInspector h2 { font: 600 18px var(--font-display); margin-top: 5px; }
+#hullInspector button { font: 12px var(--font-mono); padding: 7px 10px; cursor: pointer; }
+#hullInspector :is(header, footer) button {
+  background: #0c202e;
+  color: #9de8fe;
+  border: 1px solid #25546a;
+  white-space: nowrap;
+}
+#hullInspector button:disabled { opacity: .36; cursor: default; }
+#hullInspector .hull-grid { margin: 18px 0; display: grid; grid-template-columns: minmax(0, 1fr) min(31%, 300px); gap: 18px; }
+#hullInspector .cutaway-stage { margin: 0; }
+#hullInspector .cutaway-canvas { height: clamp(205px, 48vh, 500px); }
+#hullInspector .cutaway-readout { padding: 8px; font-size: 12px; }
+#hullInspector aside { display: flex; flex-direction: column; min-height: 0; }
+#hullInspector .hull-list { overflow: auto; flex: 1 1 0; margin-top: 14px; scrollbar-color: #21546a #04101a; }
+#hullInspector .hull-list button {
+  width: 100%;
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid #142932;
+  color: #abc2d0;
+  background: transparent;
+}
+#hullInspector .hull-list span { color: #53daba; }
+#hullInspector .hull-list .destroyed, #hullInspector .destroyed span { color: #ff6a74; }
+#hullInspector .hull-list .damaged, #hullInspector .damaged span { color: #ffc465; }
+#hullInspector .hull-list [aria-pressed="true"], #hullInspector button:not(:disabled):hover { background: #16384a; color: #fff; }
+#hullInspector .hull-impact { font: 12px/1.6 var(--font-mono); color: #ffcf7e; text-align: center; }
+@media (max-width: 760px) {
+  #hullInspector .hull-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 10px 0; }
+  #hullInspector aside { height: 18vh; }
+  #hullInspector .cutaway-canvas { height: 30vh; }
+  #hullInspector button { padding: 6px 4px; font-size: 10px; }
+  #hullInspector .hull-impact { font-size: 10px; }
 }

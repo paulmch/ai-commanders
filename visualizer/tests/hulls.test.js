@@ -83,6 +83,8 @@ test('RCS stations expose outward unit nozzles on the hull skin', () => {
   kit.rcsStation(3, 0.5, 0.4, 0.12);
   const mounts = kit.rcsMounts;
   assert.ok(mounts.length >= 16, `quad of blocks with several nozzles, got ${mounts.length}`);
+  const material = new THREE.MeshBasicMaterial();
+  const blocks = kit.parts.map(p => new THREE.Mesh(p.geom, material));
   for (const m of mounts) {
     assert.ok(m.pos instanceof THREE.Vector3 && m.dir instanceof THREE.Vector3);
     assert.ok(Math.abs(m.dir.length() - 1) < 1e-6);
@@ -91,7 +93,15 @@ test('RCS stations expose outward unit nozzles on the hull skin', () => {
     const radial = new THREE.Vector2(m.pos.x, m.pos.y);
     const d2 = new THREE.Vector2(m.dir.x, m.dir.y);
     assert.ok(radial.dot(d2) >= -1e-6);
+    // A ray just off centre must travel into the recess before hitting metal.
+    const tangent = new THREE.Vector3(m.dir.y, -m.dir.x, 0);
+    if (m.dir.z) tangent.set(1, 0, 0);
+    const origin = m.pos.clone().addScaledVector(m.dir, 0.05).addScaledVector(tangent, 0.003);
+    const ray = new THREE.Raycaster(origin, m.dir.clone().negate());
+    const [hit] = ray.intersectObjects(blocks, false);
+    assert.ok(hit && hit.distance > 0.06 && hit.distance < 0.074, 'port is recessed and open');
   }
+  material.dispose();
   // radial nozzles on all four blocks, so the quad can push every way
   const radial = mounts.filter(m => Math.abs(m.dir.z) < 1e-6 &&
     Math.abs(new THREE.Vector2(m.pos.x, m.pos.y).normalize().dot(new THREE.Vector2(m.dir.x, m.dir.y)) - 1) < 1e-6);

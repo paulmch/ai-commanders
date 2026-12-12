@@ -8,6 +8,7 @@ Tools are dynamically filtered based on ship capabilities.
 from typing import List, Dict, Any
 from copy import deepcopy
 import math
+from .maneuver_orders import burn_mode_schema
 
 try:
     from ..thermal import AUTO_RADIATOR_DEFAULT_PCT as _AUTO_PCT
@@ -54,7 +55,8 @@ CAPTAIN_TOOLS_BASE = [
                             "then cancels closure and holds it (the anti-merge maneuver; matches "
                             "his course and burn as he moves; if he out-accelerates you it "
                             "matches his burn and buys time instead of closing). "
-                            "EVADE: Threat-aware defense - jinks vs gun fire; vs guided "
+                            "EVADE holds throttle and weaves about the initial nose direction. "
+                            "With burn_mode=auto only, the autopilot jinks vs gun fire; vs guided "
                             "torpedoes auto-RUNS (cuts closure, buys PD dwell) and in the "
                             "final seconds auto-PRESENTS your thickest armor. Dodges blinded "
                             "torpedoes - use it (or evade on another maneuver) under torpedo "
@@ -72,6 +74,7 @@ CAPTAIN_TOOLS_BASE = [
                             "headings)."
                         )
                     },
+                    "burn_mode": burn_mode_schema(heading=False),
                     "throttle": {
                         "type": "number",
                         "minimum": 0,
@@ -126,7 +129,7 @@ CAPTAIN_TOOLS_BASE = [
                             "Evasion on top of INTERCEPT/HOLD_RANGE/PADLOCK/BRAKE/MAINTAIN: "
                             "while a torpedo or slug is actually inbound, threat-aware evasion "
                             "flies the ship, and the maneuver resumes once it is clear. "
-                            "'full' = exactly EVADE under threat (RUNS from guided torpedoes - "
+                            "'full' = auto EVADE under threat (RUNS from guided torpedoes - "
                             "buys PD time, costs closure). 'dodge' = keeps your course against "
                             "a guided torpedo until its final seconds, then presents your "
                             "thickest armor (on a burning maneuver: the best armour it can "
@@ -297,7 +300,7 @@ CAPTAIN_TOOLS_BASE = [
             "name": "set_heading",
             "description": (
                 "Fly along a WORLD-frame DIRECTION, or toward a position (toward_point) or a "
-                "ship (toward_ship) - give exactly one. With throttle > 0 it turns onto the "
+                "ship (toward_ship) - give exactly one. By default with throttle > 0 it turns onto the "
                 "heading first, then burns (the drive thrusts along the NOSE): range control - "
                 "cancel closure, open range, pass wide, flank (ready-made vectors in RANGE "
                 "CONTROL). With throttle 0 it is ATTITUDE ONLY: the nose turns on RCS and you "
@@ -362,6 +365,7 @@ CAPTAIN_TOOLS_BASE = [
                             "HOLD_RANGE)."
                         )
                     },
+                    "burn_mode": burn_mode_schema(evade=False),
                     "throttle": {
                         "type": "number",
                         "minimum": 0.0,
@@ -376,7 +380,7 @@ CAPTAIN_TOOLS_BASE = [
                         "enum": ["full", "dodge"],
                         "description": (
                             "Optional evasion on top of the heading, as in set_maneuver: "
-                            "'full' = EVADE while a threat is inbound, 'dodge' = same but "
+                            "'full' = auto EVADE while a threat is inbound, 'dodge' = same but "
                             "never runs from a guided torpedo. Back on the heading when clear. "
                             "At throttle 0 (coast and shoot) the dodge still burns, at full "
                             "throttle (BRACE: drive off; TANK: half throttle). On a burning "

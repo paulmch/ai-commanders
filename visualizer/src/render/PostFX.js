@@ -195,6 +195,7 @@ const COMPOSITE_FRAG = /* glsl */`
   uniform float uAberration;
   uniform float uVignette;
   uniform float uGrain;
+  uniform float uBurnFocus;
   uniform float uTime;
   uniform float uAspect;
   uniform vec2 uSunUv;
@@ -324,9 +325,10 @@ const COMPOSITE_FRAG = /* glsl */`
       #endif
     #endif
 
-    col += texture2D(tBloom, uv).rgb * uBloomStrength;
+    // At macro distances preserve the red metal beside a white plume.
+    col += texture2D(tBloom, uv).rgb * uBloomStrength * (1.0 - 0.68*uBurnFocus);
     #ifdef USE_STREAK
-      col += texture2D(tStreak, uv).rgb * uStreakTint;
+      col += texture2D(tStreak, uv).rgb * uStreakTint * (1.0 - 0.85*uBurnFocus);
     #endif
     #ifdef USE_GODRAYS
       col += texture2D(tGod, uv).r * uGodStrength * uSunColor;
@@ -378,8 +380,15 @@ const COMPOSITE_FRAG = /* glsl */`
     // Vignette
     col *= 1.0 - uVignette * smoothstep(0.15, 0.75, r2 * 1.6);
     // Fine grain, luminance-weighted so black stays clean
-    float g = (hash(gl_FragCoord.xy) - 0.5) * uGrain;
-    col += g * (0.25 + 0.75 * dot(col, vec3(0.333)));
+    float brightness = dot(col, vec3(0.333));
+    float g = (hash(gl_FragCoord.xy) - 0.5) * uGrain * (0.25 + 0.75 * brightness);
+    if (uBurnFocus > 0.0) {
+      // In the faint end of the fan, trade animated grain for stable
+      // interleaved gradient noise spanning one sRGB code before rounding.
+      float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+      g = mix(g, (n - 0.5) / 255.0, uBurnFocus * (1.0 - smoothstep(0.08, 0.25, brightness)));
+    }
+    col += g;
     gl_FragColor = vec4(col, 1.0);
   }`;
 
@@ -466,6 +475,7 @@ export class PostFX {
         uAberration: { value: 0.0018 },
         uVignette: { value: 0.32 },
         uGrain: { value: 0.025 },
+        uBurnFocus: { value: 0 },
         uTime: { value: 0 },
         uAspect: { value: this.width / this.height },
         uSunUv: { value: new THREE.Vector2(-1, -1) },
@@ -562,6 +572,7 @@ export class PostFX {
     const u = this.compositeMat.uniforms;
     u.uFlash.value = this.flash;
     u.uTime.value = this.time;
+    u.uBurnFocus.value = this.camera.userData.burnFocus || 0;
     u.uBloomStrength.value = this.BLOOM_BASE + this.flash * 0.4;
 
     const sun = this.scene.userData.sun;

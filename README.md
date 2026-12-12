@@ -45,6 +45,16 @@ Open **[the 100-point mixed-fleet showcase](http://localhost:5173/?recording=/re
 
 *Claude Sonnet 5's eight-corvette torpedo swarm lands its first kill on DeepSeek V4.1 Flash's battle line, while the command net shows the synchronized salvo orders behind it.*
 
+[Watch ignition and the terminal burn in five seconds](docs/images/readme/torpedo-burn.mp4) or [open the terminal-burn demo in the viewer](http://localhost:5173/?recording=/recordings/terminal_burn_demo.json.gz&burn=terminal&gfx=high). This offline duel opens paused just after T+57s. Choose ¼× speed, then press **Space**. Use **H** for a clean shot.
+
+[![A terminal burn with a white-hot nozzle and a translucent blue and amber vacuum plume](docs/images/readme/terminal-burn.png)](docs/images/readme/torpedo-burn.mp4)
+
+The first torpedo ignites at T+3s. The same round starts spending its terminal reserve at T+57s and hits at T+73s. The exhaust fans out continuously from the gimballed bell through course changes. In close-up the camera softens the background stars. Zoom out to bring them back into focus. New traces carry the main throttle and a terminal flag for each powered tick. Older recordings show **EST. TERMINAL** when the viewer infers that phase from the flight. A round can be coasting, disabled, or out of fuel at impact.
+
+[Inspect the heated metal at T+57.28s](http://localhost:5173/?recording=/recordings/terminal_burn_demo.json.gz&burn=terminal&burnFrame=body&gfx=high&hud=0). Add `&burnFrame=body` to an ignition or terminal link to frame the torpedo from bell to nose. The bell reddens during a burn and cools between pulses. At the nose, the laser heats a small patch of metal that fades after contact ends. These colours illustrate recorded activity and do not represent measured temperatures.
+
+[Look down the plume](http://localhost:5173/?recording=/recordings/terminal_burn_demo.json.gz&burn=terminal&burnFrame=rear&gfx=high&hud=0) or [inspect an RCS port](http://localhost:5173/?recording=/recordings/terminal_burn_demo.json.gz&burn=terminal&burnFrame=rcs&gfx=high&hud=0). Drag across the rear view to see the exhaust turn end-on. The viewer samples the gas along each line of sight in close-ups and uses a cheaper marker at fleet range. The RCS view centres on the rim of a recessed port on the aft ring. Both views leave orbit and zoom enabled.
+
 **Recording files.** Battles are saved as gzip-compressed JSON (`battle_*.json.gz`, typically 15-37x smaller than plain indented `.json`), and the sample recordings in `data/recordings/` are stored that way too; pass `--plain-json` to the battle scripts for the old format, and `scripts/run_draft_battle.py --no-recording` for outcome-only sweeps. The viewer (URL, file selector, saved live replay) and every script read both formats, so `.json.gz` files can be copied into `visualizer/public/recordings/` and opened as `?recording=/recordings/<name>.json.gz`. `uv run python scripts/compress_recordings.py <dir> --dry-run` shows what gzipping an existing folder would save; without `--dry-run` it writes verified `.json.gz` copies (`--delete-originals` removes each original once its copy loads back identical).
 
 ### Viewer controls
@@ -53,10 +63,14 @@ Open **[the 100-point mixed-fleet showcase](http://localhost:5173/?recording=/re
 | --- | --- |
 | **Space** | Play or pause |
 | **← / →** | Seek backward or forward five seconds |
-| **F** | Frame the active fleets |
+| **F** | Frame the active fleets and leave a burn or relay close-up |
+| **B** / **Shift+B** | Follow the next terminal burn / first ignition of a round. **B** falls back to ignition if the recording has no terminal burns. The URL options `&burn=terminal` and `&burn=ignition` open paused. |
+| **M** | Inspect the selected hull. Use **← / →** to step between hits, or select a compartment to highlight it. |
+| **H** | Toggle a clean frame with the HUD and tactical overlays hidden. Use `&hud=0` to start that way. |
+| Relay badge | Alternate between the moving capture zone and a station close-up |
 | **O** | Open or close the pre-battle Tactical Orbital Approach View (shown on `--approach` recordings; `?approach=1` opens it directly on load) |
 | **D** | Open or close intent and consequence |
-| **Esc** | Close the open orbital approach overlay or decisions panel |
+| **Esc** | Close the hull inspector, approach view, or decisions panel, or leave clean view |
 | **L** | Cycle label density: auto (a short-name chip per ship, crowded ships of one side share a group chip, full cards only for the selected or dying ship; hover a chip or a registry row for the details), minimal (brackets only), full (every ship's card, every engagement line and track marker). `?labels=auto\|minimal\|full` sets it for one page load; the choice is remembered |
 | **C** | Hide or show all contact labels, torpedo-wave chips and engagement lines |
 | **N** | Open or close the command net (directives, orders, captain reports, fleet signals; closed by default in a replay, open in a live battle; the choice is remembered) |
@@ -79,6 +93,12 @@ Each of the nine hull classes has its own design, drawn to scale in faction live
 ![Nine hull classes in two facing columns, blue-grey alpha ships on the left and rust-orange beta ships on the right, from siege dreadnought down to corvette](docs/images/readme/hull-lineup.png)
 
 *Every hull class to scale in both liveries: siege dreadnought, dreadnought, battleship, battlecruiser, torpedo cruiser, cruiser, destroyer, frigate and corvette.*
+
+### Inspect a hit
+
+[Open TIS Harpoon at T+148.35s](http://localhost:5173/?recording=/recordings/terminal_burn_demo.json.gz&ship=alpha&t=148.35&inspect=1). In any replay, select a ship and press **M** or click **HULL**. The inspector pauses the battle. Click a compartment to see it through the outer decks, drag to orbit, or switch between armor, X-ray, and internals. Each step lands on an impact time. The footer shows the most recent strike and, when recorded, the changes in velocity and angular velocity from that strike. The compartment list uses recorded health. The flash and debris paths illustrate the impact.
+
+![TIS Harpoon after a bow breach with the command bridge selected in the 3D compartment view](docs/images/readme/hull-inspection.png)
 
 **Trajectory tracks** (**T**) show where each ship will be at the next checkpoint. Recordings made with `--trace` store a prediction for every frame: a movement-only shadow of the simulation flies each ship's own guidance forward to the checkpoint without touching the battle's dice. Evasion keeps nudging the ship, so the prediction is recomputed every second and the checkpoint marker wanders. The focused ship shows this directly: a dotted trail of where earlier frames predicted the checkpoint, rings for the 1σ/2σ spread, and a label such as "T+8s ±35 m". The trail and rings are drawn at the same scale as the hull they belong to (real size up close, enlarged with it at distance), so metre-scale jinks stay in proportion. The spread is calibrated per evasion mode, and reactive modes (run, present, brace) get a low-confidence style. In replays, "predicted + actual" also draws the path the ship really flew; a live checkpoint still waiting for orders shows a provisional marker. Older recordings fall back to a constant-acceleration projection.
 
@@ -197,9 +217,9 @@ By default, battles spawn directly at `500 km` tactical range. Passing **`--appr
 
 *Tactical Orbital Approach View (**`O`** or **`APPROACH O`**, also `?approach=1`): scrub or animate the 3-turn orbital intercept from 6,850 km to T+0 handoff, inspect torch-burn vs coast arcs, radiator transitions (`RAD EXT → HALF → RET`), and each admiral's turn-by-turn reasoning before jumping straight into the 3D battle.*
 
-![Main 3D tactical battle view during the live scoring window showing the glowing 250 km 3D Orbital Relay Alpha-7 geodesic sphere, equatorial capture rings, central beacon, live Relay HUD badge, and ships fighting inside the zone](docs/images/readme/orbital-relay-3d.png)
+![Orbital Relay Alpha-7 with its illuminated rotating ring and solar arrays](docs/images/readme/relay-station.png)
 
-*Inside the 3D battle: the `250 km` **Orbital Relay Alpha-7** geodesic capture sphere and top-bar live scoring badge (`RELAY ALPHA-7 LIVE · A 40,165 vs B 0 pt-s`) track control in real time as ships maneuver and fight across the zone.*
+Click the live relay badge once to frame the moving capture zone and again to inspect the station. The clock counts down to the scoring window. The score uses only the portion of each completed tick within that window. The defender retains the relay on a tie. Admirals and captains see the same mission clock and rule, plus a ship-specific estimate of closest approach during scoring if that ship coasts from now.
 
 ### Launching an orbital approach battle
 
@@ -224,7 +244,7 @@ uv run python scripts/run_live_draft_battle.py \
 
 ```bash
 uv run python scripts/run_draft_battle.py \
-  --auto-draft --budget 200 --max-ships 8 \
+  --auto-draft --no-admirals --budget 200 --max-ships 8 \
   --approach --approach-distance 6850 --approach-closing 7.0 --trace
 ```
 
@@ -347,12 +367,28 @@ Each commander gets a compact, checked picture of the battle every checkpoint, b
 
 [What changed in pass 4, with before/after battle measurements →](docs/pass-4-findings.md)
 
+### Turning under thrust
+
+Captains, admirals and MCP clients can set `burn_mode` on a fixed heading or a standalone EVADE order. Throttle is a fraction from 0 to 1.
+
+| Order | `auto` | `continuous` |
+|---|---|---|
+| Fixed HEADING | **Default.** Turn first, then apply the ordered throttle within 10° of the heading. | Emergency turn. Apply the requested throttle immediately while the nose swings. |
+| EVADE (EVASIVE in MCP) | The original autopilot varies throttle and attitude. | **Default for new orders.** Hold throttle and weave around the nose direction at the start of the order. Renewals keep that axis. |
+
+For example, `set_heading(direction={x: 0, y: 1, z: 0}, throttle=1, burn_mode="continuous")` burns through the turn. Thrust follows the actual nose, so the turn adds drift and spends propellant. A fleet emergency turn starts each hull independently, without a synchronized start or throttle matching. Point and ship destinations retain automatic arrival control.
+
+The separate `evade` field adds steering to an existing order. The ship's physical limits still apply. Older recorded engine commands without a burn mode retain the original autopilot.
+
+The [torpedo balance review](docs/torpedo-balance.md) compares these modes across 264 offline relay trials and explains how to replay them.
+
 ## Recorded battles
 
-The repository includes four compact `.json.gz` showcase recordings generated on the current 3D-ship, sectioned-armor, and impact-physics engine (older pre-3D replays were dropped):
+These compressed examples exercise different generations of the replay format.
 
 | Showcase | What happens | Recording |
 | --- | --- | --- |
+| **Burn and hull inspection** | Scripted duel with recorded terminal thrust, impact momentum and compartment damage | [Replay](data/recordings/terminal_burn_demo.json.gz) |
 | **100-Point Fleet Showcase** | Mixed-fleet tactical engagement (battleship, destroyer, frigates, corvettes): sectioned 8- and 12-panel lateral armor breaches, magazine cook-offs, gas vents, command net, and consecutive reactor blasts | [Replay](data/recordings/showcase_fleet_battle.json.gz) |
 | **Torpedo Strike Duel** | Torpedo cruiser vs corvette at 500 km ending in mutual destruction: 4-cell torpedo launches, aft torpedo magazine cook-off, bridge citadel breach, and stern reactor kill | [Replay](data/recordings/p5_launch_sequence_demo.json.gz) |
 | **Destroyer Gun Duel** | Close-range coilgun exchange showing ballistic lead, conformal hull craters, impact momentum, and flank ablation | [Replay](data/recordings/showcase_gun_duel.json.gz) |
@@ -465,7 +501,7 @@ npm test
 npm run build
 ```
 
-The current pass verifies the full Python simulation suite plus **470 viewer tests** (covering the Tactical Orbital Approach View & Orbital Relay scoring, 30-second radiator travel & partial mode, volumetric 3D ship cutaway & breach spalling, conformal craters, physical impact vents, launch sequences, and HUD state) and a clean Vite production build.
+The Python suite checks damage, collision geometry, scoring, and commander messages. The viewer tests cover playback, rendering math, and the decision ledger. See [fleet and weapon ideas](docs/ship-and-weapon-ideas.md) for design proposals that have no effect on existing battles.
 
 For screenshots, install Playwright's browser once, stage a recording as above, then capture a frame:
 

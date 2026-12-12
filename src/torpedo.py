@@ -493,6 +493,7 @@ class GuidanceCommand:
     use_rcs: bool = False
     rcs_direction: Optional[Vector3D] = None
     rcs_throttle: float = 0.0
+    terminal_burn: bool = False  # replay annotation only
 
     @classmethod
     def coast(cls, reason: str = "coasting") -> 'GuidanceCommand':
@@ -500,9 +501,11 @@ class GuidanceCommand:
         return cls(direction=Vector3D.zero(), throttle=0.0, reason=reason)
 
     @classmethod
-    def burn(cls, direction: Vector3D, throttle: float = 1.0, reason: str = "") -> 'GuidanceCommand':
+    def burn(cls, direction: Vector3D, throttle: float = 1.0, reason: str = "",
+             *, terminal_burn: bool = False) -> 'GuidanceCommand':
         """Create a burn command using main engine only."""
-        return cls(direction=direction.normalized(), throttle=throttle, reason=reason)
+        return cls(direction=direction.normalized(), throttle=throttle, reason=reason,
+                   terminal_burn=terminal_burn)
 
     @classmethod
     def rcs_correction(cls, direction: Vector3D, throttle: float = 1.0, reason: str = "") -> 'GuidanceCommand':
@@ -659,6 +662,7 @@ class Torpedo:
     #   the engine was cold.
     # last_rcs_thrust: lateral RCS thrust as unit direction x throttle
     #   (|v| <= 1 per channel), zero when the RCS was idle.
+    last_terminal_burn: bool = field(default=False, init=False, repr=False, compare=False)
     last_main_throttle: float = field(
         default=0.0, init=False, repr=False, compare=False
     )
@@ -704,6 +708,7 @@ class Torpedo:
 
     def begin_thruster_tick(self) -> None:
         """Clear the thruster telemetry at the start of a tick (recording only)."""
+        self.last_terminal_burn = False
         self.last_main_throttle = 0.0
         self.last_main_direction = None
         self.last_rcs_thrust = Vector3D.zero()
@@ -759,6 +764,7 @@ class Torpedo:
                 self.apply_lateral_thrust(command.direction, dt_seconds, command.throttle)
             else:
                 self.apply_thrust(command.direction, dt_seconds, command.throttle)
+                self.last_terminal_burn = command.terminal_burn and self.last_main_throttle > 0
 
         # Apply simultaneous RCS trim if the command carries one (combined mode)
         if (not self.fuel_exhausted
@@ -2217,7 +2223,8 @@ class TorpedoGuidance:
                     f"miss~{predicted_miss_m / 1000.0:.2f}km"
                 )
             return GuidanceCommand.burn(desired_accel.normalized(),
-                                        throttle=closure_throttle, reason=reason)
+                                        throttle=closure_throttle, reason=reason,
+                                        terminal_burn=terminal_burn)
 
         # ---- On course, no closure mandate: coast (delta-v preservation).
         if predicted_miss_m < APN_MISS_DEADBAND_M:

@@ -148,6 +148,18 @@ class _SimManeuverMixin:
             throttle = 0.0
 
         elif maneuver.maneuver_type == ManeuverType.EVASIVE:
+            if maneuver.burn_mode == 'continuous':
+                # Steer about the original nose direction with the drive on.
+                # The normal attitude controller limits angular acceleration
+                # and carries spin. No instantaneous change of velocity.
+                ship.execution_mode = 'WEAVE'
+                if maneuver._weave_axis is None:
+                    maneuver._weave_axis = ship.forward.normalized()
+                line = maneuver._weave_axis
+                cone, cycle = self._evade_burn_swing(ship)
+                aim = self._swing_dodge_aim(ship, line, cone, cycle, free_weave=True)
+                self._rotate_ship_toward(ship, aim, dt, engines_on=throttle > 0)
+                return throttle
             # Threat-aware evasion: analyze incoming threats and maneuver accordingly
             # Modes: WOBBLE (no threats), EVADE (lateral jink vs ballistic),
             # RUN (open range vs guided torpedo to buy PD time),
@@ -259,7 +271,8 @@ class _SimManeuverMixin:
                     angle_to_heading = math.acos(max(-1.0, min(1.0,
                         ship.kinematic_state.forward.dot(direction))))
                     needs_rotation = self._attitude_needs_tv(ship, angle_to_heading, dt)
-                    burn_held = (maneuver.burn_start_time is not None
+                    continuous = maneuver.burn_mode == 'continuous'
+                    burn_held = (not continuous and maneuver.burn_start_time is not None
                                  and self.current_time < maneuver.burn_start_time - 1e-9)
                     if throttle > 0 and not burn_held:
                         # The order's burn line (the evade overlay swings
@@ -271,8 +284,8 @@ class _SimManeuverMixin:
                         # no change of velocity.
                         self._rotate_ship_toward(ship, direction, dt, engines_on=False)
                         throttle = 0.0
-                    elif (angle_to_heading > math.radians(HEADING_BURN_CONE_DEG)
-                          or burn_held):
+                    elif burn_held or (not continuous and
+                                       angle_to_heading > math.radians(HEADING_BURN_CONE_DEG)):
                         # Turn first (token throttle keeps thrust
                         # vectoring available), burn once nose-on.
                         # The token scales with the ordered throttle so
@@ -1970,6 +1983,10 @@ class _SimManeuverMixin:
             own_accel = burn[2] * (ship.kinematic_state.max_acceleration_ms2()
                                    * ship.get_effective_thrust_fraction() * burn[0])
         evade_dir, mode, throttle = self._calculate_evasion(ship, 0.0, own_accel=own_accel)
+        current = ship.current_maneuver
+        if (current and current.maneuver_type == ManeuverType.EVASIVE
+                and current.burn_mode == 'continuous'):
+            mode, evade_dir = 'WEAVE', None
 
         # Threats on a collision course with THIS ship: projectiles aimed at
         # it, guided torpedoes homing on it, and seeker-killed wrecks whose
@@ -2383,7 +2400,7 @@ class _SimManeuverMixin:
         return Vector3D(1.0, 0.0, 0.0)
 
     def _swing_dodge_aim(self, ship: ShipCombatState, line: Vector3D, cone: float,
-                         cycle: float) -> Vector3D:
+                         cycle: float, *, free_weave: bool = False) -> Vector3D:
         """
         The swing's aim for this cycle: a point on the edge of the cone about
         the burn line, held for the cycle (so the hull flies to it at the
@@ -2401,7 +2418,9 @@ class _SimManeuverMixin:
         drawn uniformly (world-fixed basis, so the side is the same for both
         sides of a mirrored battle).
         """
-        ballistic = (getattr(self, '_evasion_threats', None) or ([], []))[0]
+        # A standalone weave uses only its seeded azimuth. The shared cache
+        # can still describe a different ship's preceding turn.
+        ballistic = () if free_weave else (getattr(self, '_evasion_threats', None) or ([], []))[0]
         side = Vector3D.zero()
         ref = None
         across = 0.0

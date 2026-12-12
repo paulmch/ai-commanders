@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Colossus vs Marlin · Relay Alpha-7</title>
+<style>
+:root{color-scheme:dark;--cyan:#64f3ed;--amber:#ffb970;--faint:#95afc4;--line:#223649;--panel:#0b1724}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1180px;padding:38px 28px;background:radial-gradient(ellipse at 70% 0,#102836,transparent 58%),#050c15;color:#edf6ff;font:15px/1.5 system-ui,sans-serif}
+header,.controls,footer{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+h1{font-size:clamp(28px,4vw,48px);letter-spacing:-.04em;margin:4px 0 0;line-height:1.2}
+h1 span{font-size:.6em;color:var(--faint);font-weight:400}
+h1 em{color:var(--amber);font-style:normal}
+p{margin:8px 0;color:#b6cadd}
+.label,th,small,output,td:not(:first-child),select,button{font-family:ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
+.label,th,small{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+.label,output,a,strong{color:var(--cyan)}
+a{text-decoration:none}a:hover{text-decoration:underline}
+section,details{border:1px solid var(--line);border-radius:12px;background:var(--panel);margin:18px 0;overflow:hidden}
+select,button{font-size:14px;border:1px solid #36546e;border-radius:6px;padding:9px 13px;background:#0c1a28;color:#def;cursor:pointer}
+button:hover,select:hover{border-color:var(--cyan)}
+.controls{padding:18px 20px;background:#102234}
+.controls label{display:flex;gap:12px;align-items:center;flex:1}
+output{min-width:76px;font-weight:bold;font-size:17px}
+input{accent-color:var(--cyan);flex:1;cursor:pointer}
+table{width:100%;border-collapse:collapse;white-space:nowrap}
+th,td{text-align:right;padding:10px 16px}
+td{font-size:14px;border-top:1px solid var(--line)}
+th{font-weight:500;line-height:1.4}
+td:first-child,th:first-child{text-align:left}
+tbody tr:hover{background:#122c3e}
+td:first-child{font-weight:600}
+td small{display:block;font:12px system-ui;letter-spacing:0;text-transform:none;margin-top:1px}
+.bars{display:inline-flex;gap:4px;vertical-align:middle;margin-right:12px}
+.bars i{display:block;width:clamp(15px,2.7vw,34px);height:12px;background:#24394a;transform:skew(-14deg);overflow:hidden}
+.bars b{display:block;height:100%;background:var(--cyan)}
+.zero{color:var(--faint)}
+.score{color:var(--amber)}
+.scroller{overflow-x:auto}
+.note,details{padding:14px 20px;font-size:14px}
+.note{border-top:1px solid var(--line);margin:0}
+summary{cursor:pointer;font-weight:600}
+details table{margin:16px 0}
+footer{font-size:13px;color:var(--faint)}
+#headline{display:flex;flex-wrap:wrap;gap:8px 24px;margin-top:22px}
+#headline span{color:#c4d6e5}
+@media(max-width:780px){
+ body{padding:20px 12px}.controls{gap:10px;padding:12px}.controls label{min-width:100%}
+ section .scroller:before{content:"Scroll right for scores and 3D replays →";display:block;position:sticky;left:0;padding:6px 10px;color:var(--cyan);font-size:12px}
+ th,td{padding:9px 10px}.bars{display:none}
+ .scroller td:first-child,.scroller th:first-child{position:sticky;left:0;background:#0b1724;box-shadow:1px 0 var(--line)}
+ .note,details{padding:12px}
+}
+</style>
+<header>
+  <div>
+    <div class="label">AI Commanders &nbsp; / &nbsp; Orbital relay Alpha-7</div>
+    <h1>Five Colossi <span>vs</span> <em>OCS Marlin</em></h1>
+    <p>Same approach, six ships. Only the dreadnoughts’ movement orders change.</p>
+  </div>
+  <label><small>Sample</small> &nbsp;<select id="sample" aria-label="Select matched seed"></select></label>
+</header>
+<div id="headline" aria-live="polite">Reading the trial log…</div>
+<section>
+  <div class="controls">
+    <label>Active ships at <output id="clock" for="time"></output>
+      <input id="time" type="range" min="270" max="900" step="30" value="720" aria-label="Seconds since handoff">
+    </label>
+    <button id="play">▶ Play</button>
+    <button id="score">Scoring opens</button>
+  </div>
+  <div class="scroller">
+    <table aria-label="Dreadnought movement results">
+      <thead><tr>
+        <th>Movement</th><th>Active / 5</th><th>All lost<br>at T+720</th>
+        <th>Mean<br>throttle</th><th>Total<br>impacts</th><th>Alpha<br>point-sec</th><th>3D replay</th>
+      </tr></thead>
+      <tbody id="results"></tbody>
+    </table>
+  </div>
+  <p class="note" id="legend"></p>
+</section>
+<details>
+  <summary>Starting geometry, replay checks and scoring rules</summary>
+  <p id="method"></p>
+  <div class="scroller"><table aria-label="Starting geometry">
+    <thead><tr><th>At T+270</th><th>Range to Marlin · km</th><th>Speed · km/s</th><th>Velocity XYZ · km/s</th></tr></thead>
+    <tbody id="geometry"></tbody>
+  </table></div>
+  <p id="audit"></p>
+  <p>The six-ship run keeps the recorded commands for present ships. Orders addressed to absent ships are skipped. The Opus variant follows each dreadnought’s original movement orders, redirects PADLOCK to Marlin and repeats the last order if a ship outlives its recording.</p>
+  <p>All surviving dreadnoughts switch to the same relay autopilot at T+720. During the final 180 seconds, each active Colossus inside the relay earns 55 points per second. Marlin earns 121. Destroyed, dying and surrendered ships do not count.</p>
+  <p>Throttle is the fraction applied by the game, averaged over active ship-seconds before scoring, then over runs. Each substitute movement order requests 100%. A continuous turn applies that setting along the moving nose. The usual ship limits still apply. The two wide weaves use identical direction changes every 60 seconds.</p>
+</details>
+<footer><span id="seed"></span><a href="./results.json" download>Download the trial data ↓</a></footer>
+<script>
+const $ = id => document.getElementById(id)
+const descriptions = {
+  recorded: ['Opus orders', 'Adapted to six ships'],
+  padlock: ['PADLOCK', 'Continuous'],
+  dodge: ['PADLOCK + dodge', 'Continuous'],
+  evade: ['EVADE · auto', 'Original autopilot'],
+  evade_continuous: ['EVADE · continuous', 'Weave about initial nose'],
+  shallow: ['Gentle weave', '±10° every 60 s'],
+  weave: ['Wide weave · auto', '±90° every 60 s'],
+  weave_continuous: ['Wide weave · continuous', 'Same turns under thrust'],
+  forward: ['Hold forward', 'Fixed +X'],
+  side: ['Hold sideways', 'Fixed +Y'],
+  relay: ['Fly to relay', 'Relay autopilot from T+270']
+}
+const fmt = n => Math.round(n).toLocaleString('en-US')
+function show(data) {
+  const {runs, cases, control, original, start, end} = data
+  const seeds = [...new Set(runs.map(r => r.seed))]
+  const sample = $('sample'), time = $('time')
+  sample.add(new Option('All '+seeds.length+' seeds · mean', 'all'))
+  for (const seed of seeds) sample.add(new Option(seed+(seed===control.seed?' · original':''), seed))
+  $('method').textContent = 'The full fleet flies the recorded orbital approach. At T+'+start+
+    ' the other eight ships leave the simulation. All '+runs.length+' trials start with identical positions and velocities. Each run matched all '+
+    control.launches+' recorded launches by time, ship and target. The seeds vary game randomness while the player inputs stay fixed for each variant.'
+  const m = control.initial.beta_1[0]
+  for (const [ship,[p,v]] of Object.entries(control.initial)) {
+    const name = ship==='beta_1' ? 'OCS Marlin' : 'TIS Colossus-'+ship.split('_')[1]
+    const range = ship==='beta_1' ? '—' : (Math.hypot(...p.map((x,i)=>x-m[i]))/1000).toFixed(3)
+    $('geometry').insertAdjacentHTML('beforeend', `<tr><td>${name}</td><td>${range}</td><td>${(Math.hypot(...v)/1000).toFixed(4)}</td><td>${v.map(x=>(x/1000).toFixed(4)).join(' / ')}</td></tr>`)
+  }
+  $('audit').textContent = 'The 14-ship control matched the times of all '+control.launches+
+    ' launches, '+control.hits+' impacts and '+control.losses.length+' losses. The live Alpha / Beta score was '+
+    fmt(original.alpha)+' / '+fmt(original.beta)+'. The offline control scored '+fmt(control.alpha)+' / '+fmt(control.beta)+
+    '. Late movement differed. Only six-ship trials count toward the comparison.'
+  $('seed').textContent = 'Offline simulation · '+cases.length+' movement choices × '+seeds.length+' matched seeds'
+  function render() {
+    const all = sample.value==='all'
+    const selected = runs.filter(r=>all || r.seed===Number(sample.value))
+    const mean = (a,fn) => a.reduce((total,x)=>total+fn(x),0)/a.length
+    const t = Number(time.value)
+    $('clock').textContent = 'T+'+t+' s'
+    const wins = selected.filter(r=>r.alpha > r.beta).length
+    $('headline').innerHTML = `<span><strong>${wins} / ${selected.length}</strong> Alpha wins</span>
+      <span><strong>${Math.max(...selected.map(r=>r.alive720))} / 5</strong> best survivor count at T+720</span>
+      <span><b class="score">${fmt(mean(selected,r=>r.beta))}</b> Marlin point-seconds</span>`
+    $('results').innerHTML = cases.map(key=>{
+      const rows = selected.filter(r=>r.case===key)
+      const active = mean(rows,r=>t===start?5:r.survivors[(t-start)/30-1])
+      const bars = Array.from({length:5},(_,i)=>`<i><b style="width:${100*Math.max(0,Math.min(1,active-i))}%"></b></i>`).join('')
+      const lost = rows.filter(r=>r.alive720===0).length
+      const path = new URL(key+'.json.gz',location.href).pathname
+      const when = key.startsWith('weave') ? start + 53 : key.startsWith('evade') ? start : 420
+      const throttle = 100 * mean(rows,r=>r.mean_throttle)
+      const [name,subtitle]=descriptions[key]
+      return `<tr>
+        <td>${name}<small>${subtitle}</small></td>
+        <td class="${active?'':'zero'}"><span class="bars" aria-hidden="true">${bars}</span>${active.toFixed(all?2:0)}</td>
+        <td>${lost} / ${rows.length}</td>
+        <td>${throttle.toFixed(throttle > 99.95 && throttle < 100 ? 3 : 1)}%</td>
+        <td>${mean(rows,r=>r.hits).toFixed(all?1:0)}</td>
+        <td>${fmt(mean(rows,r=>r.alpha))}</td>
+        <td><a href="/?recording=${path}&amp;gfx=high&amp;t=${when}&amp;ship=alpha_2" aria-label="Watch ${name} with the original seed" target="_blank" rel="noopener">Watch ↗</a></td>
+      </tr>`
+    }).join('')
+    $('legend').textContent = 'The slider changes the active ship count. Other columns show the whole trial. '+
+      (all?'Values are means except the count of runs with all five lost. ':'')+
+      '3D replays use the original seed '+control.seed+'. EVADE opens at T+270 and the wide turns open just before the first reversal at T+330.'
+  }
+  let timer
+  function stop() {
+    clearInterval(timer)
+    timer = null
+    $('play').textContent = '▶ Play'
+  }
+  $('play').onclick = () => {
+    if (timer) return stop()
+    if (+time.value>=data.return) time.value=start
+    $('play').textContent = 'Ⅱ Pause'
+    render()
+    timer = setInterval(()=>{
+      time.stepUp()
+      render()
+      if (+time.value===end) stop()
+    },550)
+  }
+  $('score').onclick = ()=>{stop(); time.value=data.return;render()}
+  time.oninput = ()=>{stop();render()}
+  sample.onchange = render
+  render()
+}
+fetch('./results.json').then(r=>r.json()).then(show).catch(e=>{
+  $('headline').textContent='Could not load the trial data. '+e.message
+})
+</script>
+</html>

@@ -101,6 +101,21 @@ class TestSchemas:
 
 class TestSetManeuver:
 
+    def test_continuous_evade_and_turn_options(self):
+        sim, captain = _sim(), _captain()
+        for tool in ("set_maneuver", "set_heading"):
+            assert _tool(tool)["parameters"]["properties"]["burn_mode"]["enum"] == ["auto", "continuous"]
+        evade = _call(captain, sim, "set_maneuver", maneuver_type="EVADE", throttle=0.4)
+        assert (evade.burn_mode, evade.throttle) == ("continuous", 0.4)
+        auto = _call(captain, sim, "set_maneuver", maneuver_type="EVADE", burn_mode="auto")
+        assert auto.burn_mode == "auto"
+        direction = dict(x=1, y=0, z=0)
+        assert _call(captain, sim, "set_heading", direction=direction).burn_mode is None
+        turn = _call(captain, sim, "set_heading", direction=direction, burn_mode="continuous")
+        assert turn.burn_mode == "continuous"
+        assert _call(captain, sim, "set_heading", toward_point=direction, burn_mode="continuous") is None
+        assert _call(captain, sim, "set_heading", direction=direction, burn_mode="bogus") is None
+
     def test_plain_call_builds_the_old_maneuver(self):
         sim, captain = _sim(), _captain()
         captain.primary_target_id = "beta_2"
@@ -317,6 +332,16 @@ def _mcp_apply(sim, **parameters):
 
 class TestMcpSetManeuver:
 
+    def test_emergency_fleet_heading_skips_throttle_matching_and_synchronization(self):
+        sim = _sim()
+        _mcp_apply(sim, ship_id="all ships", maneuver_type="HEADING",
+                   heading_direction=dict(x=1, y=0, z=0), throttle=1, burn_mode="continuous")
+        for sid in ("alpha_1", "alpha_2"):
+            m = sim.get_ship(sid).current_maneuver
+            assert (m.burn_mode, m.throttle, m.burn_start_time) == ("continuous", 1, None)
+        _mcp_apply(sim, ship_id="alpha_1", maneuver_type="EVASIVE", throttle=0.6)
+        assert sim.get_ship("alpha_1").current_maneuver.burn_mode == "continuous"
+
     def test_schema(self):
         from tests.test_fixes_mcp import _list_tools
         schema = _list_tools()["set_maneuver"].inputSchema
@@ -421,6 +446,40 @@ class TestMcpSetManeuver:
 # =============================================================================
 
 class TestAdmiralOrders:
+
+    def test_continuous_fleet_turn_burns_from_first_tick(self):
+        from src.llm.admiral import AdmiralOrder, _attach_heading, _fleet_heading_order
+        sim = _sim()
+        fleet = _fleet_heading_order(dict(ship_name="all ships", heading=dict(x=1, y=0, z=0),
+                                          throttle=1.0, burn_mode="continuous"))
+        orders = {}
+        for sid in ("alpha_1", "alpha_2"):
+            order = AdmiralOrder(target_ship_id=sid, target_ship_name=sid, order_text="")
+            _attach_heading(order, {}, fleet)
+            orders[sid] = order
+        self._apply(sim, orders)
+        sim.step()
+        for sid, order in orders.items():
+            ship = sim.get_ship(sid)
+            assert ship.applied_throttle == 1.0 and ship.forward.x < 0
+            assert ship.current_maneuver.burn_start_time is None
+            assert not order.formation
+
+    def test_admiral_evade_mode_and_incompatible_live_heading(self):
+        from src.llm.admiral import AdmiralOrder, _attach_heading
+        sim = _sim()
+        for args, mode in [({"maneuver": "EVADE"}, "continuous"),
+                           ({"maneuver": "EVADE", "burn_mode": "auto"}, "auto")]:
+            order = AdmiralOrder(target_ship_id="alpha_1", target_ship_name="A", order_text="")
+            _attach_heading(order, args, None)
+            self._apply(sim, {"alpha_1": order})
+            previous = sim.get_ship("alpha_1").current_maneuver
+            assert previous.burn_mode == mode
+        order = AdmiralOrder(target_ship_id="alpha_1", target_ship_name="A", order_text="")
+        _attach_heading(order, dict(toward_point=dict(x=0, y=0, z=0), burn_mode="continuous"), None)
+        self._apply(sim, {"alpha_1": order})
+        assert "fixed heading" in order.maneuver_error
+        assert sim.get_ship("alpha_1").current_maneuver is previous
 
     def test_spec_parsing(self):
         from src.llm.maneuver_orders import admiral_maneuver_spec

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { buildShotList, shotAt, buildShakeSources, shakeAt, handheldAt, highlightList } from './Director.js';
-import { frameGroups, slideToFreeArea, shotPose } from './DirectorCamera.js';
+import { fitDistance, frameGroups, slideToFreeArea, shotPose } from './DirectorCamera.js';
+import { STATION_RADIUS } from './render/OrbitalRelay.js';
+import { RCS_LAYOUT } from './render/TorpedoRcs.js';
 import { FREE_TRUE_K } from './render/Scale.js';
 
 export { frameGroups, slideToFreeArea };
@@ -134,6 +136,8 @@ export class CameraController {
 
   /** Arm or disarm the director (A key / AUTO CAM chip). Arming clears any hold. */
   setDirector(on) {
+    this.burnView = null;
+    this.relayView = null;
     const d = this.director;
     d.enabled = !!on;
     d.hold = null;
@@ -486,6 +490,8 @@ export class CameraController {
    * @param {string} shipId - Ship to target (for follow/orbit modes)
    */
   setMode(mode, shipId = null) {
+    this.burnView = null;
+    this.relayView = null;
     this.fleetFramed = false;
     // A chase/orbit camera on a ship holds the director; back to free lifts it
     if (mode !== 'free') this.holdDirector('ship');
@@ -510,6 +516,21 @@ export class CameraController {
    */
   update(shipStates, directorContext = null) {
     this.removeShake();   // (a draw that was never finished)
+    this.camera.userData.burnFocus = 0;
+    if (this.burnView) {
+      if (this.trackBurn()) return;
+      this.setMode('free');
+      this.focusFleet(shipStates, directorContext);
+      return;
+    }
+    if (this.relayView && this.sceneManager.relayGroup) {
+      const centre = this.sceneManager.relayGroup.position;
+      const delta = centre.clone().sub(this.lastPosition);
+      this.camera.position.add(delta);
+      this.orbitControls.target.add(delta);
+      this.lastPosition.copy(centre);
+      return;
+    }
     if (this.mode === 'free') {
       if (directorContext) this.updateDirector(shipStates, directorContext);
       return;
@@ -576,6 +597,8 @@ export class CameraController {
    * Focus camera on a ship
    */
   focusOnShip(shipId, shipStates) {
+    this.burnView = null;
+    this.relayView = null;
     this.fleetFramed = false;
     this.holdDirector('ship');
     const state = shipStates[shipId];
@@ -592,6 +615,90 @@ export class CameraController {
     this.orbitControls.update();
     this.lastPosition = shipPos.clone();
     if (this.mode !== 'free') this.setMode(this.mode, shipId);
+  }
+
+  /** Hold a close-up until the round leaves the replay or the user reframes. */
+  focusBurn(cue) {
+    this.setMode('free');
+    this.holdDirector('ship');
+    this._settleControls();
+    this.burnView = { ...cue, position: new THREE.Vector3(), axis: new THREE.Vector3(),
+      delta: new THREE.Vector3(), last: null };
+  }
+
+  frameBurn({ position, axis, terminal, burnFrame }, rotation) {
+    const unit = this.framingUnit();
+    const target = this.orbitControls.target;
+    if (burnFrame === 'rcs') {
+      // Include the recorded body's roll so the selected port faces us.
+      const phi = RCS_LAYOUT.phase;
+      const normal = new THREE.Vector3(Math.cos(phi), Math.sin(phi), 0).applyQuaternion(rotation);
+      const tangent = new THREE.Vector3().crossVectors(axis, normal);
+      target.copy(position).addScaledVector(normal, RCS_LAYOUT.radius * unit)
+        .addScaledVector(axis, RCS_LAYOUT.rings[0] * unit);
+      this.camera.position.copy(target).addScaledVector(normal, 0.75 * unit)
+        .addScaledVector(tangent, 0.2 * unit).addScaledVector(axis, -0.2 * unit);
+      return;
+    }
+    const side = new THREE.Vector3().crossVectors(axis, this.camera.up);
+    if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+    side.normalize();
+    if (burnFrame === 'rear') {
+      // Start slightly off-axis so the lip and the length of the plume read together.
+      target.copy(position).addScaledVector(axis, -1.5 * unit);
+      this.camera.position.copy(target).addScaledVector(axis, -9.8 * unit).addScaledVector(side, -2.4 * unit);
+      return;
+    }
+    const body = burnFrame === 'body';
+    side.addScaledVector(axis, -0.15).addScaledVector(this.camera.up, 0.19).normalize();
+    const framing = Math.max(1 / this.camera.aspect, Math.abs(axis.dot(this.camera.up)));
+    const distance = (body ? 1.72 : terminal ? 7.1 : 3.8) * unit * framing /
+      Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    target.copy(position).addScaledVector(axis, -(body ? 0.18 : terminal ? 3.85 : 1.55) * unit);
+    this.camera.position.copy(target).addScaledVector(side, distance);
+  }
+
+  trackBurn() {
+    const { weapons, currentTime } = this.sceneManager;
+    const shot = this.burnView;
+    const rotation = !shot.last && shot.burnFrame === 'rcs' ? new THREE.Quaternion() : null;
+    if (!weapons.burnPose(shot.id, currentTime, shot.position, shot.axis, rotation)) return false;
+    const { position, axis, delta } = shot;
+    if (!shot.last) {
+      // Translate with the round after framing so the viewer can orbit or zoom.
+      this.frameBurn(shot, rotation);
+      shot.last = position.clone();
+    } else {
+      delta.subVectors(position, shot.last);
+      this.camera.position.add(delta);
+      this.orbitControls.target.add(delta);
+      shot.last.copy(position);
+    }
+    // Let distant stars come back into focus as the viewer zooms out.
+    const distance = this.camera.position.distanceTo(position) / this.framingUnit();
+    this.camera.userData.burnFocus = 1 - THREE.MathUtils.smoothstep(distance, 18, 42);
+    return true;
+  }
+
+  /** Orbit the drifting zone or the relay itself. F returns to fleet view. */
+  focusRelay(inspect, frame) {
+    const relay = this.sceneManager.relay;
+    if (!relay) return;
+    this.setMode('free');
+    this.holdDirector('ship');
+    this._settleControls();
+    this.relayView = inspect ? 'station' : 'zone';
+    const { fov, aspect } = this.camera;
+    const radius = inspect ? STATION_RADIUS : relay.radius;
+    const distance = fitDistance(radius, fov, aspect, frame.widthShare, inspect ? 1.07 : 1.38);
+    const target = relay.group.position.clone();
+    this.lastPosition = target.clone();
+    const direction = new THREE.Vector3(inspect ? 0.39 : 0, 0.54, 1).normalize();
+    const position = target.clone().addScaledVector(direction, distance);
+    slideToFreeArea({ target, position, radius }, frame.shift, fov, aspect);
+    this.camera.position.copy(position);
+    this.orbitControls.target.copy(target);
+    this.orbitControls.update();
   }
 
   /**

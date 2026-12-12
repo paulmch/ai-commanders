@@ -128,6 +128,8 @@ const REVIEWED = new Map(Object.entries({
   'render/Rcs.js|pow|ndv': 'abs(dot(...))',
   'render/Torch.js|pow|t': 't = clamp(s / uLen, 0.0, 1.0)',
   // sqrt / inversesqrt / log2 arguments
+  'render/MotorPlume.js|inversesqrt|1.0 + 9.0*ray.z*ray.z*ray.z*ray.z': '1 plus a nonnegative fourth power',
+  'render/MotorPlume.js|log2|1.0 + depth': 'vFragDepth = 1 + clip w and the segment fraction is nonnegative',
   'render/DamageFX.js|sqrt|s': 'vent strength: product of non-negatives, zeroed below 0.035',
   'render/DamageFX.js|inversesqrt|c2': 'c2 = dot(c, c) > 1e-30 (smaller is discarded)',
   'render/PostFX.js|sqrt|(fi + 0.5) / 16.0': 'loop index fi >= 0',

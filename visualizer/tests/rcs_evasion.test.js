@@ -14,6 +14,8 @@ const DEG = Math.PI / 180;
 test('evasion state: recorder field, then execution mode, then the EVASIVE order', () => {
   assert.equal(jinkOf({ evade: 'evade' }), JINK_DODGE);
   assert.equal(jinkOf({ evade: 'wobble' }), JINK_DODGE);
+  assert.equal(jinkOf({ evade: 'weave' }), JINK_DODGE);
+  assert.equal(jinkOf({ execution_mode: 'WEAVE' }), JINK_DODGE);
   assert.equal(jinkOf({ evade: 'run' }), JINK_DODGE);
   assert.equal(jinkOf({ evade: 'present' }), JINK_FACE);
   assert.equal(jinkOf({ evade: 'tank' }), JINK_FACE);

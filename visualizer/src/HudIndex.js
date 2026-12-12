@@ -738,7 +738,11 @@ export function formatLogEvent(e, ships = {}) {
       const quit = e.event_type === 'captain_decision' ? surrenderCall(e) : { reason: String(d.reason || '') };
       return quit ? { cls: 'system', cat: 'kills', surrender: true, text: `SURRENDER: ${n(e.ship_id)} strikes its colours${quit.reason ? ` (${clip(quit.reason, 120)})` : ''}` } : null;
     }
-    case 'maneuver': return { cls: 'info', cat: 'command', text: `${n(e.ship_id)}: ${d.maneuver_type}${d.throttle != null ? ` @ ${Math.round(d.throttle * 100)}%` : ''}` };
+    case 'maneuver': {
+      const mode = d.burn_mode ? ' · ' + d.burn_mode : '';
+      const thrust = d.throttle != null ? ` @ ${Math.round(d.throttle * 100)}%` : '';
+      return { cls: 'info', cat: 'command', text: `${n(e.ship_id)}: ${d.maneuver_type}${mode}${thrust}` };
+    }
     case 'admiral_directive_failed': return { cls: 'system', cat: 'command', text: `NO DIRECTIVE ${String(d.faction || '').toUpperCase()}: admiral's directive call failed${d.reason ? ` (${clip(d.reason, 120)})` : ''}` };
     case 'admiral_directive': return { cls: 'orders', cat: 'command', text: `ORDERS ${String(d.faction || '').toUpperCase()}: ${firstSentence(d.directive)}` };
     case 'captain_report': return { cls: d.status && normalizeStatus(d.status) !== 'ACK' ? 'deviate' : 'comms', cat: 'command', text: `${normalizeStatus(d.status)} ${d.ship_name || n(e.ship_id)}: ${clip(d.reason || d.intent || '', 140)}` };

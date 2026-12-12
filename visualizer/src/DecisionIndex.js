@@ -156,7 +156,12 @@ export function describeEvent(e, ships = {}) {
     case 'comms_message': return `${d.sender_name || d.sender_id || 'comms'} [${readable(d.channel)}]: ${d.text}`;
     case 'captain_report': return `${String(d.status || 'ACK').toUpperCase()}: ${d.reason || d.intent || ''}`;
     case 'message': return `${d.sender_name || ''}: ${d.message}`;
-    case 'command_status': return `${readable(d.status)} · ${readable(d.command?.type || d.command?.maneuver_type || d.command?.command_type || 'command')}${d.reason ? ' · ' + d.reason : ''}`;
+    case 'command_status': {
+      const cmd = d.command;
+      const name = readable(cmd?.type || cmd?.maneuver_type || cmd?.command_type || 'command');
+      const mode = cmd?.burn_mode ? ' · ' + readable(cmd.burn_mode) : '';
+      return `${readable(d.status)} · ${name}${mode}${d.reason ? ' · ' + d.reason : ''}`;
+    }
     case 'weapon_status': return `${readable(d.weapon_slot)} · ${readable(d.reason)}${target ? ' → ' + target : ''}`;
     case 'execution_state': return `${d.mode} · thrust ${Math.round((d.applied_throttle || 0) * 100)}% (ordered ${Math.round((d.requested_throttle || 0) * 100)}%)`;
     default: return `${readable(e.event_type)}${target ? ' → ' + target : ''}${d.module_name ? ' · ' + d.module_name : ''}${objectId(e) ? ' · ' + objectId(e) : ''}`;

@@ -136,6 +136,12 @@ class HeuristicCaptain(LLMCaptain):
         commands: List[Any] = []
         for tc in tool_calls:
             cmd = self._execute_tool(tc, simulation, ship_id)
+            # Legacy is a frozen replay baseline. Its unqualified EVADE used
+            # the original variable-throttle controller and emitted no mode.
+            if (self.doctrine == DOCTRINE_LEGACY and tc.name == "set_maneuver"
+                    and tc.arguments.get("maneuver_type") == "EVADE"
+                    and "burn_mode" not in tc.arguments and cmd is not None):
+                cmd.burn_mode = None
             if cmd is not None:
                 if isinstance(cmd, list):
                     commands.extend(c for c in cmd if c is not None)

@@ -1,10 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DecisionIndex } from '../src/DecisionIndex.js';
+import { DecisionIndex, describeEvent } from '../src/DecisionIndex.js';
 import { BattleLoader } from '../src/BattleLoader.js';
 
 const e = (id, t, kind, data = {}, ship_id = 'a') => ({event_id: id, sequence: Number(id.slice(1)) || 0, timestamp: t, event_type: kind, ship_id, data});
 const ships = {a: {faction: 'alpha', name: 'A'}, b: {faction: 'beta', name: 'B'}};
+
+test('helm decisions label explicit burn modes and preserve old replay labels', () => {
+  const command = {maneuver_type: 'HEADING'};
+  const event = e('e1', 0, 'command_status', {status: 'issued', command});
+  assert.equal(describeEvent(event), 'issued · heading');
+  command.burn_mode = 'continuous';
+  assert.equal(describeEvent(event), 'issued · heading · continuous');
+});
 
 test('a delayed impact stays with the firing decision across checkpoints and seeking', () => {
   const events = [e('e1', 30, 'captain_decision', {commands: []}),

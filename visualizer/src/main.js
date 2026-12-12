@@ -40,6 +40,7 @@ import { FittingsCard } from './FittingsHud.js';
 import { TimelineMarkers } from './TimelineMarkers.js';
 import { showLightbox } from './hudDom.js';
 import { freeViewFrame, viewInsets } from './ViewInsets.js';
+import { HullInspector } from './HullInspector.js';
 import { ShipCutaway3D } from './ShipCutaway3D.js';
 import { ApproachView, computeRelayScoreAt } from './ApproachView.js';
 import { detonationTime, marksUpTo, shipDetonationTime } from './DamageTimeline.js';
@@ -210,8 +211,15 @@ class BattleVisualizer {
    * Setup all event listeners
    */
   setupEventListeners() {
+    document.getElementById('burnBtn')?.addEventListener('click', e => this.jumpToBurn(!e.shiftKey));
     document.getElementById('fleetViewBtn').addEventListener('click', () => this.showFleetView());
     document.getElementById('approachBtn')?.addEventListener('click', () => this.approachView?.toggle());
+    document.getElementById('relayBadge')?.addEventListener('click', () => {
+      if (!this.scene?.relayGroup) return;
+      const inspect = this.cameraController.relayView === 'zone';
+      this.deselectShip();
+      this.cameraController.focusRelay(inspect, this.directorFrame(true));
+    });
     document.getElementById('contactsBtn').addEventListener('click', () => this.cycleLabelMode());
     document.getElementById('scaleBtn')?.addEventListener('click', () => this.cycleScaleMode());
     // File selection
@@ -314,10 +322,29 @@ class BattleVisualizer {
 
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
+      if (this.hullInspector?.open) return;
+      if (this.approachView?.open) {
+        if (e.code === 'Escape' || e.code === 'KeyO') {
+          e.preventDefault();
+          this.approachView.setOpen(false);
+        } else if (e.code === 'Space' && e.target.tagName !== 'BUTTON') {
+          e.preventDefault();
+          this.approachView.togglePlay();
+        } else if (e.target.tagName !== 'INPUT' && ['ArrowLeft', 'ArrowRight'].includes(e.code)) {
+          e.preventDefault();
+          this.approachView.pause();
+          this.approachView.seek(this.approachView.currentTime + (e.code === 'ArrowLeft' ? -5 : 5));
+        }
+        return;
+      }
       // Don't handle shortcuts when typing in an input
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable) return;
       if (e.altKey || e.ctrlKey || e.metaKey || (e.code === 'Space' && e.target.tagName === 'BUTTON')) return;
 
+      if (this.isInitialized && (e.code === 'KeyH' || (this.scene.cleanView && e.code === 'Escape'))) {
+        if (!e.repeat) this.setCleanView(!this.scene.cleanView);
+        return;
+      }
       if (e.code === 'Space') {
         e.preventDefault();
         this.togglePlayback();
@@ -327,14 +354,16 @@ class BattleVisualizer {
       } else if (e.code === 'ArrowRight') {
         this.setLiveFollow(false);
         this.timeController?.seek(this.timeController.currentTime + 5);
+      } else if (e.code === 'KeyM' && this.selectedShipId && !this.scene.cleanView) {
+        this.hullInspector.show();
+      } else if (e.code === 'KeyB' && this.isInitialized && !e.repeat) {
+        this.jumpToBurn(!e.shiftKey);
       } else if (e.code === 'KeyF') {
         this.showFleetView();
       } else if (e.code === 'KeyD' && this.isInitialized) {
         this.decisions.setOpen(!this.decisions.open);
       } else if (e.code === 'KeyO' && this.isInitialized && this.approachView?.hasData()) {
         this.approachView.toggle();
-      } else if (e.code === 'Escape' && this.approachView?.open) {
-        this.approachView.setOpen(false);
       } else if (e.code === 'Escape' && this.decisions.open) {
         this.decisions.setOpen(false);
       } else if (e.code === 'KeyC') {
@@ -456,7 +485,7 @@ class BattleVisualizer {
     this.cameraController.onDirectorChange = state => this.directorChip?.update(state);
     // Auto director on unless ?director=0 (a harness placing the camera itself)
     const directorOn = new URLSearchParams(window.location.search).get('director') !== '0';
-    this.needsFleetFraming = !directorOn && window.innerWidth < 900;
+    this.needsFleetFraming = !directorOn;
 
     // Create ships
     this.setLoadingStatus('Spawning fleet assets...');
@@ -499,10 +528,14 @@ class BattleVisualizer {
 
     // Deep links can open a specific decision at an observed outcome.
     const replayParams = new URLSearchParams(window.location.search);
+    if (replayParams.get('hud') === '0') this.setCleanView(true);
     const startTime = Number(replayParams.get('t'));
     if (replayParams.has('t') && Number.isFinite(startTime)) this.timeController.seek(startTime);
     const initialShip = replayParams.get('ship');
-    if (initialShip && this.loader.ships[initialShip]) this.selectShip(initialShip);
+    if (initialShip && this.loader.ships[initialShip]) {
+      this.selectShip(initialShip);
+      this.pendingEvidenceFocus = initialShip;
+    }
     if (replayParams.get('approach') === '1' && this.approachView?.hasData()) {
       this.approachView.setOpen(true);
       this.timeController.pause();
@@ -513,6 +546,11 @@ class BattleVisualizer {
       this.decisions.update(this.timeController.currentTime);
       if (this.live) this.timeController.play();
       else this.timeController.pause();
+    } else if (replayParams.get('inspect') === '1' && this.selectedShipId) {
+      this.hullInspector.show();
+    } else if (['terminal', 'ignition'].includes(replayParams.get('burn')) &&
+               this.jumpToBurn(replayParams.get('burn') === 'terminal', replayParams.get('burnFrame'))) {
+      this.timeController.pause();
     } else this.timeController.play();
     this.updatePlayPauseButton();
   }
@@ -534,6 +572,10 @@ class BattleVisualizer {
     const animate = (timestamp) => {
       const deltaTime = (timestamp - lastTimestamp) / 1000;
       lastTimestamp = timestamp;
+      if (this.approachView?.open && !this.slowFrameOk) {
+        this.animationId = requestAnimationFrame(animate);
+        return;
+      }
 
       // Headless harnesses (scripts/viewer_snapshot.py) render frames far
       // slower than realtime and opt out of the stalled-tab guard.
@@ -585,15 +627,23 @@ class BattleVisualizer {
           this.cameraController.focusFleet(this.currentState.ships, this.directorFrame(true));
           this.needsFleetFraming = false;
         }
+        this.updateRelayObjectiveHud(currentPlaybackTime);
         if (this.pendingEvidenceFocus) {
           this.cameraController.focusOnShip(this.pendingEvidenceFocus, this.currentState.ships);
           this.cameraController.setMode('orbit', this.pendingEvidenceFocus);
           this.pendingEvidenceFocus = null;
         }
+        const burn = this.cameraController.burnView;
+        const firstBurnFrame = burn && !burn.last;
         this.cameraController.update(this.currentState.ships,
           { time: currentPlaybackTime, dt: deltaTime, torpedoes: this.currentState.torpedoes, ...this.directorFrame() });
 
         this.scene.syncCamera();
+        // On the first cut, a formerly magnified launcher has just shrunk
+        // to true scale. Settle the camera on its newly drawn rack.
+        if (firstBurnFrame && this.cameraController.burnView && this.cameraController.trackBurn()) {
+          this.scene.syncCamera();
+        }
 
         // RCS attitude jets, fired from the recorded rotation around this time
         this.scene.rcs.update(this.scene.ships, this.loader.simTrace, currentPlaybackTime);
@@ -603,6 +653,7 @@ class BattleVisualizer {
         // (engagement lines: the selected or hovered ship's are drawn at full weight)
         if (this.scene.weapons.engagements) this.scene.weapons.engagements.focusId = this.selectedShipId || this.contacts.hoverId;
         this.scene.weapons.update(this.loader, currentPlaybackTime);
+        this.updateBurnButton();
 
         // Torpedo lifecycle moments crossing this frame: detonations,
         // misses, seeker kills, burnouts - plus gun muzzle flashes
@@ -644,7 +695,7 @@ class BattleVisualizer {
         // Predicted (and in replay, actual) tracks to the next checkpoint.
         // Past the last frame (epilogue, finished live battle) there is no
         // next checkpoint: no tracks, no stale countdown.
-        const trackMode = this.trackControl.effectiveMode();
+        const trackMode = this.scene.cleanView ? 'off' : this.trackControl.effectiveMode();
         this.tracks.frame(currentPlaybackTime, this.currentState.ships,
           currentPlaybackTime > this.loader.duration + 0.5 ? 'off' : trackMode,
           this.selectedShipId || this.cameraController.targetShipId);
@@ -656,7 +707,6 @@ class BattleVisualizer {
 
         // Update fleet status
         this.updateFleetStatus();
-        this.updateRelayObjectiveHud(currentPlaybackTime);
         updateRegistryHeat(this.scene.heat, currentPlaybackTime);   // registry heat bars (HeatHud.js)
 
         // Process events
@@ -670,7 +720,7 @@ class BattleVisualizer {
       if (shaking) this.cameraController.applyShake(this.currentState.ships, this.timeController.currentTime);
       this.scene.render();
       if (shaking) this.cameraController.removeShake();
-      if (this.isInitialized) {
+      if (this.isInitialized && !this.scene.cleanView) {
         this.contacts.update(this.scene, this.currentState?.ships, this.selectedShipId);
         this.offscreen?.update(this.scene, this.currentState?.ships, this.loader.ships, this.selectedShipId);
         this.directorChip?.update(this.cameraController.directorState());
@@ -1543,6 +1593,48 @@ class BattleVisualizer {
     this.cameraController.focusFleet(this.currentState?.ships, this.directorFrame(true));
   }
 
+  jumpToBurn(terminal, burnFrame = this.cameraController.burnView?.burnFrame) {
+    const fx = this.scene.weapons;
+    fx.prepare(this.loader);
+    let cues = fx.burnCues(terminal);
+    if (!cues.length && terminal) cues = fx.burnCues(false);
+    if (!cues.length) return false;
+    const active = this.cameraController.burnView;
+    const t = this.timeController.currentTime;
+    const i = cues.findIndex(c => c.id === active?.id && c.t === active.t && Math.abs(t - c.t) < 1);
+    const cue = i >= 0 ? cues[(i + 1) % cues.length] : cues.find(c => c.t >= t) || cues[0];
+    this.setLiveFollow(false);
+    this.deselectShip();
+    this.pendingEvidenceFocus = null;
+    this.needsFleetFraming = false;
+    this.cameraController.focusBurn({ ...cue, burnFrame });
+    const tr = fx.timeline.torpedoes.get(cue.id);
+    this.timeController.seek(cue.t + Math.min(0.28, (tr.end - cue.t) / 2));
+    return true;
+  }
+
+  updateBurnButton() {
+    const button = document.getElementById('burnBtn');
+    const fx = this.scene.weapons;
+    const shot = this.cameraController.burnView;
+    const track = shot && fx.timeline.torpedoes.get(shot.id);
+    const status = !track ? 'BURN' : !track.power ? 'COAST' : track.power < 1 ? 'BOOST'
+      : track.recordedPhase ? 'TERMINAL' : 'EST. TERMINAL';
+    if (button.dataset.phase !== status) {
+      button.dataset.phase = status;
+      button.firstChild.textContent = status + ' ';
+      button.classList.toggle('active', !!shot);
+    }
+    button.classList.toggle('hidden', !fx.torpedoes.length);
+  }
+
+  /** H toggles a clean render without overwriting label, track or panel preferences. */
+  setCleanView(on) {
+    this.scene.cleanView = on;
+    document.getElementById('app').classList.toggle('clean-view', on);
+    this._frameAt = 0;
+  }
+
   /**
    * Hull scale: auto (real size up close, a readable floor at distance),
    * true (always real size) or cinematic (the fixed ~60x exaggeration).
@@ -1779,6 +1871,7 @@ class BattleVisualizer {
       const count = sd?.marks ? marksUpTo(sd.marks, currentTime) : 0;
       const marks = count > 0 ? sd.marks.slice(Math.max(0, count - 14), count) : [];
       this.shipCutaway3D.update(shipId, shipType, damageState, marks, currentTime, reactorState);
+      if (this.hullInspector.open) this.hullInspector.refresh(sd?.marks, currentTime, damageState, blown);
     }
 
     // Update sectioned multi-sided lateral armor belt grid when present
@@ -1868,6 +1961,8 @@ class BattleVisualizer {
       let statusText;
       if (status === 'destroyed') {
         statusText = 'DESTROYED';
+      } else if (status === 'damaged' && module.health == null) {
+        statusText = 'DAMAGED';
       } else if (health < 100) {
         statusText = `${health.toFixed(0)}%`;
       } else {
@@ -2002,6 +2097,7 @@ class BattleVisualizer {
     this.shipCutaway3D = new ShipCutaway3D($('shipCutawayCanvas'), {
       tooltipEl: $('cutawayReadout'),
     });
+    this.hullInspector = new HullInspector(this);
     const modeContainer = $('cutawayModes');
     modeContainer?.addEventListener('click', (e) => {
       const btn = e.target.closest?.('.cutaway-btn');
@@ -2048,6 +2144,7 @@ class BattleVisualizer {
       overlay: $('approachOverlay'),
       onEnterBattle: () => {
         if (!this.timeController) return;
+        this.setLiveFollow(false);
         this.timeController.seek(0);
         this.timeController.play();
         this.updatePlayPauseButton();
@@ -2056,6 +2153,13 @@ class BattleVisualizer {
         const btn = $('approachBtn');
         btn?.classList.toggle('active', open);
         btn?.setAttribute('aria-expanded', String(open));
+        if (open) {
+          this.resumeAfterApproach = this.timeController?.isPlaying;
+          this.timeController?.pause();
+        } else if (this.resumeAfterApproach) {
+          this.timeController?.play();
+        }
+        if (this.timeController) this.updatePlayPauseButton();
       },
     });
   }
@@ -2066,6 +2170,7 @@ class BattleVisualizer {
     const approachPhase = prov.approach_phase || null;
     const objectiveResult = prov.objective_result || null;
     this._relayLastHudTime = -999;
+    this._lastRelayState = null;
 
     const hasApproach = this.approachView?.setData(approachPhase, objectiveResult, this.loader?.ships);
     const approachBtn = document.getElementById('approachBtn');
@@ -2087,9 +2192,12 @@ class BattleVisualizer {
     const objectiveResult = prov.objective_result || null;
     if (!approachPhase?.objective && !objectiveResult?.objective) return;
 
-    // Throttle DOM text refresh to ~0.5 s battle steps while smoothly animating the 3D beacon every frame
+    // Refresh on any seek while paused, including subsecond rewinds.
     let state = this._lastRelayState || null;
-    if (force || Math.abs(currentTime - (this._relayLastHudTime ?? -999)) >= 0.45) {
+    if (force || currentTime < this._relayLastHudTime ||
+        (!this.timeController.isPlaying && currentTime !== this._relayLastHudTime) ||
+        currentTime - this._relayLastHudTime >= 0.25 ||
+        (state && !state.closed && currentTime >= state.missionDeadlineS - (approachPhase?.handoff_time_s || 0))) {
       this._relayLastHudTime = currentTime;
       state = computeRelayScoreAt(
         this.loader?.simTrace,
@@ -2103,14 +2211,20 @@ class BattleVisualizer {
       const textEl = document.getElementById('relayBadgeText');
       if (badge && textEl && state) {
         badge.classList.toggle('active-window', state.inWindow);
-        badge.classList.toggle('leader-alpha', state.inWindow && state.leader === 'alpha');
-        badge.classList.toggle('leader-beta', state.inWindow && state.leader === 'beta');
+        badge.classList.toggle('leader-alpha', state.leader === 'alpha');
+        badge.classList.toggle('leader-beta', state.leader === 'beta');
+        badge.style.setProperty('--progress', `${state.windowProgress * 100}%`);
         const shortName = state.name.replace(/^Orbital\s+/i, '').toUpperCase();
-        if (state.inWindow) {
-          textEl.textContent = `${shortName} LIVE · A ${state.alphaPointSeconds.toLocaleString()} vs B ${state.betaPointSeconds.toLocaleString()} pt-s (${Math.ceil(state.secondsRemaining)}s)`;
+        const zone = `A ${state.alphaInsidePts} · B ${state.betaInsidePts} PT`;
+        const visit = 'Click to frame the zone, then click again to inspect the station.';
+        badge.title = `${state.name} · ${state.radiusKm} km · Inside ${zone}. ${state.defender.toUpperCase()} holds ties. ${visit}`;
+        if (state.inWindow || state.closed) {
+          const label = state.closed ? 'FINAL' : `LIVE ${Math.ceil(state.secondsRemaining)}s`;
+          const points = v => v.toLocaleString(undefined, { maximumFractionDigits: 2 });
+          textEl.textContent = `${shortName} · ${label} · A ${points(state.alphaPointSeconds)} / B ${points(state.betaPointSeconds)} pt-s`;
         } else {
           const inZone = (state.alphaInsideCount || state.betaInsideCount)
-            ? ` · IN ZONE A:${state.alphaInsidePts} B:${state.betaInsidePts}pt`
+            ? ` · IN ZONE ${zone}`
             : '';
           textEl.textContent = `${shortName} · SCORES IN ${this.formatTime(state.secondsToWindow)}${inZone}`;
         }
@@ -2268,6 +2382,7 @@ class BattleVisualizer {
    * Shared by the file selector reset and a live battle switch.
    */
   teardownBattle() {
+    if (this.scene) this.setCleanView(false);
     this.decisions.setOpen(false);
     this.approachView?.setOpen(false);
     this._lastRelayState = null;

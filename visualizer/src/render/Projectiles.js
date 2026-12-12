@@ -1,17 +1,17 @@
 import * as THREE from 'three';
 import { Ribbon } from './Trails.js';
 import { trailLifeCap, focusFade } from './CloseRange.js';
-import { WeaponRibbons, WeaponFlashes, WeaponMarkers, TorpedoBodies, factionSeed } from './WeaponBatches.js';
+import { WeaponRibbons, WeaponFlashes, WeaponMarkers, TorpedoBodies, MotorPlumes, factionSeed } from './WeaponBatches.js';
 import { TargetingLines } from './TargetingLines.js';
 import {
-  WeaponTimeline, makeSample, sampleTrack, seedFor, tracerLength,
+  WeaponTimeline, makeSample, sampleTrack, seedFor, tracerLength, bellHeatAt,
   missOpacity, beamPulse, torpedoPower, ION_LIFE, IMPACT_LIFE, OWNED_MOMENTS, TWIN_BARREL_X,
   spinalMuzzleInto, dudSkims, TERMINAL_BEND_S, torpedoMissOpacity
 } from './WeaponTimeline.js';
 import { SLUG_LOOK, MUZZLE_LOOK, MUZZLE_CHARGE_MAX, muzzlePop, muzzleCharge, plasmaDrift, POP_LIGHTS } from './GunLooks.js';
 import { washAt } from '../DamageTimeline.js';
 import {
-  RCS_LAYOUT, ENGINE, PULSE, JET_COUNT, attitudeAt, jetLevels, makePulses, pulsesAt, throttleAt
+  RCS_LAYOUT, ENGINE, PULSE, JET_COUNT, attitudeAt, jetLevels, makePulses, pulsesAt, tickAt
 } from './TorpedoRcs.js';
 import { hullQuat, validUp } from '../HullFrame.js';
 import { arcsFor, isBlocked, pdPlan, hullExit, shownPdMount } from './TurretArcs.js';
@@ -27,23 +27,25 @@ const ORIGIN = new THREE.Vector3();
 const X = new THREE.Vector3(1, 0, 0);
 const SCALE = 0.001;
 const MUZZLE_LIFE = 0.3;
-/** Seconds of exhaust wake behind a burning torpedo. */
-const TORPEDO_WAKE_S = 2.2;
 /** A seeker-dead torpedo's end-over-end tumble rate (rad/s, eased in). */
 const TUMBLE_RATE = 1.3;
-/** The terminal-burn light-off flash lasts this long. */
+/** The terminal surge lasts this long. */
 const TERMINAL_KICK_S = 0.55;
+// Keep a small marker at fleet range. Once the opening resolves, the
+// emissive mesh and plume provide the light, with no camera-facing halo.
+const bellMarker = (scale, pixel) => 1 - THREE.MathUtils.smoothstep(ENGINE.exitRadius * scale / pixel, 0.6, 2.4);
 /** PD ablation glow reaches full strength after this much dwell. */
 const DWELL_GLOW_S = 1.5;
+const SCORCH_FADE_S = 3;
 // Longest on-screen wake (px); only bites in close-ups (see trail())
-const TRAIL_CAP_PX = { slug: 140, torpedo: 200 };
+const TRAIL_CAP_PX = 140;
 const random = (seed, n) => { const x = Math.sin(seed * 127.1 + n * 311.7) * 43758.5453; return x - Math.floor(x); };
 
 /**
  * In-flight weapons and the first 460 ms of an impact. All state is evaluated
  * from the recording at the requested time. Persistent hull damage stays in
- * SceneManager/the damage renderer. Four shared draws (ribbons, flashes,
- * torpedo bodies, fleet-range markers), no per-round lights. Hits land on
+ * SceneManager/the damage renderer. Shared batches for ribbons, flashes,
+ * bodies, close plumes and fleet markers, no per-round lights. Hits land on
  * the crater DamageFX resolves for the round (displayed hull surface), and
  * the fleet-range engagement lines ride the ribbon batch (TargetingLines).
  */
@@ -51,6 +53,7 @@ export class Projectiles {
   constructor(manager) {
     this.manager = manager;
     this.ribbons = new WeaponRibbons(manager.scene);
+    this.plumes = new MotorPlumes(manager.scene);
     this.flashes = new WeaponFlashes(manager.scene);
     this.markers = new WeaponMarkers(manager.scene);
     this.bodies = new TorpedoBodies(manager.scene);
@@ -99,6 +102,9 @@ export class Projectiles {
       tr.position = new THREE.Vector3();
       const src = tr.samples[0]?.state.source || '';
       tr.source = src; tr.lift = true;
+      tr.nozzle = new THREE.Vector3();
+      tr.exhaust = new THREE.Vector3();
+      tr.recordedPhase = tr.samples.some(s => s.state.term !== undefined);
       tr.faction = factionOf(src);
       tr.fseed = factionSeed(tr.seed, tr.faction);
     }
@@ -114,7 +120,7 @@ export class Projectiles {
     const ctl = this.manager.controls;
     this.viewDist = ctl ? this.manager.camera.position.distanceTo(ctl.target) : Infinity;
     if (ctl) this.focus.copy(ctl.target);
-    this.ribbons.begin(time); this.flashes.begin(time); this.markers.begin(time); this.bodies.begin();
+    this.ribbons.begin(time); this.plumes.begin(time); this.flashes.begin(time); this.markers.begin(time); this.bodies.begin();
     for (let i = 0; i < this.slugs.length; i++) this.slug(this.slugs[i], time);
     for (let i = 0; i < this.torpedoes.length; i++) this.torpedo(this.torpedoes[i], time);
     for (let i = 0; i < this.beams.length; i++) this.beam(this.beams[i], time);
@@ -130,8 +136,8 @@ export class Projectiles {
     for (let i = lo; i < moments.length && moments[i].time <= time + MUZZLE_CHARGE_MAX; i++) this.moment(moments[i], time);
     this.popLights();
     this.plumeWash(time);
-    this.engagements.draw(time);
-    this.ribbons.end(); this.flashes.end(); this.markers.end(); this.bodies.end();
+    if (!this.manager.cleanView) this.engagements.draw(time);
+    this.ribbons.end(); this.plumes.end(); this.flashes.end(); this.markers.end(); this.bodies.end();
   }
 
   /**
@@ -265,7 +271,7 @@ export class Projectiles {
       this.ribbons.add(this.a, this.b, look.width * fk, fade * look.gain, 0, tr.fseed ?? tr.seed, cls, cls);
       this.flashes.add(this.a, this.dir, Math.max(look.head * fk, px * look.headPx), 0.7 * fade * look.gain);
     }
-    this.trail(tr, time, sampleTime, ION_LIFE, 12, fade, false, TRAIL_CAP_PX.slug, this.refVel);
+    this.trail(tr, time, sampleTime, ION_LIFE, 12, fade, TRAIL_CAP_PX, this.refVel);
   }
 
   /** Magnification of a ship's drawn hull over its real size (1 at true scale). */
@@ -460,11 +466,11 @@ export class Projectiles {
     return out;
   }
 
-  trail(tr, time, newest, life, segments, intensity, poweredOnly, capPx = Infinity, driftVel = null) {
+  trail(tr, time, newest, life, segments, intensity, capPx = Infinity, driftVel = null) {
     if (newest <= Math.max(tr.start, time - life)) return;
     this.timeline.sample(tr, newest, this.history);
     this.point(this.c, this.history);
-    if (tr.lift) this.torpPoint(tr, newest, this.c, this.history); else this.muzzleLift(tr, newest, this.c);
+    this.muzzleLift(tr, newest, this.c);
     // Up close, `life` seconds of wake is tens of km: a laser-like line
     // across the frame. Fade wakes far from the focus and cap the rest to
     // capPx on screen, measured at the trail's point nearest the camera.
@@ -490,24 +496,31 @@ export class Projectiles {
       const t = newest + (oldest - newest) * i / segments;
       this.timeline.sample(tr, t, this.history);
       this.point(this.d, this.history);
-      if (tr.lift) this.torpPoint(tr, t, this.d, this.history);
-      else {
-        this.muzzleLift(tr, t, this.d);
-        if (driftVel) this.d.addScaledVector(driftVel, (newest - t) * SCALE);
-      }
-      const nx = this.history.next;
-      const powered = !poweredOnly || (t < tr.disabledAt && !this.history.state.disabled
-        && (nx.thr !== undefined ? nx.thr > 0 : (this.history.state.dv_remaining - nx.dv_remaining) > 0.002));
-      if (powered) this.ribbons.add(this.c, this.d, (poweredOnly ? 0.12 : 0.03) * tk,
-        intensity * (poweredOnly ? 0.7 : 0.45), poweredOnly ? 6 : 1, tr.fseed ?? tr.seed, (time - prev) / life, (time - t) / life);
+      this.muzzleLift(tr, t, this.d);
+      if (driftVel) this.d.addScaledVector(driftVel, (newest - t) * SCALE);
+      this.ribbons.add(this.c, this.d, 0.03 * tk, intensity * 0.45, 1,
+        tr.fseed ?? tr.seed, (time - prev) / life, (time - t) / life);
       this.c.copy(this.d);
       prev = t;
     }
   }
 
+  // Use the identical roll and tumble for a mesh and for the local
+  // coordinates of a cooling mark left by an earlier beam.
+  bodyRotation(tr, time, nose, disabled) {
+    const roll = disabled ? (time - Math.min(time, tr.disabledAt)) * 1.1 + tr.seed * 6.28 : tr.seed * 6.28;
+    this.bodyQ.setFromUnitVectors(Z, nose).multiply(this.rollQ.setFromAxisAngle(Z, roll));
+    if (time >= tr.disabledAt) {
+      const dead = time - tr.disabledAt;
+      const tumble = TUMBLE_RATE * dead * dead / (dead + 1.2);
+      this.bodyQ.multiply(this.rollQ.setFromAxisAngle(X, tumble));
+    }
+    return this.bodyQ;
+  }
+
   torpedo(tr, time) {
     tr.visible = time >= tr.start && time < tr.end;
-    if (time < tr.start || time > tr.end + TORPEDO_WAKE_S) return;
+    if (!tr.visible) return;
     if (tr.impact && time >= tr.end - TERMINAL_BEND_S - 0.5) this.surfaceImpact(tr);
     else if (tr.pass) this.passScale(tr);
     const st = Math.min(time, tr.end);
@@ -520,121 +533,156 @@ export class Projectiles {
     const disabled = time >= tr.disabledAt || s.disabled;
     // a miss flies on past its closest approach (as recorded: lit or dark), fading out
     const mf = torpedoMissOpacity(time - tr.missAt);
-    if (tr.visible) {
-      let range = Infinity, closure = 0;
-      const target = this.timeline.ships.get(s.target);
-      if (target) {
-        sampleTrack(target, time, this.shipSample);
-        this.b.fromArray(this.shipSample.pos).sub(this.c.fromArray(this.sample.pos));
-        range = this.b.length();
-        this.vel.fromArray(this.sample.vel).sub(this.c.fromArray(this.shipSample.vel));
-        closure = range > 0 ? this.vel.dot(this.b) / range : 0;
-      }
-      const th = tr.thrusters;
-      const power = torpedoPower(s, this.sample.next, this.sample.dt, range, closure, disabled);
-      // Absolute orientation, including seeker-disabled roll; never integrate dt.
-      const roll = disabled ? (time - Math.min(time, tr.disabledAt)) * 1.1 + tr.seed * 6.28 : tr.seed * 6.28;
-      this.bodyQ.setFromUnitVectors(Z, this.dir).multiply(this.rollQ.setFromAxisAngle(Z, roll));
-      if (disabled && tr.disabledAt <= time) {
-        // Seeker dead: no attitude control either - the round goes dark and
-        // tumbles end over end (absolute angle from the kill time, eased in)
-        const dead = time - tr.disabledAt;
-        const tumble = TUMBLE_RATE * dead * dead / (dead + 1.2);
-        this.bodyQ.multiply(this.rollQ.setFromAxisAngle(X, tumble));
-        this.dir.copy(Z).applyQuaternion(this.bodyQ);
-      }
-      this.ex.copy(X).applyQuaternion(this.bodyQ);
-      this.ey.copy(Y).applyQuaternion(this.bodyQ);
-      // Thrusters are hardware-sized: they read up close and are gone by
-      // the time the whole body is a few pixels (the faction diamond's range).
-      // The round is modelled in kit units like the hulls: tk scene km per
-      // kit unit here (render/Scale.js: a nominal hull's scale at this point)
-      const tk = this.torpK(tr, st, this.a);
-      const bodyPx = 1.8 * tk / this.pixelAt(this.a);
-      const vis = disabled ? 0 : THREE.MathUtils.smoothstep(bodyPx, 5, 16);
-      pulsesAt(th, st, tr.seed * PULSE.period, this.pulses, this.gimbal);
-      // Gimbal: the bell exit swings toward the side the nose is pushed.
-      const g = power > 0 ? this.gimbal.angle : 0;
-      const gx = g * (this.gimbal.x * this.ex.x + this.gimbal.y * this.ex.y + this.gimbal.z * this.ex.z);
-      const gy = g * (this.gimbal.x * this.ey.x + this.gimbal.y * this.ey.y + this.gimbal.z * this.ey.z);
-      if (mf > 0.3) this.bodies.add(this.a, this.bodyQ, gx, gy, tk);
-      if (power > 0) {
-        const terminal = power > 0.9;
-        // Terminal burn light-off: the moment guidance dumps the remaining
-        // delta-v is an event - a hard flash and a ring thrown off the bell
-        if (tr.terminalAt === undefined) tr.terminalAt = this.terminalStart(tr);
-        const kick = time - tr.terminalAt;
-        if (kick >= 0 && kick < TERMINAL_KICK_S) {
-          const kf = 1 - kick / TERMINAL_KICK_S;
-          this.b.copy(this.a).addScaledVector(this.dir, (ENGINE.pivot - ENGINE.bell) * tk);
-          this.flashes.add(this.b, this.dir, (0.7 + kick * 1.2) * tk, 2.4 * kf * kf * kf, 1, tr.seed);
-          this.flashes.add(this.b, this.dir, (0.3 + kick * 5.5) * tk, 1.5 * kf * kf, 0, tr.seed);
-        }
-        const thr = th.tele ? (throttleAt(th, st) ?? 1) : 1;
-        // A 5% trim burn is a flicker, not a 9 km lance.
-        const size = 0.25 + 0.75 * Math.pow(Math.min(1, thr), 0.7);
-        const breathe = 0.96 + 0.04 * Math.sin(time * 11 + tr.seed * 41);
-        // Plume out of the (gimballed) bell exit, along the bell axis.
-        const ga = Math.hypot(gx, gy);
-        this.bellAxis.copy(this.dir).multiplyScalar(-Math.cos(ga));
-        if (ga > 1e-6) this.bellAxis.addScaledVector(this.ex, Math.sin(ga) * gx / ga).addScaledVector(this.ey, Math.sin(ga) * gy / ga);
-        this.b.copy(this.a).addScaledVector(this.dir, ENGINE.pivot * tk).addScaledVector(this.bellAxis, ENGINE.bell * tk);
-        this.c.copy(this.b).addScaledVector(this.bellAxis, (terminal ? 9 : 3.6) * breathe * size * tk);
-        this.ribbons.add(this.b, this.c, (terminal ? 0.5 : 0.24) * size * tk, (terminal ? 1.15 : 0.8) * (0.6 + 0.4 * size) * mf, 3, tr.seed);
-        // Nozzle glow: reads end-on and at ranges where the plume is a line.
-        // (never under ~3 px: the flare is what marks a live round at fleet range)
-        const flarePx = this.pixelAt(this.b) * (terminal ? 3.6 : 2.6);
-        this.flashes.add(this.b, this.bellAxis, Math.max((terminal ? 0.6 : 0.28) * size * tk, flarePx), (terminal ? 1.3 : 0.7) * Math.max(size, 0.6) * mf, 1);
-      }
-      // In its launch sequence the round's cold-gas push is the show: the
-      // puffs read bigger (slow gas, like the hull RCS), and next to a hull
-      // big on screen the unit needs no fleet-range arrow to be found
-      let seqW = 0, nearHull = 0;
-      if (tr.launch?.state) {
-        seqW = time < (tr.ignitionAt ?? Infinity) ? 1 : 0;
-        const ls = this.manager.ships.get(tr.launch.ship);
-        if (ls?.visible) nearHull = THREE.MathUtils.smoothstep((ls.userData.drawn?.length ?? 0) / this.pixelAt(ls.position), 40, 120);
-      }
-      if (vis * mf > 0.01) this.rcsJets(tr, time, vis * mf, tk, 1 + 2.2 * seqW);
-      // Small seeker glint keeps an unpowered body readable at mid range.
-      this.b.copy(this.a).addScaledVector(this.dir, 1.02 * tk);
-      this.flashes.add(this.b, this.dir, 0.045 * tk, (disabled ? 0.06 : 0.18) * mf, 1);
-      // Faction arrowhead at fleet range pointing along the round's travel
-      // (not the Tracks checkpoint diamond), gone once the body resolves.
-      const mark = (1 - THREE.MathUtils.smoothstep(bodyPx, 8, 24)) * (disabled ? 0.4 : 0.9)
-        * (1 - nearHull * launchWeight(time, tr.launch?.t ?? -Infinity, tr.ignitionAt));
-      if (mark > 0) {
-        this.vel.fromArray(this.sample.vel);
-        this.markers.add(this.a, this.vel.lengthSq() > 1 ? this.vel : this.dir, mark * mf, tr.faction, disabled ? 5 : 7);
-      }
+    const th = tr.thrusters;
+    const power = this.burnPower(tr, st, this.sample);
+    tr.power = power;
+    this.bodyRotation(tr, time, this.dir, disabled);
+    if (time >= tr.disabledAt) this.dir.copy(Z).applyQuaternion(this.bodyQ);
+    this.ex.copy(X).applyQuaternion(this.bodyQ);
+    this.ey.copy(Y).applyQuaternion(this.bodyQ);
+    // Thrusters are hardware-sized: they read up close and are gone by
+    // the time the whole body is a few pixels (the faction diamond's range).
+    // The round is modelled in kit units like the hulls: tk scene km per
+    // kit unit here (render/Scale.js: a nominal hull's scale at this point)
+    const tk = this.torpK(tr, st, this.a);
+    const bodyPx = 1.8 * tk / this.pixelAt(this.a);
+    const vis = disabled ? 0 : THREE.MathUtils.smoothstep(bodyPx, 5, 16);
+    pulsesAt(th, st, tr.seed * PULSE.period, this.pulses, this.gimbal);
+    // Gimbal: the bell exit swings toward the side the nose is pushed.
+    const g = power > 0 ? this.gimbal.angle : 0;
+    const gx = g * (this.gimbal.x * this.ex.x + this.gimbal.y * this.ex.y + this.gimbal.z * this.ex.z);
+    const gy = g * (this.gimbal.x * this.ey.x + this.gimbal.y * this.ey.y + this.gimbal.z * this.ey.z);
+    const tick = tickAt(th, st);
+    const thr = th.tele && tick >= 0 ? th.thr[tick] : 1;
+    tr.bodyIndex = -1;
+    tr.drawScale = tk;
+    tr.detail = THREE.MathUtils.smoothstep(bodyPx, 12, 38);
+    if (mf > 0.3) {
+      const heat = bodyPx > 4 ? bellHeatAt(tr, st, tick) : 0;
+      tr.bodyIndex = this.bodies.add(this.a, this.bodyQ, gx, gy, tk, heat, power > 0 ? 0.5 + 0.5 * thr : 0);
     }
-    this.trail(tr, time, Math.min(time, tr.end), TORPEDO_WAKE_S, 18, mf, true, TRAIL_CAP_PX.torpedo);
+    if (power > 0) {
+      const terminal = power > 0.9;
+      // A short ignition transient is keyed to the start of the recorded
+      // tick. Jumping straight to a re-light gives the same growing fan.
+      const rising = th.tele && tick >= 0 && (tick === 0 || !th.thr[tick - 1]);
+      const ramp = rising ? THREE.MathUtils.smoothstep(st - th.start[tick], 0, 0.12) : 1;
+      // Shorten the fan on a trim burn.
+      const size = 0.25 + 0.75 * Math.pow(Math.min(1, thr), 0.7);
+      // Plume out of the (gimballed) bell exit, along the bell axis.
+      const ga = Math.hypot(gx, gy);
+      this.bellAxis.copy(this.dir).multiplyScalar(-Math.cos(ga));
+      if (ga > 1e-6) this.bellAxis.addScaledVector(this.ex, Math.sin(ga) * gx / ga).addScaledVector(this.ey, Math.sin(ga) * gy / ga);
+      this.b.copy(this.a).addScaledVector(this.dir, ENGINE.pivot * tk).addScaledVector(this.bellAxis, ENGINE.bell * tk);
+      tr.nozzle.copy(this.b);
+      tr.exhaust.copy(this.bellAxis);
+      tr.bellTime = time;
+      // A world-space path includes the launcher's velocity. Drawing it
+      // as exhaust produces a second sideways jet during course changes.
+      // Keep both the hot core and the expanding gas on the live bell.
+      if (terminal && tr.terminalAt === undefined) this.indexBurns(tr);
+      const kick = terminal ? time - tr.terminalAt : Infinity;
+      const surge = kick >= 0 ? 1 - THREE.MathUtils.smoothstep(kick, 0, TERMINAL_KICK_S) : 0;
+      const length = (terminal ? 9.5 : 4.3) * size * (1 + 0.17 * surge) * (0.12 + 0.88 * ramp);
+      // The soft skirt spreads far beyond the bright centre. Keep the
+      // opening angle steady even while the fan is growing at ignition.
+      const radius = ENGINE.exitRadius + length * 0.36;
+      const pixel = this.pixelAt(this.b);
+      const gain = (terminal ? 1.34 : 1) * (0.5 + 0.5 * size) * mf * (1 + 0.2 * surge);
+      // Resolve the volume even if the projected axis is a single point.
+      // Only a distant fan small enough for a fleet marker uses a strip.
+      const volume = THREE.MathUtils.smoothstep(radius * tk / pixel, 5, 12);
+      this.plumes.add(this.b, this.bellAxis, length * tk, ENGINE.exitRadius * tk, radius * tk, gain * volume, tr.seed);
+      if (volume < 1) {
+        this.c.copy(this.b).addScaledVector(this.bellAxis, length * tk);
+        const neck = ENGINE.exitRadius / radius;
+        this.ribbons.add(this.b, this.c, radius * tk, gain * (1 - volume), 3, tr.seed, neck, neck);
+      }
+      const marker = bellMarker(tk, pixel) * Math.max(size, 0.6) * mf;
+      this.flashes.add(this.b, this.bellAxis, pixel * (terminal ? 3.6 : 2.6), (terminal ? 1.25 : 0.95) * marker, 5);
+    }
+    // In its launch sequence the round's cold-gas push is the show: the
+    // puffs read bigger (slow gas, like the hull RCS), and next to a hull
+    // big on screen the unit needs no fleet-range arrow to be found
+    let seqW = 0, nearHull = 0;
+    if (tr.launch?.state) {
+      seqW = time < (tr.ignitionAt ?? Infinity) ? 1 : 0;
+      const ls = this.manager.ships.get(tr.launch.ship);
+      if (ls?.visible) nearHull = THREE.MathUtils.smoothstep((ls.userData.drawn?.length ?? 0) / this.pixelAt(ls.position), 40, 120);
+    }
+    if (vis * mf > 0.01) this.rcsJets(tr, time, vis * mf, tk, 1 + 2.2 * seqW);
+    // Small seeker glint keeps an unpowered body readable at mid range.
+    this.b.copy(this.a).addScaledVector(this.dir, 1.02 * tk);
+    this.flashes.add(this.b, this.dir, 0.045 * tk, (disabled ? 0.06 : 0.18) * mf * (1 - tr.detail), 1);
+    // Faction arrowhead at fleet range pointing along the round's travel
+    // (not the Tracks checkpoint diamond), gone once the body resolves.
+    const mark = (1 - THREE.MathUtils.smoothstep(bodyPx, 8, 24)) * (disabled ? 0.4 : 0.9)
+      * (1 - nearHull * launchWeight(time, tr.launch?.t ?? -Infinity, tr.ignitionAt));
+    if (mark > 0 && !this.manager.cleanView) {
+      this.vel.fromArray(this.sample.vel);
+      this.markers.add(this.a, this.vel.lengthSq() > 1 ? this.vel : this.dir, mark * mf, tr.faction, disabled ? 5 : 7);
+    }
   }
 
-  /**
-   * Battle time a torpedo's terminal burn lights (first recorded sample at
-   * terminal power), Infinity when it never does. From the recording alone,
-   * cached on the track.
-   */
-  terminalStart(tr) {
-    const probe = this.termProbe || (this.termProbe = makeSample());
-    for (let i = 0; i < tr.samples.length; i++) {
-      const t = tr.samples[i].t;
-      if (t >= tr.end) break;
-      this.timeline.sample(tr, t, probe);
-      const s = probe.state;
-      if (!s || s.disabled || t >= tr.disabledAt) continue;
-      let range = Infinity, closure = 0;
-      const target = this.timeline.ships.get(s.target);
-      if (target && sampleTrack(target, t, this.shipSample)) {
-        this.t1.fromArray(this.shipSample.pos).sub(this.t2.fromArray(probe.pos));
-        range = this.t1.length();
-        this.t2.fromArray(probe.vel).sub(this.s3.fromArray(this.shipSample.vel));
-        closure = range > 0 ? this.t2.dot(this.t1) / range : 0;
-      }
-      if (torpedoPower(s, probe.next, probe.dt, range, closure, false) > 0.9) return t;
+  burnPower(tr, t, probe) {
+    const s = probe.state;
+    if (!s || s.disabled || t >= tr.disabledAt || t < tr.ignitionAt) return 0;
+    // The sample ending the tick owns the burn, including the very first
+    // tick of a track whose launch predates its first frame.
+    if (t >= tr.samples.at(-1).t) return 0;  // no recorded tick after the final sample
+    const b = t < tr.samples[0].t ? s : probe.next;
+    let range = Infinity, closure = 0;
+    const target = this.timeline.ships.get(s.target);
+    if (b.term === undefined && target && sampleTrack(target, t, this.shipSample)) {
+      this.t1.fromArray(this.shipSample.pos).sub(this.t2.fromArray(probe.pos));
+      range = this.t1.length();
+      this.t2.fromArray(probe.vel).sub(this.s3.fromArray(this.shipSample.vel));
+      closure = range > 0 ? this.t2.dot(this.t1) / range : 0;
     }
-    return Infinity;
+    return torpedoPower(s, b, probe.dt, range, closure);
+  }
+
+  // Seekable cues come only from lit intervals, never a future outcome.
+  indexBurns(tr) {
+    const probe = this.termProbe || (this.termProbe = makeSample());
+    tr.terminalAt = Infinity;
+    tr.firstBurnAt = Infinity;
+    for (let i = -1; i < tr.samples.length - 1; i++) {
+      const t = i < 0 ? tr.start : tr.samples[i].t;
+      if (t >= tr.end || t >= tr.disabledAt) break;
+      if (t >= tr.samples[i + 1].t) continue;
+      this.timeline.sample(tr, t, probe);
+      const power = this.burnPower(tr, t, probe);
+      if (power > 0) tr.firstBurnAt = Math.min(t, tr.firstBurnAt);
+      if (power > 0.9) {
+        tr.terminalAt = t;
+        break;
+      }
+    }
+  }
+
+  burnCues(terminal) {
+    const cues = [];
+    for (const tr of this.torpedoes) {
+      if (tr.terminalAt === undefined) this.indexBurns(tr);
+      const t = terminal ? tr.terminalAt : tr.firstBurnAt;
+      if (Number.isFinite(t)) cues.push({ id: tr.id, t, terminal });
+    }
+    return cues.sort((a, b) => a.t - b.t);
+  }
+
+  // Use the same launcher offset and final surface correction as the mesh.
+  burnPose(id, time, position, axis, rotation) {
+    const tr = this.timeline?.torpedoes.get(id);
+    if (!tr || time < tr.start || time >= tr.end) return false;
+    if (tr.impact && time >= tr.end - TERMINAL_BEND_S - 0.5) this.surfaceImpact(tr);
+    else if (tr.pass) this.passScale(tr);
+    this.timeline.sample(tr, time, this.probe);
+    this.point(position, this.probe);
+    this.torpPoint(tr, time, position, this.probe);
+    this.noseAt(tr, time, this.probe, axis);
+    if (rotation) rotation.copy(this.bodyRotation(tr, time, axis, this.probe.state.disabled));
+    return true;
   }
 
   /**
@@ -702,7 +750,35 @@ export class Projectiles {
     return tr?.visible ? tr.position : null;
   }
 
+  // Place the patch on the actual displayed triangle. After the beam
+  // switches off, evaluate its last contact in the round's local frame.
+  scorchAt(tr, seg, time) {
+    const at = Math.min(time, seg.end + 1);
+    this.timeline.sample(tr, at, this.history);
+    this.noseAt(tr, at, this.history, this.axis);
+    const q = this.bodyRotation(tr, at, this.axis, this.history.state.disabled);
+    if (time >= seg.end + 1) {
+      const source = this.timeline.ships.get(seg.shipId);
+      if (!source || !sampleTrack(source, at, this.shipSample)) return false;
+      this.dir.fromArray(this.history.pos).sub(this.t1.fromArray(this.shipSample.pos)).normalize();
+    }
+    const localDir = this.t1.copy(this.dir).applyQuaternion(this.q2.copy(q).invert());
+    const warm = THREE.MathUtils.smoothstep(at - seg.start, 0, DWELL_GLOW_S);
+    const fade = 1 - (time - at) / SCORCH_FADE_S;
+    const heat = (0.48 + 0.52 * warm) * fade * tr.detail;
+    if (!this.bodies.scorch(tr.bodyIndex, localDir, heat, this.d)) return false;
+    this.d.applyQuaternion(q);
+    return true;
+  }
+
   beam(seg, time) {
+    const torpedo = seg.targetType === 'torpedo';
+    const age = time - (seg.end + 1);
+    if (age >= 0 && age < SCORCH_FADE_S && torpedo) {
+      const tr = this.timeline.torpedoes.get(seg.targetId);
+      if (tr?.visible && tr.detail && tr.bodyIndex >= 0) this.scorchAt(tr, seg, time);
+      return;
+    }
     const intensity = beamPulse(time, seg.start, seg.end, seg.visualSeed);
     if (intensity <= 0) return;
     const ship = this.manager.ships.get(seg.shipId);
@@ -711,7 +787,6 @@ export class Projectiles {
     const W = ship.userData.size?.width || 2, L = ship.userData.size?.length || 8;   // kit units
     const hk = this.shipK(ship);   // the hull's draw scale: mounts are kit-unit points on it
     const seed = seg.visualSeed;
-    const torpedo = seg.targetType === 'torpedo';
     const tr = torpedo ? this.timeline.torpedoes.get(seg.targetId) : this.timeline.slugs.get(seg.targetId);
     let mount = this.pdMount(seg, ship);
     if (mount) {
@@ -748,28 +823,34 @@ export class Projectiles {
     }
     this.dir.subVectors(target, this.a).normalize();
     // Burn spot on the facing surface of the round, not hidden at its centre.
-    const rk = this.freeK(target);   // the round's own draw scale
-    this.surfaceOffset(tr, torpedo, time, this.d).multiplyScalar(rk);
+    const rk = torpedo ? tr.drawScale : this.freeK(target);
+    const marked = torpedo && tr.detail && tr.bodyIndex >= 0 && this.scorchAt(tr, seg, time);
+    if (!marked) this.surfaceOffset(tr, torpedo, time, this.d);
+    this.d.multiplyScalar(rk);
     this.b.copy(target).add(this.d);
     this.beamRibbon(this.a, this.b, 0.85 * intensity, seed, hk);
-    // emitter glint at the lens, and the burn spot on the round: the laser's
-    // green over a white-hot contact point (the ablation sparks follow below)
+    // Only the lens keeps a green glint on a resolved torpedo shot.
     this.flashes.add(this.a, this.dir, 0.2 * hk, 0.7 * intensity, 6, seed);
-    // Ablation glow builds over the dwell: the skin goes from a spark to a
-    // white-hot patch before the round lets go
+    const marker = marked ? 1 - tr.detail : 1;
     const dwell = THREE.MathUtils.clamp((time - seg.start) / Math.max(DWELL_GLOW_S, seg.end - seg.start), 0, 1);
-    this.flashes.add(this.b, this.dir, 0.2 * (1 + 0.9 * dwell) * rk, 0.75 * intensity * (0.55 + 0.95 * dwell), 2, seed);
-    this.flashes.add(this.b, this.dir, 0.3 * (1 + 0.5 * dwell) * rk, 0.6 * intensity, 6, seed);
+    this.flashes.add(this.b, this.dir, 0.2 * (1 + 0.9 * dwell) * rk, 0.75 * intensity * (0.55 + 0.95 * dwell) * marker, 2, seed);
+    this.flashes.add(this.b, this.dir, 0.3 * (1 + 0.5 * dwell) * rk, 0.6 * intensity * marker, 6, seed);
     // Fixed birth cadence, sampled analytically; direct seeks retain spray.
     const cadence = 0.09, tick = Math.floor((time - seg.start) / cadence);
     this.dir.negate();
     for (let j = 0; j < 3; j++) {
       if (tick - j < 0) break;
       const age = time - (seg.start + (tick - j) * cadence);
-      this.timeline.sample(tr, time - age, this.history);
-      this.point(this.c, this.history).add(this.d);
-      this.vel.fromArray(this.history.vel).multiplyScalar(SCALE);
-      this.sparks(this.c, this.dir, this.vel, age, 0.28, 0.4 * rk, seed + (tick - j) * 0.013, 4, intensity);
+      if (marked) {
+        // Keep the brief spray local to the patch. Extrapolating the last
+        // frame's velocity can put sparks behind the bell during a turn.
+        this.sparks(this.b, this.dir, ORIGIN, age, 0.14, 0.15 * rk, seed + (tick - j) * 0.013, 3, 0.65 * intensity);
+      } else {
+        this.timeline.sample(tr, time - age, this.history);
+        this.point(this.c, this.history).add(this.d);
+        this.vel.fromArray(this.history.vel).multiplyScalar(SCALE);
+        this.sparks(this.c, this.dir, this.vel, age, 0.28, 0.4 * rk, seed + (tick - j) * 0.013, 4, intensity);
+      }
     }
   }
 
@@ -1168,16 +1249,17 @@ export class Projectiles {
     this.axis.set(0, 0, 0); // centre already advected; sparks get no base velocity
     if (k === 'ignition' && m.track.launch?.state) { this.release(m, age); return; }
     if (k === 'ignition' || k === 'burnout') {
-      // Motor light-off / flame-out at the nozzle: a short stuttering flare.
+      // Older recordings use a brief fleet-scale ignition / burnout cue.
+      const px = this.pixelAt(this.a);
+      const marker = bellMarker(mk, px);
       if (k === 'ignition') {
         // Launch: at the (lifted) tube exit so the hull does not hide it.
-        this.flashes.add(this.a, this.dir, (0.5 + age * 2) * mk, 1.6 * Math.exp(-age * 6) * life, 1, m.seed);
-        this.flashes.add(this.a, this.dir, (0.3 + age * 3) * mk, 0.9 * life * life, 0, m.seed);
+        this.flashes.add(this.a, this.dir, 3 * px, 1.6 * Math.exp(-age * 6) * life * marker, 1, m.seed);
         return;
       }
       this.a.addScaledVector(this.dir, (ENGINE.pivot - ENGINE.bell) * mk);
       const stutter = 0.55 + 0.45 * Math.sin(age * 70 + m.seed * 9);
-      this.flashes.add(this.a, this.dir, (0.3 + age * 1.6) * mk, 1.3 * Math.exp(-age * 7) * life * stutter, 1, m.seed);
+      this.flashes.add(this.a, this.dir, 3 * px, 1.3 * Math.exp(-age * 7) * life * stutter * marker, 1, m.seed);
       return;
     }
     if (k === 'seeker') {
@@ -1187,7 +1269,8 @@ export class Projectiles {
       this.sparks(this.a, this.dir, this.axis, age, IMPACT_LIFE, 0.5 * mk, m.seed, 14, 1);
       return;
     }
-    let scale = (k === 'hit' ? Math.min(2.1, 0.5 + Math.pow(Math.max(1, m.energy || 1), 0.3) * 0.3) : 0.9) * mk;
+    const energy = mark?.energy ?? (Number.isFinite(m.energy) ? m.energy : 1);
+    let scale = (k === 'hit' ? Math.min(2.1, 0.5 + Math.pow(Math.max(0, energy), 0.3) * 0.3) : 0.9) * mk;
     const flash = Math.exp(-age * 9) * life;
     if (k !== 'hit') {
       // Interception: a small sharp pop - a white pinpoint, a thin ring
@@ -1203,13 +1286,14 @@ export class Projectiles {
     // swallow a corvette), but never under a few pixels so a hit still
     // reads as a star at fleet range.
     const W = (struck?.userData.drawn || struck?.userData.size)?.width ?? 2 * mk;
-    scale = Math.min(scale, W * (m.track.lift ? 0.7 : 0.55));
+    const gain = mark?.impactGain ?? 1;
+    scale = Math.min(scale * gain, W * (m.track.lift ? 0.7 : 0.55));
     const px = this.pixelAt(this.a);
-    this.flashes.add(this.a, this.dir, Math.max(scale * (0.55 + age * 2.5), px * 4.5 * life), flash * 2.2, 2, m.seed);
-    this.flashes.add(this.a, this.dir, Math.max(scale * 0.3, px * 1.5), 2.5 * Math.exp(-age * 30), 1, m.seed);
+    this.flashes.add(this.a, this.dir, Math.max(scale * (0.55 + age * 2.5), px * 4.5 * life), flash * 2.2 * gain, 2, m.seed);
+    this.flashes.add(this.a, this.dir, Math.max(scale * 0.3, px * 1.5), 2.5 * gain * Math.exp(-age * 30), 1, m.seed);
     if (mark?.penetrated) {
       // Through the armour: a white-hot spall jet straight back out of the hole
-      this.flashes.add(this.a, this.dir, scale * 0.45, 3.2 * Math.exp(-age * 14) * life, 1, m.seed + 0.5);
+      this.flashes.add(this.a, this.dir, scale * 0.45, 3.2 * gain * Math.exp(-age * 14) * life, 1, m.seed + 0.5);
       this.sparks(this.a, this.dir, this.axis, age, IMPACT_LIFE, scale * 1.3, m.seed, 34, 1, 3.2);
     } else if (mark?.strike === 'graze') {
       // Skid: the spray fans along the plating in the round's direction of travel
@@ -1256,27 +1340,30 @@ export class Projectiles {
   }
 
   /**
-   * Torch light-off of a sequence round (torpedo_ignition): a hard white
-   * flash at the bell and a ring thrown off it - the round's hot moment, in
-   * the spirit of the ship torch's light-off flash - and, when it lights
-   * close to its own hull (own_gap_m), one of the pool lights so the hull
-   * and its rack catch the light for a blink.
+   * A distant blink at light-off. Nearby racks catch the light via one
+   * of the pooled lights when the camera is back on the launcher.
    */
   lightoff(m, age) {
     const tr = m.track;
     const tk = this.torpK(tr, m.time + age, this.a);
     const life = 1 - age / IMPACT_LIFE;
-    this.b.copy(this.a).addScaledVector(this.dir, (ENGINE.pivot - ENGINE.bell) * tk);
-    this.t1.copy(this.dir).negate();
+    if (Math.abs(tr.bellTime - (m.time + age)) < 1e-6) {
+      this.b.copy(tr.nozzle);
+      this.t1.copy(tr.exhaust);
+    } else {
+      this.b.copy(this.a).addScaledVector(this.dir, (ENGINE.pivot - ENGINE.bell) * tk);
+      this.t1.copy(this.dir).negate();
+    }
     const px = this.pixelAt(this.b);
-    this.flashes.add(this.b, this.t1, Math.max((1.1 + age * 3) * tk, px * 3), 2.8 * Math.exp(-age * 9) * life, 1, m.seed);
-    this.flashes.add(this.b, this.t1, (0.5 + age * 9) * tk, 1.3 * life * life, 0, m.seed);
+    const marker = bellMarker(tk, px);
+    if (!marker) return;
+    this.flashes.add(this.b, this.t1, px * 3, 2.3 * Math.exp(-age * 11) * life * marker, 1, m.seed);
     const gap = tr.ignition?.gapM;
     const ship = this.manager.ships.get(tr.launch?.ship);
     if (ship?.visible && Number.isFinite(gap)) {
       const near = Math.max(0, Math.min(1, (260 - gap) / 200));
       const kt = trueK(ship.userData.shipType), ks = this.shipK(ship);
-      if (near > 0 && kt > 0) this.offerPop(this.b, 46 * near * Math.exp(-age * 7), 3 * Math.max(gap, 40) / 1000 / kt, ks);
+      if (near > 0 && kt > 0) this.offerPop(this.b, 46 * near * Math.exp(-age * 7) * marker, 3 * Math.max(gap, 40) / 1000 / kt, ks);
     }
   }
 
@@ -1345,8 +1432,9 @@ export class Projectiles {
     this.trace = null; this.timeline = null;
     this.events = null; this.slugs = null; this.torpedoes = null; this.beams = null;
     this.ribbons.begin(0); this.ribbons.end();
+    this.plumes.begin(0); this.plumes.end();
     this.flashes.begin(0); this.flashes.end(); this.markers.begin(0); this.markers.end();
     this.bodies.begin(); this.bodies.end();
   }
-  dispose() { this.clear(); this.ribbons.dispose(); this.flashes.dispose(); this.markers.dispose(); this.bodies.dispose(); }
+  dispose() { this.clear(); this.ribbons.dispose(); this.plumes.dispose(); this.flashes.dispose(); this.markers.dispose(); this.bodies.dispose(); }
 }

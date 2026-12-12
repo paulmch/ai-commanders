@@ -87,7 +87,11 @@ exchanges) before finalizing.
 MANEUVERS (tell captains which to use):
 - INTERCEPT: burn straight at the target; it never brakes, so it ends in a pass at full
   closure (with standoff_km it closes, flips and holds that range)
-- EVADE: Threat-aware defense - jinks vs guns, RUNS/PRESENTS vs torpedoes. With no threat
+- EVADE holds throttle and weaves around the initial nose direction by default.
+  burn_mode=auto selects the variable-throttle autopilot.
+- Fixed headings turn first by default. For an emergency turn use burn_mode=continuous.
+  Each ship burns through its turn at the requested throttle without formation matching.
+- Auto EVADE: Threat-aware defense - jinks vs guns, RUNS/PRESENTS vs torpedoes. With no threat
   it weaves around the ship's CURRENT course: it never chases and never brakes, so an
   EVADE order does not stop a merge. The evade overlay (evade full/dodge on another
   order) on an order that BURNS keeps the burn and, while rounds are inbound or enemy
@@ -102,13 +106,13 @@ MANEUVERS (tell captains which to use):
   leaves the line to burn away. Measured (seeded, 24 runs each): a destroyer burning
   across the line of fire of 3 gun ships 120-200 km off (nose already on its heading)
   burned on its order 98% of the time under fire and took 12% of the rounds fired at it,
-  39% without the overlay; a dreadnought (a narrower, slower swing) 47% against 51%. A
+  37% without the overlay; a dreadnought (a narrower, slower swing) 47% against 50%. A
   destroyer burning straight away from 2 gun ships 150 km off took 36% of the rounds
-  (43% without), on the tail and flank; tail hits wreck the drive, and a damaged drive
-  dodges far less (13% of rounds hit while it was intact, 56% after): it was lost in 10
-  of 24 runs with the overlay, 22 of 24 without. A destroyer cancelling 2 km/s of
-  closure with its nose still on the enemy: closing at 1.7 km/s after 60 s with the
-  overlay, 1.7 without it (lost in 4 and 18 of 24 runs). On an order that does not
+  (36% without), on the tail and flank; tail hits wreck the drive, and a damaged drive
+  dodges far less (13% of rounds hit while it was intact, 55% after): it was lost in 11
+  of 24 runs with the overlay, 24 of 24 without. A destroyer cancelling 2 km/s of
+  closure with its nose still on the enemy: closing at 1.67 km/s after 60 s with the
+  overlay, 1.75 without it (lost in 1 and 16 of 24 runs). On an order that does not
   burn (PADLOCK, MAINTAIN, throttle 0) the overlay flies the drive: jinks at full
   throttle, TANK (half throttle) or BRACE (drive off).
 - BRAKE: burn against the ship's own (world-frame) velocity
@@ -117,7 +121,7 @@ MANEUVERS (tell captains which to use):
   (MAINTAIN and PADLOCK never burn: throttle does not apply to them - but given WITH a
   heading, MAINTAIN, or PADLOCK at throttle > 0, flies that HEADING at the throttle instead)
 - HEADING (issue_order heading={{x,y,z}}, throttle): fly a WORLD-frame direction - the ship
-  turns onto it, then burns (the drive thrusts along the NOSE). throttle 0 = attitude only
+  turns onto it, then burns by default (the drive thrusts along the NOSE). throttle 0 = attitude only
   (nose turns, no burn, e.g. spinals back on the enemy). Applied directly to the ship.
 
 === RANGE CONTROL (Newtonian) ===
@@ -324,10 +328,10 @@ GUNNERY:
 # Spinal Coiler Mk3 hits to kill a fresh hull on one facing
 # (scripts/calculate_shots_to_kill.simulate_shots_to_kill; docs/ships.md).
 FACING_SPINAL_HITS_TO_KILL = (
-    ("battlecruiser", 39, 18, 10),
-    ("destroyer", 35, 14, 9),
-    ("frigate", 21, 14, 6),
-    ("battleship", 54, 23, 14),
+    ("battlecruiser", 36, 13, 9),
+    ("destroyer", 32, 10, 8),
+    ("frigate", 18, 10, 5),
+    ("battleship", 49, 18, 12),
 )
 # Seeded battles, all guns pooled: (class, nose pen %, nose hull GJ/hit, flank pen %,
 # flank hull GJ/hit). Only classes whose nose-vs-flank order held under BOTH
@@ -1375,8 +1379,8 @@ def _inbound_lines(snapshot: Any, inbound: List[Any], indent: str) -> List[str]:
             nez = ""
             if inside:
                 k = sum(1 for v in inside if v)
-                nez = (" - inside NEZ: cannot be outrun, EVADE presents armor" if k == len(inside)
-                       else " - can still be outrun: EVADE runs" if k == 0
+                nez = (" - inside NEZ: cannot be outrun, auto EVADE presents armor" if k == len(inside)
+                       else " - can still be outrun: auto EVADE runs" if k == 0
                        else f" - {k}/{len(inside)} inside NEZ")
             lines.append(f"{indent}{n}x torpedo -> {_lbl(snapshot, target)} from {_sources(snapshot, rs)}: "
                          f"{_span_text([r.range_km for r in rs])} km, ETA {_span_text([r.eta_s for r in rs])} s, "
@@ -1421,7 +1425,7 @@ def _format_ordnance(snapshot: Any) -> str:
         lines.extend(f"  {line}" for line in defence)
     if inbound:
         ships = sorted({r.threat_id for r in inbound}, key=lambda s: (len(s), s))
-        lines.append("  EVADE makes the engine dodge (slugs, dead rounds), RUN or PRESENT armor "
+        lines.append("  Auto EVADE makes the engine dodge (slugs, dead rounds), RUN or PRESENT armor "
                      "(torpedoes) for: " + ", ".join(_lbl(snapshot, s) for s in ships))
     else:
         lines.append("  none - nothing in flight is on course for your hulls; no EVADE needed for ordnance")
@@ -1680,7 +1684,9 @@ def format_admiral_turn_state(
                      (f", checkpoint {cp}" if cp else ""))
                   + (f" - these orders run until T+{until:.0f}s" if until > snapshot.timestamp
                      else " - the battle ends now: these orders are not flown"))
-        if getattr(snapshot, "score_line", ""):
+        if _text_attr(snapshot, "objective_line"):
+            header += "\n" + snapshot.objective_line
+        elif getattr(snapshot, "score_line", ""):
             header += "\n" + snapshot.score_line
     else:
         header = "(no live data)"
@@ -1814,7 +1820,7 @@ def build_admiral_situation_brief(snapshot: Any) -> str:
     """Compact live picture for the admiral's replies to captains."""
     if snapshot is None:
         return ""
-    blocks = [_format_geometry(snapshot), _format_threat_table(snapshot)]
+    blocks = [_text_attr(snapshot, "objective_line"), _format_geometry(snapshot), _format_threat_table(snapshot)]
     inbound = _format_ordnance(snapshot)
     if inbound:
         blocks.append(inbound.split("\nYOURS:")[0])
@@ -1925,6 +1931,9 @@ def build_admiral_ship_order_messages(
         personality_line=f"\nYOUR PERSONALITY: {personality}" if personality else "")
 
     parts = []
+    objective = view.get("objective") or _text_attr(snapshot, "objective_line")
+    if objective:
+        parts.append(objective)
     if standing_plan:
         parts.append(f"YOUR STANDING BATTLE PLAN (keep this order consistent with it):\n\"{standing_plan}\"")
     if fleet_directive:

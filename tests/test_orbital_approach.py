@@ -4,6 +4,7 @@ the Pre-Battle Reactive Orbital Approach Phase, and the Orbital Relay Objective.
 """
 
 import json
+from types import SimpleNamespace
 import pytest
 
 from src.combat import (
@@ -152,6 +153,22 @@ def _make_fleet_def(faction, specs):
 
 
 class TestOrbitalApproachPhase:
+    def test_scoring_clips_both_edges_of_each_completed_tick(self):
+        tracker = ObjectiveTracker(OrbitalObjective(scoring_window_s=2.5), 10.0)
+        ships = [SimpleNamespace(faction="alpha", ship_type="cruiser", position=Vector3D(0, 0, 0))]
+        for flag in ("is_destroyed", "is_dying", "is_surrendered"):
+            ships.append(SimpleNamespace(faction="beta", ship_type="cruiser",
+                                         position=Vector3D(0, 0, 0), **{flag: True}))
+        tracker.update(7.5, 1, ships)
+        assert tracker.scoring_elapsed_s == 0
+        tracker.update(8, 0.5, ships)
+        tracker.update(11, 3, ships)
+        tracker.update(12, 1, ships)
+        assert tracker.scoring_elapsed_s == 2.5
+        assert tracker.alpha_point_seconds == 29 * 2.5
+        assert tracker.beta_point_seconds == 0
+        assert "SCORING CLOSED" in tracker.format_tactical_status(10, ships)
+
     def test_speed_scaled_handoff_preserves_decision_cadence(self):
         assert effective_handoff_range_km(4.0) == pytest.approx(550.0)
         assert effective_handoff_range_km(7.0) == pytest.approx(550.0)
@@ -343,6 +360,12 @@ class TestOrbitalApproachPhase:
         rec = load_recording(result.recording_file)
         assert "approach_phase" in rec["provenance"]
         assert "objective_result" in rec["provenance"]
+        score = rec["provenance"]["objective_result"]
+        assert score["scoring_elapsed_s"] <= 180
+        assert rec["sim_trace"][0]["relay_pt_s"] == [0, 0]
+        assert rec["sim_trace"][-1]["relay_pt_s"] == pytest.approx(
+            [score["alpha_point_seconds"], score["beta_point_seconds"]], abs=0.05)
+        assert rec["provenance"]["approach_phase"]["ship_point_costs"]["cruiser"] == 29
         tracks = rec["provenance"]["approach_phase"].get("group_tracks", {})
         assert "alpha:main" in tracks and len(tracks["alpha:main"]) >= 3
         assert tracks["alpha:main"][0]["t"] == 0.0

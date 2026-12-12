@@ -192,7 +192,7 @@ class _SimTorpedoMixin:
         best_time = 0.0
         for candidate in candidates:
             ok, t_intercept, fuel_left = torp.can_intercept(
-                candidate.position, candidate.velocity
+                candidate.position, self._sweep_velocity(candidate)
             )
             if not ok or t_intercept > self.RETARGET_MAX_INTERCEPT_S:
                 continue
@@ -493,17 +493,17 @@ class _SimTorpedoMixin:
         velocity only), else / when that would coast, the line of sight."""
         if torp.guidance_mode == GuidanceMode.COLLISION:
             command = TorpedoGuidance().update_collision_guidance(
-                torp, target.position, target.velocity, dt)
+                torp, target.position, self._sweep_velocity(target), dt)
             if (command.throttle > 0 and not command.use_rcs
                     and command.direction.magnitude > 0.01):
                 return command.direction.normalized()
-        los = (target.position - target.velocity * dt) - torp.position
+        los = (target.position - self._sweep_velocity(target) * dt) - torp.position
         return los.normalized() if los.magnitude > 0 else torp.launch_seq.nose
 
     def _launch_los(self, torp: Torpedo, target: ShipCombatState, dt: float) -> Vector3D:
         """Unit line of sight from the round to its target, both at the start
         of the tick (the target rolled back, as the guidance does)."""
-        los = (target.position - target.velocity * dt) - torp.position
+        los = (target.position - self._sweep_velocity(target) * dt) - torp.position
         return los.normalized() if los.magnitude > 0 else Vector3D(1.0, 0.0, 0.0)
 
     def _release_torpedo(self, torp_flight: TorpedoInFlight, seq: Any, reason: str,
@@ -604,10 +604,11 @@ class _SimTorpedoMixin:
                         continue
                     # The ship-update loop already moved candidates to their
                     # end-of-step positions; roll back for the swept CPA.
-                    cand_pos_t0 = candidate.position - candidate.velocity * dt
+                    cand_vel = self._sweep_velocity(candidate)
+                    cand_pos_t0 = candidate.position - cand_vel * dt
                     tca_s, cpa_dist = self._calculate_time_to_closest_approach(
                         disabled_prev_pos, torp.velocity,
-                        cand_pos_t0, candidate.velocity
+                        cand_pos_t0, cand_vel
                     )
                     if tca_s < 0 or tca_s > dt:
                         continue  # CPA not inside this step's swept segment
@@ -626,7 +627,7 @@ class _SimTorpedoMixin:
                     # end-of-step position: on the step that holds the CPA
                     # the round is already past the hull, so that bearing
                     # made the aspect depend on where in dt the CPA fell.
-                    approach_dir = candidate.velocity - torp.velocity
+                    approach_dir = cand_vel - torp.velocity
                     if approach_dir.magnitude > 1e-6:
                         angle_to_forward = math.degrees(
                             candidate.forward.angle_to(approach_dir.normalized()))
@@ -645,7 +646,7 @@ class _SimTorpedoMixin:
                         struck_cpa_m = cpa_dist
                         struck_offset = (
                             (disabled_prev_pos + torp.velocity * tca_s)
-                            - (cand_pos_t0 + candidate.velocity * tca_s)
+                            - (cand_pos_t0 + cand_vel * tca_s)
                         )
 
                 # Track closest approach to the original target for metrics.
@@ -654,9 +655,10 @@ class _SimTorpedoMixin:
                 # falls back to the nearest live hull - which is also the
                 # right quantity for deciding when it has left the battle.
                 if target is not None:
-                    tgt_pos_t0 = target.position - target.velocity * dt
+                    tgt_vel = self._sweep_velocity(target)
+                    tgt_pos_t0 = target.position - tgt_vel * dt
                     tgt_tca_s, tgt_cpa = self._calculate_time_to_closest_approach(
-                        disabled_prev_pos, torp.velocity, tgt_pos_t0, target.velocity
+                        disabled_prev_pos, torp.velocity, tgt_pos_t0, tgt_vel
                     )
                     if (0 <= tgt_tca_s <= dt
                             and tgt_cpa < torp_flight.min_distance_to_target):
@@ -711,14 +713,14 @@ class _SimTorpedoMixin:
 
             # Store previous position for sweep detection
             prev_pos = Vector3D(torp.position.x, torp.position.y, torp.position.z)
-            prev_target_pos = Vector3D(target.position.x, target.position.y, target.position.z)
+            sweep_vel = self._sweep_velocity(target)
 
             # Update torpedo with appropriate guidance mode
             if torp.guidance_mode == GuidanceMode.COLLISION:
                 # COLLISION guidance: align relative velocity with LOS
                 guidance = TorpedoGuidance()
                 command = guidance.update_collision_guidance(
-                    torp, target.position, target.velocity, dt
+                    torp, target.position, sweep_vel, dt
                 )
                 # Right after ignition the fixed main engine pushes along the
                 # nose, which turns at its limits onto the command
@@ -749,6 +751,7 @@ class _SimTorpedoMixin:
                     else:
                         # Use main engine
                         torp.apply_thrust(command.direction, dt, command.throttle)
+                        torp.last_terminal_burn = command.terminal_burn and torp.last_main_throttle > 0
                         dv_used = dv_before - torp.remaining_delta_v_kps
                         torp_flight.main_engine_dv_used_kps += dv_used
 
@@ -770,7 +773,7 @@ class _SimTorpedoMixin:
                 # Create guidance system and get command
                 guidance = TorpedoGuidance()
                 command = guidance.update_smart_guidance(
-                    torp, target.position, target.velocity, target_accel_g, dt
+                    torp, target.position, sweep_vel, target_accel_g, dt
                 )
 
                 # Update time and arming
@@ -786,7 +789,7 @@ class _SimTorpedoMixin:
                 torp.position = torp.position + torp.velocity * dt
             else:
                 # Standard guidance modes (PURSUIT, INTERCEPT, PROPORTIONAL_NAV, etc.)
-                torp.update(dt, target.position, target.velocity)
+                torp.update(dt, target.position, sweep_vel)
 
             # Check fuel exhaustion (log only on the transition, not every tick)
             if (torp.fuel_exhausted and torp.guidance_mode == GuidanceMode.COAST
@@ -813,9 +816,9 @@ class _SimTorpedoMixin:
             # The ship-update loop has already moved the target to its
             # end-of-step position; roll back to get its start-of-step
             # position for the swept CPA calculation.
-            target_pos_t0 = target.position - target.velocity * dt
+            target_pos_t0 = target.position - sweep_vel * dt
             tca_s, cpa_dist = self._calculate_time_to_closest_approach(
-                prev_pos, torp.velocity, target_pos_t0, target.velocity
+                prev_pos, torp.velocity, target_pos_t0, sweep_vel
             )
             # CPA occurs during (or before) this step when tca_s <= dt.
             cpa_in_step = tca_s <= dt
@@ -853,7 +856,7 @@ class _SimTorpedoMixin:
                 # frame (bearing the torpedo comes FROM). The end-of-step
                 # position used before is already past the CPA on this step,
                 # which made the aspect depend on the step phase.
-                approach_dir = target.velocity - torp.velocity
+                approach_dir = sweep_vel - torp.velocity
                 if approach_dir.magnitude > 1e-6:
                     angle_to_forward = math.degrees(target.forward.angle_to(approach_dir))
                 else:
@@ -928,7 +931,7 @@ class _SimTorpedoMixin:
                     t_cpa = max(0.0, min(dt, tca_s))
                     cpa_offset = (
                         (prev_pos + torp.velocity * t_cpa)
-                        - (target_pos_t0 + target.velocity * t_cpa)
+                        - (target_pos_t0 + sweep_vel * t_cpa)
                     )
                     self._resolve_torpedo_hit(
                         torp_flight, target, rel_offset_world=cpa_offset
@@ -1086,7 +1089,7 @@ class _SimTorpedoMixin:
         source_ship = self.get_ship(torp_flight.source_ship_id)
 
         # Calculate impact velocity (relative to target)
-        rel_velocity = torp.velocity - target.velocity
+        rel_velocity = torp.velocity - self._sweep_velocity(target)
         impact_speed_ms = rel_velocity.magnitude
         impact_vector = rel_velocity.normalized() if impact_speed_ms > 0 else torp.velocity.normalized()
 

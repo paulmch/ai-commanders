@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  getHullTextures, getRadiatorTextures, getAccentTexture, getHazardTexture, getBellHeatTexture, mulberry32
+  getHullTextures, getRadiatorTextures, getAccentTexture, getHazardTexture, getBellHeatTexture, getWindowTexture, mulberry32
 } from './Textures.js';
 import { buildHullLights } from './HullLights.js';
-import { buildMarkings, buildFloodlights, hullCode, LIVERY_FLOOD, GLASS_GLOW } from './HullMarkings.js';
+import { buildMarkings, buildFloodlights, flankDetails, hullCode, LIVERY_FLOOD, GLASS_GLOW } from './HullMarkings.js';
 import { TWIN_BARREL_X } from './WeaponTimeline.js';
 export { updateHullDetails } from './HullRigs.js';
 
@@ -210,7 +210,8 @@ export function buildShipMaterials(faction) {
     }),
     window: new THREE.MeshStandardMaterial({
       // dark glass, not a hole: the unlit strip between lamps stays readable
-      color: 0x1a1f26, emissive: WINDOW_EMISSIVE, emissiveIntensity: 2.6, roughness: 0.25, metalness: 0.3
+      color: 0x1a1f26, emissive: WINDOW_EMISSIVE, emissiveMap: getWindowTexture(),
+      emissiveIntensity: 2.6, roughness: 0.25, metalness: 0.3
     }),
     // Bell liners: the emissive map carries the colour (white-hot throat
     // to dull red lip); SceneManager drives the intensity with thrust
@@ -570,7 +571,11 @@ export class HullKit {
     if (bevel > 0) g = chamferBoxGeometry(w, h, d, Math.min(w, h, d) * 0.5 * bevel * CHAMFER, this.rnd, this.texel);
     else {
       g = new THREE.BoxGeometry(w, h, d);
-      fitBoxUVs(g, w, h, d, this.rnd, this.texel);
+      if (mat === 'window') {
+        // Keep the full face UVs, consuming the same offsets as an unlit
+        // window so switching a light doesn't rearrange the fittings.
+        for (let i = 0; i < 12; i++) this.rnd();
+      } else fitBoxUVs(g, w, h, d, this.rnd, this.texel);
     }
     const m = this.xf(x, y, z, ...(rot || [0, 0, 0]), parent);
     return this.add(mat, g, m, tint);
@@ -903,7 +908,7 @@ export class HullKit {
     if (hp > 0) {
       // a stout column on a foot collar (few faces: PD mounts are small)
       this.drum('trim', s * 0.36, s * 0.1, 0, { sides: 8, parent: this.xf(0, s * 0.05, 0, Math.PI / 2, 0, 0, D) });
-      this.drum('hull', s * 0.2, hp, 0, { sides: 8, parent: this.xf(0, hp / 2, 0, Math.PI / 2, 0, 0, D) });
+      this.drum('trim', s * 0.2, hp, 0, { sides: 8, parent: this.xf(0, hp / 2, 0, Math.PI / 2, 0, 0, D) });
     }
     const P = this.xf(0, hp, 0, 0, 0, 0, D);
     this.drum('trim', s * 0.42, s * 0.1, 0, { sides: 12, parent: this.xf(0, s * 0.05, 0, Math.PI / 2, 0, 0, P) });
@@ -1252,15 +1257,21 @@ export class HullKit {
         [new THREE.Vector3(0, 0, 1), base.clone().addScaledVector(n, s * 0.27).setZ(z + s * 0.625)],
         [new THREE.Vector3(0, 0, -1), base.clone().addScaledVector(n, s * 0.27).setZ(z - s * 0.625)]
       ];
-      for (const [dir, exit] of nozzles) {
-        // Bell: throat on the block face, mouth at the exit, opening outward
+      for (const [dir, seat] of nozzles) {
+        // The block face is the base of each bell. Keep the inlet in
+        // shadow and place the visible puff at the open end.
         const len = s * 0.2;
-        const g = new THREE.CylinderGeometry(s * 0.13, s * 0.055, len, 8, 1, true);
-        g.translate(0, len / 2, 0);
         q.setFromUnitVectors(up, dir);
-        const m = new THREE.Matrix4().compose(exit.clone().addScaledVector(dir, -len), q, new THREE.Vector3(1, 1, 1));
-        this.add('barrel', g, m);
-        this.rcsMounts.push({ pos: exit.clone(), dir: dir.clone() });
+        const m = new THREE.Matrix4().makeRotationFromQuaternion(q).setPosition(seat);
+        const shell = new THREE.CylinderGeometry(s * 0.13, s * 0.055, len, 8, 1, true);
+        this.add('barrel', shell.translate(0, len / 2, 0), m);
+        // Sink the centre of a triangle fan. Its rim shares the shell's
+        // octagon and the inner wall costs just one triangle per facet.
+        const recess = new THREE.CircleGeometry(s * 0.13, 8).rotateX(-Math.PI / 2).translate(0, len, 0);
+        recess.attributes.position.setY(0, 0);
+        recess.computeVertexNormals();
+        this.add('barrel', recess, m, [0.09, 0.08, 0.07]);
+        this.rcsMounts.push({ pos: seat.addScaledVector(dir, len), dir: dir.clone() });
       }
     }
   }
@@ -1641,10 +1652,18 @@ export class HullKit {
     mount.rotation.z = r.angle;
     const bk = new HullKit({ length: this.L, width: this.W }, this.rnd() * 1e6);
     bk.soot = false;
-    bk.sphere('hull', s * 0.3, 0, 0, 0, { ws: 14, hs: 10 });
-    bk.box('hull', s * 0.2, s * 0.2, s * 0.32, 0, 0, s * 0.24, { bevel: 0.35, seg: 1 });
-    bk.drum('hull', s * 0.05, s * 0.36, s * 0.5, { sides: 8 });
-    bk.drum('hull', s * 0.08, s * 0.05, s * 0.68, { sides: 10 });
+    const graphite = [0.105, 0.13, 0.17];
+    bk.sphere('hull', s * 0.3, 0, 0, 0, { ws: 20, hs: 14 });
+    // The seams and pivot caps turn with the ball, in the same draw.
+    bk.drum('hull', s * 0.301, s * 0.036, 0, { sides: 20, open: true, tint: graphite });
+    for (const sign of [-1, 1]) {
+      bk.drum('hull', s * 0.134, s * 0.046, 0, { sides: 12, x: sign * s * 0.279, rot: [0, Math.PI / 2, 0], tint: graphite });
+      bk.drum('hull', s * 0.084, s * 0.02, 0, { sides: 12, x: sign * s * 0.3, rot: [0, Math.PI / 2, 0] });
+    }
+    bk.box('hull', s * 0.2, s * 0.2, s * 0.32, 0, 0, s * 0.24, { bevel: 0.55, tint: graphite });
+    bk.drum('hull', s * 0.05, s * 0.36, s * 0.5, { sides: 8, tint: [0.36, 0.42, 0.51] });
+    bk.drum('hull', s * 0.08, s * 0.05, s * 0.68, { sides: 12, tint: graphite });
+    bk.drum('hull', s * 0.052, s * 0.009, s * 0.705, { sides: 12, tint: [0.04, 0.62, 1.75] });
     bk.box('hull', s * 0.14, s * 0.06, s * 0.14, s * 0.2, s * 0.2, -s * 0.05, { bevel: 0.3, seg: 1 });
     const geoms = bk.parts.map(p => p.geom);
     const ball = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(geoms, false), mats.hull);
@@ -1672,15 +1691,10 @@ export class HullKit {
     if (kind === 'rack') {
       body = new THREE.InstancedMesh(rackRoundGeometry(s), rackRoundMaterial(), n);
     } else {
-      const g = new THREE.BoxGeometry(s * 0.9, s * 0.1, s * 0.9);
-      // mats.hull multiplies by vertex colour: hatches are plain plate
-      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3));
-      // a hatch is a small piece of plate, not a whole tile of slabs
-      const huv = g.attributes.uv;
-      for (let i = 0; i < huv.count; i++) huv.setXY(i, huv.getX(i) * s * this.texel + 0.3, huv.getY(i) * s * this.texel + 0.3);
-      body = new THREE.InstancedMesh(g, mats.hull, n);
-      const lg = new THREE.BoxGeometry(s * 0.22, s * 0.04, s * 0.22);
-      lg.translate(s * 0.28, s * 0.07, -s * 0.28);
+      body = new THREE.InstancedMesh(cellHatchGeometry(s, this.texel), mats.hull, n);
+      // Narrow status lens in the black inset. It rides with the hatch.
+      const lg = new THREE.BoxGeometry(s * 0.052, s * 0.012, s * 0.21);
+      lg.translate(-s * 0.266, s * 0.054, -s * 0.117);
       lamp = new THREE.InstancedMesh(lg, new THREE.MeshBasicMaterial({ color: 0xffffff }), n);
       lamp.name = 'hull_magazine_lamp';
     }
@@ -1759,7 +1773,9 @@ export class HullKit {
     const accent = factionAccent(faction);
     for (const l of this.lamps) if (l.color === 'faction') l.color = accent;
     const lights = buildHullLights(group, this.lamps);
-    const markings = buildMarkings(group, this.markings, hullCode(group.userData.shipType || this.shipType, group.name), faction);
+    const type = group.userData.shipType || this.shipType;
+    const placements = this.markings.concat(flankDetails(type, this.L, this.W));
+    const markings = buildMarkings(group, placements, hullCode(type, group.name), faction);
     const floods = buildFloodlights(group, this.floods);
 
     group.userData.parts = this.parts;
@@ -1790,6 +1806,34 @@ export class HullKit {
 // ---------------------------------------------------------------------------
 // Magazine round geometry (instanced): a stowed Trident on its rail
 // ---------------------------------------------------------------------------
+// One instanced part, including the reveal around the inset, hinge knuckles
+// and the socket for the status lens. Local +X is the existing hinge line.
+export function cellHatchGeometry(s, texel = TEXEL) {
+  const parts = [];
+  function plate(w, h, d, x, y, z, tone, bevel = 0) {
+    const g = bevel ? chamferBoxGeometry(w, h, d, bevel, () => 0)
+      : new THREE.BoxGeometry(w, h, d).toNonIndexed();
+    g.translate(x, y, z).scale(s, s, s);
+    const { position: p, uv } = g.attributes;
+    const colors = new THREE.BufferAttribute(new Float32Array(p.count * 3), 3);
+    for (let i = 0; i < p.count; i++) {
+      uv.setXY(i, 0.72 + p.getZ(i) * texel, 0.27 + p.getX(i) * texel);
+      colors.setXYZ(i, tone, tone, tone);
+    }
+    g.setAttribute('color', colors);
+    parts.push(g);
+  }
+  plate(0.9, 0.07, 0.9, 0, -0.015, 0, 0.39, 0.024);
+  plate(0.75, 0.032, 0.8, -0.04, 0.034, 0, 0.85, 0.015);
+  plate(0.112, 0.008, 0.36, -0.266, 0.051, -0.117, 0.055);
+  for (const sign of [-1, 1]) {
+    plate(0.11, 0.047, 0.175, 0.386, 0.015, sign * 0.241, 0.68);
+  }
+  plate(0.058, 0.008, 0.76, 0.215, 0.052, 0, 0.18);
+  for (let i = 0; i < 4; i++) plate(0.11, 0.008, 0.021, 0.116, 0.052, 0.12 + i * 0.05, 0.22);
+  return BufferGeometryUtils.mergeGeometries(parts, false);
+}
+
 let _rackMaterial = null;
 function rackRoundMaterial() {
   return _rackMaterial ||= new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.7, roughness: 0.38 });
@@ -1813,8 +1857,13 @@ function rackRoundGeometry(s) {
   };
   add(new THREE.CylinderGeometry(R, R, s * 3.6, 14, 1, false), 0xa7afb8, -s * 0.6);
   add(new THREE.CylinderGeometry(R, R, s * 1.2, 14, 1, true), 0x6a737d, s * 1.8);
-  add(new THREE.ConeGeometry(R, s * 1.0, 14, 1, true), 0x5e6772, s * 2.9);
-  add(new THREE.CylinderGeometry(R * 0.55, R * 0.95, s * 0.5, 12, 1, true), 0x262b31, -s * 2.65);
+  const profile = points => new THREE.LatheGeometry(points.map(([r, z]) => new THREE.Vector2(R * r, s * z)), 14);
+  add(profile([[1, 2.4], [0.94, 2.68], [0.72, 3.02], [0.38, 3.3]]), 0x626e80, 0);
+  add(profile([[0.38, 3.3], [0.24, 3.38], [0, 3.4]]), 0x183754, 0);
+  add(profile([[0.56, -2.4], [0.82, -2.9], [0.93, -2.9], [0.64, -2.4]]), 0x262b31, 0);
+  for (const z of [-2.26, -1.96, 1.38, 2.32]) {
+    add(new THREE.CylinderGeometry(R * 1.015, R * 1.015, s * 0.065, 14, 1, true), 0x303b49, s * z);
+  }
   add(new THREE.CylinderGeometry(R * 1.04, R * 1.04, s * 0.12, 14, 1, true), 0xc2a978, s * 1.2);
   return BufferGeometryUtils.mergeGeometries(parts, false);
 }
@@ -1856,14 +1905,23 @@ function hullCorvette(k) {
   k.rib('accent', R * 1.012, L * 0.006, L * 0.26, { sides: 6 });
   for (const z of [L * 0.2, L * 0.02, -L * 0.16]) k.deckRing(R, z, { sides: 6 });
   // Torpedo rails: 2 x 2 rounds on each chine (the 8-round magazine of the
-  // nose launcher), noses forward in hazard-striped cradles. Each round
+  // nose launcher), noses forward in open cradles. Each round
   // leaves its rail when it is fired (HullRigs), sides alternating.
   const rs = 0.15 * k.k;                       // round diameter (~6.3 rs long)
   const zr = L * 0.17;
   for (const sx of [1, -1]) {
     k.box('trim', rs * 0.5, rs * 2.6, L * 0.2, sx * (R + rs * 0.1), 0, zr, { bevel: 0.3 });
+    // Open frames keep the empty rows legible after the rounds depart.
+    const x = sx * (R + rs * 1.31);
+    k.box('dark', rs * 2.6, rs * 0.13, rs * 4.65, x, 0, zr, { bevel: 0 });
     for (const dz of [-0.07, 0.07]) {
-      k.box('hazard', rs * 2.7, rs * 2.5, L * 0.014, sx * (R + rs * 1.25), 0, zr + dz * L, { bevel: 0.2, seg: 1 });
+      const z = zr + dz * L;
+      for (const edge of [-1, 1]) {
+        k.box('trim', rs * 2.62, rs * 0.17, rs * 0.35, x, edge * rs * 1.16, z, { bevel: 0.55 });
+        k.box('hazard', rs * 0.32, rs * 0.04, rs * 0.32, x + sx * rs * 0.96, edge * rs * 1.255, z, { bevel: 0 });
+      }
+      k.box('trim', rs * 0.18, rs * 2.36, rs * 0.32, sx * (R + rs * 2.51), 0, z, { bevel: 0.5 });
+      k.box('paint', rs * 0.08, rs * 0.52, rs * 0.26, sx * (R + rs * 2.62), 0, z, { bevel: 0 });
     }
   }
   for (const col of [1.95, 0.8]) {
@@ -2087,8 +2145,9 @@ function hullCruiser(k, opts = {}) {
     k.pd(0, -W * 0.45, -L * 0.28, Math.PI, { raise: 0.6 });
     k.spineStripe(ap, -L * 0.26, -L * 0.2, W * 0.2);
   }
-  k.sensorCluster(0.4 * k.k, 0, ap, L * 0.06);
-  k.mast(k.mastH * 1.1, W * 0.14, ap, -L * 0.03, -0.12);
+  // On the carrier, keep the mast and dishes clear of the moving doors.
+  k.sensorCluster(0.4 * k.k, torpedo ? -0.044 * W : 0, ap, L * (torpedo ? -0.18 : 0.06));
+  k.mast(k.mastH * 1.1, W * 0.14, ap, L * (torpedo ? -0.18 : -0.03), -0.12);
   k.greebles('+y', ap, [-W * 0.2, W * 0.2], [-L * 0.24, -L * 0.2], 3, W * 0.035, W * 0.07);
   k.greebles('-y', -ap, [-W * 0.2, W * 0.2], [-L * 0.24, -L * 0.12], 6, W * 0.035, W * 0.07);
   // (the torpedo cruiser's flank banks cover the drum flats: its running
@@ -2129,22 +2188,33 @@ function hullTorpedoCruiser(k) {
     // read as armoured launcher boxes built into the ship, not crates on it
     k.taper('hull', W * 0.5, W * 0.2, W * 0.34, W * 0.06, L * 0.045, 0, W * 0.1, -L * 0.17,
       { c0: W * 0.05, cb0: 0, c1: W * 0.02, cb1: 0, dy: -W * 0.07, dir: -1, parent: P });
-    k.box('hull', W * 0.5, W * 0.13, L * 0.34, 0, W * 0.13, 0, { bevel: 0.25, parent: P });
-    // armoured chamfers along both long edges: the trapezoid section
+    // Sink the face between two sloping shoulders. Three shorter panels
+    // break up each long flank and carry the ship's livery onto the bank.
+    k.section('trim', W * 0.5, W * 0.13, L * 0.34, 0, W * 0.13, 0,
+      { ct: W * 0.04, cb: 0, parent: P });
     for (const ex of [-1, 1]) {
-      k.box('hull', W * 0.09, W * 0.13, L * 0.33, ex * W * 0.27, W * 0.09, 0, { bevel: 0.3, rot: [0, 0, -ex * 0.55], parent: P });
+      for (let j = -1; j <= 1; j++) {
+        k.box(j === -1 ? 'paint' : 'hull', W * 0.09, W * 0.13, L * 0.108,
+          ex * W * 0.27, W * 0.09, j * L * 0.111, { bevel: 0.3, rot: [0, 0, -ex * 0.55], parent: P });
+      }
+      k.box('hull', W * 0.03, W * 0.033, L * 0.33, ex * W * 0.213, top - W * 0.009, 0, { bevel: 0.45, parent: P });
+      for (const ez of [-1, 1]) {
+        k.box('hazard', W * 0.023, W * 0.004, L * 0.026, ex * W * 0.213, top + W * 0.009, ez * L * 0.146, { bevel: 0, parent: P });
+      }
     }
-    // hazard-striped coaming round the cell field
-    for (const ex of [-1, 1]) k.box('hazard', W * 0.025, W * 0.02, L * 0.33, ex * W * 0.215, top, 0, { bevel: 0, parent: P });
-    for (const ez of [-1, 1]) k.box('hazard', W * 0.455, W * 0.02, W * 0.025, 0, top, ez * L * 0.163, { bevel: 0, parent: P });
+    k.box('hull', W * 0.022, W * 0.02, L * 0.31, 0, top, 0, { bevel: 0.5, parent: P });
+    for (const ez of [-1, 1]) k.box('hull', W * 0.4, W * 0.026, W * 0.035, 0, top - W * 0.004, ez * L * 0.161, { bevel: 0.5, parent: P });
     for (let row = 0; row < 6; row++) {
       for (let col = 0; col < 2; col++) {
         const cx = (col - 0.5) * W * 0.2, cz = (2.5 - row) * L * 0.052;
-        // the cell under the hatch: dark well, bare gunmetal bore ring
-        // round a dark tube mouth (an empty cell reads dark, not lit)
-        k.box('dark', cs * 0.92, W * 0.01, cs * 0.92, cx, top - W * 0.004, cz, { bevel: 0, parent: P });
-        k.drum('barrel', cs * 0.32, W * 0.004, 0, { sides: 12, parent: k.xf(cx, top + W * 0.002, cz, Math.PI / 2, 0, 0, P) });
-        k.drum('dark', cs * 0.24, W * 0.004, 0, { sides: 12, parent: k.xf(cx, top + W * 0.003, cz, Math.PI / 2, 0, 0, P) });
+        const seat = k.xf(cx, top, cz, 0, 0, 0, P);
+        k.box('dark', cs * 0.99, cs * 0.04, cs * 1.08, 0, -cs * 0.027, 0, { bevel: 0, parent: seat });
+        const rim = new THREE.RingGeometry(cs * 0.285, cs * 0.385, 16).rotateX(-Math.PI / 2);
+        k.add('hull', rim, seat, [0.52, 0.55, 0.61]);
+        const well = new THREE.CircleGeometry(cs * 0.285, 16).rotateX(-Math.PI / 2);
+        well.attributes.position.setY(0, -cs * 0.006);
+        well.computeVertexNormals();
+        k.add('dark', well, seat, [0.07, 0.07, 0.08]);
         // the hatch (instanced), turned so its hinge edge (local +X) is
         // outboard: the two columns open away from each other
         k.magazineRound('cell', bi, k.xf(cx, top + cs * 0.06, cz, 0, col ? 0 : Math.PI, 0, P), cs, { hinge: true });

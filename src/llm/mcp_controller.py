@@ -557,6 +557,8 @@ class MCPController:
             "combat_stats": combat_stats,
             # Current state
             "current_maneuver": maneuver_str,
+            "burn_mode": getattr(getattr(ship, "current_maneuver", None), "burn_mode", None),
+            "applied_throttle": getattr(ship, "applied_throttle", 0.0),
             "current_target": ship.primary_target_id if hasattr(ship, 'primary_target_id') else None,
             "radiators_extended": _radiators_extended(ship),
             "targeted_by": targeted_by,
@@ -995,7 +997,7 @@ def expand_fleet_heading_commands(commands, simulation, faction):
     through unchanged.
     """
     from .range_control import is_fleet_alias, formation_heading_maneuvers
-    from .maneuver_orders import ManeuverArgError, fleet_heading_vector
+    from .maneuver_orders import ManeuverArgError, enum_token, fleet_heading_vector
     out = []
     for cmd in commands:
         if cmd.command_type != MCPCommandType.SET_MANEUVER or not is_fleet_alias(cmd.ship_id):
@@ -1004,7 +1006,8 @@ def expand_fleet_heading_commands(commands, simulation, faction):
         own = [s for s in simulation.get_ships_by_faction(faction)
                if not s.is_destroyed and not getattr(s, "is_dying", False)
                and not getattr(s, "is_surrendered", False)]
-        if str(cmd.parameters.get("maneuver_type", "")).upper() != "HEADING":
+        if (str(cmd.parameters.get("maneuver_type", "")).upper() != "HEADING"
+                or enum_token(cmd.parameters.get("burn_mode", "")).lower() == "continuous"):
             for ship in own:
                 out.append(MCPCommand(
                     command_type=MCPCommandType.SET_MANEUVER, ship_id=ship.ship_id,
@@ -1126,7 +1129,7 @@ def _apply_mcp_commands(
                     from .maneuver_orders import (
                         MCP_MANEUVER_OPTIONS, ManeuverArgError, mcp_maneuver_fields)
                     extras, notes = {}, []
-                    if (maneuver_type == ManeuverType.HOLD_RANGE
+                    if (maneuver_type in (ManeuverType.HOLD_RANGE, ManeuverType.EVASIVE)
                             or any(cmd.parameters.get(k) not in (None, "")
                                    for k in MCP_MANEUVER_OPTIONS)
                             or (target_id and simulation.get_ship(target_id) is None)
@@ -1158,6 +1161,8 @@ def _apply_mcp_commands(
                         "maneuver": maneuver_type_str,
                         "heading_direction": heading_direction,
                     }
+                    if maneuver.burn_mode:
+                        applied["burn_mode"] = maneuver.burn_mode
                     if notes:
                         applied["notes"] = notes
                     results["applied"].append(applied)

@@ -124,7 +124,7 @@ function renderer() {
 
 function snapshot(fx) {
   const result = [];
-  for (const batch of [fx.ribbons, fx.flashes]) {
+  for (const batch of [fx.ribbons, fx.plumes, fx.flashes]) {
     result.push(batch.count);
     for (const key of Object.keys(batch.fields)) {
       const a = batch.geometry.attributes[key];
@@ -331,6 +331,22 @@ function ribbonVertexSource() {
   const r = new WeaponRibbons(new THREE.Scene());
   try { return r.material.vertexShader; } finally { r.dispose(); }
 }
+
+// In the terminal demo at 57.28 s another round projects almost end-on in
+// front of the cruiser. A pixel centre outside its 0.28 px strip produced
+// a negative x under 4x MSAA, amplifying exp(-8.5*x) into a white flash.
+test('distant exhaust samples stay inside the ribbon at partially covered pixels', () => {
+  const ribbons = new WeaponRibbons(new THREE.Scene());
+  try {
+    const { vertexShader, fragmentShader } = ribbons.material;
+    for (const stage of [vertexShader, fragmentShader]) {
+      assert.match(stage, /#define RIBBON_VARYING centroid varying/);
+      assert.match(stage, /RIBBON_VARYING vec2 vUv;/);
+    }
+    assert.match(fragmentShader, /float x = clamp\(vUv\.x, 0\.0, 1\.0\)/);
+    assert.match(vertexShader, /if \(plume\) vCover \*= smoothstep\(0\.0, 1\.0, spanPx\)/);
+  } finally { ribbons.dispose(); }
+});
 
 test('coilgun muzzle emits pre-fire coil charge and lingering magnetic plasma exhaust clouds deterministically', () => {
   const loader = recording();

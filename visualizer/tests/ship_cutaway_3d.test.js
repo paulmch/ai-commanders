@@ -356,3 +356,68 @@ test('reactor detonation blast sweeps outward from reactor, turns all modules re
     assert.equal(m.hp, 0);
   }
 });
+
+test('named cutaway presets face the labeled side and keep the broadside in frame', () => {
+  for (const [name, point] of [['port', [0, -1, 0]], ['stbd', [0, 1, 0]], ['bow', [1, 0, 0]], ['top', [0, 0, 1]]]) {
+    const { yaw, pitch } = CUTAWAY_PRESETS[name];
+    assert.ok(projectPoint3D(...point, yaw, pitch, 248, 172).depth > 0.95, name);
+    for (const x of [-1.62, 1.62]) {
+      const { sx } = projectPoint3D(x, 0, 0, yaw, pitch, 248, 172);
+      assert.ok(sx > 0 && sx < 248);
+    }
+  }
+});
+
+test('broadside armor labels show each visible plate once and clear the axial hit path', () => {
+  const width = 810, height = 368;
+  for (const side of ['port', 'stbd']) {
+    const view = CUTAWAY_PRESETS[side];
+    const project = v => projectPoint3D(...v, view.yaw, view.pitch, width, height).depth;
+    const items = buildArmorShellGeometry(['fwd', 'mid', 'aft']).map(panel => ({
+      kind: 'panel', panel, facing: project(panel.normal), depth: project(panel.center),
+      health: panelHealth(panel.id, { armor: { lateral: 41.3 } }),
+    })).sort((a, b) => a.depth - b.depth);
+    const labels = [];
+    const ctx = {
+      save() {}, restore() {},
+      fillRect(x, y, w, h) { assert.ok(y + h < height / 2 || y > height / 2); },
+      fillText(text) { labels.push(text); },
+    };
+    ShipCutaway3D.prototype._drawPlateLabels.call(view, ctx, items, width, height);
+    assert.deepEqual(labels.sort(), ['41.3 cm', '41.3 cm', '41.3 cm',
+      ...['AFT', 'FWD', 'MID'].map(band => side.toUpperCase() + ' ' + band)]);
+  }
+});
+
+test('recorded side entries near the bow retain their flank and direction', () => {
+  const hit = resolveImpactGeometry({ kind: 'slug', physHit: {
+    pos: [-1, 0, 0.95], dir: [0.2, 0, 0.98], flank: 'starboard',
+  } }, getModules3DForShipType('destroyer'));
+  assert.ok(hit.dir[0] > 0 && hit.dir[1] < 0);
+  assert.equal(hit.outNormal[0], 0);
+  assert.ok(hit.outNormal[1] > 0.99);
+});
+
+test('the hull ledger respects the playhead for frame and event damage, including reverse seeks', async () => {
+  const { BattleLoader } = await import('../src/BattleLoader.js');
+  const loader = new BattleLoader();
+  const module_name = 'Command Bridge';
+  const frame = (t, health) => ({ t, ships: { a: {
+    armor: { nose: health }, armor_panels: { port_fwd: health }, modules: { [module_name]: { health } },
+  } } });
+  loader.parse({
+    alpha_fleet: { ships: [{ ship_id: 'a', ship_type: 'destroyer' }] },
+    beta_fleet: { ships: [] }, sim_trace: [frame(0, 100), frame(1, 0)],
+    events: [
+      { timestamp: 0.6, event_type: 'module_damaged', ship_id: 'a', data: { module_name, health_pct: 41 } },
+      { timestamp: 0.7, event_type: 'armor_damage', ship_id: 'a', data: { armor_panel: 'port_fwd', remaining_cm: 8 } },
+    ],
+  });
+  const at = t => loader.getShipDamageAt('a', t);
+  assert.equal(at(1).modules[module_name].status, 'destroyed');
+  assert.equal(at(0.8).modules[module_name].health, 41);
+  assert.equal(at(0.8).armorPanels.port_fwd, 8);
+  assert.equal(at(0.4).modules[module_name].health, 100);
+  assert.equal(at(0.4).armorPanels.port_fwd, 100);
+  assert.equal(at(0.4).armor.nose, 100);
+});

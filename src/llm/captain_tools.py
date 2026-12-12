@@ -303,9 +303,9 @@ class _CaptainToolsMixin:
             # An unreadable evade must not cost the maneuver: fly it without
             # the overlay and say so (a '"dodge"' once dropped whole calls).
             margs = self._without_bad_evade(args, "set_maneuver", maneuver_type.name)
-            if maneuver_type == ManeuverType.HOLD_RANGE or any(
+            if maneuver_type in (ManeuverType.HOLD_RANGE, ManeuverType.EVASIVE) or any(
                     margs.get(k) not in (None, "") for k in
-                    ("standoff_km", "arrival_closing_kps", "range_km", "evade")):
+                    ("standoff_km", "arrival_closing_kps", "range_km", "evade", "burn_mode")):
                 try:
                     extras, notes = maneuver_extras(simulation, ship_id, maneuver_type,
                                                     margs, target_id)
@@ -357,12 +357,13 @@ class _CaptainToolsMixin:
             # a ship's current bearing (toward_point / toward_ship).
             from ..simulation import Maneuver, ManeuverType
             from .maneuver_orders import (
-                ManeuverArgError, heading_target, parse_evade, position_like_direction_note,
+                ManeuverArgError, burn_options, heading_target, parse_evade, position_like_direction_note,
                 usable_direction)
             throttle = self._throttle_arg(args, "set_heading")
             extras: Dict[str, Any] = {}
             hargs = self._without_bad_evade(args, "set_heading", "heading")
             try:
+                extras.update(burn_options("HEADING", hargs))
                 live, notes = heading_target(simulation, ship_id, hargs)
                 if hargs.get("evade") not in (None, ""):
                     evade = parse_evade(hargs.get("evade"))

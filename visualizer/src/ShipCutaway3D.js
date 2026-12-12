@@ -24,10 +24,10 @@ export const CUTAWAY_MODES = ['xray', 'armor', 'internals'];
 
 export const CUTAWAY_PRESETS = {
   iso: { yaw: -0.62, pitch: 0.42 },
-  port: { yaw: -Math.PI / 2, pitch: 0.14 },
-  stbd: { yaw: Math.PI / 2, pitch: 0.14 },
+  port: { yaw: Math.PI, pitch: 0.08 },
+  stbd: { yaw: 0, pitch: 0.08 },
   top: { yaw: 0.0, pitch: 1.32 },
-  bow: { yaw: 0.24, pitch: 0.18 },
+  bow: { yaw: Math.PI / 2, pitch: 0.04 },
 };
 
 const HALF_L = 1.62;
@@ -41,7 +41,7 @@ const BELT_END = 0.72; // axial extent of lateral belt (in normalized [-1..+1])
 export function rotatePoint3D(x, y, z, yaw, pitch) {
   const cyaw = Math.cos(yaw), syaw = Math.sin(yaw);
   const cp = Math.cos(pitch), sp = Math.sin(pitch);
-  // Yaw around vertical Z axis: yaw=0 puts +X (bow) to the right, -Y (port) toward viewer
+  // Yaw around vertical Z axis: yaw=0 puts +X (bow) to the right, +Y (starboard) toward viewer
   const rx = x * cyaw - y * syaw;
   const ry = x * syaw + y * cyaw;
   const rz = z;
@@ -58,7 +58,7 @@ export function rotatePoint3D(x, y, z, yaw, pitch) {
 export function projectPoint3D(x, y, z, yaw, pitch, width, height, fov = 4.6) {
   const { cx, cy, cz } = rotatePoint3D(x, y, z, yaw, pitch);
   const dist = fov - cz;
-  const scale = (Math.min(width, height) * 0.46 * fov) / Math.max(0.6, dist);
+  const scale = (Math.min(width / 1.86, height) * 0.46 * fov) / Math.max(0.6, dist);
   return {
     sx: width * 0.5 + cx * scale,
     sy: height * 0.5 - cy * scale,
@@ -349,7 +349,7 @@ function orthoBasis(dir) {
  * parameters from any DamageTimeline mark (supporting physHit, hitPos/hitDir,
  * test hitSpec, and legacy aim/approach fallbacks).
  */
-export function resolveImpactGeometry(mark) {
+export function resolveImpactGeometry(mark, dimensions = null) {
   if (!mark) return null;
   if (mark.kind === 'scorch' || mark.kind === 'pop') return null;
 
@@ -379,7 +379,11 @@ export function resolveImpactGeometry(mark) {
   let dir;
   if (rawDir) {
     const [hdPort, hdDorsal, hdNose] = rawDir;
-    dir = normalize3(hdNose, -hdPort, hdDorsal);
+    // Directions are in metres. Convert to the schematic's aspect ratio
+    // before projecting the ray across a shortened or widened hull.
+    const axialScale = dimensions?.length_m > 0
+      ? (2 * HALF_L * dimensions.radius_m) / (dimensions.length_m * HULL_R) : 1;
+    dir = normalize3(hdNose * axialScale, -hdPort, hdDorsal);
   } else if (Array.isArray(mark.approach) && mark.approach.length === 3) {
     const [apPort, apDorsal, apNose] = mark.approach;
     dir = normalize3(-apNose, apPort, -apDorsal);
@@ -389,12 +393,13 @@ export function resolveImpactGeometry(mark) {
 
   // Ensure penetration vector actually points INTO the hull rather than away
   const inwardDot = dir[0] * (-ix * 0.35) + dir[1] * (-iy) + dir[2] * (-iz);
-  if (inwardDot < -0.15 && Math.hypot(iy, iz) > 0.08) {
+  if (!rawDir && inwardDot < -0.15 && Math.hypot(iy, iz) > 0.08) {
     dir = [-dir[0], -dir[1], -dir[2]];
   }
 
   // Outward surface normal for exterior ricochet spark splash
-  const outNormal = Math.abs(hpNose) > 0.86
+  const cap = spec?.flank ? ['nose', 'tail'].includes(spec.flank) : Math.abs(hpNose) > 0.86;
+  const outNormal = cap
     ? normalize3(Math.sign(hpNose) * 0.85, iy * 0.45, iz * 0.45)
     : normalize3(0, iy, iz);
 
@@ -695,6 +700,8 @@ export class ShipCutaway3D {
         panel,
         proj,
         frontFacing,
+        light: rn.cy,
+        facing: rn.cz,
         health,
       });
 
@@ -715,7 +722,8 @@ export class ShipCutaway3D {
     if (this.marks && this.marks.length > 0) {
       const recent = this.marks.slice(-14);
       for (const mark of recent) {
-        const geom = resolveImpactGeometry(mark);
+        if (mark.t > this.now) continue;
+        const geom = resolveImpactGeometry(mark, spec3d);
         if (!geom) continue;
         const age = Math.max(0, this.now - (mark.t ?? 0));
         if (age > 32) continue;
@@ -725,7 +733,7 @@ export class ShipCutaway3D {
           const panelId = geom.flank === 'nose' || geom.flank === 'tail'
             ? geom.flank
             : `${geom.flank}_${hasMid ? 'mid' : 'fwd'}`;
-          const h = panelHealth(panelId, this.damageState);
+          const h = panelHealth(mark.physHit?.panel || panelId, this.damageState);
           if (!h.breached && h.pct <= 0.26) backfaceSpall = true;
         }
         resolvedImpacts.push({ ...geom, age, backfaceSpall });
@@ -822,7 +830,8 @@ export class ShipCutaway3D {
     }
 
     // Resolve hover target before drawing so we can highlight it
-    this.hoveredItem = this._pickHover();
+    const pinned = this.pinnedModule && this._hitMods.find(m => m.name === this.pinnedModule);
+    this.hoveredItem = this._pickHover() || (pinned ? { kind: 'module', ...pinned } : null);
     this._updateTooltip(this.hoveredItem);
 
     // Painter's algorithm: draw farthest -> nearest
@@ -843,6 +852,22 @@ export class ShipCutaway3D {
       }
     }
 
+    // A selected interior compartment must remain visible through its outer deck.
+    if (pinned) {
+      const selected = drawList.find(item => item.mod?.name === pinned.name);
+      if (selected) {
+        this._drawModule(ctx, selected);
+        ctx.strokeStyle = '#fff6aa';
+        ctx.lineWidth = 2;
+        for (const face of selected.faces) {
+          ctx.beginPath();
+          face.pts.forEach((v, i) => i ? ctx.lineTo(v.sx, v.sy) : ctx.moveTo(v.sx, v.sy));
+          ctx.closePath();
+          ctx.stroke();
+        }
+      }
+    }
+
     // Active penetrating spall showers & shock flashes on top of cutaway interior
     showerOverlays.sort((a, b) => a.pIn.depth - b.pIn.depth);
     for (const item of showerOverlays) {
@@ -858,6 +883,9 @@ export class ShipCutaway3D {
 
     // Draw crisp 3D axis/orientation labels (BOW, STERN, PORT, STBD, DORS)
     this._drawAxisLabels(ctx, cssW, cssH);
+    if (this.mode === 'armor' && cssW >= 480 && !isDetonated && this.damageState) {
+      this._drawPlateLabels(ctx, drawList, cssW, cssH);
+    }
 
     ctx.restore();
   }
@@ -942,6 +970,34 @@ export class ShipCutaway3D {
     return visibleFaces;
   }
 
+  _drawPlateLabels(ctx, drawList, width, height) {
+    // Use the nearest facet of each plate, leaving the central seam
+    // clear for the impact path in broadside views.
+    const seen = new Set(), boxes = [];
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '12px "Share Tech Mono", monospace';
+    for (let i = drawList.length - 1; i >= 0; i--) {
+      const item = drawList[i];
+      if (item.kind !== 'panel' || item.panel.section !== 'lateral' || item.facing < 0.6) continue;
+      const { panel, health } = item;
+      if (seen.has(panel.id)) continue;
+      seen.add(panel.id);
+      const p = projectPoint3D(...panel.center, this.yaw, this.pitch, width, height);
+      const x = p.sx, y = p.sy;
+      if (boxes.some(b => Math.abs(b.x - x) < 86 && Math.abs(b.y - y) < 42)) continue;
+      boxes.push({ x, y });
+      ctx.fillStyle = 'rgba(0, 14, 24, 0.94)';
+      ctx.fillRect(x - 40, y - 19, 80, 38);
+      ctx.fillStyle = '#d4efff';
+      ctx.fillText(panel.label, x, y - 7);
+      ctx.fillStyle = health.breached ? '#ff6978' : health.pct < 0.55 ? '#ffc168' : '#70ffd4';
+      ctx.fillText(health.breached ? 'BREACHED' : health.cur.toFixed(1) + ' cm', x, y + 8);
+    }
+    ctx.restore();
+  }
+
   _drawPanel(ctx, item) {
     const { panel, proj, frontFacing, health } = item;
     const colors = armorColors(health.pct, health.breached);
@@ -961,7 +1017,7 @@ export class ShipCutaway3D {
     }
 
     const baseAlpha = this.mode === 'armor'
-      ? (frontFacing ? 0.56 : 0.14)
+      ? (frontFacing ? 0.47 + 0.17 * item.light : 0.07)
       : (frontFacing ? (health.pct < 0.95 ? 0.34 : 0.13) : 0.05);
 
     if (health.breached) {
@@ -976,7 +1032,16 @@ export class ShipCutaway3D {
       ctx.restore();
     } else {
       const a = isHovered ? Math.min(0.82, baseAlpha + 0.28) : baseAlpha;
-      ctx.fillStyle = `rgba(${colors.fill[0]}, ${colors.fill[1]}, ${colors.fill[2]}, ${a})`;
+      const fill = colors.fill.join(',');
+      if (frontFacing && this.mode === 'armor' && ctx.createLinearGradient) {
+        const sheen = ctx.createLinearGradient(proj[0].sx, proj[0].sy, proj[2].sx, proj[2].sy);
+        sheen.addColorStop(0, `rgba(${fill}, ${a * 0.52})`);
+        sheen.addColorStop(0.45, `rgba(${fill}, ${a})`);
+        sheen.addColorStop(1, `rgba(${fill}, ${a * 0.66})`);
+        ctx.fillStyle = sheen;
+      } else {
+        ctx.fillStyle = `rgba(${fill}, ${a})`;
+      }
       ctx.fill();
       ctx.strokeStyle = isHovered
         ? '#ffffff'
@@ -1568,11 +1633,12 @@ export class ShipCutaway3D {
       { text: 'D', pos: [0, 0, HULL_R * 1.34], color: 'rgba(160, 210, 255, 0.62)' },
     ];
     ctx.save();
-    ctx.font = '9px "Share Tech Mono", monospace';
+    ctx.font = w >= 480 ? '12px "Share Tech Mono", monospace' : '9px "Share Tech Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const l of labels) {
       const p = projectPoint3D(l.pos[0], l.pos[1], l.pos[2], this.yaw, this.pitch, w, h);
+      if (Math.hypot(p.sx - w / 2, p.sy - h / 2) < 18) continue;
       ctx.fillStyle = l.color;
       ctx.fillText(l.text, Math.max(14, Math.min(w - 14, p.sx)), Math.max(10, Math.min(h - 10, p.sy)));
     }
@@ -1585,17 +1651,14 @@ export class ShipCutaway3D {
 
     // In 'internals' or 'xray', check projected 3D compartment faces (nearest depth wins)
     if (this.mode !== 'armor') {
-      let bestMod = null;
+      let bestMod = null, fallback = null;
       for (const m of this._hitMods) {
         const hitFace = m.faces?.some((f) => pointInPoly2D(x, y, f.pts));
         const hitCenter = Math.hypot(x - m.sx, y - m.sy) <= m.radPx;
-        if (hitFace || hitCenter) {
-          if (!bestMod || m.depth > bestMod.depth) {
-            bestMod = { kind: 'module', ...m };
-          }
-        }
+        if (hitFace && (!bestMod || m.depth > bestMod.depth)) bestMod = m;
+        if (hitCenter && (!fallback || m.depth > fallback.depth)) fallback = m;
       }
-      if (bestMod) return bestMod;
+      if (bestMod || fallback) return { kind: 'module', ...(bestMod || fallback) };
     }
 
     // Otherwise check front-facing armor panels (nearest depth wins)

@@ -601,6 +601,20 @@ class CombatSimulation(
         # Handle different command types
         if isinstance(command, Maneuver):
             previous = ship.current_maneuver
+            if command.burn_mode not in (None, 'auto', 'continuous'):
+                return False
+            if command.burn_mode == 'continuous':
+                if command.maneuver_type == ManeuverType.EVASIVE:
+                    # Preserve a world-fixed axis when renewing the weave.
+                    # Recentring on the nose each turn would cause a random walk.
+                    command._weave_axis = (
+                        previous._weave_axis if previous is not None
+                        and previous.maneuver_type == ManeuverType.EVASIVE
+                        and previous.burn_mode == 'continuous'
+                        and previous._weave_axis is not None else ship.forward.normalized()
+                    )
+                elif command.maneuver_type != ManeuverType.HEADING or command.live_heading:
+                    return False
             if (command.maneuver_type == ManeuverType.EVASIVE
                     and command.hold_velocity is None
                     and previous is not None
@@ -622,7 +636,7 @@ class CombatSimulation(
             }
             # Optional parameters only when given: plain orders log as before.
             for key in ('heading_point_km', 'heading_target_id', 'standoff_m',
-                        'arrival_closing_mps', 'hold_range_m', 'evade'):
+                        'arrival_closing_mps', 'hold_range_m', 'evade', 'burn_mode'):
                 value = getattr(command, key)
                 if value is not None:
                     data[key] = value
@@ -1672,11 +1686,15 @@ class CombatSimulation(
         # of the others, see _update_ships)
         self._update_ships(dt)
 
-        # Update projectiles and check hits
-        self._update_projectiles(dt)
-
-        # Update torpedoes and check hits
-        self._update_torpedoes(dt)
+        # Ships have already moved. Impulses change the velocity for the
+        # next step, never the swept path traversed during this one. Keep
+        # the same motion for both passes, including simultaneous arrivals.
+        self._sweep_velocities = {s.ship_id: s.velocity for s in self.ships.values()}
+        try:
+            self._update_projectiles(dt)
+            self._update_torpedoes(dt)
+        finally:
+            self._sweep_velocities = None
 
         # Reactor detonations queued by this tick's deaths reach their
         # surroundings (ships, torpedoes); deaths they cause detonate next tick.
@@ -1848,11 +1866,14 @@ class CombatSimulation(
                 overlay_throttle = None
                 overlay = bool(maneuver.evade) and maneuver.maneuver_type != ManeuverType.EVASIVE
                 self._burn_note = None
-                if overlay:
+                if overlay and (maneuver.burn_mode != 'continuous' or throttle > 0):
                     overlay_throttle = self._evasion_overlay(ship, maneuver, throttle, dt)
 
                 if overlay_throttle is not None:
-                    throttle = overlay_throttle
+                    # In continuous mode an overlay may steer but the pilot
+                    # retains throttle control, including partial settings.
+                    if maneuver.burn_mode != 'continuous':
+                        throttle = overlay_throttle
                 else:
                     throttle = self._fly_maneuver(ship, maneuver, throttle, dt)
                 note = self._burn_note

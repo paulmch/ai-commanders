@@ -673,6 +673,7 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
                 compact = False
 
         from .execution_feedback import execution_feedback
+        from .fleet_intel import relay_status
         feedback = execution_feedback(simulation, [ship_id])
 
         prompt_kwargs = dict(
@@ -705,6 +706,7 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
             has_admiral=self.has_admiral,
             compact=compact,
             battle_clock=getattr(self, "battle_clock", None),
+            objective_line=relay_status(simulation, ship),
             sequential_captains=self.sequential_captains,
             peer_turns=self.peer_turns if self.sequential_captains else None,
             peer_turn_position=self.peer_turn_position if self.sequential_captains else None,
@@ -897,6 +899,8 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
         if applied is None or abs(float(getattr(applied, "start_time", -1.0)) - now) > 1e-6:
             return None
         if getattr(cmd, "maneuver_type", None) != applied.maneuver_type:
+            return None
+        if (getattr(cmd, "burn_mode", None) or "auto") != (getattr(applied, "burn_mode", None) or "auto"):
             return None
         if (getattr(cmd, "evade", None) or None) != (getattr(applied, "evade", None) or None):
             return None
@@ -1304,6 +1308,8 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
                                "heading": maneuver.heading_direction,
                                "evade": getattr(maneuver, "evade", None),
                                "target_name": getattr(tgt, "name", None)}
+            if getattr(maneuver, "burn_mode", None):
+                out["maneuver"]["burn_mode"] = maneuver.burn_mode
         else:
             current = getattr(ship, "current_maneuver", None)
             out["maneuver"] = None
@@ -1523,7 +1529,7 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
     def _cpa_under_burn(self, simulation: Any, ship: Any, enemies: List[Any],
                         direction: Any, throttle: float, burn_s: float,
                         horizon_s: float = 600.0,
-                        evade: bool = False) -> Optional[Tuple[float, float, str, float]]:
+                        evade: bool = False, continuous: bool = False) -> Optional[Tuple[float, float, str, float]]:
         """
         Closest approach to any enemy if this ship turns onto ``direction``,
         burns ``burn_s`` at ``throttle`` and then coasts (enemies coast).
@@ -1531,6 +1537,7 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
         ``evade``: the order carries the evade overlay, which under fire burns
         through the turn as well (range_control.turn_burn_segments) and swings
         the burn inside its cone afterwards (cos(cone) of the push on the line).
+        A continuous heading spends the turn inside the order's time budget.
         """
         from ..physics import Vector3D
         try:
@@ -1546,11 +1553,13 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
                 turn_s = 0.0
         a = d * (accel * max(0.0, min(1.0, throttle)))
         turn_segs: List[Any] = []
-        if evade and accel > 0 and hasattr(simulation, "_evade_burn_swing"):
+        if (evade or continuous) and accel > 0 and hasattr(simulation, "_evade_burn_swing"):
             from .range_control import turn_burn_segments
             turn_s, turn_segs = turn_burn_segments(
                 simulation, [ship], d, accel * max(0.0, min(1.0, throttle)))
-            a = a * math.cos(simulation._evade_burn_swing(ship)[0])
+            if evade:
+                a = a * math.cos(simulation._evade_burn_swing(ship)[0])
+        end_s = burn_s if continuous else turn_s + burn_s
         best = None
         dt = 1.0
         for e in enemies:
@@ -1558,9 +1567,9 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
             v = ship.velocity - e.velocity
             t = 0.0
             while t < horizon_s:
-                acc = a if turn_s <= t < turn_s + burn_s else Vector3D(0.0, 0.0, 0.0)
+                acc = a if turn_s <= t < end_s else Vector3D(0.0, 0.0, 0.0)
                 for t0, t1, seg in turn_segs:
-                    if t0 <= t < t1:
+                    if t0 <= t < t1 and t < end_s:
                         acc = seg
                 p = p + v * dt + acc * (0.5 * dt * dt)
                 v = v + acc * dt
@@ -1569,7 +1578,7 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
                 if best is None or rng < best[0]:
                     best = (rng, t, getattr(e, "name", e.ship_id), v.magnitude, e.ship_id)
                 # Past the closest approach and opening after the burn: done.
-                if t > turn_s + burn_s and p.dot(v) > 0:
+                if t > end_s and p.dot(v) > 0:
                     break
         if best is None:
             return None
@@ -1758,10 +1767,14 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
             # no evade clause on formation headings).
             evade = (isinstance(spec, dict) and bool(spec.get("evade"))
                      and not getattr(order, "formation", False))
-            res = self._cpa_under_burn(simulation, ship, enemies, vec, thr, burn, evade=evade)
+            continuous = isinstance(spec, dict) and spec.get("burn_mode") == "continuous"
+            res = self._cpa_under_burn(simulation, ship, enemies, vec, thr, burn,
+                                       evade=evade, continuous=continuous)
             if res is not None:
                 cpa_km, t_s, who, rel_kps = res
-                if evade:
+                if continuous:
+                    label += ", burning through the turn"
+                elif evade:
                     from .range_control import EVADE_NOTE_MIN_DEG
                     off = math.degrees(ship.forward.angle_to(vec.normalized()))
                     if off >= EVADE_NOTE_MIN_DEG:

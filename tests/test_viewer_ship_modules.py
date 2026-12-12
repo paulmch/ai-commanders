@@ -60,3 +60,23 @@ def test_torpedo_cruiser_has_its_own_torpedo_layout():
     names = [n for n, _ in _viewer_modules(table, "cruiser_torpedo")]
     assert any("Torpedo Launcher" in n for n in names)
     assert not any("Spinal Coiler" in n for n in names)
+
+
+def test_viewer_3d_compartments_match_each_engine_box():
+    """Catch silent drift of coordinates and half-extents, including variants."""
+    source = SHIP_MODULES_JS.read_text().split("export const SHIP_MODULES_3D = {")[1]
+    table = {}
+    for line in source.split("};", 1)[0].splitlines():
+        if head := re.match(r"  (\w+): \{", line):
+            boxes = table[head[1]] = {}
+        if item := re.match(r'      \{ name: "([^"]+)", type: "(\w+)", x:', line):
+            boxes[item[1]] = tuple(float(n) for n in re.findall(r'\b(?:h?[xyz]): ([-.\d]+)', line))
+    for hull in json.loads(FLEET_DATA.read_text())["ships"]:
+        layout = create_module_layout(hull, FLEET_DATA)
+        layout.pack_3d_volumes()
+        actual = _viewer_modules(table, hull)
+        units = (sum(layer.depth_m for layer in layout.layers) / 2, layout.hull_radius_m, layout.hull_radius_m)
+        expected = {m.name: tuple(round(x / unit, 4)
+                                  for x, unit in zip(m.box_center + m.box_half_extents, units * 2))
+                    for layer in layout.layers for m in layer.modules}
+        assert actual == expected, hull

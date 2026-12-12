@@ -886,6 +886,7 @@ EVASION_MODES = {
     "TANK": "tanking a slug on armor",
     "BRACE": "bracing",
     "WOBBLE": "EVADE with nothing to dodge: weaving on its course",
+    "WEAVE": "continuous EVADE holding the requested throttle",
 }
 # Weapon states that are not a problem worth an admiral's attention.
 _WEAPON_OK = {"fired", "cooldown", "reloading", "ready", "salvo_cooldown", "charging"}
@@ -1286,6 +1287,18 @@ def time_limit_scores(alpha_ships: Iterable[Any], beta_ships: Iterable[Any]) -> 
                 accuracy = ship.hits_scored / ship.shots_fired
                 beta_score += accuracy * 10
     return alpha_score, beta_score
+
+
+def relay_status(sim: Any, ship: Any = None) -> str:
+    """Mission context for the directive and ship-specific command turns."""
+    tracker = getattr(sim, "objective_tracker", None)
+    if tracker is None:
+        return ""
+    mission_t = sim.current_time + getattr(sim, "approach_handoff_time_s", 0.0)
+    line = tracker.format_tactical_status(mission_t, sim.ships.values())
+    if ship is not None:
+        line += "\n" + tracker.format_ship_outlook(mission_t, ship)
+    return line
 
 
 def score_line(sim: Any, faction: str) -> str:

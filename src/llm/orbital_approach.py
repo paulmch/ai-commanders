@@ -33,7 +33,7 @@ import json
 import math
 import random
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from ..physics import Vector3D
 from ..thermal import (
@@ -164,13 +164,11 @@ class ObjectiveTracker:
     def window_start_s(self) -> float:
         return max(0.0, self.mission_deadline_s - self.objective.scoring_window_s)
 
-    def update(self, mission_t_s: float, dt_s: float, ships: Sequence[Any]) -> None:
-        """Accumulate operational draft-point-seconds inside the relay zone."""
-        if dt_s <= 0.0 or mission_t_s < self.window_start_s:
-            return
+    def presence(self, mission_t_s: float, ships: Iterable[Any]) -> Tuple[int, int]:
+        """Return the draft points currently scoring for Alpha and Beta."""
         center_m = self.objective.position_at_m(mission_t_s)
         rad_m = self.objective.radius_km * 1000.0
-        self.scoring_elapsed_s += dt_s
+        inside = {"alpha": 0, "beta": 0}
         for ship in ships:
             if getattr(ship, "is_destroyed", False) or getattr(ship, "is_dying", False):
                 continue
@@ -179,12 +177,21 @@ class ObjectiveTracker:
             pos = getattr(ship, "position", None)
             if pos is None:
                 continue
-            if (pos - center_m).magnitude <= rad_m:
-                pts = float(SHIP_POINT_COSTS.get(getattr(ship, "ship_type", "destroyer"), 20))
-                if getattr(ship, "faction", "") == "alpha":
-                    self.alpha_point_seconds += pts * dt_s
-                elif getattr(ship, "faction", "") == "beta":
-                    self.beta_point_seconds += pts * dt_s
+            side = getattr(ship, "faction", "")
+            if side in inside and (pos - center_m).magnitude <= rad_m:
+                inside[side] += SHIP_POINT_COSTS.get(getattr(ship, "ship_type", ""), 20)
+        return inside["alpha"], inside["beta"]
+
+    def update(self, mission_t_s: float, dt_s: float, ships: Iterable[Any]) -> None:
+        """Score only the part of the completed tick within the mission window."""
+        start = max(mission_t_s - dt_s, self.window_start_s)
+        end = min(mission_t_s, self.mission_deadline_s)
+        if end <= start:
+            return
+        alpha, beta = self.presence(mission_t_s, ships)
+        self.scoring_elapsed_s += end - start
+        self.alpha_point_seconds += alpha * (end - start)
+        self.beta_point_seconds += beta * (end - start)
 
     def winner(self) -> Tuple[str, str]:
         """Attacker wins by exceeding defender presence; defender retains on tie."""
@@ -215,25 +222,14 @@ class ObjectiveTracker:
             "relay_reason": reason,
         }
 
-    def format_tactical_status(self, mission_t_s: float, ships: Sequence[Any]) -> str:
-        """Compact 1-line Orbital Relay Objective status for tactical admiral prompts."""
+    def format_tactical_status(self, mission_t_s: float, ships: Iterable[Any]) -> str:
+        """Shared mission clock and rule for all tactical commanders."""
         center_m = self.objective.position_at_m(mission_t_s)
-        rad_m = self.objective.radius_km * 1000.0
-        a_in = 0
-        b_in = 0
-        for ship in ships:
-            if getattr(ship, "is_destroyed", False) or getattr(ship, "is_dying", False) or getattr(ship, "is_surrendered", False):
-                continue
-            pos = getattr(ship, "position", None)
-            if pos is None:
-                continue
-            if (pos - center_m).magnitude <= rad_m:
-                pts = int(SHIP_POINT_COSTS.get(getattr(ship, "ship_type", "destroyer"), 20))
-                if getattr(ship, "faction", "") == "alpha":
-                    a_in += pts
-                elif getattr(ship, "faction", "") == "beta":
-                    b_in += pts
-        if mission_t_s >= self.window_start_s:
+        a_in, b_in = self.presence(mission_t_s, ships)
+        defender = "Beta" if self.objective.attacker_faction == "alpha" else "Alpha"
+        if mission_t_s >= self.mission_deadline_s:
+            win_str = "SCORING CLOSED"
+        elif mission_t_s >= self.window_start_s:
             rem = max(0.0, self.mission_deadline_s - mission_t_s)
             win_str = f"SCORING LIVE ({rem:.0f}s left)"
         else:
@@ -244,7 +240,27 @@ class ObjectiveTracker:
             f"({center_m.x / 1000.0:.0f}, {center_m.y / 1000.0:.0f}, {center_m.z / 1000.0:.0f}) km "
             f"(radius {self.objective.radius_km:.0f} km) | {win_str} | "
             f"Inside zone now: Alpha {a_in}pt / Beta {b_in}pt | "
-            f"Score: Alpha {self.alpha_point_seconds:.0f} vs Beta {self.beta_point_seconds:.0f} pt-s."
+            f"Score: Alpha {self.alpha_point_seconds:.1f} vs Beta {self.beta_point_seconds:.1f} pt-s. "
+            f"At time limit, most operational draft-point-seconds in zone wins. {defender} wins ties."
+        )
+
+    def format_ship_outlook(self, mission_t_s: float, ship: Any) -> str:
+        """Intersect a ship's coasting path with the moving sphere during scoring."""
+        delta = self.objective.position_at_m(mission_t_s) - ship.position
+        velocity = ship.velocity - Vector3D(*(v * 1000 for v in self.objective.velocity_kps))
+        radius = self.objective.radius_km * 1000
+        start = max(0.0, self.window_start_s - mission_t_s)
+        end = max(0.0, self.mission_deadline_s - mission_t_s)
+        speed_sq = velocity.dot(velocity)
+        nearest = min(end, max(start, delta.dot(velocity) / speed_sq)) if speed_sq > 1e-9 else start
+        miss = (delta - velocity * nearest).magnitude
+        status = "IN" if delta.magnitude <= radius else "OUT"
+        points = SHIP_POINT_COSTS.get(ship.ship_type, 20)
+        return (
+            f"RELAY {status} ({points}pt) | centre offset XYZ "
+            f"({delta.x / 1000:+.1f},{delta.y / 1000:+.1f},{delta.z / 1000:+.1f}) km | "
+            f"During scoring if coasting from now, closest {miss / 1000:.1f} km in {nearest:.1f}s "
+            f"({'inside' if miss <= radius else 'outside'} zone)."
         )
 
 
@@ -377,6 +393,7 @@ class ApproachResult:
             "triggering_pair": list(self.triggering_pair) if self.triggering_pair else None,
             "main_body_eta_s": self.main_body_eta_s,
             "objective": self.config.objective.to_dict(),
+            "ship_point_costs": dict(SHIP_POINT_COSTS),
             "alpha_groups": self.alpha_groups,
             "beta_groups": self.beta_groups,
             "turns": self.turns_log,
@@ -709,12 +726,13 @@ class LLMApproachAdmiral:
             "Pre-Battle Reactive Orbital Approach Phase. Manage closing speed, flanking "
             "geometry, thermal heat sinks (320 GJ; 780 MW full burn; 30 s radiator travel; "
             "partial = 50% cooling & reduced exposure), and control of the Orbital Relay "
-            "Objective during the mission's final 180 s scoring window. Call "
+            "Objective during the scoring window in the brief. At the deadline the fleet "
+            "with more operational draft-point-seconds inside wins. The defender wins ties. Call "
             "submit_approach_orders once."
         )
         user_prompt = (
             f"APPROACH TURN {brief['turn']}/{brief['num_turns']} (T+{brief['time_s']:.0f}s)\n"
-            + json.dumps(brief, indent=2)
+            + json.dumps(brief, separators=(",", ":"))
         )
         try:
             calls = self.client.decide_with_tools(

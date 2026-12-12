@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { updateTrailHistory } from '../src/render/Trails.js';
 import { CameraController } from '../src/CameraController.js';
+import { RCS_LAYOUT } from '../src/render/TorpedoRcs.js';
 import { CONTACT_PANEL_IDS, threatLabel } from '../src/ContactOverlay.js';
 import { placeChip, layoutTactical, waveLabel } from '../src/TacticalLayout.js';
 
@@ -50,6 +51,56 @@ function cameraFixture() {
   };
   return { camera, controls, scene, pos, controller: new CameraController(camera, controls, scene) };
 }
+
+test('rear and RCS framing respect the body pose and leave orbit controls free', () => {
+  const { camera, controls, controller, scene, pos } = cameraFixture();
+  scene.weapons = { burnPose(id, time, p, axis, q) {
+    p.copy(pos);
+    axis.set(0, 0, 1);
+    q?.setFromAxisAngle(axis, -RCS_LAYOUT.phase);
+    return true;
+  } };
+  controller.focusBurn({ id: 'round', terminal: true, burnFrame: 'rear' });
+  controller.update({});
+  controls.update();
+  assert.ok(camera.position.z < controls.target.z && controls.target.z < 0);
+  assert.ok(camera.getWorldDirection(new THREE.Vector3()).z > 0.95);
+  controller.focusBurn({ id: 'round', terminal: true, burnFrame: 'rcs' });
+  controller.update({});
+  const port = new THREE.Vector3(RCS_LAYOUT.radius, 0, RCS_LAYOUT.rings[0]);
+  assert.ok(controls.target.distanceTo(port) < 1e-6);
+  assert.ok(camera.position.x > port.x);
+  camera.position.y += 0.4;
+  const moved = camera.position.clone();
+  pos.set(3, 5, -2);
+  controller.update({});
+  assert.ok(camera.position.distanceTo(moved.add(pos)) < 1e-6);
+  assert.ok(controls.target.distanceTo(port.add(pos)) < 1e-6);
+});
+
+test('burn close-up softens the stars only while tracking at close range', () => {
+  const { camera, controller, scene } = cameraFixture();
+  scene.weapons = { burnPose(id, time, p, axis) {
+    p.set(0, 0, 0);
+    axis.set(1, 0, 0);
+    return true;
+  } };
+  controller.focusBurn({ id: 'round', terminal: true });
+  controller.update({});
+  assert.equal(camera.userData.burnFocus, 1);
+  camera.position.setLength(30);
+  controller.update({});
+  assert.ok(camera.userData.burnFocus > 0 && camera.userData.burnFocus < 1);
+  camera.position.setLength(50);
+  controller.update({});
+  assert.equal(camera.userData.burnFocus, 0);
+  camera.position.setLength(8);
+  controller.update({});
+  assert.equal(camera.userData.burnFocus, 1);
+  controller.setMode('free');
+  controller.update({});
+  assert.equal(camera.userData.burnFocus, 0);
+});
 
 test('orbit preserves camera distance while the ship moves and after a seek', () => {
   const { camera, controls, scene, pos, controller } = cameraFixture();

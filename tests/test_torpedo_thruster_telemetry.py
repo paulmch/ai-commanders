@@ -133,6 +133,7 @@ class TestSimulationTicks:
                     break
                 cmd: GuidanceCommand = commands[-1]
                 seen += 1
+                assert torp.last_terminal_burn == (cmd.reason.startswith("TERMINAL(") and cmd.throttle > 0)
                 dv = torp.velocity - v0
                 if cmd.use_rcs:
                     assert torp.last_main_throttle == 0.0 and torp.last_main_direction is None
@@ -208,6 +209,7 @@ class TestSeededBattle:
         assert entries, "the scenario must put torpedoes in flight"
         assert all("thr" in p and 0.0 <= p["thr"] <= 1.0 for p in entries)
         burning = [p for p in entries if p["thr"] > 0]
+        assert all(isinstance(p["term"], bool) for p in burning)
         assert burning and all(abs(math.hypot(*p["fwd"]) - 1) < 3e-3 for p in burning)
         assert not any("fwd" in p for p in entries if p["thr"] == 0)
         assert all(0 < math.hypot(*p["rcs"]) <= 1.0 + 1e-3 for p in entries if "rcs" in p)
@@ -224,7 +226,7 @@ class TestSeededBattle:
             rec.pop("provenance", None)
             for f in rec["sim_trace"]:
                 for p in f["torpedoes"]:
-                    for key in ("thr", "fwd", "rcs"):
+                    for key in ("thr", "fwd", "rcs", "term"):
                         p.pop(key, None)
         assert on["sim_trace"] == off["sim_trace"]
         strip = lambda r: [(e["timestamp"], e["event_type"], e["ship_id"],

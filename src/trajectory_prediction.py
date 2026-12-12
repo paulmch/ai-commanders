@@ -509,7 +509,7 @@ def wobble_sigma_m(
 # ---------------------------------------------------------------------------
 
 # Evasion execution modes (CombatSimulation._calculate_evasion).
-_EVASION_MODES: Tuple[str, ...] = ("WOBBLE", "EVADE", "TANK", "BRACE", "RUN", "PRESENT")
+_EVASION_MODES: Tuple[str, ...] = ("WOBBLE", "WEAVE", "EVADE", "TANK", "BRACE", "RUN", "PRESENT")
 
 # Reactive-evasion dispersion coefficient k per mode (dimensionless): a ship
 # whose evasion can react to threats the shadow cannot see (rounds fired

@@ -1,6 +1,6 @@
 // Recording-only weapon math. Units here are metres / seconds; the renderer
 // converts to kilometres. No clock, random generator, or frame history.
-import { buildTorpedoThrusters } from './TorpedoRcs.js';
+import { buildTorpedoThrusters, tickAt } from './TorpedoRcs.js';
 import { interpAttitude, lerpUp } from '../HullFrame.js';
 import { shipHermite } from './LaunchSequence.js';
 import { REAL_LENGTH_M } from '../TrackDisplay.js';
@@ -314,12 +314,15 @@ export function beamPulse(time, start, end, seed) {
 }
 
 export function torpedoPower(a, b, dt, range, closure, disabled = false) {
-  if (disabled || a.disabled || (a.dv_remaining ?? 0) <= 0) return 0;
+  if (disabled || a.disabled) return 0;
   // Thruster telemetry: `b` (the frame that closes this interval) records
   // the main throttle of exactly this tick. An RCS trim also burns fuel, so
   // fuel use alone would light the plume for it.
   if (b && b.thr !== undefined && !(b.thr > 0)) return 0;
   const lit = b && b.thr > 0;
+  // Positive telemetry takes precedence even if rounded fuel reads zero.
+  if (lit && typeof b.term === 'boolean') return b.term ? 1 : 0.42;
+  if (!lit && !(a.dv_remaining > 0)) return 0;
   const burn = dt > 0 ? ((a.dv_remaining ?? 0) - (b.dv_remaining ?? 0)) / dt : 0;
   const phase = String(a.phase || a.guidance_phase || a.guidance_mode || '').toLowerCase();
   if (phase.includes('coast') || a.thrusting === false) return 0;
@@ -331,6 +334,38 @@ export function torpedoPower(a, b, dt, range, closure, disabled = false) {
     || (closure > 0 && (range < 50000 || range / closure < 6
       || (closure >= 12000 && range / closure < 20)));
   return terminal ? 1 : 0.42;
+}
+
+// Visual incandescence, in the range 0..1. Cache the colour at tick
+// boundaries so a direct seek sees the same afterglow as playback.
+const coolBell = (heat, seconds) => heat * Math.exp(-seconds / 5.5);
+
+function bellTick(tr, i, heat, time) {
+  const start = i ? tr.samples[i - 1].t : tr.start;
+  const from = Math.max(start, tr.ignitionAt ?? start);
+  const to = Math.min(time, tr.disabledAt);
+  if (to <= from) return coolBell(heat, time - start);
+  const b = tr.samples[i].state;
+  const a = i ? tr.samples[i - 1].state : b;
+  if (!torpedoPower(a, b, tr.samples[i].t - start, Infinity, 0)) return coolBell(heat, time - start);
+  const level = Math.min(1, b.thr ?? 1);
+  const target = 0.6 + 0.4 * level;
+  const warm = 1 - Math.exp(-(to - from) * (0.75 + 1.65 * level));
+  heat = coolBell(heat, from - start);
+  return coolBell(heat + (target - heat) * warm, time - to);
+}
+
+export function bellHeatAt(tr, time, tick = tickAt(tr.thrusters, time)) {
+  if (time <= tr.start || time < tr.ignitionAt) return 0;
+  const n = tr.samples.length;
+  if (!tr.bellHeat) {
+    tr.bellHeat = new Float32Array(n + 1);
+    for (let i = 0; i < n; i++) {
+      tr.bellHeat[i + 1] = bellTick(tr, i, tr.bellHeat[i], tr.samples[i].t);
+    }
+  }
+  if (tick < 0) return coolBell(tr.bellHeat[n], time - tr.samples[n - 1].t);
+  return bellTick(tr, tick, tr.bellHeat[tick], time);
 }
 
 /** Numeric weapon slot ("weapon_2" -> 2) and spinal flag of a shot_fired payload. */

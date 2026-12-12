@@ -854,7 +854,7 @@ def format_torpedo_threats(threats: List[Dict[str, Any]]) -> str:
         lines.append(line)
     lines.append(
         "  PD is automatic. It BLINDS torpedoes; a blinded round still hits a ship "
-        "flying straight - EVADE (auto-RUN, then auto-PRESENT of your nose armor) "
+        "flying straight - auto EVADE (auto-RUN, then auto-PRESENT of your nose armor) "
         "is what turns PD kills into misses."
     )
     return "\n".join(lines)
@@ -1067,7 +1067,7 @@ OPTION B - CONTROLLED PASSES:
   does not change (RANGE CONTROL's coast line says where it is)
 
 OPTION C - EVADE AND SHOOT:
-  EVADE constantly - random thrust makes you unpredictable (holds your course)
+  Continuous EVADE holds throttle and weaves about the original nose direction.
   Pros: Very hard to hit, fires continuously
   Cons: Burns fuel faster, harder to line up spinal shots, does not control range; under
   fire the same evasion holds the drive (BRACE: off, TANK: half). As the evade field on
@@ -1127,11 +1127,16 @@ tactical picture open every turn.
 MANEUVERS:
 - INTERCEPT: burn straight at the target. Only for the first approach from far out or to
   finish a cripple - it builds closure you cannot take back (see RANGE CONTROL below).
-- EVADE: threat-aware defense. Versus gun rounds it jinks (hard to hit). Versus guided
+- EVADE defaults to burn_mode=continuous. It accelerates at the requested throttle and
+  weaves about the initial nose direction. Renewals keep that axis. Use burn_mode=auto
+  for the variable-throttle autopilot described below.
+- A fixed HEADING turns first by default. burn_mode=continuous is an emergency turn
+  that keeps the requested thrust throughout the turn, including sideways drift.
+- EVADE with burn_mode=auto: Versus gun rounds it jinks (hard to hit). Versus guided
   torpedoes it automatically RUNS (burns away from the round to cut closure and buy your
   PD dwell time) and in the final seconds automatically PRESENTS your thickest armor to
   the impact (the evade field on a burning order: only inside its swing cone, below).
-  Only EVADE (or the evade field on another maneuver) does this - without it
+  Only auto EVADE (or the evade field on another maneuver) does this - without it
   a maneuver takes torpedoes, including blinded ones, without reacting. On an order that
   burns (a heading, INTERCEPT, the burns of HOLD_RANGE / standoff) the evade field keeps
   your throttle and swings the burn within 20° of your line - ~94% of the push stays on
@@ -1140,12 +1145,12 @@ MANEUVERS:
   from any bearing, ahead and astern too; a round it cannot dodge gets the best armor it
   can reach inside the cone (a round from abeam or astern still strikes the flank or the
   tail). Turning onto a new heading (or back after a RUN) under fire or near enemy guns it
-  burns at your throttle through the whole turn - a heading without evade idles until the
+  burns at your throttle through the whole turn - an auto heading without evade idles until the
   nose is on - so a turn of more than 90° first pushes the wrong way; the range headings
   state that impulse ("evade under fire: the N s turn burns too"). RUN (evade full, a
   guided torpedo) leaves the line to burn away from it, never below your throttle. On an
   order that does
-  not burn (PADLOCK, MAINTAIN, throttle 0) and as the EVADE maneuver, evasion owns the
+  not burn (PADLOCK, MAINTAIN, throttle 0) and as the auto EVADE maneuver, evasion owns the
   drive while it reacts: BRACE turns it off (a round inbound, no time to jink), TANK burns
   at half throttle while turning armor onto the round. ENGINE FEEDBACK's helm line says
   what was flown. As a maneuver EVADE replaces your heading; the evade field rides on it.
@@ -1205,7 +1210,7 @@ MANEUVERS:
   out-turns 12g guidance. But if you are already OPENING range when it launches,
   keep running - it burns out its delta-v and misses (measured: reliable escape).
 - Timing: launch-to-impact is typically 15-60s, so you get AT MOST ONE decision after
-  detection. EVADE (or evade full) already set when a round launches RUNs at once.
+  detection. Auto EVADE (or evade full) already set when a round launches RUNs at once.
 - Formation defense is real: allied PD turrets in range of the threat's path stack
   with yours (that is what escorts are for). Massed turrets blind rounds EARLY,
   which is what gives your evasion time to make the wreck miss.
@@ -1668,6 +1673,8 @@ def format_current_config(
         throttle = current_maneuver.get("throttle", 1.0)
         throttle_pct = int(throttle * 100)
 
+        if current_maneuver.get("burn_mode"):
+            lines.append(f"  Burn mode: {current_maneuver['burn_mode']}")
         if maneuver_type == "HEADING":
             heading = current_maneuver.get("heading", {})
             x, y, z = heading.get("x", 0), heading.get("y", 0), heading.get("z", 0)

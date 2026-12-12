@@ -357,96 +357,75 @@ export function computeRelayScoreAt(simTrace, shipsMeta, approachPhase, currentT
   const windowStartMissionS = Math.max(0, missionDeadlineS - scoringWindowS);
   const windowStartBattleS = Math.max(0, windowStartMissionS - handoffTimeS);
   const missionTimeS = handoffTimeS + Math.max(0, currentTime);
-  const inWindow = missionTimeS >= windowStartMissionS;
+  const closed = missionTimeS >= missionDeadlineS;
+  const inWindow = !closed && missionTimeS >= windowStartMissionS;
   const secondsToWindow = Math.max(0, windowStartMissionS - missionTimeS);
   const secondsRemaining = Math.max(0, missionDeadlineS - missionTimeS);
 
   const pos0 = obj.position_km || [0, 0, 0];
   const vel = obj.velocity_kps || [0, 0, 0];
   const radiusM = Number(obj.radius_km ?? 250) * 1000;
-
-  const centerAtM = (mT) => [
-    (Number(pos0[0] || 0) + Number(vel[0] || 0) * mT) * 1000,
-    (Number(pos0[1] || 0) + Number(vel[1] || 0) * mT) * 1000,
-    (Number(pos0[2] || 0) + Number(vel[2] || 0) * mT) * 1000,
-  ];
-
-  let alphaPointSeconds = 0;
-  let betaPointSeconds = 0;
-  let alphaInsidePts = 0;
-  let betaInsidePts = 0;
-  let alphaInsideCount = 0;
-  let betaInsideCount = 0;
-
-  const shipPts = (shipId, shipState) => {
-    const type = shipsMeta?.[shipId]?.type || shipState?.ship_type || 'destroyer';
-    return SHIP_POINT_COSTS[type] ?? 20;
-  };
-  const shipFaction = (shipId) => shipsMeta?.[shipId]?.faction || (shipId.startsWith('alpha') ? 'alpha' : 'beta');
-
-  const trace = Array.isArray(simTrace) ? simTrace : [];
-  if (trace.length > 0) {
-    // Accumulate point-seconds across frames up to currentTime during the scoring window
-    let latestFrame = trace[0];
-    for (let i = 0; i < trace.length; i++) {
-      const f = trace[i];
-      const t = Number(f.t ?? f.timestamp ?? 0);
-      if (t <= currentTime + 1e-6) latestFrame = f;
-      if (i === 0) continue;
-      const prev = trace[i - 1];
-      const t0 = Number(prev.t ?? prev.timestamp ?? 0);
-      if (t0 >= currentTime) break;
-      const t1 = Math.min(t, currentTime);
-      const segStart = Math.max(t0, windowStartBattleS);
-      if (t1 <= segStart) continue;
-      const dt = t1 - segStart;
-      const c = centerAtM(handoffTimeS + t1);
-      const ships = f.ships || {};
-      for (const [sid, s] of Object.entries(ships)) {
-        if (!s || s.destroyed || s.dying || s.surrendered) continue;
-        const p = s.position || s.pos;
-        if (!p) continue;
-        const d = Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]);
-        if (d <= radiusM) {
-          const pts = shipPts(sid, s);
-          if (shipFaction(sid) === 'alpha') alphaPointSeconds += pts * dt;
-          else betaPointSeconds += pts * dt;
-        }
-      }
+  const centre = t => [0, 1, 2].map(i => Number(pos0[i] || 0) + Number(vel[i] || 0) * t);
+  const costs = approachPhase?.ship_point_costs || SHIP_POINT_COSTS;
+  const presence = (frame, missionT) => {
+    const [x, y, z] = centre(missionT);
+    const inside = { alpha: 0, beta: 0, alphaCount: 0, betaCount: 0 };
+    for (const [id, ship] of Object.entries(frame?.ships || {})) {
+      if (!ship || ship.destroyed || ship.dying || ship.surrendered) continue;
+      const p = ship.position || ship.pos;
+      if (!p || Math.hypot(p[0] - x * 1000, p[1] - y * 1000, p[2] - z * 1000) > radiusM) continue;
+      const side = shipsMeta?.[id]?.faction || ship.faction || id.split('_')[0];
+      if (side !== 'alpha' && side !== 'beta') continue;
+      const type = shipsMeta?.[id]?.type || ship.ship_type;
+      inside[side] += costs[type] ?? 20;
+      inside[side + 'Count']++;
     }
+    return inside;
+  };
 
-    // Current ships inside relay zone at currentTime
-    const cNow = centerAtM(missionTimeS);
-    for (const [sid, s] of Object.entries(latestFrame?.ships || {})) {
-      if (!s || s.destroyed || s.dying || s.surrendered) continue;
-      const p = s.position || s.pos;
-      if (!p) continue;
-      const d = Math.hypot(p[0] - cNow[0], p[1] - cNow[1], p[2] - cNow[2]);
-      if (d <= radiusM) {
-        const pts = shipPts(sid, s);
-        if (shipFaction(sid) === 'alpha') {
-          alphaInsidePts += pts;
-          alphaInsideCount++;
-        } else {
-          betaInsidePts += pts;
-          betaInsideCount++;
-        }
-      }
+  // Read only completed ticks. A fractional seek must never credit the next
+  // frame's arrivals or reveal a future surrender. New traces carry the
+  // simulation totals so a seek needs one binary search and one fleet scan.
+  const trace = Array.isArray(simTrace) ? simTrace : [];
+  const timeAt = i => Number(trace[i].t ?? trace[i].timestamp ?? 0);
+  let lo = -1, hi = trace.length;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (timeAt(mid) <= currentTime) lo = mid;
+    else hi = mid;
+  }
+  const last = trace[lo];
+  const inside = presence(last, lo < 0 ? missionTimeS : handoffTimeS + timeAt(lo));
+  let [alphaPointSeconds, betaPointSeconds] = last?.relay_pt_s || [0, 0];
+  if (!last?.relay_pt_s && missionTimeS >= windowStartMissionS) {
+    // Older recordings only have positions. Walk back through the window
+    // and integrate the same end-of-tick samples as the engine.
+    for (let i = lo; i > 0 && timeAt(i) > windowStartBattleS; i--) {
+      const dt = Math.min(timeAt(i), missionDeadlineS - handoffTimeS)
+        - Math.max(timeAt(i - 1), windowStartBattleS);
+      if (dt <= 0) continue;
+      const points = presence(trace[i], handoffTimeS + timeAt(i));
+      alphaPointSeconds += points.alpha * dt;
+      betaPointSeconds += points.beta * dt;
     }
   }
-
-  let leader = 'tied';
-  if (alphaPointSeconds > betaPointSeconds + 0.5) leader = 'alpha';
-  else if (betaPointSeconds > alphaPointSeconds + 0.5) leader = 'beta';
+  // Old sims sometimes credited a whole extra tick. Preserve the verdict
+  // they actually recorded at the deadline, never in the approach preview.
+  if (closed && !last?.relay_pt_s && objectiveResult) {
+    alphaPointSeconds = objectiveResult.alpha_point_seconds ?? alphaPointSeconds;
+    betaPointSeconds = objectiveResult.beta_point_seconds ?? betaPointSeconds;
+  }
+  const defender = obj.attacker_faction === 'beta' ? 'alpha' : 'beta';
+  const leader = alphaPointSeconds === betaPointSeconds ? 'tied'
+    : alphaPointSeconds > betaPointSeconds ? 'alpha' : 'beta';
 
   return {
     name: obj.name || 'Orbital Relay',
     radiusKm: Number(obj.radius_km ?? 250),
-    positionAtKm: [
-      Number(pos0[0] || 0) + Number(vel[0] || 0) * missionTimeS,
-      Number(pos0[1] || 0) + Number(vel[1] || 0) * missionTimeS,
-      Number(pos0[2] || 0) + Number(vel[2] || 0) * missionTimeS,
-    ],
+    positionAtKm: centre(missionTimeS),
+    closed,
+    defender,
+    windowProgress: scoringWindowS > 0 ? Math.max(0, 1 - secondsRemaining / scoringWindowS) : 0,
     missionTimeS,
     missionDeadlineS,
     windowStartMissionS,
@@ -454,14 +433,14 @@ export function computeRelayScoreAt(simTrace, shipsMeta, approachPhase, currentT
     inWindow,
     secondsToWindow,
     secondsRemaining,
-    alphaPointSeconds: Math.round(alphaPointSeconds),
-    betaPointSeconds: Math.round(betaPointSeconds),
-    alphaInsidePts,
-    betaInsidePts,
-    alphaInsideCount,
-    betaInsideCount,
+    alphaPointSeconds,
+    betaPointSeconds,
+    alphaInsidePts: inside.alpha,
+    betaInsidePts: inside.beta,
+    alphaInsideCount: inside.alphaCount,
+    betaInsideCount: inside.betaCount,
     leader,
-    finalResult: objectiveResult || null,
+    finalResult: closed ? objectiveResult : null,
   };
 }
 
@@ -584,13 +563,18 @@ export class ApproachView {
     if (this.open === next) return;
     this.open = next;
     this.overlay?.classList.toggle('hidden', !next);
+    // Keep tab navigation in the plot while the underlying battle is paused.
+    for (const el of this.overlay?.parentElement?.children || []) {
+      if (el !== this.overlay) el.inert = next;
+    }
     if (next) {
+      this.previousFocus = document.activeElement;
+      this.overlay?.focus();
       this._syncControls();
       this.draw();
-      this._startLoop();
     } else {
       this.pause();
-      this._stopLoop();
+      this.previousFocus?.focus?.();
     }
     this.onOpenChange?.(next);
   }
@@ -612,6 +596,7 @@ export class ApproachView {
 
   pause() {
     this.playing = false;
+    this._stopLoop();
     this._syncControls();
   }
 
@@ -646,7 +631,7 @@ export class ApproachView {
         this._syncControls();
       }
       this.draw();
-      this._rafId = requestAnimationFrame(tick);
+      this._rafId = this.playing ? requestAnimationFrame(tick) : null;
     };
     this._rafId = requestAnimationFrame(tick);
   }
@@ -680,7 +665,7 @@ export class ApproachView {
     for (let i = 0; i < turns.length; i++) {
       const s = Number(turns[i].start_s ?? 0);
       const e = Number(turns[i].end_s ?? dur);
-      if (this.currentTime >= s - 0.1 && this.currentTime <= e + 0.1) {
+      if (this.currentTime >= s && this.currentTime < e) {
         activeIdx = i;
         break;
       }
@@ -787,20 +772,12 @@ export class ApproachView {
     // Handoff Ship Thermal/Delta-V & Objective Summary
     if (this.els.handoffSummary) {
       const hShips = Object.entries(ap.handoff_ships || {});
-      const objRes = this.objectiveResult;
-      const objBanner = objRes
-        ? `<div class="approach-relay-result">
-            <span class="relay-icon">◎</span>
-            <div>
-              <div class="relay-title">${escapeHtml(objRes.objective?.name || this.model.objective.name)}</div>
-              <div class="relay-sub">${escapeHtml(objRes.relay_reason || '')}</div>
-            </div>
-          </div>`
-        : `<div class="approach-relay-result">
+      const defender = this.model.objective.attackerFaction === 'alpha' ? 'Beta' : 'Alpha';
+      const objBanner = `<div class="approach-relay-result">
             <span class="relay-icon">◎</span>
             <div>
               <div class="relay-title">${escapeHtml(this.model.objective.name)} (${Math.round(this.model.objective.radiusKm)} km zone)</div>
-              <div class="relay-sub">Final ${Math.round(this.model.objective.scoringWindowS)}s mission scoring window</div>
+              <div class="relay-sub">Final ${Math.round(this.model.objective.scoringWindowS)}s · Most draft-point-seconds wins · ${defender} holds a tie</div>
             </div>
           </div>`;
 

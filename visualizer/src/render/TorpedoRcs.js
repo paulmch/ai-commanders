@@ -40,7 +40,7 @@ export const RCS_LAYOUT = {
 export const JET_COUNT = 8;  // aft ring 0..3, forward ring 4..7
 
 /** Gimbal pivot / bell length along the body axis (display units). */
-export const ENGINE = { pivot: -0.675, bell: 0.27 };
+export const ENGINE = { pivot: -0.675, bell: 0.27, exitRadius: 0.104 };
 
 export const PULSE = {
   period: 0.2,     // PWM period of a translation trim
@@ -264,6 +264,15 @@ export function attitudeAt(th, t, out) {
   const bx = N[3 * i + 3], by = N[3 * i + 4], bz = N[3 * i + 5];
   const c = Math.max(-1, Math.min(1, ax * bx + ay * by + az * bz));
   const th0 = Math.acos(c), sn = Math.sin(th0);
+  // Opposite keys have infinitely many great circles. Use the same
+  // deterministic turn plane as the attitude jets, including at mid-turn.
+  if (c < -1 + 1e-12) {
+    const w = Math.sin(Math.PI * s), u = Math.cos(Math.PI * s);
+    out.x = ax * u + th.spin[3 * i] * w;
+    out.y = ay * u + th.spin[3 * i + 1] * w;
+    out.z = az * u + th.spin[3 * i + 2] * w;
+    return out;
+  }
   let wa, wb;
   if (sn < 1e-6) { wa = 1 - s; wb = s; } else { wa = Math.sin((1 - s) * th0) / sn; wb = Math.sin(s * th0) / sn; }
   let x = ax * wa + bx * wb, y = ay * wa + by * wb, z = az * wa + bz * wb;

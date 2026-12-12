@@ -545,6 +545,8 @@ class _RunnerRecordingMixin:
                 }
                 if armor_panels:
                     ships[ship_id]["armor_panels"] = armor_panels
+                if getattr(ship, "is_surrendered", False):
+                    ships[ship_id]["surrendered"] = True
                 ships[ship_id].update(_thermal_trace_fields(ship))
                 # Weapon arcs: hull 'up' (roll included) and per-mount 'tur'
                 arcs_fields = getattr(self.simulation, 'arcs_trace_fields', None)
@@ -591,6 +593,7 @@ class _RunnerRecordingMixin:
                 # per trace frame): main throttle, nose/thrust direction and
                 # the lateral RCS thrust vector (direction x throttle).
                 "main_throttle": torp.last_main_throttle,
+                "terminal_burn": torp.last_terminal_burn,
                 "main_direction": (torp.last_main_direction.to_tuple()
                                    if torp.last_main_direction is not None else None),
                 "rcs_thrust": torp.last_rcs_thrust.to_tuple(),
@@ -603,11 +606,13 @@ class _RunnerRecordingMixin:
 
         self._enrich_trace_ships(ships)
 
+        tracker = getattr(self, "objective_tracker", None)
         self.recorder.record_sim_frame(
             timestamp=self.simulation.current_time,
             ships=ships,
             projectiles=projectiles,
             torpedoes=torpedoes,
+            relay_pt_s=(tracker.alpha_point_seconds, tracker.beta_point_seconds) if tracker else None,
         )
 
     def _enrich_trace_ships(self, ships: Dict[str, Dict[str, Any]]) -> None:

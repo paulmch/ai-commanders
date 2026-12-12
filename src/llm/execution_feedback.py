@@ -200,6 +200,8 @@ def helm_window(simulation: Any, ship_id: str, since: float, now: float,
         "shooters": [n for n, _ in sorted(shooters.items(), key=lambda kv: -kv[1])],
         "torpedo_sources": [n for n, _ in sorted(torpedoes.items(), key=lambda kv: -kv[1])],
     }
+    if order.get("burn_mode"):
+        out["order"]["burn_mode"] = order["burn_mode"]
     # Merge the three change-point streams into one timeline.
     times = sorted({p[0] for p in states + orders + interlock if p[0] < now})
 
@@ -224,7 +226,8 @@ def helm_window(simulation: Any, ship_id: str, since: float, now: float,
         engine = data.get("engine_fraction")
         fuel = data.get("fuel_fraction")
         base_kind = str(base.get("maneuver_type") or "?")
-        burning_order = base_kind not in _ENGINE_OFF and req > 0 and base_kind != "EVASIVE"
+        burning_order = (base_kind not in _ENGINE_OFF and req > 0 and
+                         (base_kind != "EVASIVE" or base.get("burn_mode") == "continuous"))
         last_mode = mode
         swung = bool(data.get("swing")) and mode in _SWING_TAG
         if mode in _EVASION_DRIVE and not swung:
@@ -293,7 +296,11 @@ def helm_window_text(simulation: Any, ship_id: str, since: float, now: float,
     kind = order["type"]
     label = "EVADE" if kind == "EVASIVE" else kind
     thr = order.get("throttle")
-    burns = kind not in _ENGINE_OFF and kind != "EVASIVE" and isinstance(thr, (int, float)) and thr > 0
+    continuous = order.get("burn_mode") == "continuous"
+    burns = (kind not in _ENGINE_OFF and (kind != "EVASIVE" or continuous)
+             and isinstance(thr, (int, float)) and thr > 0)
+    if continuous:
+        label += " continuous"
     evading = sum(w["modes"].values())
     swinging = sum(w["swing"].values()) + w["swing_turn_s"]
     if (not evading and swinging < 0.5

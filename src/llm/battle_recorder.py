@@ -104,7 +104,7 @@ _TRACE_OPTIONAL_SHIP_KEYS = ("acc", "omega", "alpha", "turn", "evade", "swing", 
                              # hull up vector and per-mount [az, el, state]
                              "up", "tur",
                              # sectioned multi-sided lateral armor panels (cm)
-                             "armor_panels")
+                             "armor_panels", "surrendered")
 
 
 def _interval_s(config: Any) -> Optional[float]:
@@ -1528,6 +1528,7 @@ class BattleRecorder:
         ships: Dict[str, Any],
         projectiles: List[Any],
         torpedoes: List[Any],
+        relay_pt_s: Optional[tuple[float, float]] = None,
     ) -> None:
         """
         Record a single simulation frame with all object states.
@@ -1540,6 +1541,7 @@ class BattleRecorder:
             ships: Dict of ship_id -> ship state dict
             projectiles: List of projectile state dicts
             torpedoes: List of torpedo state dicts
+            relay_pt_s: Cumulative Alpha and Beta relay scores after this tick
         """
         if not self._is_recording:
             return
@@ -1550,6 +1552,8 @@ class BattleRecorder:
             "projectiles": [],
             "torpedoes": [],
         }
+        if relay_pt_s is not None:
+            frame["relay_pt_s"] = [round(total, 6) for total in relay_pt_s]
 
         # Record ship states
         for ship_id, ship in ships.items():
@@ -1604,6 +1608,10 @@ class BattleRecorder:
             if "main_throttle" in torp:
                 thr = round(torp["main_throttle"], 3)
                 entry["thr"] = thr
+                # A recorded false distinguishes ordinary powered flight from
+                # legacy traces where the viewer can only estimate the phase.
+                if thr > 0 and "terminal_burn" in torp:
+                    entry["term"] = bool(torp["terminal_burn"])
                 fwd = torp.get("main_direction")
                 if thr > 0 and fwd is not None:
                     entry["fwd"] = [round(fwd[0], 3), round(fwd[1], 3), round(fwd[2], 3)]

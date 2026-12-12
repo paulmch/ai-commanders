@@ -176,6 +176,7 @@ export class BattleLoader {
     for (const [k, n] of seen) counts.set(k, Math.max(counts.get(k) || 0, n));
     this.sourceData.assets = {...this.sourceData.assets, ...chunk.assets};
     if (chunk.commentary) this.sourceData.commentary = chunk.commentary;
+    if (chunk.provenance) this.sourceData.provenance = {...this.sourceData.provenance, ...chunk.provenance};
 
     // The verdict arrives on the final poll, often with no frames attached
     this.metadata.winner = chunk.winner ?? this.metadata.winner;
@@ -583,7 +584,8 @@ export class BattleLoader {
       }
 
       this.shipDamageState.set(shipId, {
-        moduleEvents: [], // [{timestamp, module_name, event_type}]
+        moduleEvents: [],
+        armorEvents: [],
         initialArmor: initialArmor,
         initialArmorPanels: initialArmorPanels,
         weapons: weaponsById[shipId] || {}
@@ -596,7 +598,9 @@ export class BattleLoader {
   /** Module damage / destruction events into the per-ship damage state. */
   addModuleEvents(events) {
     for (const event of events) {
-      if (event.event_type === 'module_destroyed' && event.data) {
+      if (event.event_type === 'armor_damage' && event.data) {
+        this.shipDamageState.get(event.ship_id)?.armorEvents.push(event);
+      } else if (event.event_type === 'module_destroyed' && event.data) {
         const shipId = event.ship_id;
         const state = this.shipDamageState.get(shipId);
         if (state) {
@@ -613,8 +617,8 @@ export class BattleLoader {
           state.moduleEvents.push({
             timestamp: event.timestamp,
             module_name: event.data.module_name,
-            event_type: 'damaged',
-            damage_gj: event.data.damage_gj || 0
+            event_type: event.data.destroyed ? 'destroyed' : 'damaged',
+            health: event.data.health_pct
           });
         }
       }
@@ -686,139 +690,44 @@ export class BattleLoader {
     const initialArmor = state.initialArmor;
     const initialArmorPanels = state.initialArmorPanels || null;
 
-    // Get armor from sim_trace at current time
-    const frameData = this.getFrameAt(time);
-    let armorRemaining = {
-      nose: initialArmor.nose,
-      lateral: initialArmor.lateral,
-      tail: initialArmor.tail
-    };
-    let armorPanels = initialArmorPanels ? { ...initialArmorPanels } : null;
-
-    // Try to get armor from the frame (interpolate between frame0 and frame1)
-    if (frameData) {
-      const { frame0, frame1, alpha } = frameData;
-      const ship0 = frame0.ships?.[shipId];
-      const ship1 = frame1.ships?.[shipId];
-
-      if (ship0?.armor && ship1?.armor) {
-        // Interpolate armor values
-        for (const section of ['nose', 'lateral', 'tail']) {
-          const a0 = ship0.armor[section];
-          const a1 = ship1.armor[section];
-          if (a0 !== undefined && a1 !== undefined) {
-            armorRemaining[section] = a0 + (a1 - a0) * alpha;
-          } else if (a1 !== undefined) {
-            armorRemaining[section] = a1;
-          } else if (a0 !== undefined) {
-            armorRemaining[section] = a0;
-          }
-        }
-      } else if (ship1?.armor) {
-        // Use frame1 armor if available
-        for (const section of ['nose', 'lateral', 'tail']) {
-          if (ship1.armor[section] !== undefined) {
-            armorRemaining[section] = ship1.armor[section];
-          }
-        }
-      } else if (ship0?.armor) {
-        // Use frame0 armor if available
-        for (const section of ['nose', 'lateral', 'tail']) {
-          if (ship0.armor[section] !== undefined) {
-            armorRemaining[section] = ship0.armor[section];
-          }
-        }
-      }
-
-      // Sectioned multi-sided lateral armor panels (when recorded)
-      const p0 = ship0?.armor_panels;
-      const p1 = ship1?.armor_panels;
-      if (p0 || p1) {
-        const keys = Object.keys(p1 || p0);
-        armorPanels = {};
-        for (const k of keys) {
-          const v0 = p0?.[k];
-          const v1 = p1?.[k];
-          if (v0 !== undefined && v1 !== undefined) {
-            armorPanels[k] = v0 + (v1 - v0) * alpha;
-          } else if (v1 !== undefined) {
-            armorPanels[k] = v1;
-          } else if (v0 !== undefined) {
-            armorPanels[k] = v0;
-          }
-        }
+    // Damage is discrete. Use only a completed frame, then apply events
+    // stamped at or after its boundary (the trace closes the tick).
+    const bracket = this.getFrameAt(time);
+    const frame = bracket && (bracket.frame1.t <= time ? bracket.frame1 : bracket.frame0);
+    const ship = frame && frame.t <= time ? frame.ships?.[shipId] : null;
+    const armorRemaining = { ...initialArmor, ...ship?.armor };
+    const armorPanels = ship?.armor_panels || initialArmorPanels
+      ? { ...initialArmorPanels, ...ship?.armor_panels } : null;
+    for (const { timestamp, data } of state.armorEvents) {
+      if (timestamp > time || (ship?.armor && timestamp < frame.t)) continue;
+      const cm = data.remaining_cm ?? data.armor_remaining_cm;
+      if (!Number.isFinite(cm)) continue;
+      if (armorPanels && Object.hasOwn(armorPanels, data.armor_panel)) {
+        armorPanels[data.armor_panel] = cm;
+      } else if (Object.hasOwn(armorRemaining, data.location)) {
+        armorRemaining[data.location] = cm;
       }
     }
 
-    // Calculate module states
-    const modules = {};
-
-    // Try to get modules from frame data (new recordings have module health)
-    let hasFrameModules = false;
-    if (frameData) {
-      const { frame0, frame1 } = frameData;
-      const ship0 = frame0.ships?.[shipId];
-      const ship1 = frame1.ships?.[shipId];
-
-      // Use frame1 modules if available (most recent state)
-      const frameModules = ship1?.modules || ship0?.modules;
-      if (frameModules && Object.keys(frameModules).length > 0) {
-        hasFrameModules = true;
-        for (const [name, moduleData] of Object.entries(frameModules)) {
-          const health = moduleData.health ?? 100;
-          let status = 'operational';
-          if (health <= 0) {
-            status = 'destroyed';
-          } else if (health < 100) {
-            status = 'damaged';
-          }
-          modules[name] = {
-            type: moduleData.type || 'module',
-            status: status,
-            health: health
-          };
-        }
-      }
+    const modules = Object.create(null);
+    const type = this.ships[shipId]?.type || 'destroyer';
+    for (const mod of getModulesForShipType(type)) {
+      modules[mod.name] = { type: mod.type, status: 'operational', health: 100 };
     }
-
-    // If no modules from sim_trace, load from ship type definition + apply events
-    if (!hasFrameModules) {
-      // Get ship type and load module definitions
-      const shipInfo = this.ships[shipId];
-      const shipType = shipInfo?.type || 'destroyer';
-      const moduleDefinitions = getModulesForShipType(shipType);
-
-      // Initialize all modules as operational
-      for (const mod of moduleDefinitions) {
-        modules[mod.name] = {
-          type: mod.type,
-          status: 'operational',
-          health: 100
-        };
-      }
-
-      // Build set of destroyed module names up to current time
-      const destroyedModules = new Set();
-      const damagedModules = new Set();
-      for (const event of state.moduleEvents) {
-        if (event.timestamp <= time) {
-          if (event.event_type === 'destroyed') {
-            destroyedModules.add(event.module_name);
-          } else if (event.event_type === 'damaged') {
-            damagedModules.add(event.module_name);
-          }
-        }
-      }
-
-      // Apply destruction/damage status
-      for (const name of Object.keys(modules)) {
-        if (destroyedModules.has(name)) {
-          modules[name].status = 'destroyed';
-          modules[name].health = 0;
-        } else if (damagedModules.has(name)) {
-          modules[name].status = 'damaged';
-        }
-      }
+    for (const [name, data] of Object.entries(ship?.modules || {})) {
+      const health = data.health ?? data.health_pct ?? 100;
+      modules[name] = { type: data.type || modules[name]?.type || 'module', health,
+        status: health <= 0 ? 'destroyed' : health < 100 ? 'damaged' : 'operational' };
+    }
+    for (const event of state.moduleEvents) {
+      if (event.timestamp > time) continue;
+      const name = event.module_name;
+      if (ship?.modules && Object.hasOwn(ship.modules, name) && event.timestamp < frame.t) continue;
+      const mod = modules[name];
+      if (!mod || mod.status === 'destroyed') continue;
+      const destroyed = event.event_type === 'destroyed' || event.health === 0;
+      mod.status = destroyed ? 'destroyed' : 'damaged';
+      mod.health = destroyed ? 0 : event.health ?? null;
     }
 
     return {

@@ -146,6 +146,77 @@ class TestEvadeWithoutThreatHoldsCourse:
 # HEADING: turn first, then burn; throttle 0 = attitude only
 # =============================================================================
 
+class TestContinuousBurn:
+
+    @pytest.mark.parametrize("throttle", [0.0, 0.4, 1.0])
+    def test_reverse_heading_burns_immediately_along_the_actual_nose(self, throttle):
+        sim = CombatSimulation(seed=4, time_step=1.0)
+        me = _ship(sim, "me", "dreadnought", "alpha", (0, 0, 0))
+        order = Maneuver(ManeuverType.HEADING, 0, throttle=throttle,
+                         heading_direction=dict(x=-1, y=0, z=0), burn_mode="continuous")
+        sim.inject_command("me", order)
+        propellant = me.kinematic_state.propellant_kg
+        sim.step()
+        assert me.applied_throttle == pytest.approx(throttle)
+        assert me.forward.x > 0.99
+        if throttle:
+            assert me.velocity.x > 0  # real drift while the hull is still turning
+            assert me.kinematic_state.propellant_kg < propellant
+        else:
+            assert me.velocity.magnitude == 0
+            assert me.kinematic_state.propellant_kg == propellant
+        for _ in range(90):
+            sim.step()
+            assert me.applied_throttle == pytest.approx(throttle)
+        if throttle:
+            assert me.forward.x < -0.99
+
+    def test_continuous_evade_weaves_without_recentring_or_consuming_sim_rng(self):
+        def fly(renew):
+            sim = CombatSimulation(seed=11, time_step=1.0)
+            me = _ship(sim, "me", "dreadnought", "alpha", (0, 0, 0))
+            samples = []
+            rng = sim.rng.getstate()
+            for t in range(120):
+                if t == 0 or (renew and t % 30 == 0):
+                    sim.inject_command("me", Maneuver(ManeuverType.EVASIVE, t,
+                                       duration=30 if renew else 0, throttle=1, burn_mode="continuous"))
+                sim.step()
+                assert me.current_maneuver._weave_axis.to_tuple() == (1, 0, 0)
+                assert me.execution_mode == "WEAVE"
+                assert me.applied_throttle == pytest.approx(1.0)
+                samples.append(me.forward.to_tuple())
+            assert sim.rng.getstate() == rng
+            assert len(set(samples)) > 30
+            assert me.velocity.x > 0
+            assert sim._get_evasion_status(me)["mode"] == "WEAVE"
+            return samples
+
+        assert fly(True) == fly(False)
+
+    def test_continuous_burn_still_runs_out_of_propellant(self):
+        sim = CombatSimulation(seed=4, time_step=1.0)
+        me = _ship(sim, "me", "corvette", "alpha", (0, 0, 0))
+        me.kinematic_state.propellant_kg = 0.0
+        sim.inject_command("me", Maneuver(ManeuverType.EVASIVE, 0, burn_mode="continuous"))
+        sim.step()
+        assert me.applied_throttle == 0.0
+        assert me.velocity.magnitude == 0
+
+    def test_raw_recording_does_not_opt_in(self):
+        from src.replay_evidence import json_value
+        from scripts.replay_relay_movement import decode_command
+        old = Maneuver(ManeuverType.EVASIVE, 0)
+        assert "burn_mode" not in json_value(old)
+        assert decode_command(json_value(old)).burn_mode is None
+        sim = CombatSimulation(seed=4, time_step=1.0)
+        me = _ship(sim, "me", "corvette", "alpha", (0, 0, 0))
+        sim.inject_command("me", Maneuver(ManeuverType.EVASIVE, 0, burn_mode="continuous"))
+        raw = json_value(me.current_maneuver)
+        assert "_weave_axis" not in raw
+        assert decode_command(raw).burn_mode == "continuous"
+
+
 class TestHeadingAttitudeAndBurn:
 
     @pytest.mark.parametrize("stype", ["corvette", "destroyer"])

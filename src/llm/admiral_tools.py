@@ -8,6 +8,7 @@ rather than directly controlling ships.
 from typing import List, Dict, Any
 
 from .communication import MAX_DISCUSSION_EXCHANGES
+from .maneuver_orders import burn_mode_schema
 from .torpedo_doctrine import LINK_FACT, PROFILE_FACT
 
 
@@ -95,10 +96,10 @@ ADMIRAL_TOOLS = [
                             "Optional: WORLD-frame direction {x, y, z} this ship flies this "
                             "checkpoint - applied at once as its HEADING maneuver (the "
                             "captain may still override). The drive thrusts along the NOSE, "
-                            "so the ship turns onto the heading first, then burns. Copy a "
+                            "so auto turns onto the heading first, then burns. Copy a "
                             "vector from RANGE CONTROL (cancel closure / open range / pass "
                             "wide / flank). With ship_name \"all ships\" ONE heading goes to "
-                            "the whole fleet, each hull's throttle scaled so all accelerate "
+                            "the whole fleet. In auto each hull's throttle is scaled so all accelerate "
                             "like the slowest hull and the burn starting together: the "
                             "formation holds. A per-ship order with NO heading and NO maneuver "
                             "flies that fleet heading (evade alone rides on it); its own "
@@ -111,6 +112,7 @@ ADMIRAL_TOOLS = [
                         },
                         "required": ["x", "y", "z"]
                     },
+                    "burn_mode": burn_mode_schema(fleet=True),
                     "throttle": {
                         "type": "number",
                         "minimum": 0,
@@ -118,7 +120,7 @@ ADMIRAL_TOOLS = [
                         "description": (
                             "Throttle for the heading or a burning maneuver (default 1.0). 0 = "
                             "attitude only: the nose turns onto the heading and the ship coasts "
-                            "(e.g. spinals back on the enemy). For an \"all ships\" heading it "
+                            "(e.g. spinals back on the enemy). For an auto \"all ships\" heading it "
                             "is a fraction of the SLOWEST hull's acceleration. PADLOCK and "
                             "MAINTAIN never burn - throttle does not apply to them, except "
                             "that MAINTAIN + heading, or PADLOCK + heading at throttle above 0, "
@@ -210,7 +212,7 @@ ADMIRAL_TOOLS = [
                         "enum": ["full", "dodge"],
                         "description": (
                             "Evasion on top of the heading / maneuver while a torpedo or slug "
-                            "is actually inbound: 'full' = EVADE under threat (runs from guided "
+                            "is actually inbound: 'full' = auto EVADE under threat (runs from guided "
                             "torpedoes, costing closure), 'dodge' = keeps course until a guided "
                             "torpedo's final seconds, then presents armor (on a burning order "
                             "only within its swing cone, below); jinks slugs. On an "

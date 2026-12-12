@@ -116,12 +116,14 @@ def attach_audit(runner):
     for path in sorted((root / 'src').rglob('*.py')):
         source_hash.update(str(path.relative_to(root)).encode())
         source_hash.update(path.read_bytes())
-    runner.recorder.recording.provenance = {
+    # Fleet setup has already recorded the orbital approach. Spectators
+    # need it on the opening frame, long before replay finalization.
+    runner.recorder.recording.provenance.update({
         'seed': runner.config.seed, 'decision_interval_s': runner.simulation.decision_interval,
         'engine_revision': revision, 'source_sha256': source_hash.hexdigest(),
         'fleet_data_sha256': hashlib.sha256((root / 'data/fleet_ships.json').read_bytes()).hexdigest(),
         'config': json_value(runner.config), 'attribution': 'execution_dependencies',
-    }
+    })
     if getattr(runner.config, 'label', None):
         # --label: which experiment this run belongs to (never shown to a model).
         runner.recorder.recording.provenance['label'] = runner.config.label

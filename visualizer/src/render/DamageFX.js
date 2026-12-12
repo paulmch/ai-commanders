@@ -81,8 +81,9 @@ const HEAT_GLSL = /* glsl */`
   }
   float craterHeatF(float age, float sev) {
     float k = 0.75 + 0.35 * min(sev, 1.6);
+    float peak = 0.55 + 0.45 * min(sev, 1.35);
     float h = 1.15 * exp(-age / (1.4 * k)) + 0.45 * exp(-age / (8.0 * k));
-    h *= min(1.0, age / 0.05 + 0.2);
+    h *= peak * min(1.0, age / 0.05 + 0.2);
     return (age < 0.0 || age > 24.0 * k) ? 0.0 : h;
   }
   float dmgHash(float n) { return fract(sin(n * 12.9898 + 4.1414) * 43758.5453); }
@@ -2056,7 +2057,7 @@ export class DamageFX {
       P.addScaledVector(N, v.W * 0.015);
       this.sm._spawnBlast({
         position: P, anchor, shipId: m.shipId, dir: strikeSpallDir(m, N, new THREE.Vector3()), kind: m.strike, category: 'damage',
-        spawnTime: m.t, scale: impactScale(m, v.W), baseVel
+        spawnTime: m.t, scale: impactScale(m, v.W), impactGain: m.impactGain, baseVel
       });
       // A round that punches clean through the hull exits out the far side
       // along its true 3D trajectory (or legacy torpedo breach on narrow hulls)
@@ -2069,7 +2070,7 @@ export class DamageFX {
           this.markWorld(m, ex, XP, XN, 1);
           this.sm._spawnBlast({
             position: XP.addScaledVector(XN, v.W * 0.02), anchor, shipId: m.shipId, dir: XN, kind: 'exitJet', category: 'damage',
-            spawnTime: m.t + EXIT_JET_DELAY_S, scale: impactScale(m, v.W) * 0.85, baseVel
+            spawnTime: m.t + EXIT_JET_DELAY_S, scale: impactScale(m, v.W) * 0.85, impactGain: m.impactGain, baseVel
           });
         }
       }

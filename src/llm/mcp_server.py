@@ -38,6 +38,7 @@ except ImportError:
     stdio_server = None
 
 from .mcp_state import get_mcp_state, MCPCommand, MCPCommandType, MCPHttpClient
+from .maneuver_orders import burn_mode_schema
 try:
     from ..thermal import (
         AUTO_RADIATOR_DEFAULT_PCT,
@@ -604,6 +605,7 @@ def create_mcp_server(
                                 "point or ship)"
                             ),
                         },
+                        "burn_mode": burn_mode_schema(fleet=True),
                         "throttle": {
                             "type": "number",
                             "minimum": 0,

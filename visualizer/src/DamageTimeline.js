@@ -142,8 +142,9 @@ export function localToWorldDir(fwd, l, up = null) {
 export function craterHeat(age, severity = 1) {
   if (age < 0) return 0;
   const k = 0.75 + 0.35 * Math.min(severity, 1.6);
+  const peak = 0.55 + 0.45 * Math.min(severity, 1.35);
   const h = 1.15 * Math.exp(-age / (1.4 * k)) + 0.45 * Math.exp(-age / (8.0 * k));
-  return age > 24 * k ? 0 : h * Math.min(1, age / 0.05 + 0.2);
+  return age > 24 * k ? 0 : peak * h * Math.min(1, age / 0.05 + 0.2);
 }
 
 const VENT_TAU = { atmo: 16, fuel: 40, coolant: 26, fire: 9 };
@@ -241,11 +242,21 @@ export function impactPreset(m) {
  * keeps its old energy-driven size.
  */
 export function impactScale(m, W) {
-  const E = Math.max(0.1, m.energy || 1);
+  const E = Math.max(0.1, recordedEnergy(m.energy, 1));
   const preset = m.strike || impactPreset(m);
   if (preset === 'warhead') return Math.max(1.4, Math.min(3.2, 0.9 * Math.pow(Math.max(E, 8), 0.3)));
   if (preset === 'kineticStrike' || preset === 'breach') return Math.min(0.35 * W, 0.22 * Math.pow(E, 0.4));
   return Math.min(0.3 * W, Math.max(0.12, 0.2 * Math.pow(E, 0.35)));
+}
+
+// Art direction for recorded hits. Compress the replay's energy range so a
+// small hit stays readable and an outlier can't swamp the particle budget.
+function impactStrength(gj) {
+  return clamp01(Math.log2(1 + Math.max(0, gj)) / 5);
+}
+
+function recordedEnergy(value, fallback) {
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
 // ---------------------------------------------------------------------------
@@ -317,6 +328,10 @@ export function buildDamageTimeline(rec, opts = {}) {
   // else from the same-tick kinetic armour event of matching energy.
   const kineticPen = [];        // {ship, t, dmg, penetrated}
   const torpPen = new Map();    // torpedo id -> penetrated
+  // Match on the recording tick, before interpolating the visual hit time.
+  // A volley can put several rounds on the same panel in the same tick.
+  const absorbed = new Map();
+  const armorKey = (ship, t, id) => JSON.stringify([ship, t, id]);
   const penTicks = [];          // legacy penetration events: {ship, t}
   const penVentByOrdnance = new Map();  // ordnance_id -> physical vent spec
   const penVentsByTick = [];            // {ship, t, spec}
@@ -349,6 +364,9 @@ export function buildDamageTimeline(rec, opts = {}) {
     const hasThrough = typeof d.through_penetration === 'boolean';
     if (!hasPos && !hasDir && !hasThrough) return null;
     return {
+      panel: d.armor_panel,
+      dv: d.impact_dv_ms,
+      spin: d.impact_domega_deg_s,
       pos: hasPos ? pos : null,
       dir: hasDir ? dir : null,
       axial: Number.isFinite(d.hit_axial) ? Number(d.hit_axial) : null,
@@ -359,6 +377,11 @@ export function buildDamageTimeline(rec, opts = {}) {
   for (const e of events) {
     const d = e.data || {};
     const type = e.event_type;
+    if (type === 'armor_damage') {
+      const id = d.ordnance_id ?? d.projectile_id ?? d.torpedo_id;
+      const gj = recordedEnergy(d.absorbed_gj);
+      if (id != null && gj !== undefined) absorbed.set(armorKey(e.ship_id, e.timestamp, id), gj);
+    }
     if (type === 'armor_damage' && d.torpedo_id) {
       torpPen.set(d.torpedo_id, !!torpPen.get(d.torpedo_id) || !!d.penetrated);
     } else if (type === 'armor_damage' && d.source === 'kinetic') {
@@ -503,6 +526,9 @@ export function buildDamageTimeline(rec, opts = {}) {
       || null;
     if (!base && !pen) return null;
     return {
+      panel: base?.panel ?? pen?.panel,
+      dv: base?.dv ?? pen?.dv,
+      spin: base?.spin ?? pen?.spin,
       pos: base?.pos || pen?.pos || null,
       dir: base?.dir || pen?.dir || null,
       axial: base?.axial ?? pen?.axial ?? null,
@@ -521,14 +547,15 @@ export function buildDamageTimeline(rec, opts = {}) {
       addMark(e.ship_id, {
         t: impactTime(e), eventT: e.timestamp, kind: 'slug',
         section: normSection(d.hit_location),
-        energy: d.kinetic_energy_gj || 1,
+        energy: recordedEnergy(d.kinetic_energy_gj, 1),
+        absorbed: absorbed.get(armorKey(e.ship_id, e.timestamp, d.projectile_id)),
         penetrated: !!d.penetrated, critical: !!d.critical_hit,
         angle: d.impact_angle_deg || 0, ordnanceId: d.projectile_id || null,
         physVent, physHit,
       }, shooter ? shooter.pos : null);
     } else if (e.event_type === 'torpedo_impact') {
       const target = d.target_id || e.ship_id;
-      const dmg = d.total_damage_gj || 8;
+      const dmg = recordedEnergy(d.total_damage_gj, recordedEnergy(d.kinetic_damage_gj, 8));
       let pen = torpPen.get(d.torpedo_id);
       if (pen === undefined) {
         const k = kineticPen.find(k => k.ship === target && Math.abs(k.t - e.timestamp) < 1e-6 &&
@@ -544,6 +571,8 @@ export function buildDamageTimeline(rec, opts = {}) {
         t: e.timestamp, eventT: e.timestamp, kind: 'torpedo',
         section: normSection(d.hit_location),
         energy: dmg, penetrated: !!pen, critical: false, explosive,
+        // A kinetic armour event only describes part of a mixed hit.
+        absorbed: explosive > 0 ? undefined : absorbed.get(armorKey(target, e.timestamp, d.torpedo_id)),
         speed: d.impact_speed_kps || 0, ordnanceId: d.torpedo_id || null,
         physVent, physHit,
       }, torpLast.get(d.torpedo_id) || null);
@@ -939,10 +968,25 @@ export function lastHitAt(sd, now) {
 function finishMark(m, sd) {
   const r = (k) => hash01(m.seed, k);
   const E = Math.max(0.05, m.energy);
-  const base = m.kind === 'torpedo' ? 1.05 : m.kind === 'secondary' ? 0.95 : m.kind === 'breach' ? 0.9 :
-    m.kind === 'cookoff' ? 1.15 : m.kind === 'scorch' ? 0.35 + 0.5 * (m.intensity || 0) :
-    m.kind === 'pop' ? 0.45 : 0.3;
-  m.severity = Math.min(1.8, base + 0.2 * Math.log2(1 + E) * (m.kind === 'slug' ? 1 : 0.5) + (m.penetrated ? 0.25 : 0));
+  m.strike = impactPreset(m);
+  if (m.strike) {
+    // The short flash follows the whole impact. Give absorbed energy most
+    // of the weight for the scar, cooling and loose plates. Retain a visible
+    // wound even on a hit through an already stripped panel.
+    const hit = impactStrength(m.energy);
+    const skin = m.absorbed == null ? hit : 0.75 * impactStrength(m.absorbed) + 0.25 * hit;
+    const torp = m.kind === 'torpedo';
+    m.impactGain = 0.36 + 0.74 * Math.sqrt(hit);
+    m.severity = Math.min(1.8, 0.18 + 1.25 * skin + (torp ? 0.32 : 0) + (m.penetrated ? 0.25 : 0));
+    m.debris = 2 + Math.round((torp ? 23 : 12) * skin);
+  } else {
+    const base = m.kind === 'secondary' ? 0.95 : m.kind === 'breach' ? 0.9 :
+      m.kind === 'cookoff' ? 1.15 : m.kind === 'scorch' ? 0.35 + 0.5 * (m.intensity || 0) : 0.45;
+    m.severity = Math.min(1.8, base + 0.1 * Math.log2(1 + E) + (m.penetrated ? 0.25 : 0));
+    m.debris = m.kind === 'secondary' ? 12 : m.kind === 'breach' ? 10 :
+      m.kind === 'cookoff' ? 26 : m.kind === 'scorch' ? 0 : 4;
+  }
+  if (m.penetrated) m.debris = Math.min(32, m.debris + 5);
 
   // Aim: azimuth around the long axis from the attacker's bearing.
   // end: +1 nose cap, -1 tail, 0 flank; radial is the fraction of the
@@ -1022,12 +1066,7 @@ function finishMark(m, sd) {
     }
     m.ventSize = m.vent ? Math.min(1, 0.45 + 0.08 * E + (m.kind === 'breach' ? 0.35 : 0)) : 0;
   }
-  m.debris = m.kind === 'torpedo' ? 22 : m.kind === 'secondary' ? 12 : m.kind === 'breach' ? 10 :
-    m.kind === 'cookoff' ? 26 : m.kind === 'scorch' ? 0 :
-    m.kind === 'pop' ? 4 : Math.min(10, 3 + Math.round(E * 0.8));
-  if (m.penetrated) m.debris = Math.min(32, m.debris + 5);
   m.blast = m.kind === 'pop' || m.kind === 'secondary' || m.kind === 'cookoff' ? m.kind : null;
-  m.strike = impactPreset(m);
 }
 
 /** Marks of one ship with t <= now (binary search on the sorted list). */

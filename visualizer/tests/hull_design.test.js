@@ -4,12 +4,12 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import {
   assembleHull, HULL_CLASSES, HULL_MATERIAL_KEYS, WEAPON_SIZE, RAD_AREA, WINDOW_S, fitScale, HullKit,
-  chamferBoxGeometry, octSectionGeometry
+  chamferBoxGeometry, octSectionGeometry, cellHatchGeometry
 } from '../src/render/Hulls.js';
 import { SceneManager } from '../src/SceneManager.js';
 import { Projectiles } from '../src/render/Projectiles.js';
 import { magazineRoundState, updateMagazine, assignLaunches, hatchHinge, HATCH_OPEN, brownOut } from '../src/render/HullRigs.js';
-import { floodLevel, FLOOD_OPACITY, CODE_GLOW, LIVERY_FLOOD, GLASS_GLOW } from '../src/render/HullMarkings.js';
+import { flankDetails, floodLevel, FLOOD_OPACITY, CODE_GLOW, LIVERY_FLOOD, GLASS_GLOW } from '../src/render/HullMarkings.js';
 import { HeatFX } from '../src/render/Heat.js';
 import { generateShipSVG, hardpointLook } from '../src/shipSilhouettes.js';
 
@@ -235,6 +235,27 @@ test('windows are a fixed size: a dreadnought shows more of them, not bigger one
   assert.ok(dn.n > ff.n * 3, `${dn.n} vs ${ff.n} windows`);
 });
 
+test('flank details sit just above the plating, including the angled corvette faces', () => {
+  const rc = new THREE.Raycaster(), axis = new THREE.Vector3(0, 0, 1);
+  for (const type of HULL_CLASSES) {
+    const k = kitFor(type);
+    const panels = k.parts.map(p => new THREE.Mesh(p.geom, _rayMat));
+    const details = flankDetails(type, k.L, k.W);
+    assert.ok(details.length >= 2, type);
+    for (const m of details) {
+      const n = new THREE.Vector3(...FACE_N[m.face]).applyAxisAngle(axis, m.tilt);
+      const across = new THREE.Vector3(-n.y, n.x, 0);
+      for (const z of [-0.47, 0, 0.47]) for (const y of [-0.42, 0, 0.42]) {
+        const p = new THREE.Vector3(m.x, m.y, m.z + m.w * z).addScaledVector(across, y * m.h);
+        rc.set(p.addScaledVector(n, 0.1 * k.W), n.clone().negate());
+        const hit = rc.intersectObjects(panels, false)[0];
+        const gap = hit?.distance / k.W - 0.1;
+        assert.ok(gap > 0 && gap < 0.003, `${type} ${m.face} at z=${m.z}: gap ${gap}`);
+      }
+    }
+  }
+});
+
 test('no nav lamp sits on a hull code', () => {
   for (const type of HULL_CLASSES) {
     const k = kitFor(type);
@@ -351,15 +372,21 @@ test('open VLS hatches swing up over their own bank instead of sliding off it', 
   const s = ct.magazine[0].s;
   // hatch-local: closed is the identity, open stands up over the hinge edge
   assert.ok(hatchHinge(s, 0).equals(new THREE.Matrix4()));
-  const corners = [];
-  for (const x of [-0.45, 0.45]) for (const y of [-0.05, 0.05]) for (const z of [-0.45, 0.45]) {
-    corners.push(new THREE.Vector3(x * s, y * s, z * s).applyMatrix4(hatchHinge(s, 1)));
+  const hatch = cellHatchGeometry(s);
+  for (const attr of ['position', 'normal', 'uv', 'color']) {
+    assert.ok(hatch.attributes[attr].array.every(Number.isFinite), attr);
   }
-  const ext = (a, f) => f(...corners.map(c => c[a]));
-  assert.ok(ext('y', Math.max) > 0.8 * s, 'an open hatch stands up');
-  assert.ok(ext('y', Math.min) > -0.1 * s, 'and does not dig into the deck');
+  hatch.computeBoundingBox();
+  for (const axis of ['x', 'z']) {
+    assert.ok(Math.abs(hatch.boundingBox.max[axis] / s - 0.45) < 1e-5);
+    assert.ok(Math.abs(hatch.boundingBox.min[axis] / s + 0.45) < 1e-5);
+  }
+  hatch.applyMatrix4(hatchHinge(s, 1));
+  const { min, max } = hatch.boundingBox;
+  assert.ok(max.y > 0.8 * s, 'an open hatch stands up');
+  assert.ok(min.y > -0.1 * s, 'and does not dig into the deck');
   // (an outer-column hinge sits 0.23 cells inside the coaming)
-  assert.ok(ext('x', Math.max) < 0.45 * s + 0.22 * s, `leans outboard onto the coaming at most (${ext('x', Math.max) / s})`);
+  assert.ok(max.x < 0.45 * s + 0.22 * s, `leans outboard onto the coaming at most (${max.x / s})`);
   assert.ok(HATCH_OPEN > Math.PI / 2 && HATCH_OPEN < Math.PI * 0.6);
   // every hatch hinges on its outboard edge: the two columns open apart
   const hingeDir = new THREE.Vector3(), up = new THREE.Vector3(), across = new THREE.Vector3();

@@ -378,7 +378,7 @@ function plateTextures(faction, variant) {
   for (let y = 0; y < size; y++) brush[y] = rnd();
   const albedo = canvasOf(size);
   const actx = albedo.getContext('2d');
-  actx.fillStyle = rgb(base, 0.70);               // slab joints: crisp shadowed crevice
+  actx.fillStyle = rgb(base, 0.45);
   actx.fillRect(0, 0, size, size);
 
   // Relief is kept shallow: under a glancing sun a deep joint channel or
@@ -402,9 +402,9 @@ function plateTextures(faction, variant) {
     const cut = snap(size * (0.34 + 0.32 * rnd()));
     slabs.push({ x: 0, y, w: cut, h }, { x: cut, y, w: size - cut, h });
   }
-  const gap = px(1.5), bev = px(7);
-  for (const p of slabs) {
-    const tone = 1 + (rnd() - 0.5) * 0.085;
+  const gap = px(2.5), bev = px(7);
+  for (const [index, p] of slabs.entries()) {
+    const tone = 1 + (rnd() - 0.5) * 0.15;
     const col = base.map(c => c * tone);
     const pRough = (isPaint ? 0.42 : 0.46) + (rnd() - 0.5) * 0.14;
     const pHeight = 0.57 + rnd() * 0.05;
@@ -433,7 +433,7 @@ function plateTextures(faction, variant) {
     for (let c = 1, n = 2 + Math.floor(rnd() * 2); c < n; c++) xs.push(ix + Math.round(iw * (c + (rnd() - 0.5) * 0.4) / n));
     for (let c = 1, n = 1 + Math.floor(rnd() * 2); c < n; c++) ys.push(iy + Math.round(ih * (c + (rnd() - 0.5) * 0.3) / n));
     xs.push(ix + iw); ys.push(iy + ih);
-    const lw = px(1.3);
+    const lw = px(2.1);
     for (let a = 0; a < xs.length - 1; a++) {
       for (let b = 0; b < ys.length - 1; b++) {
         const cx0 = xs[a], cy0 = ys[b], cw = xs[a + 1] - xs[a], ch = ys[b + 1] - ys[b];
@@ -512,10 +512,39 @@ function plateTextures(faction, variant) {
     }
     // (panel lines are albedo only: relief at panel scale turns a face lit
     // at a glancing angle into brickwork)
-    actx.fillStyle = 'rgba(0,0,0,0.11)';
+    actx.fillStyle = 'rgba(0,0,0,0.21)';
     for (const cx of xs.slice(1, -1)) { actx.fillRect(cx, iy, lw, ih); fillRect(height, cx, iy, lw, ih, pHeight - 0.01); }
     for (const cy of ys.slice(1, -1)) { actx.fillRect(ix, cy, iw, lw); fillRect(height, ix, cy, iw, lw, pHeight - 0.01); }
 
+    // Recesses with a worn lip, dark gasket, and catches. Keep these at
+    // opposite ends of two different courses to break up long repeats.
+    if (!isPaint && (index === 0 || index === 3)) {
+      const rx = ix + (index ? iw - 162 : 20), ry = iy + (index ? ih - 86 : 20);
+      const stamp = (x, y, w, h, color, level, gloss) => {
+        actx.fillStyle = color;
+        actx.fillRect(rx + x, ry + y, w, h);
+        fillRect(height, rx + x, ry + y, w, h, level);
+        fillRect(rough, rx + x, ry + y, w, h, gloss);
+      };
+      stamp(0, 0, 142, 66, '#303843', 0.36, 0.8);
+      stamp(4, 4, 134, 58, rgb(col, 1.18), 0.68, 0.36);
+      stamp(5, 6, 132, 55, rgb(col, 0.84), 0.54, 0.58);
+      stamp(12, 12, 92, 42, '#252e39', 0.29, 0.75);
+      for (let j = 0; j < 5; j++) stamp(14, 14 + j * 8, 88, 4, '#697583', 0.49, 0.32);
+      stamp(111, 12, 18, 8, '#d6a757', 0.57, 0.45);
+      for (let j = 0; j < 3; j++) stamp(112, 33 + j * 7, 16, 3, '#343944', 0.47, 0.4);
+    }
+    // Interrupted edge strips show the seams at ship scale. At close
+    // range their bright lips and the matte wells resolve separately.
+    for (const frac of [0.19, 0.74]) {
+      const x = ix + Math.round(iw * frac), y = iy + (index % 2 ? 0 : ih - px(13));
+      actx.fillStyle = rgb(primer, 0.76);
+      actx.fillRect(x, y, px(56), px(13));
+      fillRect(height, x, y, px(56), px(13), 0.38);
+      actx.fillStyle = rgb(bareMetal, 0.84);
+      actx.fillRect(x + px(6), y + px(2), px(44), px(6));
+      fillRect(metal, x + px(6), y + px(2), px(44), px(6), 0.68);
+    }
     // bolt rows along the slab edges (fine)
     const bi = gap + bev + px(4), step = px(28), rr = Math.max(0.9, 1.3 * S);
     actx.fillStyle = 'rgba(0,0,0,0.26)';
@@ -912,6 +941,30 @@ export function getBellHeatTexture() {
   tex.needsUpdate = true;
   _bellHeatTex = tex;
   return tex;
+}
+
+let windowGlass;
+
+/** Recessed paired panes. Only the glass emits when the ship has power. */
+export function getWindowTexture() {
+  if (windowGlass) return windowGlass;
+  const c = canvasOf(64), ctx = c.getContext('2d');
+  ctx.fillStyle = '#090d14';
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.fillStyle = '#505865';
+  ctx.fillRect(3, 5, 58, 52);
+  ctx.fillStyle = '#12151a';
+  ctx.fillRect(4, 7, 56, 49);
+  const g = ctx.createLinearGradient(0, 11, 0, 53);
+  g.addColorStop(0, '#9eb6cd');
+  g.addColorStop(0.26, '#fff');
+  g.addColorStop(0.86, '#f4e3cb');
+  g.addColorStop(1, '#a9957b');
+  ctx.fillStyle = g;
+  ctx.fillRect(7, 10, 23, 43);
+  ctx.fillRect(34, 10, 23, 43);
+  windowGlass = texOf(c, { srgb: true, repeat: false });
+  return windowGlass;
 }
 
 let _accentTex = null;

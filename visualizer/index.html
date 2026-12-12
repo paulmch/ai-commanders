@@ -107,11 +107,12 @@
     </div>
 
     <div id="viewControls" class="view-controls hidden" aria-label="Battle view">
-      <div id="relayBadge" class="relay-badge hidden" title="Orbital Relay Objective status (final 180s scoring window)">
+      <button type="button" id="relayBadge" class="relay-badge hidden" title="Frame the relay zone">
         <span class="relay-dot">◎</span>
         <span class="relay-text" id="relayBadgeText">RELAY</span>
-      </div>
+      </button>
       <button id="approachBtn" class="hidden" aria-expanded="false" aria-controls="approachOverlay" title="Pre-battle orbital approach plot (O)">APPROACH <kbd>O</kbd></button>
+      <button id="burnBtn" class="hidden" title="Next terminal burn (B) · Next ignition (Shift+B) · Return to fleet (F)">BURN <kbd>B</kbd></button>
       <button id="fleetViewBtn" title="Frame active fleets (F)">FLEET VIEW <kbd>F</kbd></button>
       <button id="commsBtn" aria-pressed="false" aria-controls="commsFeed" title="Command net: directives, orders, reports and messages (N)">NET <kbd>N</kbd></button>
       <button id="decisionsBtn" aria-expanded="false" aria-controls="decisionPanel" title="Explore decisions and consequences (D)">DECISIONS <kbd>D</kbd></button>
@@ -180,6 +181,7 @@
           <span class="panel-icon">◇</span>
           SHIP TELEMETRY
         </div>
+        <button type="button" class="cutaway-btn inspect-hull" id="inspectHull" title="Inspect armor and compartments (M)" aria-haspopup="dialog">HULL <kbd>M</kbd></button>
         <button class="panel-close" id="closeTelemetry">×</button>
       </div>
       <div class="panel-content">
@@ -231,6 +233,7 @@
 
         <!-- 3D Armor & Internal Cutaway -->
         <div class="armor-section">
+          <div id="cutawayView">
           <div class="cutaway-header">
             <span class="section-label">3D ARMOR &amp; INTERNALS</span>
             <div class="cutaway-modes" id="cutawayModes">
@@ -250,6 +253,7 @@
               <button type="button" class="cutaway-preset active" id="cutawaySpinBtn" title="Toggle auto-rotate">↻</button>
             </div>
             <div class="cutaway-readout" id="cutawayReadout">DRAG TO ORBIT · HOVER TO INSPECT</div>
+          </div>
           </div>
           <div class="armor-schematic">
             <div class="armor-readings">
@@ -402,7 +406,25 @@
     </footer>
 
     <!-- Pre-Battle Tactical Orbital Approach Overlay (src/ApproachView.js) -->
-    <div id="approachOverlay" class="approach-overlay hidden" role="dialog" aria-label="Pre-battle tactical orbital approach">
+    <dialog id="hullInspector" aria-labelledby="inspectorTitle">
+      <header>
+        <div><small>ENGINEERING / HULL INSPECTION</small><h2 id="inspectorTitle"></h2></div>
+        <button type="button" data-close aria-label="Close hull inspector">CLOSE · ESC</button>
+      </header>
+      <div class="hull-grid">
+        <div class="hull-plot"></div>
+        <aside>
+          <small>COMPARTMENTS</small>
+          <div class="hull-list"></div>
+        </aside>
+      </div>
+      <footer>
+        <button type="button" data-prev>‹ PREV HIT</button>
+        <div class="hull-impact" aria-live="polite"></div>
+        <button type="button" data-next>NEXT HIT ›</button>
+      </footer>
+    </dialog>
+    <div id="approachOverlay" class="approach-overlay hidden" role="dialog" aria-modal="true" tabindex="-1" aria-label="Pre-battle tactical orbital approach">
       <div class="approach-modal">
         <div class="approach-header">
           <div class="approach-title-wrap">

@@ -1299,7 +1299,7 @@ def _attach_live_status(runner: Any, http_server: Any) -> None:
     Spectator bookkeeping once the battle is set up: in-flight model calls
     (PendingCalls on the recorder, read by AuditedClient) and the battle_id
     in the recording's provenance so a saved replay is identifiable.
-    attach_audit() replaces provenance during setup, hence after it.
+    The recorder and its initial provenance are created during setup.
     """
     from .live_status import PendingCalls
     recorder = getattr(runner, "recorder", None)

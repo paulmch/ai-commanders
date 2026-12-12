@@ -351,6 +351,8 @@ def apply_impulse_to_ship(
             if new_mag > 1e-9:
                 ship.dying_tumble_axis = new_vec.normalized()
                 ship.dying_tumble_rate_rad_s = new_mag
+            else:
+                ship.dying_tumble_rate_rad_s = 0.0
         else:
             cur_axis = getattr(ship, "angular_axis", None)
             cur_rate = float(getattr(ship, "angular_velocity_rad_s", 0.0) or 0.0)

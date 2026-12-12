@@ -35,6 +35,37 @@ except ImportError:  # pragma: no cover - script-style imports
 
 
 EVADE_MODES = ("full", "dodge")
+
+
+def burn_mode_schema(*, fleet=False, heading=True, evade=True):
+    """One set of drive options across the captain, admiral and MCP tools."""
+    parts = []
+    if heading:
+        parts.append("Fixed HEADING defaults to auto (turn first). For an emergency turn "
+                     "use continuous to hold the requested throttle as the nose swings. "
+                     "This adds drift. Unavailable for toward_point or toward_ship.")
+    if evade:
+        parts.append("Standalone EVADE defaults to continuous (weave about the initial nose "
+                     "at the ordered throttle). Use auto for the variable-throttle autopilot.")
+    if fleet:
+        parts.append("Continuous turns start on each hull immediately without formation matching.")
+    return {"type": "string", "enum": ["auto", "continuous"], "description": " ".join(parts)}
+
+
+def burn_options(kind: str, args: Dict[str, Any]) -> Dict[str, str]:
+    """Resolve new orders here so archived engine commands keep their old semantics."""
+    value = args.get("burn_mode")
+    if value in (None, ""):
+        return {"burn_mode": "continuous"} if kind in ("EVASIVE", "EVADE") else {}
+    mode = enum_token(value).lower()
+    if mode not in ("auto", "continuous"):
+        raise ManeuverArgError("burn_mode must be auto or continuous")
+    if mode == "continuous" and (kind not in ("HEADING", "EVASIVE", "EVADE")
+                                 or args.get("toward_point") or args.get("toward_ship")):
+        raise ManeuverArgError("continuous requires a fixed heading or standalone EVADE")
+    return {"burn_mode": mode}
+
+
 # A set_heading direction longer than this is probably a position...
 POSITION_LIKE_MAGNITUDE = 2.0
 # ...when every component matches a coordinate triple quoted in the orders to
@@ -218,7 +249,7 @@ def maneuver_extras(
     """
     from ..simulation import ManeuverType
 
-    extras: Dict[str, Any] = {}
+    extras: Dict[str, Any] = burn_options(maneuver_type.name, args)
     notes: List[str] = []
     standoff = parse_number(args.get("standoff_km"), "standoff_km")
     arrival = parse_number(args.get("arrival_closing_kps"), "arrival_closing_kps")
@@ -482,7 +513,7 @@ def position_like_direction_note(
 
 # Optional set_maneuver parameters an MCP command carries when given.
 MCP_MANEUVER_OPTIONS = ("standoff_km", "arrival_closing_kps", "range_km", "evade",
-                        "toward_point", "toward_ship")
+                        "toward_point", "toward_ship", "burn_mode")
 
 
 def mcp_maneuver_check(maneuver_type: str, args: Dict[str, Any]) -> List[str]:
@@ -498,6 +529,7 @@ def mcp_maneuver_check(maneuver_type: str, args: Dict[str, Any]) -> List[str]:
         if value is not None and value < 0:
             raise ManeuverArgError(f"{key} must be >= 0, got {value:g}")
     parse_evade(args.get("evade"))
+    burn_options(maneuver_type, args)
     parse_point_km(args.get("toward_point"))
     if maneuver_type == "EVASIVE" and args.get("evade"):
         notes.append("evade is implied by EVASIVE and is ignored")
@@ -557,7 +589,7 @@ def mcp_maneuver_fields(
     heading_direction = params.get("heading_direction")
     if maneuver_type == ManeuverType.HEADING:
         live, notes = heading_target(simulation, ship_id, params)
-        extras: Dict[str, Any] = {}
+        extras: Dict[str, Any] = burn_options("HEADING", params)
         if live is not None:
             extras.update(live)
             heading_direction = extras.pop("heading_direction", None)
@@ -689,7 +721,8 @@ def admiral_maneuver_spec(args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
           and throttle_arg is not None and throttle_arg > 0):
         kind = "HEADING"
     if not kind:
-        if point is None and ref is None and evade is None:
+        if point is None and ref is None and evade is None and not (
+                heading and args.get("burn_mode")):
             return None
         if point is None and ref is None and not heading:
             # Evade with nothing of its own to fly: the overlay on whatever
@@ -697,6 +730,12 @@ def admiral_maneuver_spec(args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             return {"maneuver_type": OVERLAY, "evade": evade, "throttle": 1.0}
         kind = "HEADING"
     spec: Dict[str, Any] = {"maneuver_type": kind}
+    # Keep explicit values until the runner can report an incompatible
+    # order to its captain instead of silently flying the default.
+    if args.get("burn_mode"):
+        spec["burn_mode"] = enum_token(args["burn_mode"]).lower()
+    else:
+        spec.update(burn_options(kind, args))
     if kind == "HEADING":
         if ref is not None:
             spec["toward_ship"] = ref
@@ -787,12 +826,13 @@ def admiral_spec_maneuver(simulation: Any, ship: Any, spec: Dict[str, Any],
         return current, []
     maneuver_type = ManeuverType["EVASIVE" if kind == "EVADE" else kind]
     args = {k: spec.get(k) for k in ("standoff_km", "arrival_closing_kps", "range_km",
-                                     "evade", "toward_point", "toward_ship")}
+                                     "evade", "toward_point", "toward_ship", "burn_mode")}
     target_id = None
     heading_direction = None
     if maneuver_type == ManeuverType.HEADING:
         live, notes = heading_target(simulation, ship.ship_id, args)
         extras: Dict[str, Any] = dict(live or {})
+        extras.update(burn_options("HEADING", args))
         heading_direction = extras.pop("heading_direction", None)
         if args.get("evade"):
             extras["evade"] = parse_evade(args["evade"])
@@ -889,6 +929,8 @@ def fleet_order_text(fleet_order: Any) -> Optional[str]:
                 + ("attitude only (no burn)" if thr <= 0 else f"@{thr * 100:.0f}%"))
         if spec and spec.get("evade"):
             text += f", evade {spec['evade']}"
+        if spec and spec.get("burn_mode") == "continuous":
+            text += ", continuous thrust through turn"
         return text
     return describe_maneuver_spec(spec) if spec else None
 
@@ -950,6 +992,8 @@ def describe_maneuver_spec(spec: Optional[Dict[str, Any]],
         parts.append(f"hold {spec['range_km']:g} km")
     if spec.get("throttle") is not None:
         parts.append(f"{float(spec['throttle']) * 100:.0f}% throttle")
+    if spec.get("burn_mode"):
+        parts.append(f"burn mode {spec['burn_mode']}")
     if spec.get("evade"):
         parts.append(f"evade {spec['evade']}")
     return ", ".join(parts)
@@ -1099,16 +1143,20 @@ def admiral_maneuver_lines(order: Any) -> List[str]:
                 f"{error}. Your ship is still flying its previous maneuver - choose your own "
                 f"(set_maneuver/set_heading)."]
     if isinstance(getattr(order, "heading", None), dict):
+        lines = []
+        if spec.get("burn_mode") == "continuous":
+            lines.append("      >>> Emergency turn already applied. Hold the requested throttle "
+                         "through the turn, without waiting for formation.")
         if spec.get("evade"):
             thr = getattr(order, "throttle", None)
             power = (" (at full throttle: the heading itself does not burn)"
                      if thr is not None and float(thr) <= 0 else "")
             # "Heading ... with evade" was turned into set_maneuver EVADE ten
             # times in the recorded battles - which REPLACES the heading.
-            return [f"      >>> ...with evade {spec['evade']} (part of this order): evasion flies "
+            return lines + [f"      >>> ...with evade {spec['evade']} (part of this order): evasion flies "
                     f"the ship{power} only while a torpedo or slug is inbound, then the heading "
                     f"resumes. set_maneuver EVADE would replace the heading instead."]
-        return []
+        return lines
     what = getattr(order, "maneuver_applied", None) or describe_maneuver_spec(spec)
     replaced = getattr(order, "replaces_fleet_order", None)
     if isinstance(replaced, str) and replaced:

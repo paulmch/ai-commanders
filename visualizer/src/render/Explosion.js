@@ -461,6 +461,20 @@ const KINDS = {
   }
 };
 
+/** Per-hit copy. Keep the preset's shape, lifetime and peak particle budget
+ * intact so the same event still reads correctly after seeking. */
+export function blastLook(kind, gain) {
+  const k = KINDS[kind] || KINDS.secondary;
+  if (!Number.isFinite(gain)) return k;
+  const count = n => n ? Math.max(1, Math.round(n * Math.min(1, gain))) : 0;
+  return {
+    ...k, sparks: count(k.sparks), streaks: count(k.streaks), puffs: count(k.puffs),
+    light: k.light * gain, flash: k.flash * gain, flashFade: k.flashFade * (0.55 + 0.45 * gain),
+    screenFlash: k.screenFlash * Math.min(1, gain),
+    core: k.core && { ...k.core, level: k.core.level * gain }
+  };
+}
+
 export class Blast {
   /**
    * @param {Object} ctx  { scene, tryLight, freeLight, postfx, camera }
@@ -489,7 +503,7 @@ export class Blast {
     this.offset = o.anchor ? o.position.clone().sub(o.anchor) : null;
     this.kitVel = o.kitVel ? o.kitVel.clone() : null;
     this.k = 1;
-    const K = KINDS[o.kind] || KINDS.secondary;
+    const K = blastLook(o.kind, o.impactGain);
     this.K = K;
     this.scale = o.scale;
     this.spawnTime = o.spawnTime;

@@ -40,6 +40,9 @@ export class DecisionPanel {
 
   /** Show this decision and stop following the latest (deep links). */
   pin(id) {
+    const decision = this.app.loader.decisions.byId.get(id);
+    if (decision?.event_type !== 'captain_decision') return;
+    if (decision.ship_id !== this.shipId) this.selectShip(decision.ship_id);
     this.decisionId = id;
     this.followLatest = false;
     this.lastKey = '';
@@ -222,7 +225,15 @@ export class DecisionPanel {
     if (this.followLatest || !this.decisionId || !index.byId.has(this.decisionId)) {
       this.decisionId = index.latest(this.shipId, time)?.event_id;
     }
-    const key = `${Math.floor(time)}:${index.events.length}:${this.shipId}:${this.decisionId}:${this.followLatest}`;
+    // Recorded events can be fractional. A backwards scrub within the same
+    // second must remove evidence which is now ahead of the playhead.
+    let lo = 0, hi = index.events.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (index.events[mid].timestamp <= time) lo = mid + 1;
+      else hi = mid;
+    }
+    const key = `${Math.floor(time)}:${lo}:${index.events.length}:${this.shipId}:${this.decisionId}:${this.followLatest}`;
     if (key === this.lastKey) return;
     this.lastKey = key;
     const detail = index.detail(this.decisionId, time);

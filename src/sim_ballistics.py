@@ -129,6 +129,11 @@ class _SimBallisticsMixin:
     # Projectile Update
     # -------------------------------------------------------------------------
 
+    def _sweep_velocity(self, ship: ShipCombatState) -> Vector3D:
+        """Velocity that advanced this hull, before any impact in this step."""
+        snapshot = getattr(self, "_sweep_velocities", None)
+        return ship.velocity if snapshot is None else snapshot.get(ship.ship_id, ship.velocity)
+
     def _update_projectiles(self, dt: float) -> None:
         """
         Update all projectiles using adaptive timestep with geometric hit detection.
@@ -179,12 +184,13 @@ class _SimBallisticsMixin:
             # IMPORTANT: Ship physics has already been updated for this timestep,
             # so target_ship.position is at T1 (end of step). Roll back to get T0.
             # This is critical for accurate hit detection with relative motion.
-            target_pos_at_step_start = target_ship.position - target_ship.velocity * dt
+            sweep_vel = self._sweep_velocity(target_ship)
+            target_pos_at_step_start = target_ship.position - sweep_vel * dt
 
             # Calculate time to closest approach using positions at step start
             tca, closest_dist = self._calculate_time_to_closest_approach(
                 proj.position, proj.velocity,
-                target_pos_at_step_start, target_ship.velocity
+                target_pos_at_step_start, sweep_vel
             )
 
             # Update minimum distance tracking (use step-start position for consistency)
@@ -267,14 +273,14 @@ class _SimBallisticsMixin:
 
                     # Calculate target position at START of this micro-step
                     # This is where the target was when projectile was at prev_position
-                    target_pos_at_micro_start = target_pos_at_step_start + target_ship.velocity * time_elapsed
+                    target_pos_at_micro_start = target_pos_at_step_start + sweep_vel * time_elapsed
 
                     # Update projectile position
                     proj.update(micro_dt)
                     time_elapsed += micro_dt
 
                     # Calculate target position at END of this micro-step
-                    target_pos_at_micro_end = target_pos_at_step_start + target_ship.velocity * time_elapsed
+                    target_pos_at_micro_end = target_pos_at_step_start + sweep_vel * time_elapsed
 
                     hit, impact_point, target_at_impact = self._check_moving_cylinder_intersection(
                         prev_position, proj.position, target_ship,
@@ -298,7 +304,7 @@ class _SimBallisticsMixin:
                     # to catch cases where objects pass closest between sample points
                     micro_tca, micro_closest = self._calculate_time_to_closest_approach(
                         prev_position, proj.velocity,
-                        target_pos_at_micro_start, target_ship.velocity
+                        target_pos_at_micro_start, sweep_vel
                     )
 
                     # Safety check: if closest approach distance is within hit tolerance,
@@ -424,7 +430,7 @@ class _SimBallisticsMixin:
         geom = target_ship.geometry
         pos = proj.position
         vel = proj.velocity
-        tvel = target_ship.velocity
+        tvel = self._sweep_velocity(target_ship)
         if (geom is None or type(proj) is not KineticProjectile
                 or type(pos) is not Vector3D or type(vel) is not Vector3D
                 or type(tvel) is not Vector3D or type(target_start) is not Vector3D):
@@ -672,7 +678,7 @@ class _SimBallisticsMixin:
         """
         tgt_pos = target_position if target_position is not None else target.position
 
-        rel_vel = proj_velocity - target.velocity
+        rel_vel = proj_velocity - self._sweep_velocity(target)
         speed = rel_vel.magnitude
         if speed < 1e-9:
             # No relative motion: the "trajectory" is a point.
@@ -833,108 +839,8 @@ class _SimBallisticsMixin:
             - impact_point: Point of intersection (if hit)
             - t_parameter: Parametric position along segment [0,1] where hit occurred
         """
-        if ship.geometry is None:
-            # Fallback to sphere check with default size
-            radius = 50.0 + hit_tolerance_m  # 50m default + tolerance
-            hit = self._check_line_sphere_intersection(
-                line_start, line_end, ship.position, radius
-            )
-            if hit:
-                return True, ship.position, 0.5
-            return False, None, None
-
-        geom = ship.geometry
-        length = geom.length_m
-        # Add hit tolerance to effective radius (simulates weapon spread, tracking error)
-        radius = geom.radius_m + hit_tolerance_m
-
-        # Ship coordinate system
-        forward = ship.forward.normalized()
-        # Create orthonormal basis (forward is X-axis in ship frame)
-        if abs(forward.z) < 0.9:
-            up = Vector3D(0, 0, 1)
-        else:
-            up = Vector3D(1, 0, 0)
-        right = forward.cross(up).normalized()
-        up = right.cross(forward).normalized()
-
-        # Ship center is at ship.position
-        # Cylinder extends from -length/2 to +length/2 along forward axis
-        half_length = length / 2.0
-
-        # Transform line segment to ship-local coordinates
-        # In ship frame: forward = X, right = Y, up = Z
-        def to_local(p: Vector3D) -> tuple[float, float, float]:
-            rel = p - ship.position
-            x = rel.dot(forward)  # Along ship axis
-            y = rel.dot(right)
-            z = rel.dot(up)
-            return x, y, z
-
-        start_local = to_local(line_start)
-        end_local = to_local(line_end)
-
-        # Line direction in local coords
-        dx = end_local[0] - start_local[0]
-        dy = end_local[1] - start_local[1]
-        dz = end_local[2] - start_local[2]
-
-        # Check for infinite cylinder intersection (ignoring end caps)
-        # Ray: p = start + t * d
-        # Cylinder surface: y^2 + z^2 = r^2
-        # Substitute: (sy + t*dy)^2 + (sz + t*dz)^2 = r^2
-        # Expand: (dy^2 + dz^2)*t^2 + 2*(sy*dy + sz*dz)*t + (sy^2 + sz^2 - r^2) = 0
-
-        A = dy * dy + dz * dz
-        B = 2.0 * (start_local[1] * dy + start_local[2] * dz)
-        C = start_local[1] ** 2 + start_local[2] ** 2 - radius ** 2
-
-        # Also check end caps (circles at x = -half_length and x = +half_length)
-        intersection_t = None
-        intersection_type = None  # 'cylinder' or 'cap'
-
-        if A > 1e-10:
-            # Quadratic in t
-            discriminant = B * B - 4.0 * A * C
-
-            if discriminant >= 0:
-                sqrt_disc = math.sqrt(discriminant)
-                t1 = (-B - sqrt_disc) / (2.0 * A)
-                t2 = (-B + sqrt_disc) / (2.0 * A)
-
-                # Check each solution
-                for t in [t1, t2]:
-                    if 0.0 <= t <= 1.0:
-                        # Check if within cylinder length bounds
-                        hit_x = start_local[0] + t * dx
-                        if -half_length <= hit_x <= half_length:
-                            if intersection_t is None or t < intersection_t:
-                                intersection_t = t
-                                intersection_type = 'cylinder'
-
-        # Check end caps (front at x = half_length, back at x = -half_length)
-        if abs(dx) > 1e-10:
-            for cap_x in [half_length, -half_length]:
-                t_cap = (cap_x - start_local[0]) / dx
-                if 0.0 <= t_cap <= 1.0:
-                    # Check if within radius
-                    hit_y = start_local[1] + t_cap * dy
-                    hit_z = start_local[2] + t_cap * dz
-                    if hit_y ** 2 + hit_z ** 2 <= radius ** 2:
-                        if intersection_t is None or t_cap < intersection_t:
-                            intersection_t = t_cap
-                            intersection_type = 'cap'
-
-        if intersection_t is not None:
-            # Calculate world-space impact point
-            impact_point = Vector3D(
-                line_start.x + intersection_t * (line_end.x - line_start.x),
-                line_start.y + intersection_t * (line_end.y - line_start.y),
-                line_start.z + intersection_t * (line_end.z - line_start.z)
-            )
-            return True, impact_point, intersection_t
-
-        return False, None, None
+        return self._check_line_cylinder_intersection_at_pos(
+            line_start, line_end, ship, ship.position, hit_tolerance_m)
 
     def _check_line_cylinder_intersection_at_pos(
         self,
@@ -962,13 +868,21 @@ class _SimBallisticsMixin:
             Tuple of (hit, impact_point, t_parameter)
         """
         if ship.geometry is None:
-            # Fallback to sphere check with default size
+            # Return the actual first contact. The moving-frame caller
+            # uses the fraction to interpolate both objects in world space.
             radius = 50.0 + hit_tolerance_m
-            hit = self._check_line_sphere_intersection(
-                line_start, line_end, ship_position, radius
-            )
-            if hit:
-                return True, ship_position, 0.5
+            delta = line_end - line_start
+            rel = line_start - ship_position
+            c = rel.dot(rel) - radius * radius
+            if c <= 0:
+                return True, line_start, 0.0
+            a = delta.dot(delta)
+            b = delta.dot(rel)
+            disc = b * b - a * c
+            if a > 0 and b < 0 and disc >= 0:
+                t = c / (math.sqrt(disc) - b)
+                if t <= 1:
+                    return True, line_start + delta * t, t
             return False, None, None
 
         geom = ship.geometry
@@ -1005,6 +919,11 @@ class _SimBallisticsMixin:
         A = dy * dy + dz * dz
         B = 2.0 * (start_local[1] * dy + start_local[2] * dz)
         C = start_local[1] ** 2 + start_local[2] ** 2 - radius ** 2
+
+        # Starting inside the closed volume is contact at t=0, including
+        # a stationary segment or one that never reaches an exit surface.
+        if C <= 0 and abs(start_local[0]) <= half_length:
+            return True, line_start, 0.0
 
         intersection_t = None
 
@@ -1110,7 +1029,7 @@ class _SimBallisticsMixin:
         # (targets move at km/s here), which picked the wrong armor section and
         # the wrong obliquity for moving targets. Same frame the torpedo path
         # and the swept-collision test use.
-        rel_impact_velocity = proj.velocity - target.velocity
+        rel_impact_velocity = proj.velocity - self._sweep_velocity(target)
         if rel_impact_velocity.magnitude > 1e-9:
             impact_vector = rel_impact_velocity.normalized()
         else:

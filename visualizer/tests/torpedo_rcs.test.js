@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { BattleLoader } from '../src/BattleLoader.js';
 import { Projectiles } from '../src/render/Projectiles.js';
-import { WeaponTimeline, torpedoPower } from '../src/render/WeaponTimeline.js';
+import { WeaponTimeline, torpedoPower, bellHeatAt } from '../src/render/WeaponTimeline.js';
+import { TorpedoBodies } from '../src/render/WeaponBatches.js';
 import {
-  RCS_LAYOUT, PULSE, SLEW, LEGACY, JET_COUNT, jetLevels, slewProfile, buildTorpedoThrusters,
+  ENGINE, RCS_LAYOUT, PULSE, SLEW, LEGACY, JET_COUNT, jetLevels, slewProfile, buildTorpedoThrusters,
   attitudeAt, pulsesAt, makePulses, legacyTrim, tickAt, throttleAt
 } from '../src/render/TorpedoRcs.js';
 
@@ -15,6 +16,24 @@ const EX = V(1, 0, 0), EY = V(0, 1, 0), ZERO = V(0, 0, 0);
 const phi = k => RCS_LAYOUT.phase + (k & 3) * Math.PI / 2;
 const nozzle = k => V(Math.cos(phi(k)), Math.sin(phi(k)), 0);   // body = world here
 const ringZ = k => RCS_LAYOUT.rings[k >> 2];
+
+test('all eight visible RCS ports have open rims and recessed centres', () => {
+  const bodies = new TorpedoBodies(new THREE.Scene(), 1);
+  const ray = new THREE.Raycaster();
+  for (let k = 0; k < JET_COUNT; k++) {
+    const n = new THREE.Vector3().copy(nozzle(k));
+    const radiusAt = offset => {
+      ray.ray.origin.copy(n).multiplyScalar(0.3).setZ(ringZ(k) + offset);
+      ray.ray.direction.copy(n).negate();
+      const [hit] = ray.intersectObject(bodies.skin, false);
+      assert.ok(hit, `missing surface on port ${k}`);
+      return hit.point.dot(n);
+    };
+    near(radiusAt(0.014), RCS_LAYOUT.radius);
+    assert.ok(radiusAt(0.001) < RCS_LAYOUT.radius - 0.01, `capped port ${k}`);
+  }
+  bodies.dispose();
+});
 
 /** Net force and torque (about the origin) of jet levels on a +Z-nosed body. */
 function wrench(levels) {
@@ -221,7 +240,7 @@ function kinds(batch, kind) {
 }
 function snapshot(fx) {
   const r = [];
-  for (const batch of [fx.ribbons, fx.flashes]) {
+  for (const batch of [fx.ribbons, fx.plumes, fx.flashes]) {
     r.push(batch.count);
     for (const key of Object.keys(batch.fields)) {
       const a = batch.geometry.attributes[key];
@@ -229,8 +248,69 @@ function snapshot(fx) {
     }
   }
   for (const m of [fx.bodies.mesh, fx.bodies.bell]) r.push(m.count, Array.from(m.instanceMatrix.array.subarray(0, m.count * 16)));
+  const { aScorchA, aScorchB } = fx.bodies.geometry.attributes;
+  for (const a of [fx.bodies.bellGeometry.attributes.aBellState, aScorchA, aScorchB]) {
+    r.push(Array.from(a.array.subarray(0, fx.bodies.mesh.count * a.itemSize)));
+  }
   return r;
 }
+
+test('bell colour follows recorded main burns and cools between them, even on a seek', () => {
+  const track = new WeaponTimeline(recording()).torpedoes.get('torp');
+  const heat = time => bellHeatAt(track, time);
+  assert.equal(heat(0), 0);
+  assert.ok(0 < heat(0.25) && heat(0.25) < heat(2));
+  assert.ok(heat(2) > heat(3) && heat(3) > heat(4), 'RCS only and then coasting');
+  assert.ok(heat(4) < heat(4.8));
+  assert.ok(heat(6) > heat(7));
+  const early = new WeaponTimeline(recording()).torpedoes.get('torp');
+  early.disabledAt = 0.5;
+  assert.ok(bellHeatAt(early, 0.5) > bellHeatAt(early, 1.5));
+  assert.equal(bellHeatAt(early, 0.2), heat(0.2));
+});
+
+test('hot metal and contact marks survive instance growth and reset on reuse', () => {
+  const bodies = new TorpedoBodies(new THREE.Scene(), 1);
+  const p = new THREE.Vector3(), q = new THREE.Quaternion();
+  try {
+    bodies.add(p, q, 0, 0, 1, 0.5, 1);
+    assert.ok(bodies.scorch(0, new THREE.Vector3(0, 0, -1), 1, new THREE.Vector3()));
+    bodies.add(p, q);
+    const { aScorchA } = bodies.geometry.attributes;
+    const { aBellState } = bodies.bellGeometry.attributes;
+    assert.equal(aScorchA.getW(0), 1);
+    assert.equal(aScorchA.getW(1), 0);
+    assert.equal(aBellState.getX(0), 0.5);
+    assert.equal(aBellState.getY(0), 1);
+    assert.equal(aBellState.getX(1), 0);
+    bodies.begin();
+    bodies.add(p, q);
+    assert.equal(aScorchA.getW(0), 0);
+    assert.equal(aBellState.getX(0), 0);
+  } finally { bodies.dispose(); }
+});
+
+test('a laser mark stays on the skin, cooling in place after the beam ends', () => {
+  const loader = recording(), fx = renderer(6);
+  loader.pdBeamSegments = [{ key: 'a', start: 0.2, end: 0.5, shipId: 'beta', targetId: 'torp', targetType: 'torpedo' }];
+  const mark = time => {
+    fx.update(loader, time);
+    return Array.from(fx.bodies.geometry.attributes.aScorchA.array.slice(0, 4));
+  };
+  try {
+    assert.equal(mark(0.1)[3], 0);
+    const hot = mark(1.4);
+    assert.ok(hot[3] > 0.8);
+    assert.equal(kinds(fx.flashes, 6).length, 1, 'only the emitter has a glint');
+    assert.equal(kinds(fx.flashes, 2).length, 0);
+    const warm = mark(1.55), cool = mark(2.5);
+    assert.ok(warm[3] > cool[3] && cool[3] > 0);
+    assert.deepEqual(warm.slice(0, 3), cool.slice(0, 3));
+    assert.equal(mark(4.6)[3], 0);
+    assert.deepEqual(mark(2.5), cool);
+    assert.deepEqual(mark(1.4), hot);
+  } finally { fx.dispose(); }
+});
 
 test('RCS jets point away from the recorded trim and appear only while it fires', () => {
   const loader = recording(), fx = renderer(15);
@@ -241,17 +321,22 @@ test('RCS jets point away from the recorded trim and appear only while it fires'
     const jets = kinds(fx.ribbons, 7);
     assert.ok(jets.length > 0, 'trim jets drawn');
     assert.equal(kinds(fx.ribbons, 3).length, 0, 'main engine cold: no plume');
+    assert.equal(fx.plumes.count, 0);
     const from = fx.ribbons.geometry.attributes.aFrom.array, to = fx.ribbons.geometry.attributes.aTo.array;
     for (const i of jets) assert.ok(to[3 * i + 2] - from[3 * i + 2] < 0, 'exhaust leaves opposite the +Z thrust');
     fx.update(loader, 3.5);   // tick 4: cold, no trim, steady attitude
     assert.equal(kinds(fx.ribbons, 7).length, 0);
     fx.update(loader, 4.5);   // tick 5: lit at 30%
-    assert.ok(kinds(fx.ribbons, 3).length === 1);
+    assert.equal(fx.plumes.count, 1);
+    assert.equal(kinds(fx.ribbons, 3).length, 0, 'no strip over the resolved volume');
     // gone at fleet range
     const far = renderer(15); far.manager.camera.position.set(15, 0, 4000);
     far.update(loader, 2.3);
     assert.equal(kinds(far.ribbons, 7).length, 0);
     assert.equal(kinds(far.flashes, 5).length, 0);
+    far.update(loader, 4.5);
+    assert.equal(far.plumes.count, 0);
+    assert.equal(kinds(far.ribbons, 3).length, 1, 'subpixel burn keeps its fleet marker');
     far.dispose();
   } finally { fx.dispose(); }
 });
@@ -281,5 +366,66 @@ test('the body follows the recorded thrust axis, not the velocity', () => {
     const nose = new THREE.Vector3(0, 0, 1).transformDirection(m);
     near(nose.x, 0.8, 1e-5); near(nose.y, 0.6, 1e-5);
     assert.ok(new WeaponTimeline(loader).torpedoes.get('torp').thrusters.tele);
+  } finally { fx.dispose(); }
+});
+
+test('terminal telemetry supersedes range estimates and never lights a cold tick', () => {
+  assert.equal(torpedoPower({ dv_remaining: 3 }, { thr: 1, term: false }, 1, 100, 20000), 0.42);
+  assert.equal(torpedoPower({ dv_remaining: 0 }, { thr: 0.01, term: true }, 1, Infinity, 0), 1);
+  assert.equal(torpedoPower({ dv_remaining: 2 }, { thr: 0, term: true }, 1, 100, 20000), 0);
+});
+
+test('antipodal attitude keys keep a unit nose at the midpoint of the turn', () => {
+  const th = buildTorpedoThrusters([1, -1].map((x, i) => ({ t: i + 1, state: { thr: 1, fwd: [x, 0, 0] } })));
+  const mid = attitudeAt(th, 0.5, new THREE.Vector3());
+  near(mid.x, 0);
+  near(mid.length(), 1);
+});
+
+test('the vacuum fan opens from the same aperture as it grows and holds its shape at steady power', () => {
+  const fx = renderer(6), loader = recording();
+  const angles = [];
+  try {
+    const lengths = [0.02, 0.07, 0.3, 0.7, 4.5, 5.2].map(t => {
+      fx.update(loader, t);
+      assert.equal(fx.plumes.count, 1);
+      const { aSize } = fx.plumes.geometry.attributes;
+      const length = aSize.getX(0), radius = aSize.getZ(0);
+      const bell = new THREE.Matrix4();
+      fx.bodies.bell.getMatrixAt(0, bell);
+      const exit = ENGINE.exitRadius * bell.getMaxScaleOnAxis();
+      near(aSize.getY(0), exit);
+      angles.push((radius - exit) / length);
+      return length;
+    });
+    for (const angle of angles) near(angle, angles[0], 1e-4);
+    assert.ok(lengths[0] < lengths[1] && lengths[1] < lengths[2]);
+    near(lengths[2], lengths[3], 1e-5);
+    assert.ok(lengths[4] < lengths[5]);
+  } finally { fx.dispose(); }
+});
+
+test('a correcting burn starts at the animated bell and has no separate world-space wake', () => {
+  const fx = renderer(6), loader = recording();
+  for (const f of loader.simTrace) for (const p of f.torpedoes || []) p.term = f.t >= 5;
+  try {
+    fx.update(loader, 1.12);
+    assert.equal(fx.plumes.count, 1);
+    const bell = new THREE.Matrix4();
+    fx.bodies.bell.getMatrixAt(0, bell);
+    const from = new THREE.Vector3().fromBufferAttribute(fx.plumes.geometry.attributes.aFrom, 0);
+    const axis = new THREE.Vector3().fromBufferAttribute(fx.plumes.geometry.attributes.aAxis, 0);
+    const exit = new THREE.Vector3(0, 0, -ENGINE.bell).applyMatrix4(bell);
+    const dir = new THREE.Vector3(0, 0, -1).transformDirection(bell);
+    near(from.distanceTo(exit), 0, 1e-5);
+    near(axis.dot(dir), 1);
+    assert.deepEqual(kinds(fx.ribbons, 6), []);
+    assert.equal(fx.burnCues(true)[0].t, 4);
+    assert.equal(fx.burnCues(false)[0].t, 0);
+    fx.update(loader, 4.1);
+    const direct = snapshot(fx);
+    fx.update(loader, 2.7);
+    fx.update(loader, 4.1);
+    assert.deepEqual(snapshot(fx), direct);
   } finally { fx.dispose(); }
 });

@@ -1020,6 +1020,8 @@ class _CaptainStatusMixin:
             # Add heading direction if it's a heading maneuver
             if hasattr(maneuver, 'heading_direction') and maneuver.heading_direction:
                 current_maneuver_info["heading"] = maneuver.heading_direction
+            if getattr(maneuver, "burn_mode", None):
+                current_maneuver_info["burn_mode"] = maneuver.burn_mode
 
         status["current_config"] = {
             "primary_target": self.primary_target_id,

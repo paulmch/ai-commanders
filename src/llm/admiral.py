@@ -271,7 +271,7 @@ def _motion_key(order: "AdmiralOrder") -> Tuple[Any, ...]:
     spec = getattr(order, "maneuver", None) or {}
     heading = getattr(order, "heading", None)
     target = str(spec.get("target") or spec.get("target_hint") or "")
-    return (spec.get("maneuver_type") or "HEADING",
+    return (spec.get("maneuver_type") or "HEADING", spec.get("burn_mode", "auto"),
             target.split("[", 1)[0].strip().lower(),    # "OCS Lancer-2 [beta_2]"
             tuple(round(float(heading.get(k, 0.0)), 2) for k in "xyz")
             if isinstance(heading, dict) else None,
@@ -562,6 +562,7 @@ class AdmiralSnapshot:
     # the time-limit verdict line (fleet_intel.score_line).
     clock: Optional[Dict[str, Any]] = None
     score_line: str = ""
+    objective_line: str = ""
     # Draw exchange lines for this turn (our open offer, its answer).
     draw_lines: List[str] = field(default_factory=list)
     # NOW-block text per group label for a merge alarm that repeats unchanged
@@ -878,23 +879,16 @@ Be authentic to how you would command a fleet as {model_name}."""
             intent_only=bool(getattr(self.config, "intent_only", False)),
         )
 
-        obj_tracker = getattr(simulation, "objective_tracker", None)
-        obj_line = ""
-        if obj_tracker is not None:
-            handoff_t = float(getattr(simulation, "approach_handoff_time_s", 0.0) or 0.0)
-            obj_line = obj_tracker.format_tactical_status(handoff_t + now, list(simulation.ships.values())) + "\n\n"
-
         user_text = (f"ADMIRAL CHECKPOINT {self.decision_count + 1}. "
                      "Set your fleet directive (overall strategy). "
                      "You will issue individual ship orders next.\n\n"
-                     + obj_line
                      + messages[1]["content"])
         # --- cmdrun experiment hunk: intent-only admiral (off by default) ---
         intent_only = bool(getattr(self.config, "intent_only", False))
         if intent_only:
             user_text = (f"ADMIRAL CHECKPOINT {self.decision_count + 1}. "
                          "Set your fleet directive (overall strategy). " + INTENT_ONLY_NOTE
-                         + "\n\n" + obj_line + messages[1]["content"])
+                         + "\n\n" + messages[1]["content"])
         salvo_orders: Dict[str, Dict[str, Any]] = {}
         # --- end cmdrun hunk ---
 
@@ -1386,6 +1380,7 @@ Be authentic to how you would command a fleet as {model_name}."""
         except Exception:  # noqa: BLE001 - advisory only
             rc_text = ""
         return {"enemies": rows, "inbound": inbound, "range_control": rc_text,
+                "objective": intel.relay_status(simulation, ship),
                 "launches_available": salvo}
 
     def respond_to_captain(
@@ -1565,7 +1560,8 @@ Be authentic to how you would command a fleet as {model_name}."""
         if self.has_proposed_draw and self.draw_offer_t is not None:
             snap.draw_lines.append(f"Your draw proposal (T+{self.draw_offer_t:.0f}s) is open: "
                                    "no answer from the enemy admiral yet.")
-        if getattr(self.config, "show_score", False):
+        snap.objective_line = intel.relay_status(simulation)
+        if not snap.objective_line and getattr(self.config, "show_score", False):
             try:
                 snap.score_line = intel.score_line(simulation, self.faction)
             except Exception:  # noqa: BLE001 - advisory only
@@ -1841,7 +1837,7 @@ Be authentic to how you would command a fleet as {model_name}."""
                 # it (simulation module docstring): not a hold.
                 swing = h.get("swing") or {}
                 modes = {m: f - swing.get(m, 0.0) for m, f in (h.get("modes") or {}).items()
-                         if m in intel.EVASION_MODES and m != "WOBBLE"}
+                         if m in intel.EVASION_MODES and m not in ("WOBBLE", "WEAVE")}
                 modes = {m: f for m, f in modes.items() if f > 1e-9}
                 if modes and sum(modes.values()) >= 0.4:
                     top = max(modes, key=modes.get)

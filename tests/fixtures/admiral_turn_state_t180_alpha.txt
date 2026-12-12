@@ -32,7 +32,7 @@ OCS Lancer-3 [beta_4] BC 1.5g | 190 km +3.9 km/s | shows you SIDE 30cm, burning 
 INBOUND ON YOU (can hit your hulls):
   4x Kinetic round -> TIS Dart-1 [alpha_1] from OCS Sovereign [beta_1]: ETA 1-2 s, ~2.0-3.1 GJ each
   1x Kinetic round -> TIS Dart-2 [alpha_2] from OCS Falchion-2 [beta_6]: ETA 11 s, ~1.9 GJ each
-  EVADE makes the engine dodge (slugs, dead rounds), RUN or PRESENT armor (torpedoes) for: TIS Dart-1 [alpha_1], TIS Dart-2 [alpha_2]
+  Auto EVADE makes the engine dodge (slugs, dead rounds), RUN or PRESENT armor (torpedoes) for: TIS Dart-1 [alpha_1], TIS Dart-2 [alpha_2]
 YOURS:
   -> OCS Lancer-1 [beta_2]: 2 guided, ETA 10-14 s, 2/2 still catch a runner
   -> OCS Lancer-2 [beta_3]: 2 guided, ETA 12-15 s, 2/2 still catch a runner

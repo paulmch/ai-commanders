@@ -2008,6 +2008,9 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
                         print(f"  [{ship_id}] admiral maneuver not applied: "
                               f"{order.maneuver_error}")
                 continue
+            if spec and spec.get("burn_mode") == "continuous":
+                # Each hull starts now at its own ordered throttle.
+                order.formation = False
             if getattr(order, "formation", False) is True:
                 if spec and (spec.get("toward_point") or spec.get("toward_ship")):
                     # Grouped without evade: a per-ship evade overlay still

@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
-  buildDamageTimeline, impactPreset, impactScale, buildWrecks, wrecksAt, armorStateAt,
+  buildDamageTimeline, impactPreset, impactScale, craterHeat, buildWrecks, wrecksAt, armorStateAt,
   detonationTime, reactorPulse, reactorPulseRate, lastHitAt, GRAZE_DEG, crackSpread, hullWearAt
 } from '../src/DamageTimeline.js';
 import { strikeSpallDir, DamageFX, breakHull } from '../src/render/DamageFX.js';
 import { shipStateAt, localBasis } from '../src/DamageTimeline.js';
-import { blastKinds } from '../src/render/Explosion.js';
+import { blastKinds, blastLook } from '../src/render/Explosion.js';
 import {
   WeaponTimeline, DUD_REACH_KM, DUD_P, dudSkims, SPINAL_MUZZLE, spinalMuzzleInto
 } from '../src/render/WeaponTimeline.js';
@@ -97,6 +97,66 @@ function fleetRecording() {
   ];
   return { events, sim_trace: trace };
 }
+
+test('same-tick hits flash according to impact energy and scar according to the matched armour event', () => {
+  const rec = fleetRecording();
+  const event = (event_type, data, ship_id = 'beta_1', timestamp = 9) => ({ event_type, data, ship_id, timestamp });
+  rec.events = [
+    event('armor_damage', { ordnance_id: 'p2', absorbed_gj: 6 }),
+    event('hit', { projectile_id: 'p1', kinetic_energy_gj: 6 }),
+    event('hit', { projectile_id: 'p2', kinetic_energy_gj: 6 }),
+    event('armor_damage', { projectile_id: 'p1', absorbed_gj: 0 }),
+    event('armor_damage', { ordnance_id: 'p1', absorbed_gj: 6 }, 'alpha_1'),
+    event('armor_damage', { ordnance_id: 'p1', absorbed_gj: 6 }, 'beta_1', 10)
+  ];
+  const tl = buildDamageTimeline(rec, { impactTime: () => 8.8 });
+  const a = tl.byOrdnance.get('p1'), b = tl.byOrdnance.get('p2');
+  assert.equal(a.t, 8.8);
+  assert.equal(a.absorbed, 0);
+  assert.equal(b.absorbed, 6);
+  assert.equal(a.impactGain, b.impactGain);
+  assert.ok(a.debris < b.debris && a.severity < b.severity);
+  assert.ok(craterHeat(0, a.severity) < craterHeat(0, b.severity));
+  assert.ok(craterHeat(5, a.severity) < craterHeat(5, b.severity));
+});
+
+test('torpedo armour is matched to the target, with a total-energy fallback for mixed and legacy hits', () => {
+  const rec = fleetRecording();
+  const old = buildDamageTimeline(rec);
+  for (const id of ['torp_a', 'torp_w']) {
+    rec.events.push({ timestamp: id === 'torp_a' ? 6 : 8, event_type: 'armor_damage',
+      ship_id: 'beta_1', data: { torpedo_id: id, absorbed_gj: 2 } });
+  }
+  const updated = buildDamageTimeline(rec);
+  const a = updated.byOrdnance.get('torp_a'), w = updated.byOrdnance.get('torp_w');
+  assert.equal(a.absorbed, 2);
+  assert.ok(a.severity < old.byOrdnance.get('torp_a').severity);
+  assert.equal(w.severity, old.byOrdnance.get('torp_w').severity);
+});
+
+test('impact presets stay deterministic and within budget from zero through extreme replay values', () => {
+  const rec = fleetRecording();
+  rec.events = [0, 1, 6, 24, 1e30, undefined, NaN].map((energy, i) => ({
+    timestamp: 9, event_type: 'hit', ship_id: 'beta_1',
+    data: { projectile_id: 'p' + i, kinetic_energy_gj: energy }
+  }));
+  const marks = buildDamageTimeline(rec).marks;
+  assert.equal(marks[0].energy, 0);
+  assert.equal(marks[5].impactGain, marks[1].impactGain);
+  assert.equal(marks[6].impactGain, marks[1].impactGain);
+  const original = structuredClone(blastKinds().impact);
+  const looks = marks.map(m => blastLook(m.strike, m.impactGain));
+  for (let i = 1; i < 5; i++) {
+    const a = looks[i - 1], b = looks[i];
+    assert.ok(a.flash < b.flash && a.light < b.light && a.core.level < b.core.level);
+    assert.ok(a.sparks <= b.sparks && b.sparks <= original.sparks);
+    assert.equal(b.duration, original.duration);
+    assert.ok(marks[i].severity <= 1.8 && marks[i].debris <= 32);
+  }
+  assert.ok(looks[1].sparks < looks[3].sparks && looks[1].streaks < looks[3].streaks);
+  assert.deepEqual(blastKinds().impact, original);
+  assert.equal(blastLook('reactor'), blastKinds().reactor);
+});
 
 test('torpedo marks read their breach from the round\'s own events and carry the strike preset', () => {
   const tl = buildDamageTimeline(fleetRecording());

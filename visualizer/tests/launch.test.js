@@ -340,9 +340,13 @@ test('fleet showcase launches from the displayed cells and pulls away at fleet m
     assert.ok(p.distanceTo(ignition.track.position) < 1e-9, 'position query agrees with the body');
     const flashes = [];
     fx.flashes.add = pos => flashes.push(pos.clone());
-    fx.moment(ignition, time);
     const bodyScale = fx.torpK(ignition.track, time, p);
-    assert.ok(flashes.length >= 2);
+    fx.pixelAt = () => bodyScale * 0.01;
+    fx.moment(ignition, time);
+    assert.equal(flashes.length, 0, 'a visible bell emits light on the mesh without a round billboard');
+    fx.pixelAt = () => bodyScale;
+    fx.moment(ignition, time);
+    assert.equal(flashes.length, 1, 'a distant ignition keeps its marker');
     assert.ok(flashes[0].distanceTo(p) < bodyScale, 'light-off stays within one model unit of the moving body');
   } finally { fx.dispose(); }
 });

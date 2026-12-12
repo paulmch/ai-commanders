@@ -1036,6 +1036,9 @@ class TestRenewedOrder:
                         heading_direction={"x": -0.999, "y": 0.03, "z": 0})
         note = cap._reproduces_applied_order(mine, sim, "alpha_1")
         assert "FORMATION heading" in note and "67% throttle" in note and "synchronised" in note
+        mine.burn_mode = "continuous"
+        assert cap._reproduces_applied_order(mine, sim, "alpha_1") is None
+        mine.burn_mode = None
         mine.heading_direction = {"x": -0.9, "y": 0.43, "z": 0}             # ~25 deg off
         assert cap._reproduces_applied_order(mine, sim, "alpha_1") is None
 

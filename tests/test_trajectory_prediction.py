@@ -132,6 +132,9 @@ class TestSteadyManeuversPredictExactly:
         (ManeuverType.PADLOCK, {}),
         (ManeuverType.MAINTAIN, {}),
         (ManeuverType.HEADING, {"throttle": 0.7, "heading_direction": {"x": 0, "y": 0, "z": 1}}),
+        (ManeuverType.HEADING, {"throttle": 1.0, "burn_mode": "continuous",
+                                "heading_direction": {"x": -1, "y": 0, "z": 0}}),
+        (ManeuverType.EVASIVE, {"throttle": 1.0, "burn_mode": "continuous"}),
         (ManeuverType.ROTATE, {"direction": Vector3D(0, -1, 0)}),
     ])
     def test_checkpoint_position_matches_actual(self, maneuver, kwargs):

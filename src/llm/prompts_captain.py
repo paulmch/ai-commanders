@@ -311,6 +311,8 @@ def _maneuver_text(m: Optional[Dict[str, Any]]) -> str:
     text = f"{kind}@{float(m.get('throttle', 1.0)) * 100:.0f}%"
     if kind == "HEADING" and m.get("heading"):
         text = f"HEADING {_vec(m['heading'])}@{float(m.get('throttle', 1.0)) * 100:.0f}%"
+    if m.get("burn_mode"):
+        text += " " + m["burn_mode"]
     return text
 
 
@@ -1059,6 +1061,7 @@ def build_captain_turn(
     peer_turns: Optional[List[Dict[str, Any]]] = None,
     peer_turn_position: Optional[Tuple[int, int]] = None,
     battle_clock: Optional[Tuple[int, Dict[str, Any]]] = None,
+    objective_line: str = "",
     **_ignored: Any,
 ) -> str:
     """
@@ -1092,6 +1095,8 @@ def build_captain_turn(
         + f" orders lock for {decision_interval_s:g} s; {following}")
     if clock_line:
         header.append(clock_line)
+    if objective_line:
+        header.append(objective_line)
     sections.append("\n".join(header))
     if lost_turn:
         sections.append(lost_turn)
