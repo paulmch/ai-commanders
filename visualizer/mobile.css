@@ -196,15 +196,27 @@
 .mobile-replay #tracksBtn .tracks-state { display: inline; }
 .mobile-replay #viewControls #directorChip { white-space: normal; text-align: center; }
 .mobile-replay #viewControls :is(#commsBtn, #decisionsBtn) { display: none; }
-.mobile-replay #viewControls #relayBadge { grid-column: 1 / -1; max-width: none; }
+.mobile-replay #viewControls #relayBadge { order: -1; grid-column: 1 / -1; max-width: none; }
 .mobile-replay .kill-feed { top: var(--top); width: 94%; }
 .mobile-replay .result-banner {
-  inset: 30% auto auto 50%;
+  inset: calc((100% + var(--top) - var(--dock)) / 2) auto auto 50%;
+  transform: translate(-50%, -50%);
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
+  max-width: calc(100vw - 24px);
   width: min(94%, 520px);
-  padding: 14px;
+  max-height: calc(100% - var(--top) - var(--dock) - 16px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 16px 14px;
 }
+.mobile-replay:not([data-panel=""]) .result-banner { display: none; }
+.mobile-replay .result-banner > * { min-width: 0; max-width: 100%; }
+.mobile-replay .result-close { width: 40px; height: 40px; top: 0; right: 0; color: var(--text-primary); }
+.mobile-replay .result-kicker { padding-inline: 20px; letter-spacing: .12em; }
 .mobile-replay .result-title { font-size: 18px; }
+.mobile-replay .result-tally { width: 100%; font-size: 13px; line-height: 1.4; }
+.mobile-replay .result-side { white-space: normal; text-wrap: balance; }
 
 @media (max-width: 420px), (orientation: landscape) and (max-width: 700px) {
   .mobile-replay .time-separator { display: none; }
