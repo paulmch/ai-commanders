@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { uploadPrefix } from './DynamicBuffer.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Ribbon } from './Trails.js';
 import { RCS_LAYOUT, ENGINE } from './TorpedoRcs.js';
@@ -238,6 +239,7 @@ const flashVertex = /* glsl */`
   varying vec2 vUv;
   varying vec4 vStyle;
   varying float vCover;
+  varying vec4 vBodyHot;
   #include <common>
   #include <logdepthbuf_pars_vertex>
   void main() {
@@ -257,8 +259,22 @@ const flashVertex = /* glsl */`
       p.xy += position.xy*2.0*r;
     }
     gl_Position = projectionMatrix * vec4(p,1.0);
-    vUv = uv;
+    vUv = uv * 2.0 - 1.0;
     vStyle = aStyle;
+    vBodyHot = vec4(0.0);
+    // A plasma puff's rotation and colour are constant across its quad.
+    // Rotate the sampling coordinates here, keeping the full footprint,
+    // filament detail and HDR precision even for a screen-filling flash.
+    if (aStyle.z > 6.5) {
+      float cool = clamp(aStyle.z - 7.0, 0.0, 1.0);
+      float spin = fract(aStyle.w * 19.7) > 0.5 ? 1.0 : -1.0;
+      float ang = aStyle.w * 6.28318 + cool * 0.95 * spin;
+      float ca = cos(ang), sa = sin(ang);
+      vUv = mat2(ca, -sa, sa, ca) * vUv;
+      vec3 ion = mix(vec3(0.24, 0.95, 2.25), vec3(0.46, 0.38, 1.55), smoothstep(0.10, 0.72, cool));
+      vec3 body = mix(ion, vec3(0.22, 0.42, 0.78), smoothstep(0.45, 1.0, cool));
+      vBodyHot = vec4(body * (1.18 - 0.48 * cool), 1.35 * (1.0 - cool) * (1.0 - cool));
+    }
     #include <logdepthbuf_vertex>
   }
 `;
@@ -267,33 +283,18 @@ const flashFragment = /* glsl */`
   varying vec2 vUv;
   varying vec4 vStyle;
   varying float vCover;
+  varying vec4 vBodyHot;
   #include <common>
   #include <logdepthbuf_pars_fragment>
   void main() {
     #include <logdepthbuf_fragment>
-    vec2 p = vUv*2.0-1.0;
+    vec2 p = vUv;
     float r = length(p);
-    // White-hot kernel, warm bloom skirt; the skirt carries most of the
-    // visible size so a flash reads at a glance, not only through bloom.
-    float core = exp(-r*r*22.0);
-    float halo = exp(-r*r*5.0)*(1.0-smoothstep(0.6,1.0,r));
-    vec3 col = vec3(3.0,2.7,2.2)*core + vec3(1.3,0.5,0.16)*halo*0.55;
-    if (vStyle.z < 0.5) {
-      float angle = atan(p.y,p.x);
-      float arc = pow(0.5+0.5*sin(angle*7.0+vStyle.w*73.0),3.0);
-      float rq = (r-0.67)*24.0;   // a product: pow(<0, 2.0) is NaN on some GPUs
-      float ring = exp(-rq*rq)*(0.3+0.7*arc);
-      col = vec3(2.6,3.2,3.6)*exp(-r*r*45.0) + vec3(0.16,1.15,1.9)*ring + vec3(0.06,0.3,0.6)*halo*0.5;
-    } else if (vStyle.z > 6.5) {
-      // Magnetic coilgun plasma exhaust cloud: vStyle.z encodes 7.0 + cool (0..1)
-      // so fresh puffs blaze electric white-cyan with glowing plasma veins and
-      // cool into swirling blue-violet ionized vapor as they expand.
+    if (vStyle.z > 6.5) {
+      // The same flash batch carries clouds as 7 + cooling fraction.
       float cool = clamp(vStyle.z - 7.0, 0.0, 1.0);
       float seed = vStyle.w;
-      float spin = fract(seed * 19.7) > 0.5 ? 1.0 : -1.0;
-      float ang = seed * 6.28318 + cool * 0.95 * spin;
-      float ca = cos(ang), sa = sin(ang);
-      vec2 q = mat2(ca, -sa, sa, ca) * p;
+      vec2 q = p;
       vec2 warp = vec2(
         sin(q.y * 3.1 + seed * 41.0 + cool * 2.0) + 0.45 * cos(q.x * 5.2 - seed * 23.0),
         cos(q.x * 3.3 - seed * 37.0 + cool * 1.8) + 0.45 * sin(q.y * 5.0 + seed * 29.0)
@@ -305,13 +306,23 @@ const flashFragment = /* glsl */`
       float wisp = 0.52 + 0.30 * n1 + 0.22 * n2;
       float edge = 1.0 - smoothstep(0.22, 1.0, r);
       float cloud = exp(-r2 * (2.25 - 0.65 * cool)) * edge * wisp;
-      float pcore = exp(-r2 * 10.0) * (1.0 - cool) * (1.0 - cool);
       float veins = smoothstep(0.58, 0.94, n1 * 0.55 + n2 * 0.55) * exp(-r2 * 2.8) * (1.0 - cool * 0.68);
-      vec3 hotCol = vec3(2.8, 3.3, 4.0);
-      vec3 ionCol = mix(vec3(0.24, 0.95, 2.25), vec3(0.46, 0.38, 1.55), smoothstep(0.10, 0.72, cool));
-      vec3 mistCol = vec3(0.22, 0.42, 0.78);
-      vec3 bodyCol = mix(ionCol, mistCol, smoothstep(0.45, 1.0, cool));
-      col = hotCol * pcore * 1.35 + bodyCol * cloud * (1.18 - 0.48 * cool) + vec3(0.65, 1.45, 2.65) * veins * 0.58;
+      vec3 col = vec3(2.8, 3.3, 4.0) * (exp(-r2 * 10.0) * vBodyHot.a)
+        + vBodyHot.rgb * cloud + vec3(0.65, 1.45, 2.65) * veins * 0.58;
+      gl_FragColor = vec4(col * vStyle.y * vCover, 1.0);
+      return;
+    }
+    // White-hot kernel, warm bloom skirt; the skirt carries most of the
+    // visible size so a flash reads at a glance, not only through bloom.
+    float core = exp(-r*r*22.0);
+    float halo = exp(-r*r*5.0)*(1.0-smoothstep(0.6,1.0,r));
+    vec3 col = vec3(3.0,2.7,2.2)*core + vec3(1.3,0.5,0.16)*halo*0.55;
+    if (vStyle.z < 0.5) {
+      float angle = atan(p.y,p.x);
+      float arc = pow(0.5+0.5*sin(angle*7.0+vStyle.w*73.0),3.0);
+      float rq = (r-0.67)*24.0;   // a product: pow(<0, 2.0) is NaN on some GPUs
+      float ring = exp(-rq*rq)*(0.3+0.7*arc);
+      col = vec3(2.6,3.2,3.6)*exp(-r*r*45.0) + vec3(0.16,1.15,1.9)*ring + vec3(0.06,0.3,0.6)*halo*0.5;
     } else if (vStyle.z > 5.5) {
       // PD laser glint (emitter lens, ablation burn spot): blazing white-mint
       // kernel, vivid emerald halo, and crisp 4-point optical diffraction spikes
@@ -439,10 +450,8 @@ class EffectBatch {
   end() {
     this.geometry.instanceCount = this.count;
     this.mesh.visible = this.count > 0;
-    for (const name in this.fields) {
-      const a = this.geometry.attributes[name];
-      a.needsUpdate = true;
-    }
+    if (!this.count) return;
+    for (const name in this.fields) uploadPrefix(this.geometry.attributes[name], this.count);
   }
   dispose() { this.mesh.removeFromParent(); this.geometry.dispose(); this.material.dispose(); }
 }
@@ -795,10 +804,14 @@ export class TorpedoBodies {
   }
 
   end() {
-    this.geometry.attributes.aScorchA.needsUpdate = true;
-    this.geometry.attributes.aScorchB.needsUpdate = true;
-    this.bellGeometry.attributes.aBellState.needsUpdate = true;
-    for (const m of [this.mesh, this.bell]) { m.visible = m.count > 0; m.instanceMatrix.needsUpdate = true; }
+    const n = this.mesh.count;
+    this.mesh.visible = this.bell.visible = n > 0;
+    if (!n) return;
+    uploadPrefix(this.geometry.attributes.aScorchA, n);
+    uploadPrefix(this.geometry.attributes.aScorchB, n);
+    uploadPrefix(this.bellGeometry.attributes.aBellState, n);
+    uploadPrefix(this.mesh.instanceMatrix, n);
+    uploadPrefix(this.bell.instanceMatrix, n);
   }
 
   dispose() {

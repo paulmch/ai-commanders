@@ -624,13 +624,15 @@ export class ShipCutaway3D {
     if (!this.canvas || !this.ctx) return;
     const ctx = this.ctx;
     const rect = this.canvas.getBoundingClientRect();
-    const cssW = Math.max(160, Math.round(rect.width || this.canvas.width || 248));
-    const cssH = Math.max(120, Math.round(rect.height || this.canvas.height || 168));
+    // A closed drawer has no CSS size. Falling back to the backing store
+    // here would multiply its already-scaled dimensions by DPR every frame.
+    if (!rect.width || !rect.height) return;
+    const cssW = Math.max(160, Math.round(rect.width));
+    const cssH = Math.max(120, Math.round(rect.height));
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    if (this.canvas.width !== cssW * dpr || this.canvas.height !== cssH * dpr) {
-      this.canvas.width = cssW * dpr;
-      this.canvas.height = cssH * dpr;
-    }
+    const width = Math.round(cssW * dpr), height = Math.round(cssH * dpr);
+    if (this.canvas.width !== width) this.canvas.width = width;
+    if (this.canvas.height !== height) this.canvas.height = height;
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

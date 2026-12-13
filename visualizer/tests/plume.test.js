@@ -37,6 +37,33 @@ function drive(type) {
   return { size, cfg, plumeR, torch, driveR: driveRadius(cfg.positions, plumeR) };
 }
 
+test('torch culling contains the complete flared cone including the pixel floor at fleet range', () => {
+  const { torch, plumeR } = drive('dreadnought');
+  torch.group.position.set(1, 2, -8);
+  const mesh = torch.group.children[0];
+  const u = mesh.material.uniforms;
+  const previous = u.uPixelWorld.value;
+  try {
+    u.uPixelWorld.value = PX720;
+    for (const distance of [0, 20, 1e6]) {
+      for (const throttle of [0.02, 0.5, 1]) {
+        torch.update(throttle, 1);
+        torch.fitBounds(distance);
+        assert.ok(mesh.frustumCulled);
+        for (const t of [0, 0.5, 1]) {
+          const z = (1 - t) * 2.6 * plumeR - t * u.uLen.value;
+          const pad = 3.2 * PX720 * (distance + torch.group.position.length() + Math.abs(z));
+          const r = u.uW.value * plumeR * (3.8 + 7.2 * t) + pad;
+          assert.ok(mesh.boundingSphere.containsPoint(new THREE.Vector3(r, 0, z)));
+        }
+      }
+    }
+  } finally {
+    u.uPixelWorld.value = previous;
+    torch.dispose();
+  }
+});
+
 /**
  * Side-on centreline radiance of the whole plume z km aft of the nozzle
  * plane: every bell's flame (drawn at scale k) plus the spear (on unless

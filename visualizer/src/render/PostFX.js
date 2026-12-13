@@ -428,10 +428,16 @@ export class PostFX {
     this.BLOOM_BASE = BLOOM_STRENGTH;
 
     const lin = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
-    this.visRT = new THREE.WebGLRenderTarget(1, 1, lin);
-    this.godRT = new THREE.WebGLRenderTarget(Math.max(1, this.width >> 1), Math.max(1, this.height >> 1), lin);
+    // The composite only reads a scalar for shafts / visibility, and two
+    // bytes (AO, log depth) for occlusion. Keep the same samples and bit
+    // depth while moving fewer unused channels through mobile GPU memory.
+    const scalar = renderer.capabilities.isWebGL2 && renderer.extensions.has('EXT_color_buffer_float')
+      ? { ...lin, format: THREE.RedFormat } : lin;
+    this.visRT = new THREE.WebGLRenderTarget(1, 1, scalar);
+    this.godRT = new THREE.WebGLRenderTarget(Math.max(1, this.width >> 1), Math.max(1, this.height >> 1), scalar);
     this.streakRT = new THREE.WebGLRenderTarget(Math.max(1, this.width >> 2), Math.max(1, this.height >> 2), lin);
     this.aoRT = new THREE.WebGLRenderTarget(Math.max(1, this.width >> 1), Math.max(1, this.height >> 1), {
+      format: renderer.capabilities.isWebGL2 ? THREE.RGFormat : THREE.RGBAFormat,
       depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter
     });
     this.aoMat = new THREE.ShaderMaterial({
@@ -611,7 +617,9 @@ export class PostFX {
     if (size.x !== this.width || size.y !== this.height) this.setSize();
 
     r.setRenderTarget(this.sceneRT);
-    r.clear();
+    // The renderer clears the scene target after the shadow pass. Clearing
+    // it here too can force a separate MSAA tile store before that pass.
+    if (!r.autoClear) r.clear();
     r.render(this.scene, this.camera);
     const sceneTex = this.sceneRT.texture;
 

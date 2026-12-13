@@ -299,6 +299,10 @@ export function updateMagazine(mag, times, t) {
     }
   }
   if (dirty) {
+    // Both the camera and the shadow pass use these instance bounds.
+    // Refresh them only when a hatch swings or a rack changes occupancy.
+    mag.body.boundingSphere = null;
+    if (mag.lamp) mag.lamp.boundingSphere = null;
     mag.body.instanceMatrix.needsUpdate = true;
     if (mag.lamp) mag.lamp.instanceMatrix.needsUpdate = true;
     if (mag.lamp?.instanceColor) mag.lamp.instanceColor.needsUpdate = true;

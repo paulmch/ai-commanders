@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { uploadPrefix } from './DynamicBuffer.js';
 import {
   JET_REACH_KM, JET_LEVEL, JET_NEAR_KM, JET_FALL, JET_CAP, JET_PIXEL_FLOOR, JET_SEGMENTS, JET_GAIN_SIN, JET_LENS_CLEAR,
   TAN_CORE, BOUND_TAN, BOUND_R0
@@ -303,8 +304,8 @@ export class DriveJets {
     this.mesh.count = n;
     this.mesh.visible = n > 0;
     if (n > 0) {
-      this.mesh.instanceMatrix.needsUpdate = true;
-      this.jetAttr.needsUpdate = true;
+      uploadPrefix(this.mesh.instanceMatrix, n);
+      uploadPrefix(this.jetAttr, n);
     }
   }
 

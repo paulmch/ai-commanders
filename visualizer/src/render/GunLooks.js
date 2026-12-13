@@ -66,10 +66,19 @@ export function muzzleCharge(age, chargeDur) {
 }
 
 /**
+ * Unit decelerating drift factor (1 - exp(-age * drag)) / drag for `age > 0`,
+ * shared across all puffs of a shot that share the same age and drag.
+ */
+export function plasmaDriftFactor(age, drag = 2.6) {
+  if (!(age > 0)) return 0;
+  return (1 - Math.exp(-age * drag)) / drag;
+}
+
+/**
  * Smooth decelerating plasma exhaust displacement (kit-scaled distance) over
  * `age` seconds: bursts fast out of the bore/vents then billows and slows.
  */
 export function plasmaDrift(age, speed, drag = 2.6) {
   if (!(age > 0) || !(speed > 0)) return 0;
-  return speed * (1 - Math.exp(-age * drag)) / drag;
+  return speed * plasmaDriftFactor(age, drag);
 }

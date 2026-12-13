@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { uploadPrefix } from './DynamicBuffer.js';
 import { getNoiseTexture } from './Textures.js';
 
 /**
@@ -226,9 +227,9 @@ export class Ribbon {
           : i / (n - 1);
       }
     }
-    this.geom.attributes.position.needsUpdate = true;
-    this.geom.attributes.aTangent.needsUpdate = true;
-    this.geom.attributes.aT.needsUpdate = true;
+    uploadPrefix(this.geom.attributes.position, 2 * n);
+    uploadPrefix(this.geom.attributes.aTangent, 2 * n);
+    uploadPrefix(this.geom.attributes.aT, 2 * n);
     this.geom.setDrawRange(0, (n - 1) * 6);
     this.geom.computeBoundingSphere();
   }

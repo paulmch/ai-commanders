@@ -122,6 +122,43 @@ function renderer() {
   return new Projectiles({ scene, camera, ships });
 }
 
+test('position-only trail sampling agrees with the full pose through extrapolation and rewinds', () => {
+  const track = { samples: [
+    { t: 1, state: { ...ship, up: [0, 1, 0] } },
+    { t: 2, state: { ...ship, pos: [50400, 25, 0], up: [0, 0, 1] } }
+  ] };
+  const pose = makeSample(), point = { pos: [] };
+  for (const t of [0, 1, 1.125, 2, 4, 1.5, 0]) {
+    assert.ok(sampleTrack(track, t, pose));
+    assert.ok(sampleTrack(track, t, point, true));
+    assert.deepEqual(point.pos, pose.pos);
+  }
+});
+
+test('beam lookup preserves overlapping dwell order, cooling, backward seeks and live extensions', () => {
+  const loader = recording(), fx = renderer();
+  loader.pdBeamSegments = [
+    { key: 'long', start: 0, end: 9 }, { key: 'short', start: 1, end: 2 }, { key: 'later', start: 16, end: 17 }
+  ];
+  const calls = [];
+  fx.beam = seg => calls.push(seg.key);
+  const at = time => {
+    calls.length = 0;
+    fx.update(loader, time);
+    return calls;
+  };
+  try {
+    assert.deepEqual(at(2), ['long', 'short']);
+    assert.ok(at(12.99).includes('long'));
+    assert.deepEqual(at(14), []);
+    assert.deepEqual(at(16), ['later']);
+    assert.deepEqual(at(0.5), ['long']);
+    loader.pdBeamSegments[2].end = 20;
+    loader.simTrace.push({ t: 22, ships: {} });
+    assert.deepEqual(at(23), ['later']);
+  } finally { fx.dispose(); }
+});
+
 function snapshot(fx) {
   const result = [];
   for (const batch of [fx.ribbons, fx.plumes, fx.flashes]) {

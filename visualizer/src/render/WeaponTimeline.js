@@ -458,8 +458,8 @@ export function makeSample() {
   return { pos: [0, 0, 0], vel: [0, 0, 0], fwd: [0, 0, 1], up: null, _up: [0, 1, 0], state: null, next: null, dt: 0 };
 }
 
-/** Writes into caller-owned storage; backward seeks follow the same path. */
-export function sampleTrack(track, time, out) {
+/** Writes into caller-owned storage. Position-only callers skip hull attitude interpolation. */
+export function sampleTrack(track, time, out, positionOnly = false) {
   const samples = track.samples;
   if (!samples.length) return false;
   const i = sampleIndex(samples, time);
@@ -468,9 +468,12 @@ export function sampleTrack(track, time, out) {
   const f = dt > 0 ? Math.max(0, Math.min(1, (time - a.t) / dt)) : 0;
   const extrapolate = time < a.t || time > b.t;
   for (let k = 0; k < 3; k++) {
-    const v = a.state.vel?.[k] || 0;
-    out.pos[k] = extrapolate ? a.state.pos[k] + v * (time - a.t)
+    out.pos[k] = extrapolate ? a.state.pos[k] + (a.state.vel?.[k] || 0) * (time - a.t)
       : a.state.pos[k] + (b.state.pos[k] - a.state.pos[k]) * f;
+  }
+  if (positionOnly) return true;
+  for (let k = 0; k < 3; k++) {
+    const v = a.state.vel?.[k] || 0;
     out.vel[k] = extrapolate ? v : v + ((b.state.vel?.[k] || 0) - v) * f;
     out.fwd[k] = (a.state.fwd?.[k] ?? (k === 2 ? 1 : 0)) * (1 - f)
       + (b.state.fwd?.[k] ?? (k === 2 ? 1 : 0)) * f;

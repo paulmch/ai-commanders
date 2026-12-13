@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { uploadPrefix } from './DynamicBuffer.js';
 import { getPuffTexture, getGlowTexture, getNoiseTexture } from './Textures.js';
 import { RCS_S, fitScale } from './Hulls.js';
 import { hullBasis, validUp } from '../HullFrame.js';
@@ -1277,14 +1278,14 @@ export class RcsSystem {
     this.jets.count = nj;
     this.jets.visible = nj > 0;
     if (nj > 0) {
-      this.jets.instanceMatrix.needsUpdate = true;
-      this.jetAttr.needsUpdate = true;
+      uploadPrefix(this.jets.instanceMatrix, nj);
+      uploadPrefix(this.jetAttr, nj);
     }
     this.puffs.geometry.instanceCount = np;
     this.puffs.visible = np > 0;
     if (np > 0) {
-      this.puffPos.needsUpdate = true;
-      this.puffCol.needsUpdate = true;
+      uploadPrefix(this.puffPos, np);
+      uploadPrefix(this.puffCol, np);
     }
   }
 

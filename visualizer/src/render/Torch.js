@@ -457,6 +457,9 @@ export function createTorch({ radius, length, light = null, tint = 'fusion', int
   });
   const diamonds = material.uniforms.uDiamonds.value;
   const plume = new THREE.Mesh(coneGeometry(), material);
+  // The vertex shader stretches the shared cylinder. Keep a separate bound
+  // for each bell and retain the original centre for transparent sorting.
+  plume.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, -0.5), 1);
   plume.frustumCulled = false;
   plume.renderOrder = 20;
   // Sub-chord count follows the graphics tier (read-only use of Quality.js)
@@ -477,6 +480,16 @@ export function createTorch({ radius, length, light = null, tint = 'fusion', int
     group,
     light,
     levels,
+    /** Distance to the ship origin in the same kit units as the nozzle. */
+    fitBounds(shipDistance) {
+      if (!group.visible) return;
+      const extent = Math.max(2.6 * radius, u.uLen.value);
+      // Triangle inequality bounds length(vCam - (0,0,z)) even with the
+      // ship offscreen, the camera in the plume or the pixel floor dominant.
+      const pad = 3.2 * u.uPixelWorld.value * (shipDistance + group.position.length() + extent);
+      plume.boundingSphere.radius = Math.hypot(extent + 0.5, 11 * radius * u.uW.value + pad);
+      plume.frustumCulled = true;
+    },
     /** This frame's axial profile, in the torch's kit units (torchCentreline). */
     profile() {
       if (!group.visible) return { len: 0, r0: radius, I: [0, 0, 0], flare: 0, thrust: 0, diamonds: 0, phase: u.uPhase.value };

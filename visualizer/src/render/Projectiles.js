@@ -8,7 +8,7 @@ import {
   missOpacity, beamPulse, torpedoPower, ION_LIFE, IMPACT_LIFE, OWNED_MOMENTS, TWIN_BARREL_X,
   spinalMuzzleInto, dudSkims, TERMINAL_BEND_S, torpedoMissOpacity
 } from './WeaponTimeline.js';
-import { SLUG_LOOK, MUZZLE_LOOK, MUZZLE_CHARGE_MAX, muzzlePop, muzzleCharge, plasmaDrift, POP_LIGHTS } from './GunLooks.js';
+import { SLUG_LOOK, MUZZLE_LOOK, MUZZLE_CHARGE_MAX, muzzlePop, muzzleCharge, plasmaDriftFactor, POP_LIGHTS } from './GunLooks.js';
 import { washAt } from '../DamageTimeline.js';
 import {
   RCS_LAYOUT, ENGINE, PULSE, JET_COUNT, attitudeAt, jetLevels, makePulses, pulsesAt, tickAt
@@ -111,6 +111,14 @@ export class Projectiles {
     this.beams = (loader.pdBeamSegments || []).map(beam => ({ ...beam,
       visualSeed: seedFor(beam.key), mountSeed: seedFor(`${beam.shipId}|${beam.turret}`)
     }));
+    // BattleLoader emits segments in start order, but a long dwell can
+    // outlast many later flashes. Prefix maxima let us seek in either
+    // direction while retaining the original draw order and cooling marks.
+    let latest = -Infinity;
+    for (const seg of this.beams) {
+      latest = Math.max(latest, seg.end + 1 + SCORCH_FADE_S);
+      seg.latestFade = latest;
+    }
   }
 
   update(loader, time) {
@@ -123,7 +131,12 @@ export class Projectiles {
     this.ribbons.begin(time); this.plumes.begin(time); this.flashes.begin(time); this.markers.begin(time); this.bodies.begin();
     for (let i = 0; i < this.slugs.length; i++) this.slug(this.slugs[i], time);
     for (let i = 0; i < this.torpedoes.length; i++) this.torpedo(this.torpedoes[i], time);
-    for (let i = 0; i < this.beams.length; i++) this.beam(this.beams[i], time);
+    let first = 0, end = this.beams.length;
+    while (first < end) {
+      const mid = (first + end) >>> 1;
+      if (this.beams[mid].latestFade < time) first = mid + 1; else end = mid;
+    }
+    for (let i = first; i < this.beams.length && this.beams[i].start <= time; i++) this.beam(this.beams[i], time);
     const moments = this.timeline.moments;
     // Binary-search the short transient window; a paused/direct-seek frame
     // gets exactly the same instances as continuous playback.
@@ -271,7 +284,7 @@ export class Projectiles {
       this.ribbons.add(this.a, this.b, look.width * fk, fade * look.gain, 0, tr.fseed ?? tr.seed, cls, cls);
       this.flashes.add(this.a, this.dir, Math.max(look.head * fk, px * look.headPx), 0.7 * fade * look.gain);
     }
-    this.trail(tr, time, sampleTime, ION_LIFE, 12, fade, TRAIL_CAP_PX, this.refVel);
+    this.trail(tr, time, sampleTime, fade, this.a, this.sample.vel, this.refVel);
   }
 
   /** Magnification of a ship's drawn hull over its real size (1 at true scale). */
@@ -358,17 +371,18 @@ export class Projectiles {
     const ship = this.manager.ships.get(tr.source);
     const track = this.timeline.ships.get(tr.source);
     const size = ship?.userData.drawn || ship?.userData.size;   // the hull as drawn (scene km)
-    if (!size || !track || !sampleTrack(track, t, this.liftSample)) return p;
+    if (!size || !track || !sampleTrack(track, t, this.liftSample, true)) return p;
     const mz = tr.muzzle || (tr.muzzle = this.slugMuzzle(tr, ship, track));
     if (!mz) return p;
     this.e.fromArray(this.liftSample.pos).multiplyScalar(SCALE);
     // Keep the slug strictly on the muzzle-tip ray through the close-up zone
     // (4 hull lengths) before easing the muzzle offset out over 4..20 hull
     // lengths, so close-ups never show the slug bending back toward ship centre.
-    const dist = p.distanceTo(this.e);
+    const distSq = p.distanceToSquared(this.e);
     const hold = Math.min(size.length * 4, 2.0);
-    const reach = Math.max(size.length * 2, Math.min(size.length * 16, 12.0));
-    let w = 1 - THREE.MathUtils.smoothstep(dist, hold, Math.max(hold + 0.1, reach));
+    const reach = Math.max(hold + 0.1, size.length * 2, Math.min(size.length * 16, 12.0));
+    if (distSq >= reach * reach) return p;
+    let w = 1 - THREE.MathUtils.smoothstep(Math.sqrt(distSq), hold, reach);
     if (tr.end < Infinity) {
       const fadeSpan = Math.min(TERMINAL_BEND_S, Math.max(0.05, (tr.end - tr.start) * 0.5));
       w *= THREE.MathUtils.smoothstep(tr.end - t, 0, fadeSpan);
@@ -377,12 +391,8 @@ export class Projectiles {
     // Lock the muzzle offset to the ship's orientation at launch (tr.start) so
     // a ship that turns right after firing never sweeps the slug sideways.
     if (!mz.launchOffset) {
-      const hasStart = sampleTrack(track, tr.start, this.shipSample);
-      this.hullQuaternion(
-        hasStart ? this.shipSample.fwd : this.liftSample.fwd,
-        this.q2,
-        hasStart ? this.shipSample.up : this.liftSample.up
-      );
+      sampleTrack(track, tr.start, this.shipSample);
+      this.hullQuaternion(this.shipSample.fwd, this.q2, this.shipSample.up);
       mz.launchOffset = mz.pos.clone().applyQuaternion(this.q2);
     }
     // (the muzzle is a hull-kit point: at the hull's draw scale)
@@ -466,19 +476,20 @@ export class Projectiles {
     return out;
   }
 
-  trail(tr, time, newest, life, segments, intensity, capPx = Infinity, driftVel = null) {
+  trail(tr, time, newest, intensity, head, velocity, driftVel) {
+    let life = ION_LIFE;
+    const segments = 12, capPx = TRAIL_CAP_PX;
     if (newest <= Math.max(tr.start, time - life)) return;
-    this.timeline.sample(tr, newest, this.history);
-    this.point(this.c, this.history);
-    this.muzzleLift(tr, newest, this.c);
+    // The head has already been sampled, eased and placed by slug().
+    this.c.copy(head);
     // Up close, `life` seconds of wake is tens of km: a laser-like line
     // across the frame. Fade wakes far from the focus and cap the rest to
     // capPx on screen, measured at the trail's point nearest the camera.
     intensity *= focusFade(this.c.distanceTo(this.focus), this.viewDist);
     if (intensity < 0.01) return;
-    const vx = this.history.vel[0] - (driftVel ? driftVel.x : 0);
-    const vy = this.history.vel[1] - (driftVel ? driftVel.y : 0);
-    const vz = this.history.vel[2] - (driftVel ? driftVel.z : 0);
+    const vx = velocity[0] - driftVel.x;
+    const vy = velocity[1] - driftVel.y;
+    const vz = velocity[2] - driftVel.z;
     const speed = Math.hypot(vx, vy, vz) * SCALE;
     if (capPx < Infinity && speed > 0) {
       const cam = this.manager.camera.position;
@@ -497,7 +508,7 @@ export class Projectiles {
       this.timeline.sample(tr, t, this.history);
       this.point(this.d, this.history);
       this.muzzleLift(tr, t, this.d);
-      if (driftVel) this.d.addScaledVector(driftVel, (newest - t) * SCALE);
+      this.d.addScaledVector(driftVel, (newest - t) * SCALE);
       this.ribbons.add(this.c, this.d, 0.03 * tk, intensity * 0.45, 1,
         tr.fseed ?? tr.seed, (time - prev) / life, (time - t) / life);
       this.c.copy(this.d);
@@ -1012,7 +1023,8 @@ export class Projectiles {
     const birth = THREE.MathUtils.smoothstep(age, 0, 0.035);
     // 3a. Forward bore plasma exhaust cone (plus soft cohesive core halo)
     const coreU = age / look.cloudLife;
-    const coreDist = plasmaDrift(age, cloudK * 3.1, 2.5);
+    const drift = plasmaDriftFactor(age, 2.5);
+    const coreDist = cloudK * 3.1 * drift;
     this.b.copy(this.s1).addScaledVector(this.dir, coreDist + cloudK * 0.18);
     this.flashes.add(this.b, this.dir, cloudK * (0.28 + 0.95 * Math.pow(coreU, 0.52)),
       0.34 * birth * Math.pow(1 - coreU, 1.45), 7 + Math.min(0.98, Math.pow(coreU, 0.62)), (m.seed + 0.77) % 1);
@@ -1024,7 +1036,7 @@ export class Projectiles {
       if (age >= pLife) continue;
       const u = age / pLife;
       const speed = cloudK * (2.1 + 4.5 * r1);
-      const dist = plasmaDrift(age, speed, 2.5);
+      const dist = speed * drift;
       const ang = r2 * Math.PI * 2;
       const lat = dist * (0.07 + 0.19 * (1 - r1 * 0.45)) + cloudK * 0.06;
       this.b.copy(this.s1)
@@ -1042,6 +1054,7 @@ export class Projectiles {
     if (age < ventLife && look.vents > 0) {
       this.s2.copy(this.s1).addScaledVector(this.dir, -k * 0.22);
       const ventJetLife = 0.18;
+      const ventDrift = plasmaDriftFactor(age, 3.1);
       for (let v = 0; v < look.vents; v++) {
         const sign = (v & 1) === 0 ? 1 : -1;
         this.s3.copy(v < 2 ? this.t1 : this.t2).multiplyScalar(sign * 0.90)
@@ -1060,7 +1073,7 @@ export class Projectiles {
           const pLife = ventLife * (0.68 + 0.32 * r0);
           if (age >= pLife) continue;
           const u = age / pLife;
-          const dist = plasmaDrift(age, cloudK * (2.0 + 3.4 * r1), 3.1);
+          const dist = cloudK * (2.0 + 3.4 * r1) * ventDrift;
           const spread = dist * 0.24 + cloudK * 0.05;
           const ang = r2 * Math.PI * 2;
           // Perpendicular jitter in the plane orthogonal to s3

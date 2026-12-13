@@ -595,6 +595,7 @@ export class DebrisSet {
     }
     // life 0 everywhere = hidden until written
     this.mesh = new THREE.InstancedMesh(g, fx.debrisMat, capacity);
+    this.mesh.count = 0;
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 5;
     this.dirtyLo = Infinity;
@@ -609,6 +610,7 @@ export class DebrisSet {
     A.aD1.array[o] = vel.x; A.aD1.array[o + 1] = vel.y; A.aD1.array[o + 2] = vel.z; A.aD1.array[o + 3] = life;
     A.aD2.array[o] = axis.x; A.aD2.array[o + 1] = axis.y; A.aD2.array[o + 2] = axis.z; A.aD2.array[o + 3] = rate;
     A.aD3.array[o] = sx; A.aD3.array[o + 1] = sy; A.aD3.array[o + 2] = sz; A.aD3.array[o + 3] = heat;
+    if (i >= this.mesh.count) this.mesh.count = i + 1;
     if (i < this.dirtyLo) this.dirtyLo = i;
     if (i > this.dirtyHi) this.dirtyHi = i;
   }
@@ -621,6 +623,12 @@ export class DebrisSet {
 
   flush() {
     if (this.dirtyHi < 0) return;
+    // Blocks can expire out of order. Keep live indices stable, but never
+    // run the debris vertex shader over the unused tail of the pool.
+    const life = this.attrs.aD1.array;
+    let n = this.mesh.count;
+    while (n > 0 && life[n * 4 - 1] === 0) n--;
+    this.mesh.count = n;
     for (const a of Object.values(this.attrs)) {
       if (a.addUpdateRange) a.addUpdateRange(this.dirtyLo * 4, (this.dirtyHi - this.dirtyLo + 1) * 4);
       a.needsUpdate = true;

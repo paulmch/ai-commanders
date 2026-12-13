@@ -8,6 +8,7 @@ import { BattleLoader } from './BattleLoader.js';
 import { fetchRecording, readRecordingFile } from './RecordingCodec.js';
 import { demos, setupReplayGallery } from './ReplayGallery.js';
 import { MobileReplay } from './MobileReplay.js';
+import { frameMeter } from './FrameMeter.js';
 import { Interpolator } from './Interpolator.js';
 import { SceneManager } from './SceneManager.js';
 import { TimeController } from './TimeController.js';
@@ -596,11 +597,14 @@ class BattleVisualizer {
    */
   startAnimationLoop() {
     let lastTimestamp = 0;
+    const meter = new URLSearchParams(location.search).get('perf') === '1'
+      ? frameMeter(document.getElementById('frameMeter')) : null;
 
     const animate = (timestamp) => {
       const deltaTime = (timestamp - lastTimestamp) / 1000;
       lastTimestamp = timestamp;
       if (this.draftSplash?.mode === 'replay' || (this.approachView?.open && !this.slowFrameOk)) {
+        meter?.reset();
         this.animationId = requestAnimationFrame(animate);
         return;
       }
@@ -728,14 +732,17 @@ class BattleVisualizer {
           currentPlaybackTime > this.loader.duration + 0.5 ? 'off' : trackMode,
           this.selectedShipId || this.cameraController.targetShipId);
 
-        // Update selected ship telemetry
-        if (this.selectedShipId && this.currentState.ships[this.selectedShipId]) {
+        // The inspector reparents the cutaway outside the telemetry drawer.
+        // These views read the current replay time, so reopening or seeking
+        // needs no catch-up work for frames spent hidden.
+        const telemetryVisible = this.hullInspector.open ||
+          (!this.scene.cleanView && (!this.mobile.active || this.mobile.panel === 'info'));
+        if (telemetryVisible && this.selectedShipId && this.currentState.ships[this.selectedShipId]) {
           this.updateShipTelemetry(this.currentState.ships[this.selectedShipId]);
         }
 
         // Update fleet status
         this.updateFleetStatus();
-        updateRegistryHeat(this.scene.heat, currentPlaybackTime);   // registry heat bars (HeatHud.js)
 
         // Process events
         this.processEvents();
@@ -748,6 +755,7 @@ class BattleVisualizer {
       if (shaking) this.cameraController.applyShake(this.currentState.ships, this.timeController.currentTime);
       this.scene.render();
       if (shaking) this.cameraController.removeShake();
+      meter?.frame(timestamp);
       if (this.isInitialized && !this.scene.cleanView) {
         this.contacts.update(this.scene, this.currentState?.ships, this.selectedShipId);
         this.offscreen?.update(this.scene, this.currentState?.ships, this.loader.ships, this.selectedShipId);
@@ -1559,7 +1567,10 @@ class BattleVisualizer {
     const hud = this.loader.hud;
     const sides = this.scoreboard.update(this.currentState.ships, this.currentState.torpedoes, this.loader.ships, hud, t);
     this.lastSides = sides;
-    this.registry.update(this.currentState.ships, t, hud.kills, hud.fittings);
+    if (!this.scene.cleanView && (!this.mobile.active || this.mobile.panel === 'ships')) {
+      this.registry.update(this.currentState.ships, t, hud.kills, hud.fittings);
+      updateRegistryHeat(this.scene.heat, t);
+    }
     this.killFeed.update(hud.kills, t, hud);
     // A dying ship is a confirmed kill counting down to its reactor
     // detonation; the banner waits for the end of a replayed recording (a
@@ -1767,6 +1778,8 @@ class BattleVisualizer {
    * Update ship telemetry panel
    */
   updateShipTelemetry(state) {
+    const damage = this.selectedShipId && this.loader?.getShipDamageAt(
+      this.selectedShipId, this.timeController?.currentTime || 0);
     if (!state) {
       // Ship destroyed or state unavailable
       this.elements.hullBar.style.width = '0%';
@@ -1781,8 +1794,8 @@ class BattleVisualizer {
       }
       this.fitCard.update(null);
       if (this.selectedShipId && this.loader) {
-        this.updateArmorDisplay(this.selectedShipId, null);
-        this.updateModuleDisplay(this.selectedShipId, null);
+        this.updateArmorDisplay(this.selectedShipId, null, damage);
+        this.updateModuleDisplay(this.selectedShipId, null, damage);
       }
       return;
     }
@@ -1828,8 +1841,8 @@ class BattleVisualizer {
 
     // Update armor and module status
     if (this.selectedShipId && this.loader) {
-      this.updateArmorDisplay(this.selectedShipId, state);
-      this.updateModuleDisplay(this.selectedShipId, state);
+      this.updateArmorDisplay(this.selectedShipId, state, damage);
+      this.updateModuleDisplay(this.selectedShipId, state, damage);
       this.fitCard.update(fittingsAt(this.loader.hud?.fittings, this.selectedShipId, this.timeController?.currentTime || 0),
         !!(state.dying || state.destroyed));
     }
@@ -1838,9 +1851,8 @@ class BattleVisualizer {
   /**
    * Update armor schematic display
    */
-  updateArmorDisplay(shipId, shipState = null) {
+  updateArmorDisplay(shipId, shipState = null, damageState = this.loader.getShipDamageAt(shipId, this.timeController?.currentTime || 0)) {
     const currentTime = this.timeController?.currentTime || 0;
-    const damageState = this.loader.getShipDamageAt(shipId, currentTime);
 
     if (!damageState) return;
 
@@ -1934,7 +1946,10 @@ class BattleVisualizer {
           }
           html += `<div class="${rowCls}">${cells}</div>`;
         }
-        gridEl.innerHTML = html;
+        if (this._armorHtml !== html) {
+          gridEl.innerHTML = html;
+          this._armorHtml = html;
+        }
       }
     }
   }
@@ -1942,9 +1957,8 @@ class BattleVisualizer {
   /**
    * Update module status display
    */
-  updateModuleDisplay(shipId, shipState = null) {
+  updateModuleDisplay(shipId, shipState, damageState) {
     const currentTime = this.timeController?.currentTime || 0;
-    const damageState = this.loader.getShipDamageAt(shipId, currentTime);
 
     if (!damageState || !this.elements.moduleGrid) return;
 
@@ -1952,7 +1966,10 @@ class BattleVisualizer {
     const reactorBlown = reactorState.blastAge !== null && reactorState.blastAge >= 0;
     const { modules } = damageState;
 
-    // Clear existing modules
+    // Preserve the existing nodes until something they show changes.
+    const moduleKey = JSON.stringify([reactorBlown, modules]);
+    if (this._moduleKey === moduleKey) return;
+    this._moduleKey = moduleKey;
     this.elements.moduleGrid.innerHTML = '';
 
     // Module icons based on name
@@ -2440,6 +2457,7 @@ class BattleVisualizer {
     if (this.animationId) {
       cancelAnimationFrame(this.animationId);
       this.animationId = null;
+      document.getElementById('frameMeter').hidden = true;
     }
 
     // Stop playback

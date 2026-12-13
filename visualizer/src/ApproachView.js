@@ -833,8 +833,9 @@ export class ApproachView {
     const canvas = this.els.canvas;
     if (!canvas || !this.model) return;
     const rect = canvas.getBoundingClientRect();
-    const cssW = Math.max(320, Math.floor(rect.width || canvas.width || 720));
-    const cssH = Math.max(240, Math.floor(rect.height || canvas.height || 460));
+    if (!rect.width || !rect.height) return;
+    const cssW = Math.max(320, Math.floor(rect.width));
+    const cssH = Math.max(240, Math.floor(rect.height));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
       canvas.width = Math.round(cssW * dpr);

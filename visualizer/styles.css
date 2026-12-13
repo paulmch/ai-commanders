@@ -2117,7 +2117,21 @@ body {
   display: flex; gap: 6px;
 }
 .view-controls.hidden { display: none; }
-#app.clean-view > :not(#canvas, #approachOverlay, #restoreHud) { display: none !important; }
+#app.clean-view > :not(#canvas, #approachOverlay, #restoreHud, #frameMeter) { display: none !important; }
+
+/* Opt-in with perf=1. Never intercept a camera drag or a tap. */
+#frameMeter {
+  position: absolute;
+  top: calc(var(--top, 70px) + 6px);
+  left: var(--edge, 10px);
+  z-index: 20;
+  pointer-events: none;
+  color: #a4efff;
+  background: #04111ee6;
+  font: 12px/1.5 monospace;
+  padding: 2px 6px;
+  border-left: 2px solid #53d9f6;
+}
 .view-controls button {
   padding: 6px 9px; border: 1px solid var(--border-subtle);
   background: rgba(5,13,21,0.9); color: var(--text-secondary);

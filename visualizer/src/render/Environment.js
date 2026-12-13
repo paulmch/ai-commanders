@@ -796,7 +796,8 @@ export class Environment {
     this.moon = new THREE.Mesh(new THREE.SphereGeometry(moonR, 36, 24), moonMat);
     this.moon.position.copy(moonOffset);
     this.planetGroup.add(this.moon);
-    for (const m of [this.planet, this.planetHalo, this.rings, this.moon]) m.frustumCulled = false;
+    // These meshes keep their real vertices, so Three can cull each by its
+    // own bounds. The rings and moon can still appear beyond the planet.
   }
 
   // -------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { uploadPrefix } from './DynamicBuffer.js';
 import { Ribbon } from './Trails.js';
 import { LOCUS_CAP } from '../TrajectoryPredictor.js';
 import {
@@ -265,10 +266,10 @@ class TrackRibbon {
       }
     }
     const g = this.geom.attributes;
-    g.position.needsUpdate = true;
-    g.aTangent.needsUpdate = true;
-    g.aAlong.needsUpdate = true;
-    g.aU.needsUpdate = true;
+    uploadPrefix(g.position, 2 * n);
+    uploadPrefix(g.aTangent, 2 * n);
+    uploadPrefix(g.aAlong, 2 * n);
+    uploadPrefix(g.aU, 2 * n);
     this.geom.setDrawRange(0, (n - 1) * 6);
     this.mesh.visible = true;
     this.length = dist;

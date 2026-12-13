@@ -72,6 +72,8 @@ The first torpedo ignites at T+3s. The same round starts spending its terminal r
 
 **On a phone**, drag to orbit and pinch to zoom. Scrub the timeline, skip ten seconds in either direction, or choose a speed. Tap **Ships**, **Orders**, **Net**, or **View** to open a panel. Tap the same tab or the scene to close it. **View → Hide HUD** clears the display. Tap **HUD** to bring the controls back.
 
+To check performance on your device, [open the coilgun duel with the frame meter](https://paulmch.github.io/ai-commanders/?demo=duel&ship=alpha&t=36&director=0&gfx=high&perf=1) or add `&perf=1` to a replay link. Every two seconds it shows average FPS and the 95th percentile of the time between frames. A spike in P95 can reveal a hitch even when average FPS looks good.
+
 | Control | Action |
 | --- | --- |
 | **Space** | Play or pause |

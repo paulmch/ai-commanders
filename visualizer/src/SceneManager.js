@@ -682,7 +682,7 @@ export class SceneManager {
     }
   }
 
-  /** Visible hulls as { pos, r } for the shadow fit (reused, no per-frame garbage). */
+  /** Update per-ship view bounds after camera shake and scaling. */
   _collectShadowSubjects() {
     const list = this._shadowSubjects || (this._shadowSubjects = []);
     let n = 0;
@@ -691,6 +691,9 @@ export class SceneManager {
       const s = list[n] || (list[n] = { pos: null, r: 0, a: 0 });
       s.pos = ship.position;
       s.r = (ship.userData.drawn?.length || 8) * 0.6;
+      const distance = this.camera.position.distanceTo(s.pos) / ship.scale.x;
+      for (const torch of ship.userData.torches) torch.fitBounds(distance);
+      for (const vent of ship.userData.dyingVents || []) vent.torch.fitBounds(distance);
       n++;
     }
     return n;

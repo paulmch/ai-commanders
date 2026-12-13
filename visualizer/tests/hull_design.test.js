@@ -443,7 +443,10 @@ test('magazine rounds empty on battle time and come back on a backward seek', ()
   const ct = assignLaunches([{ t: 10 }], 1);
   updateMagazine(cell, ct, 5);
   assert.ok(cell.body.m[0].equals(base) && cell.lamp.c[0] === cell.loaded);
+  cell.body.boundingSphere = cell.lamp.boundingSphere = new THREE.Sphere();
   updateMagazine(cell, ct, 30);
+  assert.equal(cell.body.boundingSphere, null);
+  assert.equal(cell.lamp.boundingSphere, null);
   assert.ok(!cell.body.m[0].equals(base), 'hatch open');
   assert.ok(cell.lamp.m[0].equals(cell.body.m[0]), 'lamp rides the hatch');
   assert.ok(cell.lamp.c[0].r < 0.1 && cell.lamp.c[0].g < 0.1, 'lamp dark once spent');

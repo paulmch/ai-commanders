@@ -150,6 +150,20 @@ function factionAccent(faction) {
 export const HULL_METALNESS = 1.0;
 export const TRIM_METALNESS = 0.6;
 
+// SceneManager keeps a fixed light count to avoid compiling shaders on a
+// flash. Three unrolls the whole pool, including empty slots, for every
+// fragment. Branch on the uniform colour before doing any lighting maths.
+// Only specialise the hull materials, leaving Three's shared chunks intact.
+// getPointLightInfo also flags fragments entirely outside the light's
+// reach. In a fleet view almost every active light belongs to another ship.
+const pointLoop = /(getPointLightInfo\( pointLight,[\s\S]*?)(RE_Direct\([^;]+;)/;
+const hullLights = THREE.ShaderChunk.lights_fragment_begin.replace(pointLoop,
+  'if (pointLight.color != vec3(0.0)) {\n$1if (directLight.visible) { $2 }\n}');
+
+export function shadeHull(shader) {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', hullLights);
+}
+
 export function buildShipMaterials(faction) {
   const key = faction;
   if (!_sharedMats.has(key)) {
@@ -222,6 +236,7 @@ export function buildShipMaterials(faction) {
       side: THREE.DoubleSide
     })
   };
+  for (const mat of Object.values(mats)) mat.onBeforeCompile = shadeHull;
   // Non-enumerable so code iterating the material set only sees materials
   Object.defineProperty(mats, 'faction', { value: faction, enumerable: false });
   return mats;
@@ -1713,7 +1728,6 @@ export class HullKit {
     for (const mesh of [body, lamp]) {
       if (!mesh) continue;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      mesh.frustumCulled = false;
       // decorations for DamageFX's hull raycasts are skipped (instanced)
       group.add(mesh);
     }
