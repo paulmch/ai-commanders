@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { demos } from '../src/ReplayGallery.js';
 import { decodeRecordingText } from '../src/RecordingCodec.js';
 import { BattleLoader } from '../src/BattleLoader.js';
+import { ApproachView } from '../src/ApproachView.js';
 
 test('every public demo is a readable, checked-in sample battle', async () => {
   const samples = new URL('../../data/recordings/', import.meta.url);
@@ -17,6 +18,59 @@ test('every public demo is a readable, checked-in sample battle', async () => {
     loader.parse(JSON.parse(text));
     assert.ok(loader.duration > 0 && Object.keys(loader.ships).length >= 2, id);
   }
+});
+
+test('Opus vs. Sol keeps the full game sequence without provider logs', async () => {
+  const { url, params } = demos.get('opus-sol');
+  assert.equal(params.sequence, '1');
+  const data = JSON.parse(await decodeRecordingText(readFileSync(url)));
+  const { draft, approach_phase: approach, objective_result: score } = data.provenance;
+  assert.equal(draft.alpha.ships.length, 8);
+  assert.equal(draft.beta.ships.length, 6);
+  assert.deepEqual(approach.turns.map(t => t.start_s), [0, 300, 600]);
+  assert.equal(approach.handoff_time_s, 900);
+  assert.equal(Object.keys(approach.handoff_ships).length, 14);
+  assert.equal(data.duration_s, 900);
+  assert.equal(data.sim_trace.length, 901);
+  assert.equal(data.events.filter(e => e.event_type === 'captain_decision').length, 373);
+  assert.equal(score.relay_winner, data.winner);
+  assert.equal(Object.keys(data.assets).length, 0);
+  assert.ok(!data.provenance.config && !data.provenance.llm);
+  const ids = new Set(data.events.map(e => e.event_id));
+  for (const { event_type, data: event } of data.events) {
+    assert.notEqual(event_type, 'model_call');
+    assert.ok(!event.tool_calls && !event.model_call_event_id && !event.tool_call_id);
+    assert.ok((event.parent_event_ids || []).every(id => ids.has(id)));
+  }
+});
+
+test('the approach hands off once, then supports ordinary inspection', t => {
+  let tick;
+  globalThis.requestAnimationFrame = fn => { tick = fn; return 1; };
+  globalThis.cancelAnimationFrame = () => { tick = null; };
+  t.after(() => {
+    delete globalThis.requestAnimationFrame;
+    delete globalThis.cancelAnimationFrame;
+  });
+  let entries = 0;
+  const view = new ApproachView({ onEnterBattle: () => { entries++; } });
+  view.setData({ handoff_time_s: 900, turns: [] });
+  view.startSequence();
+  assert.equal(view.currentTime, 0);
+  assert.ok(view.open && view.playing);
+  view.pause();
+  assert.equal(tick, null);
+  view.seek(899);
+  view.play();
+  tick(performance.now() + 100);
+  assert.equal(entries, 1);
+  assert.ok(!view.open && !view.playing);
+  view.setOpen(true);
+  view.seek(899);
+  view.play();
+  tick(performance.now() + 100);
+  assert.equal(entries, 1);
+  assert.ok(view.open && !view.playing);
 });
 
 test('README replay links open known demos without a local server', () => {

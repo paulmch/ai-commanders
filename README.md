@@ -27,6 +27,7 @@ Watch the battle in a 3D live viewer, then rewind it to follow an order from the
 
 **[Open the replay viewer](https://paulmch.github.io/ai-commanders/)** in a WebGL-capable browser. No installation or API key is needed. You can also open a recording from your computer. The viewer reads it in your browser.
 
+- **[Opus vs. Sol · 300 points](https://paulmch.github.io/ai-commanders/?demo=opus-sol&gfx=high&sequence=1)** — compare the fleets picked by Claude Opus 5.5 and GPT-6.2 Sol, then select **Watch approach**. All three approach turns play at 30× before the 14 ships enter the 15-minute battle for Orbital Relay Alpha-7. You can also [jump straight to the battle](https://paulmch.github.io/ai-commanders/?demo=opus-sol&gfx=high).
 - [100-point mixed fleet battle](https://paulmch.github.io/ai-commanders/?demo=fleet&gfx=high) — follow a battleship, a destroyer, frigates, and corvettes through armor breaches, magazine cook-offs, and reactor blasts.
 - [Torpedo strike](https://paulmch.github.io/ai-commanders/?demo=strike&gfx=high) — watch the launch sequence in a duel.
 - [Coilgun duel](https://paulmch.github.io/ai-commanders/?demo=duel&gfx=high) — follow the exchange of fire between two ships.
@@ -397,6 +398,7 @@ These compressed examples exercise different generations of the replay format.
 
 | Showcase | What happens | Recording |
 | --- | --- | --- |
+| **Opus vs. Sol** | Two 300-point drafts, the orbital approach and the fight for Alpha-7. The public replay includes orders and crew messages. Raw model requests, responses and billing data were removed. | [Watch](https://paulmch.github.io/ai-commanders/?demo=opus-sol&gfx=high&sequence=1) · [File](data/recordings/opus_vs_sol_relay.json.gz) |
 | **Burn and hull inspection** | Scripted duel with recorded terminal thrust, impact momentum and compartment damage | [Watch](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&gfx=high) · [File](data/recordings/terminal_burn_demo.json.gz) |
 | **100-Point Fleet Showcase** | Mixed-fleet tactical engagement (battleship, destroyer, frigates, corvettes): sectioned 8- and 12-panel lateral armor breaches, magazine cook-offs, gas vents, command net, and consecutive reactor blasts | [Watch](https://paulmch.github.io/ai-commanders/?demo=fleet&gfx=high) · [File](data/recordings/showcase_fleet_battle.json.gz) |
 | **Torpedo Strike Duel** | Torpedo cruiser vs corvette at 500 km ending in mutual destruction: 4-cell torpedo launches, aft torpedo magazine cook-off, bridge citadel breach, and stern reactor kill | [Watch](https://paulmch.github.io/ai-commanders/?demo=strike&gfx=high) · [File](data/recordings/p5_launch_sequence_demo.json.gz) |

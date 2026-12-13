@@ -327,6 +327,14 @@ class BattleVisualizer {
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (this.hullInspector?.open) return;
+      if (this.draftSplash?.mode === 'replay') {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          this.draftSplash.hide();
+          this.approachView.enterBattle();
+        }
+        return;
+      }
       if (this.approachView?.open) {
         if (e.code === 'Escape' || e.code === 'KeyO') {
           e.preventDefault();
@@ -540,7 +548,20 @@ class BattleVisualizer {
       this.selectShip(initialShip);
       this.pendingEvidenceFocus = initialShip;
     }
-    if (replayParams.get('approach') === '1' && this.approachView?.hasData()) {
+    if (!this.live && replayParams.get('sequence') === '1' && this.approachView?.hasData()) {
+      const draft = data.provenance?.draft;
+      this.timeController.pause();
+      if (draft?.alpha && draft?.beta) {
+        this.draftSplash.show({
+          mode: 'replay', title: data.battle_name,
+          alpha: normaliseDraftEntry(draft.alpha, 'alpha', data.alpha_model),
+          beta: normaliseDraftEntry(draft.beta, 'beta', data.beta_model),
+          onContinue: () => this.approachView.startSequence(),
+        });
+      } else {
+        this.approachView.startSequence();
+      }
+    } else if (replayParams.get('approach') === '1' && this.approachView?.hasData()) {
       this.approachView.setOpen(true);
       this.timeController.pause();
     } else if (replayParams.get('decisions') === '1') {
@@ -576,7 +597,7 @@ class BattleVisualizer {
     const animate = (timestamp) => {
       const deltaTime = (timestamp - lastTimestamp) / 1000;
       lastTimestamp = timestamp;
-      if (this.approachView?.open && !this.slowFrameOk) {
+      if (this.draftSplash?.mode === 'replay' || (this.approachView?.open && !this.slowFrameOk)) {
         this.animationId = requestAnimationFrame(animate);
         return;
       }
@@ -2158,7 +2179,7 @@ class BattleVisualizer {
         btn?.classList.toggle('active', open);
         btn?.setAttribute('aria-expanded', String(open));
         if (open) {
-          this.resumeAfterApproach = this.timeController?.isPlaying;
+          this.resumeAfterApproach = this.approachView.autoEnterBattle || this.timeController?.isPlaying;
           this.timeController?.pause();
         } else if (this.resumeAfterApproach) {
           this.timeController?.play();

@@ -1,6 +1,11 @@
 // Vite bundles these assets and rewrites their URLs for the project site.
 // Keep the public demo IDs stable when replacing or renaming recordings.
 export const demos = new Map([
+  ['opus-sol', {
+    name: 'Opus vs. Sol · 300 points',
+    url: new URL('../../data/recordings/opus_vs_sol_relay.json.gz', import.meta.url),
+    params: { sequence: '1' }
+  }],
   ['fleet', {
     name: 'Mixed fleet battle',
     url: new URL('../../data/recordings/showcase_fleet_battle.json.gz', import.meta.url)

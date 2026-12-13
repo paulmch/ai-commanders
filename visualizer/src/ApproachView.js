@@ -472,6 +472,7 @@ export class ApproachView {
 
     this.currentTime = 0;
     this.playing = false;
+    this.autoEnterBattle = false;
     this.speed = 30;
     this._rafId = null;
     this._lastTs = 0;
@@ -504,10 +505,7 @@ export class ApproachView {
   _bindEvents() {
     if (!this.overlay) return;
     this.els.closeBtn?.addEventListener('click', () => this.setOpen(false));
-    this.els.enterBattleBtn?.addEventListener('click', () => {
-      this.setOpen(false);
-      this.onEnterBattle?.();
-    });
+    this.els.enterBattleBtn?.addEventListener('click', () => this.enterBattle());
     // Backdrop click closes modal
     this.overlay.addEventListener('click', (e) => {
       if (e.target === this.overlay) this.setOpen(false);
@@ -558,6 +556,21 @@ export class ApproachView {
     return !!this.model;
   }
 
+  /** One continuous replay from the first approach turn through battle.
+   * Reopening the plot later is still a manual inspection. */
+  startSequence() {
+    if (!this.model) return;
+    this.currentTime = 0;
+    this.autoEnterBattle = true;
+    this.setOpen(true);
+    this.play();
+  }
+
+  enterBattle() {
+    this.setOpen(false);
+    this.onEnterBattle?.();
+  }
+
   setOpen(open) {
     const next = Boolean(open && this.model);
     if (this.open === next) return;
@@ -568,11 +581,12 @@ export class ApproachView {
       if (el !== this.overlay) el.inert = next;
     }
     if (next) {
-      this.previousFocus = document.activeElement;
+      this.previousFocus = this.overlay?.ownerDocument?.activeElement;
       this.overlay?.focus();
       this._syncControls();
       this.draw();
     } else {
+      this.autoEnterBattle = false;
       this.pause();
       this.previousFocus?.focus?.();
     }
@@ -627,6 +641,10 @@ export class ApproachView {
         if (this.currentTime >= this.model.durationS) {
           this.currentTime = this.model.durationS;
           this.playing = false;
+          if (this.autoEnterBattle) {
+            this.enterBattle();
+            return;
+          }
         }
         this._syncControls();
       }
@@ -674,6 +692,9 @@ export class ApproachView {
       this._activeTurnCard = activeIdx;
       const cards = this.els.turnsList.querySelectorAll('.approach-turn-card');
       cards.forEach((c, idx) => c.classList.toggle('active', idx === activeIdx));
+      if (this.autoEnterBattle && this.playing) {
+        cards[activeIdx]?.scrollIntoView({ block: 'nearest' });
+      }
     }
   }
 

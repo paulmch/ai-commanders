@@ -112,14 +112,22 @@ export class DraftSplash {
   }
 
   hide() {
+    if (this.mode === 'replay') {
+      for (const el of this.root.parentElement.children) el.inert = false;
+      this.root.classList.remove('replay');
+      this.root.removeAttribute('aria-modal');
+    }
     this.root.hidden = true;
     this.root.classList.remove('leaving');
     this.key = '';
+    this.mode = null;
   }
 
   /**
    * @param {Object} v
-   * @param {'draft'|'starting'|'recap'} v.mode - live draft / battle just set up / reopened recap
+   * @param {'draft'|'starting'|'recap'|'replay'} v.mode - live draft / battle just set up / reopened recap / replay intro
+   * @param {Function} [v.onContinue] - plays the recorded approach after the draft
+   * @param {string} [v.title] - name of the recorded engagement
    * @param {Object} v.alpha, v.beta - normaliseDraftEntry() output
    * @param {number} [v.elapsed] - draft wall seconds so far
    * @param {Object} [v.pending] - {alpha: ageS, beta: ageS} admiral calls in flight
@@ -127,7 +135,7 @@ export class DraftSplash {
   show(v) {
     this.root.hidden = false;
     const tick = v.mode === 'draft' ? Math.floor(v.elapsed || 0) : 0;
-    const key = JSON.stringify([v.mode, tick, v.alpha, v.beta, v.pending]);
+    const key = JSON.stringify([v.mode, tick, v.alpha, v.beta, v.pending, v.title]);
     if (key === this.key) return;
     this.key = key;
     this.mode = v.mode;
@@ -135,20 +143,33 @@ export class DraftSplash {
     const head = el('div', 'ds-head');
     head.append(el('span', 'ds-kicker', v.mode === 'draft' ? 'FLEET DRAFT' : v.mode === 'starting' ? 'FLEETS COMMITTED' : 'THE FLEETS'),
       el('span', 'ds-budget', `${budget ? `${budget} POINTS · ` : ''}SEALED PICKS`),
-      el('span', 'ds-clock', v.mode === 'draft' ? formatClock(v.elapsed) : v.mode === 'starting' ? 'BATTLE STARTING' : ''));
+      el('span', 'ds-clock', v.mode === 'draft' ? formatClock(v.elapsed) : v.mode === 'starting' ? 'BATTLE STARTING' : v.title || ''));
     const cols = el('div', 'ds-cols');
     cols.append(this.side(v.alpha, v), el('div', 'ds-vs', 'VS'), this.side(v.beta, v));
     const foot = el('div', 'ds-foot');
     const both = v.alpha.ready && v.beta.ready;
-    foot.append(el('span', null, both
+    const replay = v.mode === 'replay';
+    foot.append(el('span', null, replay
+      ? 'The approach plays at 30× and leads straight into the 3D battle.'
+      : both
       ? 'Both fleets committed. Each admiral picked blind; neither has seen the other\'s fleet.'
       : 'Each admiral drafts blind from the same budget. Fleets show as they commit; reasoning when both are in.'));
     if (v.mode !== 'draft') {
-      const go = el('button', 'ds-dismiss', v.mode === 'starting' ? 'WATCH THE BATTLE' : 'CLOSE');
-      go.addEventListener('click', () => { this.hide(); this.onDismiss?.(); });
+      const go = el('button', 'ds-dismiss', replay ? 'WATCH APPROACH ▶' : v.mode === 'starting' ? 'WATCH THE BATTLE' : 'CLOSE');
+      go.addEventListener('click', () => {
+        this.hide();
+        if (replay) v.onContinue();
+        else this.onDismiss?.();
+      });
       foot.append(go);
     }
     this.root.replaceChildren(head, cols, foot);
+    if (replay) {
+      this.root.classList.add('replay');
+      this.root.setAttribute('aria-modal', 'true');
+      for (const el of this.root.parentElement.children) el.inert = el !== this.root;
+      foot.querySelector('button').focus();
+    }
   }
 
   side(d, v) {
