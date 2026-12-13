@@ -428,16 +428,15 @@ export class PostFX {
     this.BLOOM_BASE = BLOOM_STRENGTH;
 
     const lin = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
-    // The composite only reads a scalar for shafts / visibility, and two
-    // bytes (AO, log depth) for occlusion. Keep the same samples and bit
-    // depth while moving fewer unused channels through mobile GPU memory.
+    // The composite reads one half-float per sample for shafts / visibility.
     const scalar = renderer.capabilities.isWebGL2 && renderer.extensions.has('EXT_color_buffer_float')
       ? { ...lin, format: THREE.RedFormat } : lin;
     this.visRT = new THREE.WebGLRenderTarget(1, 1, scalar);
     this.godRT = new THREE.WebGLRenderTarget(Math.max(1, this.width >> 1), Math.max(1, this.height >> 1), scalar);
     this.streakRT = new THREE.WebGLRenderTarget(Math.max(1, this.width >> 2), Math.max(1, this.height >> 2), lin);
+    // Keep RGBA8 here. RG8 filtering changed hull contact shadows on
+    // ANGLE at even viewport sizes despite carrying the same AO/depth bits.
     this.aoRT = new THREE.WebGLRenderTarget(Math.max(1, this.width >> 1), Math.max(1, this.height >> 1), {
-      format: renderer.capabilities.isWebGL2 ? THREE.RGFormat : THREE.RGBAFormat,
       depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter
     });
     this.aoMat = new THREE.ShaderMaterial({
