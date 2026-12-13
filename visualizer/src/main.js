@@ -7,6 +7,7 @@ import { DecisionPanel } from './DecisionPanel.js';
 import { BattleLoader } from './BattleLoader.js';
 import { fetchRecording, readRecordingFile } from './RecordingCodec.js';
 import { demos, setupReplayGallery } from './ReplayGallery.js';
+import { MobileReplay } from './MobileReplay.js';
 import { Interpolator } from './Interpolator.js';
 import { SceneManager } from './SceneManager.js';
 import { TimeController } from './TimeController.js';
@@ -103,6 +104,7 @@ class BattleVisualizer {
     });
     this.trackHud = new TrackHud({ root: document.getElementById('trackHud') });   // countdown, legend, Shift+T scope
     this.initLiveUi();
+    this.mobile = new MobileReplay(this);
     this.hideLoading();
 
     // ?live=1 connects to a running battle server; ?recording=<url>
@@ -525,6 +527,7 @@ class BattleVisualizer {
 
     // Hide loading and start
     this.isInitialized = true;
+    this.mobile.resize();
     this.directorChip?.setVisible(true);
     await this.delay(300);
     this.hideLoading();
@@ -1578,6 +1581,7 @@ class BattleVisualizer {
 
     // Show telemetry panel
     this.elements.shipTelemetry.classList.remove('hidden');
+    if (!this.decisions.open) this.mobile?.show('info');
 
     // Update telemetry header
     const shipInfo = this.loader.ships[shipId];
@@ -1606,6 +1610,7 @@ class BattleVisualizer {
   deselectShip() {
     this.selectedShipId = null;
     this.elements.shipTelemetry.classList.add('hidden');
+    this.mobile?.changed('info', false);
 
     this.registry.select(null);
 
@@ -2055,6 +2060,7 @@ class BattleVisualizer {
    * Update play/pause button state
    */
   updatePlayPauseButton() {
+    this.elements.playPauseBtn.setAttribute('aria-label', this.timeController?.isPlaying ? 'Pause' : 'Play');
     const playIcon = this.elements.playPauseBtn.querySelector('.play');
     const pauseIcon = this.elements.playPauseBtn.querySelector('.pause');
 
@@ -2073,6 +2079,7 @@ class BattleVisualizer {
   setPlaybackSpeed(speed) {
     if (!Number.isFinite(speed)) return;
     this.playbackSpeed = speed;
+    if (this.mobile?.active) this.mobile.speed.value = String(speed);
     this.timeController?.setSpeed(speed);
   }
 
@@ -2158,6 +2165,7 @@ class BattleVisualizer {
         button?.classList.toggle('active', open);
         button?.setAttribute('aria-pressed', String(open));
         document.body.classList.toggle('comms-open', open);
+        this.mobile?.changed('net', open);
         // Only the viewer's own toggle is remembered, never the width-based default
         if (user) try { window.localStorage.setItem('aic.viewer.commsOpen', open ? '1' : '0'); } catch { /* not persisted */ }
       },
@@ -2445,6 +2453,7 @@ class BattleVisualizer {
 
     // Reset state
     this.isInitialized = false;
+    this.mobile.resize();
     this.contacts.clear();
     document.getElementById('viewControls').classList.add('hidden');
     this.selectedShipId = null;

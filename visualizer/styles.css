@@ -2117,7 +2117,7 @@ body {
   display: flex; gap: 6px;
 }
 .view-controls.hidden { display: none; }
-#app.clean-view > :not(#canvas, #approachOverlay) { display: none !important; }
+#app.clean-view > :not(#canvas, #approachOverlay, #restoreHud) { display: none !important; }
 .view-controls button {
   padding: 6px 9px; border: 1px solid var(--border-subtle);
   background: rgba(5,13,21,0.9); color: var(--text-secondary);

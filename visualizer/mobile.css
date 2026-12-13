@@ -1,0 +1,295 @@
+/* Replay controls on small screens. Live play keeps its own broadcast HUD. */
+.mobile-only { display: none; }
+.mobile-replay {
+  --top: calc(60px + env(safe-area-inset-top));
+  --dock: calc(134px + env(safe-area-inset-bottom));
+  --drawer: min(52dvh, calc(100dvh - var(--dock) - var(--top) - 6px));
+  --edge: max(10px, env(safe-area-inset-left), env(safe-area-inset-right));
+  --mobile-panel: rgba(5, 14, 23, .97);
+}
+.mobile-replay :is(button, input, select) { touch-action: manipulation; }
+.mobile-replay .corner-accent, .mobile-replay .scanlines,
+.mobile-replay .title-prefix, .mobile-replay .header-left, .mobile-replay .header-right,
+.mobile-replay .score-side > :not(.score-faction, .score-ships, .score-hull),
+.mobile-replay #trackHud, .mobile-replay kbd { display: none; }
+
+.mobile-replay #battleHeader {
+  height: var(--top);
+  padding: env(safe-area-inset-top) var(--edge) 0;
+  background: linear-gradient(#040d16 60%, rgba(3, 10, 17, .78));
+  border-bottom: 1px solid var(--border-subtle);
+  align-items: center;
+}
+.mobile-replay .header-center { padding: 0; align-self: center; align-items: center; gap: 5px; }
+.mobile-replay .battle-title { max-width: 100%; }
+.mobile-replay #battleName {
+  font-size: clamp(10px, 2.85vw, 14px);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: .05em;
+}
+.mobile-replay #scoreboard {
+  width: min(100%, 480px);
+  display: grid;
+  grid-template-columns: 1fr 16% 1fr;
+  padding: 0;
+  gap: 5px;
+  background: none;
+  border: none;
+}
+.mobile-replay .score-side { justify-content: space-evenly; gap: 4px; }
+.mobile-replay .score-faction { font-size: 11px; }
+.mobile-replay .score-hull, .mobile-replay .score-balance-track { display: block; }
+.mobile-replay .score-hull { font-size: 12px; }
+.mobile-replay .score-vs { display: none; }
+
+/* One timeline across the screen with a generous invisible touch target. */
+.mobile-replay #playbackControls {
+  height: var(--dock);
+  padding: 0 var(--edge) env(safe-area-inset-bottom);
+  flex-direction: column;
+  justify-content: flex-start;
+  background: var(--mobile-panel);
+  border-top: 1px solid var(--border-accent);
+  z-index: 67;
+}
+.mobile-replay .controls-container {
+  width: 100%;
+  display: grid;
+  grid-template: 'bar bar bar bar bar' 32px 'play time skip speed load' 48px / 42px 1fr auto 52px 40px;
+  padding: 0;
+  gap: 0 5px;
+  background: transparent;
+  border: 0;
+}
+.mobile-replay .control-group.timeline { grid-area: bar; padding: 0 9px; }
+.mobile-replay .timeline-track { height: 6px; border: 0; background: #193243; }
+.mobile-replay .timeline-handle { width: 12px; height: 12px; border-radius: 50%; transform: translate(-50%, -50%); }
+.mobile-replay #timeline { height: 34px; top: -14px; touch-action: none; z-index: 4; }
+.mobile-replay .timeline-cps, .mobile-replay .timeline-markers,
+.mobile-replay .control-group.tracks, .mobile-replay .speed-selector, .mobile-replay .speed-label { display: none; }
+.mobile-replay .transport { grid-area: play; }
+.mobile-replay .control-group.time { grid-area: time; justify-content: center; min-width: 0; }
+.mobile-replay .time-display { padding: 0; border: 0; gap: 3px; background: transparent; }
+.mobile-replay #timeInput { font-size: 16px; width: 51px; padding: 0; }
+.mobile-replay #totalTime { font-size: 13px; }
+.mobile-replay #skipControls { grid-area: skip; display: flex; gap: 3px; }
+.mobile-replay .control-group.speed { grid-area: speed; }
+.mobile-replay .control-group.load { grid-area: load; }
+.mobile-replay #mobileSpeed, .mobile-replay #skipControls button,
+.mobile-replay #loadNewBtn, .mobile-replay #playPauseBtn, .mobile-replay.clean-view #restoreHud {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  width: 40px;
+  height: 42px;
+  padding: 0;
+  border: 1px solid #224359;
+  border-radius: 6px;
+  color: #b7d4e4;
+  background: #0c202f;
+  font: 14px var(--font-mono);
+}
+.mobile-replay #mobileSpeed { width: 52px; color: var(--alpha-primary); text-align: center; }
+.mobile-replay #loadNewBtn .btn-icon { font-size: 16px; }
+.mobile-replay #playPauseBtn { width: 42px; border-color: var(--alpha-primary); color: var(--alpha-primary); }
+.mobile-replay #mobileNav {
+  display: flex;
+  width: 100%;
+  margin-top: 5px;
+  gap: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+#mobileNav button {
+  flex: 1;
+  background: transparent;
+  height: 46px;
+  color: #b6cddb;
+  font: 600 16px var(--font-ui);
+  letter-spacing: .035em;
+  border: 0;
+  border-top: 2px solid transparent;
+}
+#mobileNav button[aria-expanded=true] {
+  color: var(--alpha-primary);
+  border-color: currentColor;
+  background: linear-gradient(rgba(0, 212, 255, .14), transparent);
+}
+.mobile-replay.clean-view #restoreHud {
+  position: fixed;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  right: var(--edge);
+  opacity: .7;
+  z-index: 70;
+}
+
+/* Tap a tab again or touch the canvas to close the drawer. */
+#app.mobile-replay :is(#leftSidebar, #rightSidebar, #decisionPanel, #shipTelemetry, #viewControls) {
+  position: fixed;
+  inset: auto 0 var(--dock);
+  z-index: 64;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  height: var(--drawer);
+  max-height: var(--drawer);
+  border: 0;
+  border-top: 1px solid var(--border-accent);
+  background: var(--mobile-panel);
+  overscroll-behavior: contain;
+  box-shadow: 0 -12px 32px #0007;
+  padding: 0;
+  gap: 0;
+  transform: none;
+}
+#app.mobile-replay:not([data-panel=ships]) #leftSidebar,
+#app.mobile-replay:not([data-panel=orders]) #decisionPanel,
+#app.mobile-replay:not([data-panel=net]) #rightSidebar,
+#app.mobile-replay:not([data-panel=view]) #viewControls,
+#app.mobile-replay:not([data-panel=info]) #shipTelemetry { display: none; }
+.mobile-replay #leftSidebar { display: flex; }
+.mobile-replay #leftSidebar #shipRegistry .panel-content { padding: 8px var(--edge); }
+.mobile-replay #shipRegistry .ship-list li { min-height: 44px; padding: 6px; }
+.mobile-replay #shipRegistry .registry-name { font-size: 15px; }
+.mobile-replay #shipRegistry .registry-class { display: none; }
+.mobile-replay #leftSidebar #eventLog { max-width: 100%; }
+.mobile-replay #leftSidebar #eventLog.collapsed { max-height: 44px; }
+.mobile-replay #shipTelemetry .panel-header { padding: 5px 12px; }
+.mobile-replay #shipTelemetry .camera-modes { padding: 6px 12px; }
+.mobile-replay .panel-close, .mobile-replay #decisionPanel [data-close] { width: 40px; height: 40px; }
+.mobile-replay .mode-btn, .mobile-replay .inspect-hull { min-height: 38px; }
+#app.mobile-replay[data-panel=net] #rightSidebar #commsFeed {
+  display: flex;
+  flex: 1;
+  max-height: none;
+  width: 100%;
+  min-height: 0;
+}
+.mobile-replay .comms-filters, .mobile-replay .comms-tabs { overflow-x: auto; }
+.mobile-replay :is(.comms-filters, .comms-tabs) button { min-height: 34px; font-size: 11px; }
+.mobile-replay .comms-filters button { flex: 1; }
+.mobile-replay .comms-head { padding-block: 0; }
+.mobile-replay #collapseEventLog { height: 36px; width: 40px; }
+.mobile-replay #decisionPanel select { min-width: 0; font-size: 16px; min-height: 36px; }
+.mobile-replay #decisionPanel .panel-header { padding-block: 0; }
+.mobile-replay #decisionPanel .decision-body { font-size: 15px; }
+.mobile-replay #decisionPanel .decision-navigation { min-width: 0; }
+#app.mobile-replay[data-panel=view] #viewControls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  height: auto;
+  padding: 10px var(--edge);
+  gap: 6px;
+  overflow-y: auto;
+}
+.mobile-replay #viewControls :is(button, #directorChip) {
+  position: static;
+  min-height: 44px;
+  width: 100%;
+  justify-content: center;
+  font: 13px var(--font-mono);
+  padding: 5px;
+}
+.mobile-replay #viewControls #hideHud { display: block; }
+.mobile-replay #tracksBtn .tracks-state { display: inline; }
+.mobile-replay #viewControls #directorChip { white-space: normal; text-align: center; }
+.mobile-replay #viewControls :is(#commsBtn, #decisionsBtn) { display: none; }
+.mobile-replay #viewControls #relayBadge { grid-column: 1 / -1; max-width: none; }
+.mobile-replay .kill-feed { top: var(--top); width: 94%; }
+.mobile-replay .result-banner {
+  inset: 30% auto auto 50%;
+  min-width: 0;
+  width: min(94%, 520px);
+  padding: 14px;
+}
+.mobile-replay .result-title { font-size: 18px; }
+
+@media (max-width: 420px), (orientation: landscape) and (max-width: 700px) {
+  .mobile-replay .time-separator { display: none; }
+  .mobile-replay .time-display { flex-direction: column; gap: 0; }
+  .mobile-replay #totalTime { text-align: center; }
+}
+@media (max-width: 355px) {
+  .mobile-replay .controls-container { grid-template-columns: 42px 1fr auto 52px 40px; column-gap: 2px; }
+  .mobile-replay #skipControls button { width: 35px; }
+  .mobile-replay .score-hull { display: none; }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .mobile-replay { --top: 40px; --dock: calc(84px + env(safe-area-inset-bottom)); }
+  .mobile-replay .header-center { flex-direction: row; justify-content: space-between; gap: 12px; }
+  .mobile-replay #scoreboard { width: 50%; min-width: 280px; }
+  .mobile-replay .battle-title { min-width: 0; }
+  .mobile-replay #battleName { font-size: 11px; }
+  .mobile-replay .controls-container { display: contents; }
+  .mobile-replay #playbackControls {
+    display: grid;
+    grid-template: 'bar bar bar bar bar bar' 28px 'play time skip speed load nav' 46px / 42px 1fr auto 52px 40px minmax(214px, 40%);
+    gap: 2px 6px;
+  }
+  .mobile-replay #mobileNav { grid-area: nav; margin-top: 0; border: 0; }
+  .mobile-replay #mobileNav button { font-size: 14px; }
+  #app.mobile-replay :is(#leftSidebar, #rightSidebar, #decisionPanel, #shipTelemetry, #viewControls) {
+    --drawer: calc(100dvh - var(--top) - var(--dock));
+    right: 0; left: auto; width: min(390px, 52vw);
+  }
+  #app.mobile-replay[data-panel=view] #viewControls { grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .mobile-replay #leftSidebar #eventLog { display: none; }
+  .mobile-replay .comms-standing, .mobile-replay #decisionPanel .panel-header { display: none; }
+  .mobile-replay:not([data-panel=""]) .kill-feed { display: none; }
+  .mobile-replay #decisionPanel .decision-controls { padding-block: 5px; }
+}
+@media (orientation: landscape) and (max-width: 600px) {
+  .mobile-replay #playbackControls {
+    grid-template-columns: 42px 1fr auto 52px 40px 42%;
+  }
+  .mobile-replay #skipControls { display: none; }
+  .mobile-replay .approach-enter-btn { height: auto; }
+}
+
+/* Approach map above the turn notes in portrait and beside them in landscape. */
+.mobile-replay .approach-overlay { padding: 0; }
+.mobile-replay .approach-modal { width: 100%; height: 100%; border: 0; }
+.mobile-replay .approach-header {
+  padding: max(6px, env(safe-area-inset-top)) var(--edge) 6px;
+  gap: 6px;
+}
+.mobile-replay .approach-kicker, .mobile-replay .approach-stats { display: none; }
+.mobile-replay .approach-title-wrap h2 { font-size: 11px; letter-spacing: .06em; }
+.mobile-replay .approach-enter-btn { font-size: 11px; letter-spacing: 0; padding: 5px; height: 40px; }
+.mobile-replay .approach-close-btn { width: 38px; height: 40px; }
+.mobile-replay .approach-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: 53% 47%; }
+.mobile-replay .approach-controls {
+  display: grid;
+  grid-template: 'play slider slider' 38px 'turns turns speed' 38px / 76px 1fr auto;
+  padding: 4px var(--edge);
+  gap: 4px 8px;
+}
+.mobile-replay #approachPlayBtn { grid-area: play; }
+.mobile-replay #approachScrubber { grid-area: slider; width: 100%; min-width: 0; height: 38px; touch-action: none; }
+.mobile-replay #approachTurnJumps { grid-area: turns; }
+.mobile-replay #approachSpeedGroup { grid-area: speed; }
+.mobile-replay .approach-controls button { flex: 1; min-height: 36px; font-size: 12px; padding: 3px 6px; }
+.mobile-replay #approachResetBtn, .mobile-replay #approachTimeReadout { display: none; }
+.mobile-replay .approach-sidebar { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+.mobile-replay .approach-turn-card { scroll-margin-block: 4px; }
+.mobile-replay :is(.approach-notes, .approach-rationale) { font-size: 14px; line-height: 1.4; }
+.mobile-replay .approach-order-top { font-size: 12px; }
+.mobile-replay .approach-header-actions { gap: 5px; }
+.mobile-replay .approach-handoff-table { font-size: 10px; }
+@media (orientation: landscape) {
+  .mobile-replay .approach-body { grid-template-columns: 57% 43%; grid-template-rows: minmax(0, 1fr); }
+  .mobile-replay .approach-controls { padding-bottom: max(4px, env(safe-area-inset-bottom)); }
+  .mobile-replay .approach-sidebar { padding: 6px 10px; }
+}
+@media (max-width: 720px) {
+  .gallery { padding: min(41vw, 22dvh) 6vw 16px; }
+  .gallery .selector-header { margin-bottom: 14px; }
+  .gallery .selector-icon { margin-bottom: 6px; font-size: 12px; }
+  .gallery h2 { margin-bottom: 4px; }
+  .gallery .selector-options { gap: 10px; }
+  .gallery nav { gap: 6px; }
+  .gallery nav a { min-height: 47px; font-size: 18px; padding: 8px 14px; gap: 10px; }
+}
+.gallery nav a:nth-child(2) { border-color: var(--border-accent); color: var(--alpha-primary); }

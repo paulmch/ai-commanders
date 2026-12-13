@@ -6,6 +6,11 @@ export const demos = new Map([
     url: new URL('../../data/recordings/opus_vs_sol_relay.json.gz', import.meta.url),
     params: { sequence: '1' }
   }],
+  ['sonnet-qwen', {
+    name: 'Sonnet vs. Qwen · 300 points',
+    url: new URL('../../data/recordings/sonnet_vs_qwen_relay.json.gz', import.meta.url),
+    params: { sequence: '1' }
+  }],
   ['fleet', {
     name: 'Mixed fleet battle',
     url: new URL('../../data/recordings/showcase_fleet_battle.json.gz', import.meta.url)

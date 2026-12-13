@@ -1095,13 +1095,16 @@ export class ApproachView {
       // Group label + radiator posture badge (flank above, main below to prevent overlaps)
       const radTag = shortRadLabel(cur.radMode);
       const burnTag = cur.burning ? ` · ${cur.accelG.toFixed(1)}g` : '';
-      const badge = `${tr.label} [${radTag}${burnTag}]`;
+      // Narrow plots have no room outside the starting tracks. The turn
+      // cards already carry the full radiator and acceleration readouts.
+      const compact = cssW < 620;
+      const badge = compact ? tr.label : `${tr.label} [${radTag}${burnTag}]`;
       ctx.font = '600 10px "Share Tech Mono", monospace';
       ctx.textAlign = isAlpha ? 'right' : 'left';
-      const tx = sx + (isAlpha ? -14 : 14);
-      const ty = sy + (tr.groupId === 'flank' ? -14 : 20);
-      ctx.fillStyle = 'rgba(4, 12, 20, 0.88)';
       const tw = ctx.measureText(badge).width + 8;
+      const tx = isAlpha ? Math.max(tw, sx - 14) : Math.min(cssW - tw, sx + 14);
+      const ty = sy + (tr.groupId === 'flank' ? (compact ? -26 : -14) : (compact ? 36 : 20));
+      ctx.fillStyle = 'rgba(4, 12, 20, 0.88)';
       ctx.fillRect(isAlpha ? tx - tw + 4 : tx - 4, ty - 9, tw, 13);
       ctx.fillStyle = primary;
       ctx.fillText(badge, tx, ty);

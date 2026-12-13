@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700;900&family=Share+Tech+Mono&family=Rajdhani:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="mobile.css">
 </head>
 <body>
   <div id="app">
@@ -21,6 +22,7 @@
     <div class="corner-accent bottom-right"></div>
 
     <canvas id="canvas"></canvas>
+    <button id="restoreHud" class="mobile-only" aria-label="Show replay controls">HUD</button>
 
     <!-- Battle Header -->
     <header id="battleHeader">
@@ -107,6 +109,7 @@
     </div>
 
     <div id="viewControls" class="view-controls hidden" aria-label="Battle view">
+      <button class="mobile-only" id="hideHud">HIDE HUD</button>
       <button type="button" id="relayBadge" class="relay-badge hidden" title="Frame the relay zone">
         <span class="relay-dot">◎</span>
         <span class="relay-text" id="relayBadgeText">RELAY</span>
@@ -347,7 +350,7 @@
     <footer id="playbackControls">
       <div class="controls-container">
         <div class="control-group transport">
-          <button class="transport-btn" id="playPauseBtn">
+          <button class="transport-btn" id="playPauseBtn" aria-label="Play">
             <span class="btn-icon play">▶</span>
             <span class="btn-icon pause hidden">❚❚</span>
           </button>
@@ -359,7 +362,7 @@
             <div class="timeline-track">
               <div class="timeline-progress" id="timelineProgress"></div>
               <div class="timeline-handle" id="timelineHandle"></div>
-              <input type="range" id="timeline" min="0" max="1000" value="0">
+              <input type="range" id="timeline" min="0" max="1000" value="0" aria-label="Battle timeline">
             </div>
             <div class="timeline-markers" id="timelineMarkers"></div>
             <div class="checkpoint-marker hidden" id="checkpointMarker">
@@ -377,6 +380,7 @@
         </div>
 
         <div class="control-group speed">
+          <select class="mobile-only" id="mobileSpeed" aria-label="Playback speed"></select>
           <span class="speed-label">SPEED</span>
           <div class="speed-selector">
             <button class="speed-btn" data-speed="0.25">¼×</button>
@@ -397,12 +401,22 @@
           </button>
         </div>
 
+        <div class="mobile-only" id="skipControls">
+          <button data-skip="-10" aria-label="Back 10 seconds">−10s</button>
+          <button data-skip="10" aria-label="Forward 10 seconds">+10s</button>
+        </div>
         <div class="control-group load">
-          <button class="transport-btn secondary" id="loadNewBtn" title="Load New Recording">
+          <button class="transport-btn secondary" id="loadNewBtn" title="Load New Recording" aria-label="Replay archive">
             <span class="btn-icon">📁</span>
           </button>
         </div>
       </div>
+      <nav class="mobile-only" id="mobileNav" aria-label="Battle panels">
+        <button data-panel="ships" aria-controls="leftSidebar">Ships</button>
+        <button data-panel="orders" aria-controls="decisionPanel">Orders</button>
+        <button data-panel="net" aria-controls="commsFeed">Net</button>
+        <button data-panel="view" aria-controls="viewControls">View</button>
+      </nav>
     </footer>
 
     <!-- Pre-Battle Tactical Orbital Approach Overlay (src/ApproachView.js) -->

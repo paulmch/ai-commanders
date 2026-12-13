@@ -74,6 +74,7 @@ export class DecisionPanel {
     this.toggle.classList.toggle('active', open);
     this.toggle.setAttribute('aria-expanded', String(open));
     document.body.classList.toggle('decisions-open', open);
+    this.app.mobile?.changed('orders', open);
     if (open) {
       this.selectShip(this.app.selectedShipId || Object.keys(this.app.loader?.ships || {})[0]);
       this.root.querySelector('[data-close]').focus();

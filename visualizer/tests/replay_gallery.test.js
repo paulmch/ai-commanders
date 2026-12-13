@@ -20,29 +20,33 @@ test('every public demo is a readable, checked-in sample battle', async () => {
   }
 });
 
-test('Opus vs. Sol keeps the full game sequence without provider logs', async () => {
-  const { url, params } = demos.get('opus-sol');
-  assert.equal(params.sequence, '1');
-  const data = JSON.parse(await decodeRecordingText(readFileSync(url)));
-  const { draft, approach_phase: approach, objective_result: score } = data.provenance;
-  assert.equal(draft.alpha.ships.length, 8);
-  assert.equal(draft.beta.ships.length, 6);
-  assert.deepEqual(approach.turns.map(t => t.start_s), [0, 300, 600]);
-  assert.equal(approach.handoff_time_s, 900);
-  assert.equal(Object.keys(approach.handoff_ships).length, 14);
-  assert.equal(data.duration_s, 900);
-  assert.equal(data.sim_trace.length, 901);
-  assert.equal(data.events.filter(e => e.event_type === 'captain_decision').length, 373);
-  assert.equal(score.relay_winner, data.winner);
-  assert.equal(Object.keys(data.assets).length, 0);
-  assert.ok(!data.provenance.config && !data.provenance.llm);
-  const ids = new Set(data.events.map(e => e.event_id));
-  for (const { event_type, data: event } of data.events) {
-    assert.notEqual(event_type, 'model_call');
-    assert.ok(!event.tool_calls && !event.model_call_event_id && !event.tool_call_id);
-    assert.ok((event.parent_event_ids || []).every(id => ids.has(id)));
-  }
-});
+for (const [id, alpha, beta, decisions] of [
+  ['opus-sol', 8, 6, 373], ['sonnet-qwen', 7, 6, 385]
+]) {
+  test(`${id} keeps the full game sequence without provider logs`, async () => {
+    const { url, params } = demos.get(id);
+    assert.equal(params.sequence, '1');
+    const data = JSON.parse(await decodeRecordingText(readFileSync(url)));
+    const { draft, approach_phase: approach, objective_result: score } = data.provenance;
+    assert.equal(draft.alpha.ships.length, alpha);
+    assert.equal(draft.beta.ships.length, beta);
+    assert.deepEqual(approach.turns.map(t => t.start_s), [0, 300, 600]);
+    assert.equal(approach.handoff_time_s, 900);
+    assert.equal(Object.keys(approach.handoff_ships).length, alpha + beta);
+    assert.equal(data.duration_s, 900);
+    assert.equal(data.sim_trace.length, 901);
+    assert.equal(data.events.filter(e => e.event_type === 'captain_decision').length, decisions);
+    assert.equal(score.relay_winner, data.winner);
+    assert.equal(Object.keys(data.assets).length, 0);
+    assert.ok(!data.provenance.config && !data.provenance.llm);
+    const ids = new Set(data.events.map(e => e.event_id));
+    for (const { event_type, data: event } of data.events) {
+      assert.notEqual(event_type, 'model_call');
+      assert.ok(!event.tool_calls && !event.model_call_event_id && !event.tool_call_id);
+      assert.ok((event.parent_event_ids || []).every(id => ids.has(id)));
+    }
+  });
+}
 
 test('the approach hands off once, then supports ordinary inspection', t => {
   let tick;
