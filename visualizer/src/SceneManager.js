@@ -3,6 +3,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Environment, disposeTree } from './render/Environment.js';
 import { OrbitalRelay } from './render/OrbitalRelay.js';
 import { getGraphicsSettings } from './render/Quality.js';
+import { RangeGrid } from './render/RangeGrid.js';
+import { FleetHulls } from './render/FleetHull.js';
 import { PostFX } from './render/PostFX.js';
 import { buildHull, buildShipMaterials, hullSize, ACCENT_GLOW } from './render/Hulls.js';
 import { updateHullDetails } from './render/Hulls.js';
@@ -25,10 +27,10 @@ const _nozzle = { level: 1, sputter: 0 };
 }
 
 import { Ribbon } from './render/Trails.js';
-import { Blast, ShipDestruction, blastExtentOver } from './render/Explosion.js';
+import { Blast, ShipDestruction, blastExtentOver, disposeBlastGeometries } from './render/Explosion.js';
 import { wreckDriftS } from './DamageTimeline.js';
 import { DamageFX } from './render/DamageFX.js';
-import { getGlowTexture } from './render/Textures.js';
+import { getGlowTexture, disposeEffectTextures } from './render/Textures.js';
 import { RcsSystem } from './render/Rcs.js';
 import { Projectiles } from './render/Projectiles.js';
 import { HeatFX } from './render/Heat.js';
@@ -121,7 +123,9 @@ export class SceneManager {
     this.scene = new THREE.Scene();
     this.clock = new THREE.Clock();
 
-    this.camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.2, 800000);
+    this.viewport = this.canvas.getBoundingClientRect();
+    const { width, height } = this.viewport;
+    this.camera = new THREE.PerspectiveCamera(55, width / height, 0.2, 800000);
     this.camera.position.set(0, 300, 400);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -130,9 +134,9 @@ export class SceneManager {
       logarithmicDepthBuffer: true,
       powerPreference: 'high-performance'
     });
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    // HDR + 4x MSAA per pixel: cap the DPR so 4K laptops stay fluid
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    // CSS owns the canvas rectangle, including the space above a phone drawer.
+    this.gfx = getGraphicsSettings(this.renderer);
+    this.renderer.setSize(width, height, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -156,8 +160,8 @@ export class SceneManager {
     this.lightRoot.name = 'lightPool';
     this.scene.add(this.lightRoot);
     this.lightPool = [];
-    this.LIGHT_POOL = 14;
-    this.LIGHT_BASE = 10;
+    this.LIGHT_BASE = this.gfx.mobile ? 5 : 10;
+    this.LIGHT_POOL = this.LIGHT_BASE + (this.gfx.mobile ? 3 : 4);
     for (let i = 0; i < this.LIGHT_POOL; i++) {
       const l = new THREE.PointLight(0xffffff, 0, 1, 2);
       l.position.set(0, -1e6, 0);
@@ -166,10 +170,12 @@ export class SceneManager {
     }
 
     this.environment = new Environment(this.scene, this.renderer);
+    this.fleetHulls = new FleetHulls(this.scene);
     this.postfx = new PostFX(this.renderer, this.scene, this.camera);
     this._applyCameraLimits();
 
-    this.createRangeRings();
+    this.tacticalOverlay = new RangeGrid();
+    this.scene.add(this.tacticalOverlay);
     this.damageFX = new DamageFX(this);   // persistent hull damage (render/DamageFX.js)
 
     // Shared context for effect objects
@@ -181,6 +187,9 @@ export class SceneManager {
       freeLight: (l) => this.freePointLight(l),
       now: () => this.currentTime,
       spawnBlast: (o) => this._spawnBlast({ ...o, category: 'destruction' }),
+      // Apparent size in the active viewport, including a phone drawer.
+      pixelsPerKm: point => 0.5 * this.viewport.height * this.camera.projectionMatrix.elements[5] /
+        Math.max(this.camera.near, point.distanceTo(this.camera.position)),
       // draw scale (render/Scale.js): of a hull, and of a free point
       kOf: (shipId) => this.kOf(shipId),
       kAt: (point) => this.kAt(point)
@@ -193,8 +202,6 @@ export class SceneManager {
     this.driveJetsOn = new URLSearchParams(globalThis.location?.search || '').get('jets') !== '0';   // ?jets=0 hides them
     this._updatePixelWorld();
     this.warmUp();
-    this._onResize = () => this.onResize();
-    window.addEventListener('resize', this._onResize);
   }
 
   /**
@@ -205,8 +212,10 @@ export class SceneManager {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    window.removeEventListener('resize', this._onResize);
     this.controls.dispose();
+    // Visit shared sprite, track and blast buffers before their owners
+    // detach them. Per-effect disposal deliberately leaves these intact.
+    this.disposeResources();
     this.clearHitEffects();
     this.clearSmallEffects();
     this.clearDestructionEffects();
@@ -223,29 +232,12 @@ export class SceneManager {
     for (const ship of this.ships.values()) {
       for (const t of ship.userData.torches || []) t.dispose();
     }
-    disposeTree(this.scene);   // hulls, lights, rings: whatever is left
     this.scene.clear();
     this.ships.clear();
-    getGraphicsSettings(this.renderer).dispose();
+    this.gfx.dispose();
     this.renderer.renderLists.dispose();
     resetUnpackState(this.renderer.getContext?.());
     this.renderer.dispose();
-  }
-
-  /** Faint concentric range rings every 100 km - a tactical scale cue. */
-  createRangeRings() {
-    this.tacticalOverlay = new THREE.Group();
-    const mat = new THREE.LineBasicMaterial({ color: 0x3a6a8a, transparent: true, opacity: 0.12, depthWrite: false });
-    this.rangeRingMaterial = mat;
-    for (let r = 100; r <= 600; r += 100) {
-      const pts = [];
-      for (let i = 0; i <= 160; i++) {
-        const a = (i / 160) * Math.PI * 2;
-        pts.push(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
-      }
-      this.tacticalOverlay.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat));
-    }
-    this.scene.add(this.tacticalOverlay);
   }
 
   /** Replace the objective on a live battle switch or a new recording. */
@@ -263,6 +255,30 @@ export class SceneManager {
   updateOrbitalObjective(currentTime, relayState) {
     this.relayState = relayState;
     this.relay?.move(currentTime);
+  }
+
+  disposeResources() {
+    disposeTree(this.scene);
+    // Shared caches can hold GPU listeners for effects that have expired
+    // or changed detail. Keep the CPU data for the next upload.
+    disposeEffectTextures();
+    disposeBlastGeometries();
+  }
+
+  // Detach Three's GPU disposal listeners while the old context is still
+  // lost. They must never try to delete its handles in the new context.
+  // The scene stays assembled and retains its CPU-side buffers and maps.
+  releaseGraphics() {
+    this.environment.releaseTargets();
+    this.postfx.dispose();
+    this.disposeResources();
+  }
+
+  restoreGraphics() {
+    this.environment.restore();
+    this.postfx = new PostFX(this.renderer, this.scene, this.camera);
+    this.postfx.worldUnit = this.scaleUnit();
+    this.fxCtx.postfx = this.postfx;
   }
 
   // ===========================================================================
@@ -514,7 +530,7 @@ export class SceneManager {
       // drawn drive radius (kit units) the spear starts from (render/DriveJet.js)
       driveRadius: shipDriveR,
       k, drawn: { length: size.length * k, width: size.width * k }, trueLengthKm: trueLengthM(shipType) / 1000,
-      smoothThrust: 0, wasDying: false, dyingVents: null,
+      hullFraction: 1, smoothThrust: 0, wasDying: false, dyingVents: null,
       navPhase: Math.random() * 10
     });
     this.scene.add(group);
@@ -607,6 +623,7 @@ export class SceneManager {
 
     const dt = this.delta || 0.016;
     const hull = Math.max(0, Math.min(100, state.hull ?? 100)) / 100;
+    ud.hullFraction = hull;
 
     // Sim-side death spiral: the trace carries the tumble and the
     // sputtering torch; layer venting, fires and failing lights on top.
@@ -723,9 +740,12 @@ export class SceneManager {
 
   getShipPosition(shipId) {
     const ship = this.ships.get(shipId);
-    if (ship && ship.visible) return ship.position.clone();
-    const eff = this.destructionEffects.find(e => e.shipId === shipId);
-    if (eff) return eff.position.clone();
+    // The camera is solved before the wreck is drawn. Sample this tick's
+    // coasting centre directly, including the first frame after a seek.
+    if (this.destroyedShips.has(shipId)) {
+      const eff = this.destructionEffects.find(e => e.shipId === shipId);
+      if (eff) return eff.basePos.clone().addScaledVector(eff.driftVel, Math.max(0, this.currentTime - eff.spawnTime));
+    }
     return ship ? ship.position.clone() : null;
   }
 
@@ -1003,10 +1023,15 @@ export class SceneManager {
   // Frame
   // ===========================================================================
   onResize() {
-    this.camera.aspect = window.innerWidth / window.innerHeight;
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return;
+    this.viewport = rect;
+    this.camera.aspect = rect.width / rect.height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.postfx.setSize(window.innerWidth, window.innerHeight);
+    const size = this.renderer.getSize(new THREE.Vector2());
+    if (size.x !== rect.width || size.y !== rect.height) this.renderer.setSize(rect.width, rect.height, false);
+    this.postfx.setSize();
+    this.environment.fitStarField();
     this._updatePixelWorld();
   }
 
@@ -1022,10 +1047,9 @@ export class SceneManager {
     this._cameraSynced = false;
     const viewingDistance = this.camera.position.distanceTo(this.controls.target);
     this.camera.userData.viewDist = viewingDistance; // Environment dust-mote scale
-    this.rangeRingMaterial.opacity = 0.12 * THREE.MathUtils.smoothstep(viewingDistance, 45, 250);
-    this.tacticalOverlay.visible = !this.cleanView && this.rangeRingMaterial.opacity > 0.002;
+    this.tacticalOverlay.update(this.camera, viewingDistance, this.cleanView);
     this.relay?.update(this.currentTime, this.relayState, this.camera, viewingDistance, this.cleanView);
-    if (this.frameIndex % 20 === 0) this._flagShadowMeshes();
+    if (this.gfx.preset.shadows && this.frameIndex % 20 === 0) this._flagShadowMeshes();
     const subjectCount = this._collectShadowSubjects();
     this.environment.update(this.camera, this.delta, this.controls.target, viewingDistance,
       this._shadowSubjects, subjectCount);
@@ -1033,7 +1057,12 @@ export class SceneManager {
 
     // (Blast shake is CameraController.applyShake / removeShake, wrapped
     // round this call by main.js: battle time, deterministic under scrubbing)
-    this.postfx.render();
+    try {
+      this.fleetHulls.begin(this.ships, this.camera, this.viewport.height, this.gfx.preset.fleetPixels);
+      this.postfx.render();
+    } finally {
+      this.fleetHulls.end();
+    }
     this.frameIndex++;
   }
 }

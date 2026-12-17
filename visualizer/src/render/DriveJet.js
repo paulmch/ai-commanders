@@ -46,7 +46,8 @@ const vertexShader = /* glsl */`
   #include <common>
   #include <logdepthbuf_pars_vertex>
   void main() {
-    vCam = (inverse(instanceMatrix) * vec4(cameraPosition, 1.0)).xyz;
+    // Rigid instance. Subtract the origin, then undo the rotation.
+    vCam = (cameraPosition - instanceMatrix[3].xyz) * mat3(instanceMatrix);
     // pad the bound for the pixel floor: 2 px at every point (triangle inequality)
     float px = 2.0 * ${f(JET_PIXEL_FLOOR, 3)} * uPixelWorld;
     float R0 = ${f(BOUND_R0, 2)} * aJet.y + px * length(vCam);

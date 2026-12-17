@@ -26,6 +26,11 @@ const KILL_ORBIT_DEG_PER_S = 5;
 /** Smallest fleet framing radius, in kit units (25 km on the cinematic scale). */
 const FLEET_MIN_RADIUS = 25;
 
+/** Leave room for the whole hull as it turns, even on a tall phone. */
+export function shipViewDistance(length, fov, aspect) {
+  return fitDistance(0.55 * length, fov, aspect, 1, 1.28);
+}
+
 /**
  * Director cuts from a recording, sorted by start time.
  * Kills come from ship_dying / ship_destroyed events (killer attached), or
@@ -126,10 +131,15 @@ export class CameraController {
     this.shakeOffset = null;
     this.highlights = [];
     this.onDirectorChange = null;
-    this.orbitControls.addEventListener?.('start', () => {
+    this.onOrbitStart = () => {
       this.fleetFramed = false;
-      this.holdDirector('user');
-    });
+      if (this.director.hold !== 'ship') this.holdDirector('user');
+    };
+    this.orbitControls.addEventListener?.('start', this.onOrbitStart);
+  }
+
+  dispose() {
+    this.orbitControls.removeEventListener?.('start', this.onOrbitStart);
   }
 
   // ------------------------------------------------------------ director
@@ -381,7 +391,7 @@ export class CameraController {
    * leaves decaying rotate/pan deltas that every controls.update() (one per
    * render) keeps applying; left in place when the director takes over,
    * that drift past its write reads as an outside camera move and parks it
-   * on 'external'. three r160 keeps the deltas private: one undamped update
+   * on 'external'. OrbitControls keeps the deltas private: one undamped update
    * applies and zeroes them, then the pose goes back.
    */
   _settleControls() {
@@ -497,17 +507,14 @@ export class CameraController {
     if (mode !== 'free') this.holdDirector('ship');
     else this.releaseDirector('ship');
     this.mode = mode;
+    if (mode !== 'orbit' || this.framedShip !== shipId) this.orbitFit = null;
     this.targetShipId = shipId;
     this.lastPosition = shipId ? this.sceneManager.getShipPosition(shipId) : null;
     this.lastTime = null;
 
-    if (mode === 'free') {
-      this.orbitControls.enabled = true;
-    } else if (mode === 'orbit') {
-      this.orbitControls.enabled = true;
-    } else {
-      this.orbitControls.enabled = false;
-    }
+    this.orbitControls.enabled = mode !== 'follow';
+    // A two-finger pinch must not drag the orbit's pivot off the ship.
+    this.orbitControls.enablePan = mode === 'free';
   }
 
   /**
@@ -555,6 +562,8 @@ export class CameraController {
       this.updateFollowMode(shipPos, state, snap);
     } else if (this.mode === 'orbit') {
       this.updateOrbitMode(shipPos);
+      this.orbitWidth = directorContext?.orbitWidth ?? this.orbitWidth;
+      if (this.orbitFit) this._fitOrbit();
     }
   }
 
@@ -596,7 +605,7 @@ export class CameraController {
   /**
    * Focus camera on a ship
    */
-  focusOnShip(shipId, shipStates) {
+  focusOnShip(shipId, shipStates, orbitWidth = 1) {
     this.burnView = null;
     this.relayView = null;
     this.fleetFramed = false;
@@ -607,14 +616,88 @@ export class CameraController {
     const shipPos = this.sceneManager.getShipPosition(shipId);
     if (!shipPos) return;
 
-    // Move camera to a close viewing position scaled to the hull
+    // Show a three-quarter profile regardless of the ship's initial heading.
+    // Pick the side facing the key light and keep the angle fixed thereafter,
+    // so the ship can roll and turn under the camera.
+    this._settleControls();
     const L = this.getShipLength(shipId);
-    const offset = new THREE.Vector3(L * 1.35, L * 0.7, L * 1.35);
-    this.camera.position.copy(shipPos).add(offset);
+    const fwd = new THREE.Vector3().fromArray(state.forward || [1, 0, 0]).normalize();
+    const offset = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    if (offset.lengthSq() < 1e-6) offset.set(0, 0, 1);
+    if (offset.dot(this.sceneManager.environment?.sunDir || this.camera.up) < 0) offset.negate();
+    offset.normalize().addScaledVector(fwd, 0.48);
+    offset.y += 0.42;
+    offset.normalize();
+    this.orbitWidth = orbitWidth;
+    const distance = shipViewDistance(L, this.camera.fov, this.camera.aspect * orbitWidth);
+    this.camera.position.copy(shipPos).addScaledVector(offset, distance);
     this.orbitControls.target.copy(shipPos);
     this.orbitControls.update();
     this.lastPosition = shipPos.clone();
+    this.framedShip = shipId;
     if (this.mode !== 'free') this.setMode(this.mode, shipId);
+    // Measure the fit in hull lengths. SceneManager already rescales the
+    // orbit in world units on a real-size <-> cinematic switch.
+    this.orbitFit = distance / L;
+  }
+
+  // Apply a relative change in fit. Drag and pinch continue to own the
+  // bearing and zoom. Rewinding from a blast restores the user's close-up.
+  _fitOrbit() {
+    const { position, fov, quaternion } = this.camera;
+    const aspect = this.camera.aspect * (this.orbitWidth ?? 1);
+    const pivot = this.orbitControls.target;
+    const scene = this.sceneManager, id = this.framedShip;
+    const length = this.getShipLength(id);
+    let fit = shipViewDistance(length, fov, aspect);
+    const wreck = scene.destructionEffects?.find(e => e.shipId === id);
+    const age = wreck && scene.currentTime - wreck.spawnTime - wreck.driftDuration;
+    if (wreck && age >= 0) {
+      const extent = scene.deathBlastExtent(id, 2, 6);
+      const radius = THREE.MathUtils.lerp(extent, 8 * length, THREE.MathUtils.smoothstep(age, 5, 14));
+      const blast = fitDistance(radius, fov, aspect, 1, 1.15);
+      fit = THREE.MathUtils.lerp(fit, Math.max(fit, blast), 1 - Math.exp(-1.6 * (age + 0.08)));
+    } else if (scene.viewport?.height < 520 && aspect > 1.25) {
+      // In landscape the limiting span is usually the beam. The recorded
+      // attitude tells us when to make room for an end-over-end turn.
+      const axis = this._viewAxis ??= new THREE.Vector3();
+      const up = this._viewUp ??= new THREE.Vector3();
+      axis.set(0, 0, 1).applyQuaternion(scene.ships.get(id).quaternion);
+      up.set(0, 1, 0).applyQuaternion(quaternion);
+      const across = Math.min(1, Math.max(1 / aspect, 0.56 + Math.abs(axis.dot(up))));
+      fit *= THREE.MathUtils.lerp(1, across, THREE.MathUtils.smoothstep(aspect, 1.25, 2.3));
+    }
+    fit /= length;
+    if (Math.abs(fit / this.orbitFit - 1) > 1e-6) {
+      position.sub(pivot).multiplyScalar(fit / this.orbitFit).add(pivot);
+      this.orbitFit = fit;
+    }
+  }
+
+  /** Preserve the chosen zoom and orbit across a drawer change or rotation. */
+  resizeView(previousAspect, frame) {
+    const { position, fov, aspect } = this.camera;
+    const pivot = this.orbitControls.target;
+    let ratio;
+    if (this.burnView?.last && !['rear', 'rcs'].includes(this.burnView.burnFrame)) {
+      const vertical = Math.abs(this.burnView.axis.dot(this.camera.up));
+      ratio = Math.max(1 / aspect, vertical) / Math.max(1 / previousAspect, vertical);
+    } else if (this.relayView) {
+      const fit = fitDistance(1, fov, aspect, frame.widthShare);
+      ratio = fit / this.relayFit;
+      this.relayFit = fit;
+    } else if (this.mode === 'orbit') {
+      this.orbitWidth = frame.orbitWidth;
+      if (this.orbitFit) return this._fitOrbit();
+      ratio = shipViewDistance(1, fov, aspect) / shipViewDistance(1, fov, previousAspect);
+    } else return;
+    position.sub(pivot).multiplyScalar(ratio).add(pivot);
+    if (this.relayView) {
+      // Reapply the horizontal offset at the new viewport width.
+      position.sub(pivot).add(this.lastPosition);
+      pivot.copy(this.lastPosition);
+      slideToFreeArea({ target: pivot, position }, frame.shift, fov, aspect);
+    }
   }
 
   /** Hold a close-up until the round leaves the replay or the user reframes. */
@@ -690,6 +773,7 @@ export class CameraController {
     this.relayView = inspect ? 'station' : 'zone';
     const { fov, aspect } = this.camera;
     const radius = inspect ? STATION_RADIUS : relay.radius;
+    this.relayFit = fitDistance(1, fov, aspect, frame.widthShare);
     const distance = fitDistance(radius, fov, aspect, frame.widthShare, inspect ? 1.07 : 1.38);
     const target = relay.group.position.clone();
     this.lastPosition = target.clone();

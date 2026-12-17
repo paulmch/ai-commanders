@@ -22,7 +22,7 @@ export function feedAt(kills, t, linger = 10, max = 4) {
     const k = kills[i];
     const s = killStateAt(k, t);
     if (!s) continue;
-    if (s.state === 'dying' || t - (k.destroyedT ?? k.t) <= linger) out.push({ kill: k, ...s });
+    if (s.state === 'dying' || t - (k.blastT ?? k.destroyedT ?? k.t) <= linger) out.push({ kill: k, ...s });
   }
   return out;
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setText } from './hudDom.js';
 import { getShipClassName } from './shipSilhouettes.js';
 import { detonationTime, lastHitAt, reactorPulseRate, HIT_FLASH_S } from './DamageTimeline.js';
 import { layoutTactical, groupWaves, wavesByTarget, waveLabel, shortName, DEFAULT_LABEL_MODE, normalizeLabelMode } from './TacticalLayout.js';
@@ -42,6 +43,40 @@ export const CONTACT_PANEL_IDS = ['battleHeader', 'shipRegistry', 'shipTelemetry
 
 const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 
+/** Pick the projected hull, even at close range where there is no label.
+ * The body axis avoids raycasting every plate or selecting a plume. */
+export function pickShip(scene, x, y, tolerance) {
+  const { camera, ships, viewport: { left, top, width, height } } = scene;
+  const point = new THREE.Vector3(x - left, y - top, 0);
+  const axis = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
+  const line = new THREE.Line3(a, b), near = new THREE.Vector3();
+  const focal = height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+  camera.updateMatrixWorld();
+  let best = Infinity, chosen = null;
+  for (const [id, ship] of ships) {
+    if (!ship.visible || scene.destroyedShips?.has(id)) continue;
+    const size = ship.userData.drawn;
+    const depth = -near.copy(ship.position).applyMatrix4(camera.matrixWorldInverse).z;
+    if (depth <= camera.near) continue;
+    axis.set(0, 0, size.length * 0.44).applyQuaternion(ship.quaternion);
+    a.copy(ship.position).sub(axis);
+    b.copy(ship.position).add(axis);
+    for (const p of [a, b]) {
+      p.project(camera);
+      p.set((p.x + 1) * width / 2, (1 - p.y) * height / 2, 0);
+    }
+    // When seen end-on the projected axis can be a single point.
+    near.copy(a);
+    if (line.distanceSq() > 1e-6) line.closestPointToPoint(point, true, near);
+    const distance = point.distanceTo(near);
+    if (distance < best && distance <= Math.max(tolerance, size.width * focal * 0.55 / depth)) {
+      best = distance;
+      chosen = id;
+    }
+  }
+  return chosen;
+}
+
 /** Position a leader line element (TacticalLayout.leaderTo) relative to `ox, oy`. */
 function setLeader(el, leader, ox, oy) {
   el.hidden = !leader;
@@ -81,9 +116,10 @@ export function missBeside(world, camera, t, width, height, tmp) {
 }
 
 export class ContactOverlay {
-  constructor(container, selectShip) {
+  constructor(container, selectShip, showGroup) {
     this.container = container;
     this.selectShip = selectShip;
+    this.showGroup = showGroup;
     this.contacts = new Map();
     this.groupEls = [];
     this.waveEls = [];
@@ -94,6 +130,7 @@ export class ContactOverlay {
     this.hoverId = null;
     this.point = new THREE.Vector3();
     this.view = new THREE.Vector3();
+    this.axes = new THREE.Matrix3();
     this.miss = new THREE.Vector3();
     this.panels = [];
     this.last = null;   // this frame's layout (harness, tests)
@@ -119,6 +156,10 @@ export class ContactOverlay {
 
   populate(ships) {
     this.container.replaceChildren();
+    this.range = document.createElement('span');
+    this.range.className = 'range-reference';
+    this.range.hidden = true;
+    this.container.appendChild(this.range);
     this.contacts.clear();
     this.groupEls = [];
     this.waveEls = [];
@@ -151,10 +192,12 @@ export class ContactOverlay {
     while (this.groupEls.length <= i) {
       const el = document.createElement('div');
       el.className = 'contact-group';
-      el.innerHTML = '<span class="group-leader"></span><span class="group-chip"><span class="group-text"></span><span class="group-list"></span></span>';
+      el.innerHTML = '<span class="group-frame"></span><span class="group-leader"></span><span class="group-chip"><button type="button" class="group-text"></button><span class="group-list"></span></span>';
       this.container.appendChild(el);
-      this.groupEls.push({ el, chip: el.querySelector('.group-chip'), text: el.querySelector('.group-text'),
-        list: el.querySelector('.group-list'), leader: el.querySelector('.group-leader'), key: null });
+      const rec = { el, frame: el.querySelector('.group-frame'), chip: el.querySelector('.group-chip'), text: el.querySelector('.group-text'),
+        list: el.querySelector('.group-list'), leader: el.querySelector('.group-leader'), key: null };
+      rec.text.addEventListener('click', () => this.showGroup?.(rec.ids));
+      this.groupEls.push(rec);
     }
     return this.groupEls[i];
   }
@@ -192,12 +235,12 @@ export class ContactOverlay {
     const now = scene.currentTime || 0;
     const tl = scene.weapons?.timeline;
     const damage = scene.damageFX?.timeline || null;
-    const width = window.innerWidth, height = window.innerHeight;
+    const { width, height, left, top } = scene.viewport;
     const camera = scene.camera;
     camera.updateMatrixWorld();
     const panels = this.panelElements().filter(panel => !panel.hidden && getComputedStyle(panel).visibility !== 'hidden').map(panel => {
       const r = panel.getBoundingClientRect();
-      return { x: r.left - 6, y: r.top - 6, w: r.width + 12, h: r.height + 12 };
+      return { x: r.left - left - 6, y: r.top - top - 6, w: r.width + 12, h: r.height + 12 };
     }).filter(r => r.w > 12 && r.h > 12);
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
     const project = (pos) => {
@@ -206,27 +249,45 @@ export class ContactOverlay {
       return { x: (this.point.x + 1) * width / 2, y: (1 - this.point.y) * height / 2 };
     };
     const ships = [];
+    let subject = null;
     const screen = new Map();
     for (const [id, contact] of this.contacts) {
-      contact.button.hidden = true;
       const ship = scene.ships.get(id), state = states?.[id];
       if (!ship?.visible || !state || state.destroyed) continue;
       this.view.copy(ship.position).applyMatrix4(camera.matrixWorldInverse);
       const depth = -this.view.z;
       const pixels = (ship.userData.drawn || ship.userData.size).length * height / (2 * depth * tanHalf);
-      if (depth <= camera.near || pixels > 90) continue;
+      if (depth <= camera.near) continue;
       const p = project(ship.position);
       if (!p) continue;
+      if (pixels > 90) {
+        // A close hull has no contact label but still needs to keep the
+        // other labels clear, especially when an inbound passes in front.
+        if (id === selectedId) {
+          const size = ship.userData.drawn || ship.userData.size;
+          const axial = this.view.set(0, 0, 0.5 * pixels).applyQuaternion(ship.quaternion)
+            .applyMatrix3(this.axes.setFromMatrix4(camera.matrixWorldInverse));
+          const padding = 8 + 0.6 * pixels * size.width / size.length;
+          const rx = Math.abs(axial.x) + padding, ry = Math.abs(axial.y) + padding;
+          subject = { x: p.x - rx, y: p.y - ry, w: rx * 2, h: ry * 2 };
+        }
+        continue;
+      }
       if (panels.some(r => overlaps({ x: p.x - 8, y: p.y - 8, w: 16, h: 16 }, r))) continue;
       const s = { id, faction: contact.info.faction, x: p.x, y: p.y, r: pixels / 2, name: contact.info.name || id,
         short: contact.short, type: contact.info.type, dying: !!state.dying };
       ships.push(s);
       screen.set(id, s);
     }
+    for (const [id, contact] of this.contacts) {
+      const hidden = !screen.has(id);
+      if (contact.button.hidden !== hidden) contact.button.hidden = hidden;
+    }
 
     // Torpedo waves, each anchored at its leading round's drawn position
     // (Projectiles places tr.position this frame, before this overlay runs)
     const waves = [];
+    let inbound = null;
     const threatened = new Map();   // target id -> soonest eta
     if (tl?.roundsAt) {
       const rounds = tl.roundsAt(now, this.rounds);
@@ -235,12 +296,13 @@ export class ContactOverlay {
         if (states?.[w.target]?.dying) continue;
         threatened.set(w.target, Math.min(threatened.get(w.target) ?? Infinity, w.eta));
         const head = byId.get(w.head)?.track;
+        if (w.target === selectedId) inbound = { count: w.count + w.later, eta: w.eta, track: head };
         const t = screen.get(w.target);
         const hp = head?.visible && head.position ? project(head.position) : null;
         const anchor = hp || (t ? { x: t.x, y: t.y } : null);
         if (!anchor || panels.some(r => overlaps({ x: anchor.x - 4, y: anchor.y - 4, w: 8, h: 8 }, r))) continue;
         waves.push({ ...w, x: anchor.x, y: anchor.y, tx: t?.x ?? anchor.x, ty: t?.y ?? anchor.y,
-          text: waveLabel(w, this.contacts.get(w.target)?.short || '') });
+          text: waveLabel(w, this.contacts.get(w.target)?.short || '', width < 680) });
       }
     }
 
@@ -270,9 +332,26 @@ export class ContactOverlay {
       }
     }
 
+    if (subject) panels.push(subject);
+    else if (camera.userData.burnFocus > 0.1) {
+      const h = Math.min(95, height * 0.28);
+      panels.push({ x: width * .12, y: (height - h) / 2, w: width * .76, h });
+    }
     const layout = layoutTactical({ view: { width, height, top: 8, bottom: 8 }, panels, ships, waves, misses,
       mode: this.mode, selectedId });
     this.last = layout;
+
+    const ref = scene.tacticalOverlay?.reference;
+    if (ref) {
+      const x = Math.round(ref.x * width), y = Math.round(ref.y * height);
+      const area = { x: x - 42, y: y - 14, w: 84, h: 28 };
+      const items = [...layout.ships.values(), ...layout.groups, ...layout.waves, ...layout.misses];
+      this.range.hidden = panels.some(r => overlaps(area, r)) ||
+        ships.some(s => overlaps(area, { x: s.x - 12, y: s.y - 12, w: 24, h: 24 })) ||
+        items.some(item => item.box && overlaps(area, item.box));
+      setText(this.range, ref.km + ' km');
+      this.range.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+    } else if (this.range) this.range.hidden = true;
 
     for (const s of ships) {
       const contact = this.contacts.get(s.id);
@@ -280,8 +359,8 @@ export class ContactOverlay {
       const state = states[s.id];
       const place = layout.ships.get(s.id);
       const x = s.x, y = s.y;
-      button.hidden = false;
       button.style.transform = `translate(${(x - 10).toFixed(1)}px, ${(y - 10).toFixed(1)}px)`;
+      button.classList.toggle('grouped', place?.kind === 'group');
       button.classList.toggle('selected', s.id === selectedId);
       button.classList.toggle('dying', !!state.dying);
       const hull = Math.round(THREE.MathUtils.clamp(state.hull ?? 100, 0, 100));
@@ -313,7 +392,7 @@ export class ContactOverlay {
       // a card carries the full name, a chip (and its hover expansion) the short one
       const nameText = kind === 'card' ? (info.name || s.id) : contact.short;
       if (contact.nameText !== nameText) { contact.nameText = nameText; name.textContent = nameText; }
-      detail.textContent = state.dying ? detonationLabel(ttd) : `${cls} · ${hull}%`;
+      setText(detail, state.dying ? detonationLabel(ttd) : `${cls} · ${hull}%`);
       label.hidden = !place?.box;
       if (!place?.box) { leader.hidden = true; continue; }
       const box = place.box;
@@ -332,6 +411,8 @@ export class ContactOverlay {
       rec.el.hidden = !g.box;
       if (!g.box) return;
       rec.el.className = `contact-group ${g.faction}${g.ids.includes(this.hoverId) ? ' linked' : ''}`;
+      rec.frame.style.transform = `translate(${(g.x - g.r).toFixed(1)}px,${(g.y - g.r).toFixed(1)}px)`;
+      rec.frame.style.width = rec.frame.style.height = `${(g.r * 2).toFixed(1)}px`;
       const leftOf = g.box.x + g.box.w / 2 < g.x;   // grows away from its ships on hover
       rec.chip.style.left = leftOf ? 'auto' : `${g.box.x.toFixed(1)}px`;
       rec.chip.style.right = leftOf ? `${(width - g.box.x - g.box.w).toFixed(1)}px` : 'auto';
@@ -340,6 +421,7 @@ export class ContactOverlay {
       if (rec.text.textContent !== g.text) rec.text.textContent = g.text;
       if (rec.key !== g.key) {
         rec.key = g.key;
+        rec.ids = g.ids;
         rec.list.replaceChildren(...g.ids.map(id => {
           const row = document.createElement('button');
           row.type = 'button';
@@ -370,7 +452,12 @@ export class ContactOverlay {
       rec.chip.style.top = `${w.box.y.toFixed(1)}px`;
       rec.chip.style.width = `${w.box.w}px`;
       if (rec.chip.textContent !== w.text) rec.chip.textContent = w.text;
-      rec.chip.title = `${w.count} torpedoes (${w.live} guided) inbound on ${this.contacts.get(w.target)?.info.name || w.target}`;
+      const later = w.later ? `, ${w.later} more in later waves` : '';
+      const title = `${w.count} torpedoes (${w.live} guided) inbound on ${this.contacts.get(w.target)?.info.name || w.target}${later}`;
+      if (rec.chip.title !== title) {
+        rec.chip.title = title;
+        rec.chip.setAttribute('aria-label', title);
+      }
       setLeader(rec.leader, w.leader, 0, 0);
     });
     for (let i = layout.waves.length; i < this.waveEls.length; i++) this.waveEls[i].el.hidden = true;
@@ -387,11 +474,14 @@ export class ContactOverlay {
       setLeader(rec.leader, m.leader, 0, 0);
     });
     for (let i = layout.misses.length; i < this.missEls.length; i++) this.missEls[i].el.hidden = true;
+    return inbound;
   }
 
   clear() {
     this.container.replaceChildren();
     this.contacts.clear();
+    this.rounds.length = 0;
+    this.hoverId = null;
     this.groupEls = [];
     this.waveEls = [];
     this.missEls = [];

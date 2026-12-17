@@ -7,10 +7,14 @@
     "test": "node --test tests/*.test.js",
     "build": "vite build",
     "build:pages": "vite build --mode pages",
+    "build:offline": "node scripts/build_offline.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
-    "three": "^0.160.0"
+    "@fontsource-variable/orbitron": "^5.3.1",
+    "@fontsource/rajdhani": "^5.3.1",
+    "@fontsource/share-tech-mono": "^5.3.1",
+    "three": "^0.162.0"
   },
   "devDependencies": {
     "vite": "^5.0.0"

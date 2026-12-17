@@ -1,5 +1,32 @@
 # README screenshots
 
+## Coilgun close-ups
+
+[`coilgun-charge.mp4`](coilgun-charge.mp4) shows four discharges in the high preset at cinematic scale. The camera orbits each mount with the HUD hidden. Chromium rendered the frames at 1280 × 720, played back at 24 fps.
+
+| Replay | Ship and mount | Shot time | Frames per battle second |
+|---|---|---|---|
+| [Mixed fleet battle](../../../data/recordings/showcase_fleet_battle.json.gz) | `alpha_3` battery `weapon_0` | 16 s | 30 |
+| Mixed fleet battle | `beta_1` heavy battery `weapon_1` | 82 s | 36 |
+| [Coilgun duel](../../../data/recordings/showcase_gun_duel.json.gz) | `alpha` spinal coiler `weapon_0` | 41 s | 30 |
+| [Sonnet vs. Qwen](../../../data/recordings/sonnet_vs_qwen_relay.json.gz) | `beta_1` siege coiler `weapon_0` | 420 s | 30 |
+
+## Phone captures
+
+`phone-tracking.mp4` follows OCS Sovereign in [Mixed fleet battle](../../../data/recordings/showcase_fleet_battle.json.gz) at 390 × 844. Chromium rendered the low preset with the HUD visible. The clip samples the replay at 24 frames per battle second. It illustrates the camera movement and does not measure phone performance. The tracking and detonation stills are frames 0 and 144, counting from zero.
+
+To reproduce the sequence from the repository root, copy the sample into the development server's recordings folder and run the capture script.
+
+```bash
+mkdir -p visualizer/public/recordings
+cp -n data/recordings/showcase_fleet_battle.json.gz visualizer/public/recordings/
+uv run python scripts/viewer_clip.py --recording showcase_fleet_battle.json.gz \
+  --start 165.75 --duration 8 --fps 24 --width 390 --height 844 --gfx low --hud \
+  --query 'ship=beta_1&director=0&t=165.75' --out /tmp/phone-tracking.mp4
+```
+
+`phone-inspector.png` is the `cutaway.png` capture from `uv run python scripts/check_mobile_viewer.py --out /tmp/phone` after a Pages build. It uses the terminal burn demo at T+148.35 s with **Forward Hull Section** selected.
+
 ## Burn, hull and relay captures
 
 The [scripted duel](../../../data/recordings/terminal_burn_demo.json.gz) supplies both

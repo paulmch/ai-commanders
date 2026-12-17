@@ -8,6 +8,7 @@ import {
 } from '../src/render/Hulls.js';
 import { SceneManager } from '../src/SceneManager.js';
 import { Projectiles } from '../src/render/Projectiles.js';
+import { barrelDetail } from '../src/render/Coilgun.js';
 import { magazineRoundState, updateMagazine, assignLaunches, hatchHinge, HATCH_OPEN, brownOut } from '../src/render/HullRigs.js';
 import { flankDetails, floodLevel, FLOOD_OPACITY, CODE_GLOW, LIVERY_FLOOD, GLASS_GLOW } from '../src/render/HullMarkings.js';
 import { HeatFX } from '../src/render/Heat.js';
@@ -142,6 +143,23 @@ test('a weapon is drawn at one physical size on every hull', () => {
   }
 });
 
+// A ray starting a radius in front of the lip must travel well past its
+// plane. A tiny recessed decal or a second closed cylinder fails this.
+function checkBore(objects, tip, radius, label) {
+  const ray = new THREE.Raycaster(tip.clone(), new THREE.Vector3(0, 0, -1));
+  const depth = r => {
+    ray.ray.origin.copy(tip).add(new THREE.Vector3(r * radius, 0, radius));
+    const hit = ray.intersectObjects(objects, false)[0];
+    assert.ok(hit, label + ' has no inner wall or lip');
+    return hit.distance / radius - 1;
+  };
+  assert.ok(depth(0) > 2, label + ' blocked on axis');
+  for (const sign of [-1, 1]) {
+    assert.ok(depth(sign * 0.43) > 0.85, label + ' shallow bore');
+    assert.ok(Math.abs(depth(sign * 0.76)) < 0.001, label + ' missing rim');
+  }
+}
+
 test('turret rigs keep the muzzle geometry Projectiles.localMuzzle assumes', () => {
   const mats = Object.fromEntries(HULL_MATERIAL_KEYS.map(k => [k, new THREE.MeshBasicMaterial()]));
   for (const type of ['frigate', 'battleship']) {
@@ -152,13 +170,38 @@ test('turret rigs keep the muzzle geometry Projectiles.localMuzzle assumes', () 
       assert.ok(Math.abs(rig.yaw.position.y - 0.2 * s) < 1e-9);
       assert.ok(Math.abs(rig.pitch.position.y - 0.32 * s) < 1e-9 && Math.abs(rig.pitch.position.z - 0.15 * s) < 1e-9);
       assert.equal(rig.barrels.length, 2);
+      const [a, b] = rig.barrels;
+      assert.equal(a.children[0].geometry, b.children[0].geometry);
+      assert.notEqual(a.userData.coils.drive, b.userData.coils.drive);
       for (const b of rig.barrels) {
         const box = new THREE.Box3();
         for (const m of b.children) { m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox); }
         assert.ok(Math.abs(box.max.z - 1.4 * s) < 0.02 * s, `${type} ${r.kind}: barrel tip ${box.max.z / s} s`);
+        assert.equal(b.children.length, 1, 'all induction bands share the barrel draw');
+        const geom = b.children[0].geometry, tip = new THREE.Vector3(0, 0, 1.4 * s);
+        const fullCount = geom.drawRange.count;
+        for (const px of [1, 1000]) {
+          barrelDetail(geom, px);
+          assert.equal(geom.drawRange.count, px === 1 ? fullCount / 2 : fullCount);
+          checkBore(b.children, tip, b.userData.coils.radius, type + ' ' + r.kind);
+        }
       }
     }
   }
+});
+
+test('the point-defense lens sits inside its bezel, behind the beam origin', () => {
+  const k = kitFor('destroyer');
+  const { ball, s } = k._buildPdRig(k.pdRigs[0], { hull: new THREE.MeshBasicMaterial() }, 'pd_0');
+  ball.updateMatrixWorld(true);
+  const front = x => {
+    const ray = new THREE.Raycaster(new THREE.Vector3(s * x, ball.position.y, s), new THREE.Vector3(0, 0, -1));
+    return ray.intersectObject(ball)[0].point.z / s;
+  };
+  const lens = front(0.01), lip = front(0.066);
+  assert.ok(lip < 0.72 && lip > 0.7);
+  assert.ok(lens > 0.68 && lens < lip - 0.02);
+  assert.ok(front(0.045) < lens - 0.005, 'convex glass curves back toward the rim');
 });
 
 test('spinal muzzles sit on real barrels where Projectiles fires them from', () => {
@@ -167,6 +210,8 @@ test('spinal muzzles sit on real barrels where Projectiles fires them from', () 
     const k = kitFor(type);
     if (!k.hasSpinal) { assert.equal(k.spinalMuzzle, null, type); continue; }
     assert.ok(k.spinalMuzzle, `${type}: spinal muzzle exported`);
+    const barrel = k.parts.find(p => p.spinal);
+    checkBore(solids(k), k.spinalMuzzle, barrel.geom.userData.coils.radius, type);
     // the userData a built hull carries (Hulls.build exports spinalMuzzle;
     // Projectiles may take it directly or fall back to its per-class table)
     const ship = { userData: { size: { length: k.L, width: k.W }, shipType: type, spinalMuzzle: k.spinalMuzzle } };

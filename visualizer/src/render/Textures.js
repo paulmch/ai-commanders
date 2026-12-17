@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isMobileDevice } from './Quality.js';
 
 /**
  * Procedural textures - everything the renderer needs is generated on a
@@ -221,6 +222,12 @@ export function getPuffTexture(index = 0) {
 }
 
 let _ring = null;
+
+/** Release GPU copies even for effects that have already left the scene. */
+export function disposeEffectTextures() {
+  for (const tex of [_noiseTex, _glow, _star, _streak, _ring, ..._puffs]) tex?.dispose();
+}
+
 /** Thin luminous ring with soft inner and outer edges. */
 export function getRingTexture() {
   if (_ring) return _ring;
@@ -325,8 +332,8 @@ const _hullSets = new Map();
 
 /** Faction livery colours (sRGB 0-255), shared with the hull markings. */
 export const FACTION_PAINT = {
-  alpha: [52, 118, 168],
-  beta: [192, 90, 44]
+  alpha: [32, 144, 211],
+  beta: [221, 88, 30]
 };
 
 /**
@@ -337,8 +344,8 @@ export const FACTION_PAINT = {
  */
 /** Hull plating base colours (sRGB 0-255): cool naval grey vs warm sand. */
 export const FACTION_PLATE = {
-  alpha: [106, 115, 130],
-  beta: [126, 110, 94]
+  alpha: [112, 125, 141],
+  beta: [140, 123, 108]
 };
 
 /**
@@ -358,7 +365,9 @@ export const FACTION_PLATE = {
  */
 function plateTextures(faction, variant) {
   const isPaint = variant === 'paint';
-  const size = isPaint ? 512 : 1024;
+  // The working fields (height, grain, roughness, metal and dirt) and
+  // three mipmapped textures all scale with the square of this size.
+  const size = isPaint || isMobileDevice() ? 512 : 1024;
   const S = size / 1024;
   const px = (v) => Math.max(1, Math.round(v * S));
   const rnd = mulberry32((faction === 'alpha' ? 4242 : 7777) + (isPaint ? 31 : 0));
@@ -404,9 +413,9 @@ function plateTextures(faction, variant) {
   }
   const gap = px(2.5), bev = px(7);
   for (const [index, p] of slabs.entries()) {
-    const tone = 1 + (rnd() - 0.5) * 0.15;
+    const tone = 1 + (rnd() - 0.5) * 0.19;
     const col = base.map(c => c * tone);
-    const pRough = (isPaint ? 0.42 : 0.46) + (rnd() - 0.5) * 0.14;
+    const pRough = (isPaint ? 0.33 : 0.40) + (rnd() - 0.5) * 0.15;
     const pHeight = 0.57 + rnd() * 0.05;
     const x0 = p.x + gap, y0 = p.y + gap, w = p.w - gap * 2, h = p.h - gap * 2;
     actx.fillStyle = rgb(col);
@@ -414,10 +423,10 @@ function plateTextures(faction, variant) {
     // Crisp chamfer edge-catch on the outer slab lip (gives each armour slab
     // distinct bevel depth under both key light and IBL)
     const lip = px(2);
-    actx.fillStyle = 'rgba(255,255,255,0.09)';
+    actx.fillStyle = 'rgba(236,246,255,0.22)';
     actx.fillRect(x0, y0, w, lip);
     actx.fillRect(x0, y0, lip, h);
-    actx.fillStyle = 'rgba(0,0,0,0.20)';
+    actx.fillStyle = 'rgba(3,10,19,0.32)';
     actx.fillRect(x0, y0 + h - lip, w, lip);
     actx.fillRect(x0 + w - lip, y0, lip, h);
     for (let i = 0; i <= bev; i++) {
@@ -618,7 +627,9 @@ function plateTextures(faction, variant) {
   const octx = orm.getContext('2d');
   const oimg = octx.createImageData(size, size);
   for (let i = 0; i < size * size; i++) {
-    oimg.data[i * 4] = 255;
+    // The red channel is free in the roughness/metal map. Bake contact
+    // darkening in the countersunk bolts, vents and plate joints.
+    oimg.data[i * 4] = 255 - 125 * Math.min(1, Math.max(0, (0.56 - height[i]) * 4));
     oimg.data[i * 4 + 1] = Math.max(0, Math.min(255, rough[i] * 255));
     oimg.data[i * 4 + 2] = Math.max(0, Math.min(255, metal[i] * 255));
     oimg.data[i * 4 + 3] = 255;
@@ -910,11 +921,12 @@ let _bellHeatTex = null;
  * heat falls off fast with distance from the throat - white-hot injector,
  * orange for the first fifth, then a dark wall cooling to a black lip - so
  * a bell reads as a deep funnel, not a lit ball. Dark cooling-channel
- * ridges ring the wall and 20 petal seams run down it. 80 x 128 sRGB.
+ * ridges ring the wall and 20 petal seams run down it. The wrap around
+ * the bell requires a power-of-two texture on older devices.
  */
 export function getBellHeatTexture() {
   if (_bellHeatTex) return _bellHeatTex;
-  const w = 80, n = 128;
+  const w = 128, n = 128;
   const data = new Uint8Array(w * n * 4);
   // (steep enough that the outer half stays dark at full thrust too, when
   // SceneManager drives the intensity ten times higher than at idle)
@@ -928,7 +940,7 @@ export function getBellHeatTexture() {
     const u = Math.min(1, Math.max(0, (v - v0) / (v1 - v0)));
     const ridge = j > 8 && j % 13 < 2 ? 0.45 : j % 13 === 2 ? 1.12 : 1;
     for (let i = 0; i < w; i++) {
-      const seam = j > 6 && i % 4 === 0 ? 0.6 : 1;
+      const seam = j > 6 && (i * 20) % w < w / 4 ? 0.6 : 1;
       const o = (j * w + i) * 4;
       for (let c = 0; c < 3; c++) data[o + c] = Math.min(255, (c0[c] + (c1[c] - c0[c]) * u) * ridge * seam);
       data[o + 3] = 255;

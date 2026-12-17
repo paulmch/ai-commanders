@@ -8,7 +8,7 @@ import { ApproachView } from '../src/ApproachView.js';
 
 test('every public demo is a readable, checked-in sample battle', async () => {
   const samples = new URL('../../data/recordings/', import.meta.url);
-  for (const [id, { url }] of demos) {
+  for (const [id, { url, preview, ships, duration }] of demos) {
     assert.equal(new URL('.', url).href, samples.href);
     const text = await decodeRecordingText(readFileSync(url));
     // Avoid printing the contents of a rejected recording in a public CI log.
@@ -16,7 +16,12 @@ test('every public demo is a readable, checked-in sample battle', async () => {
     assert.ok(!homePath.test(text), `${id} contains a local home directory`);
     const loader = new BattleLoader();
     loader.parse(JSON.parse(text));
-    assert.ok(loader.duration > 0 && Object.keys(loader.ships).length >= 2, id);
+    assert.equal(loader.duration, duration, id);
+    assert.equal(Object.keys(loader.ships).length, ships, id);
+    const still = readFileSync(preview);
+    assert.equal(still.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(still.toString('ascii', 8, 12), 'WEBP');
+    assert.ok(still.length < (id === 'opus-sol' ? 240000 : 35000), id);
   }
 });
 

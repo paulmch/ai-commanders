@@ -324,11 +324,13 @@ test('director frames the fleets, cuts to kills, and yields to the viewer', () =
   assert.deepEqual(camera.position.toArray(), [1, 2, 3], 'disarmed: the camera is the viewer\'s');
 });
 
-/** A canvas stand-in for a real OrbitControls: pointer listeners only. */
+/** OrbitControls listens on both the canvas and its DOM root. */
 function fakeCanvas() {
   const listeners = {};
   return {
     style: {}, clientWidth: 960, clientHeight: 540,
+    getRootNode() { return this; },
+    listenerCount() { return Object.values(listeners).flat().length; },
     addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
     removeEventListener(type, fn) { listeners[type] = (listeners[type] || []).filter(f => f !== fn); },
     setPointerCapture() {}, releasePointerCapture() {},
@@ -340,10 +342,19 @@ function fakeCanvas() {
   };
 }
 
+test('closing a replay detaches the camera and its document and pointer listeners', () => {
+  const canvas = fakeCanvas();
+  const controls = new OrbitControls(new THREE.PerspectiveCamera(), canvas);
+  const controller = new CameraController(controls.object, controls, {});
+  assert.ok(canvas.listenerCount() > 0);
+  assert.ok(controls.hasEventListener('start', controller.onOrbitStart));
+  controller.dispose();
+  controls.dispose();
+  assert.ok(!controls.hasEventListener('start', controller.onOrbitStart));
+  assert.equal(canvas.listenerCount(), 0);
+});
+
 test('director takes over a damped OrbitControls without reading drag inertia as an outside move', () => {
-  // OrbitControls registers a keydown listener on the global document
-  const hadDocument = 'document' in globalThis;
-  if (!hadDocument) globalThis.document = { addEventListener() {}, removeEventListener() {} };
   const canvas = fakeCanvas();
   let controls = null;
   try {
@@ -399,7 +410,6 @@ test('director takes over a damped OrbitControls without reading drag inertia as
     assert.equal(controller.directorState().hold, null);
   } finally {
     controls?.dispose();
-    if (!hadDocument) delete globalThis.document;
   }
 });
 

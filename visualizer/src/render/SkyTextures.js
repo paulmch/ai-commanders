@@ -69,7 +69,7 @@ export function makeStarCatalogue(count, { seed = 2024, bandNormal = [0, 1, 0] }
     const lat = v.dot(bn);
     // ~40% isotropic, the rest concentrated toward the band
     if (rnd() > 0.4 + 0.6 * Math.exp(-lat * lat * 14)) continue;
-    const m = Math.pow(rnd(), 12);                 // 0 faint .. 1 brightest (heavy tail)
+    const m = Math.pow(rnd(), 26);                 // 0 faint .. 1 brightest (heavy tail)
     const hot = rnd();
     let T;
     if (m > 0.2 && hot < 0.35) T = 3200 + rnd() * 1500;        // bright K/M giants
@@ -91,7 +91,7 @@ export function makeStarCatalogue(count, { seed = 2024, bandNormal = [0, 1, 0] }
     const c = kelvinToRGB(st.T);
     // most stars barely visible, a few hundred clear, a couple dozen bright
     const top = i < SPIKED ? 1.6 : 1;
-    const bright = (0.055 + 2.4 * st.m) * top;
+    const bright = (0.046 + 1.7 * st.m) * top;
     // keep colour visible but not cartoonish: 70% black-body, 30% white
     for (let k = 0; k < 3; k++) color[i * 3 + k] = (c[k] * 0.7 + 0.3) * bright;
     size[i] = 2.4 + 3.0 * Math.sqrt(st.m);
@@ -338,12 +338,46 @@ export function makeNoiseVolumeTexture(size = 64, cells = 8) {
   return tex;
 }
 
+// WebGL 1 can't sample a volume. Stack its slices in a 32 x 1024 atlas.
+// The last row, column and slice duplicate the first so that bilinear
+// filtering and the shader's interpolation in Z wrap without a seam.
+const ATLAS = 32;
+export function makeNoiseAtlasTexture() {
+  const n = ATLAS - 1;
+  const volume = makeNoiseVolume(n);
+  const data = new Uint8Array(ATLAS ** 3 * 4);
+  for (let z = 0; z < ATLAS; z++) {
+    for (let y = 0; y < ATLAS; y++) {
+      const start = ((z % n) * n + y % n) * n * 4;
+      const row = (z * ATLAS + y) * ATLAS * 4;
+      data.set(volume.subarray(start, start + n * 4), row);
+      data.set(volume.subarray(start, start + 4), row + n * 4);
+    }
+  }
+  const tex = new THREE.DataTexture(data, ATLAS, ATLAS * ATLAS);
+  tex.minFilter = tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 // GLSL helpers for the bake. One unit of p = one lattice cell; the volume
 // repeats every 8 units, and every octave is rotated + offset so the
 // period never lines up visibly.
 export const GLSL_NOISE = /* glsl */`
+  #if __VERSION__ >= 300
   uniform highp sampler3D uNoiseVol;
   vec4 nz4(vec3 p) { return texture(uNoiseVol, p * 0.125) * 2.0 - 1.0; }
+  #else
+  uniform highp sampler2D uNoiseVol;
+  vec4 nz4(vec3 p) {
+    const float stride = ${ATLAS}.0;
+    vec3 v = fract(p * 0.125) * (stride - 1.0);
+    vec2 uv = (v.xy + vec2(0.5, 0.5 + floor(v.z) * stride)) / vec2(stride, stride * stride);
+    vec4 a = texture2D(uNoiseVol, uv);
+    vec4 b = texture2D(uNoiseVol, uv + vec2(0.0, 1.0 / stride));
+    return mix(a, b, fract(v.z)) * 2.0 - 1.0;
+  }
+  #endif
   float nz(vec3 p) { return nz4(p).x; }
   const mat3 OCT_ROT = mat3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
   // fbm in 0..1 (channel picks an independent field)
@@ -372,9 +406,5 @@ export const GLSL_NOISE = /* glsl */`
     }
     return s / n;
   }
-  vec3 hash33(vec3 p) {
-    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-    p += dot(p, p.yxz + 33.33);
-    return fract((p.xxy + p.yxx) * p.zyx);
-  }
+
 `;

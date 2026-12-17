@@ -1,12 +1,14 @@
 import * as THREE from 'three';
-import { GLSL_NOISE, makeStarCatalogue, getGasGiantTexture, makeRingTexture, makeNoiseVolumeTexture } from './SkyTextures.js';
+import {
+  GLSL_NOISE, makeStarCatalogue, getGasGiantTexture, makeRingTexture, makeNoiseVolumeTexture, makeNoiseAtlasTexture
+} from './SkyTextures.js';
 import { getGraphicsSettings } from './Quality.js';
 import { DustMotes } from './DustMotes.js';
 import { shadowBasis, fitSunShadow, chooseShadowFocus, quantiseShadowRadius } from './sunShadow.js';
 
 /**
  * Space environment:
- *  - Milky Way, dust lanes, emission nebulae and ~100k unresolved stars,
+ *  - Milky Way, dust lanes and emission nebulae,
  *    rendered ONCE by a heavy procedural shader into a cube map (the old
  *    per-pixel skydome cost ~120 ms/frame in SwiftShader; the baked cube is
  *    a single lookup),
@@ -58,8 +60,8 @@ export function fleetViewDir(ndcX, ndcY, fov = 55, aspect = 16 / 9) {
 const SUN_DIST = 240000;
 const SUN_ANGULAR_RADIUS = 0.0085;          // rad (~0.5 deg; dramatic, not huge)
 const PLANET_DIST = 90000;
-const PLANET_ANGULAR_RADIUS = 0.068;        // rad (~3.9 deg)
-const STAR_MAX = 9000;
+const PLANET_ANGULAR_RADIUS = 0.053;        // rad (~3 deg)
+const STAR_MAX = 18000;
 // Key light. With the shadow map the key:fill ratio carries the form: a hard
 // sun ~4x the combined fill (hemisphere + rim + planet-shine + IBL).
 export const SUN_INTENSITY = 4.4;
@@ -90,9 +92,11 @@ export class Environment {
     const e = new THREE.Vector3().crossVectors(bandN, inPlane);
     this.galN = bandN;
     this.galC = inPlane.clone().multiplyScalar(Math.cos(0.7)).addScaledVector(e, Math.sin(0.7)).normalize();
-    this.nebulaDir = fleetViewDir(0.62, -0.5);
+    this.nebulaDir = fleetViewDir(0.40, -0.6);
     this.nebulaDirB = fleetViewDir(0.1, 0.92);
-    this.planetDir = fleetViewDir(0.74, 0.54);   // upper right: clear of the HUD panels
+    // A fixed point on the sky. Compose the rings inside the portrait
+    // fleet frame, clear of the central relay and the flight paths.
+    this.planetDir = fleetViewDir(0.135, 0.765);
     this.planetRadius = PLANET_DIST * Math.sin(PLANET_ANGULAR_RADIUS);
 
     this.group = new THREE.Group();
@@ -120,13 +124,18 @@ export class Environment {
   dispose() {
     this._offGfx?.();
     this.scene.remove(this.group);
-    if (this.scene.environment === this.envRT?.texture) this.scene.environment = null;
     delete this.scene.userData.sun;
+    this.releaseTargets();
+    disposeTree(this.group);
+  }
+
+  releaseTargets() {
+    if (this.scene.environment === this.envRT?.texture) this.scene.environment = null;
     this.sunLight.dispose();   // the shadow map render target
+    this.sunLight.shadow.map = null;
     this.skyRT?.dispose();
     this.envRT?.dispose();
     this.noiseVol?.dispose();
-    disposeTree(this.group);
   }
 
   applyQuality() {
@@ -135,9 +144,18 @@ export class Environment {
       this._bakeSky(p.skySize);
       this.skyMesh.material.uniforms.uSky.value = this.skyRT.texture;
     }
-    this.stars.geometry.setDrawRange(0, Math.min(p.starCount, STAR_MAX));
+    this.fitStarField();
     this.dust.setEnabled(p.dust);
     this._setupShadow();
+  }
+
+  // Three re-uploads ordinary textures after context restoration. The
+  // procedural sky and the filtered light probe only existed on the GPU.
+  restore() {
+    this._bakeSky(this.gfx.preset.skySize);
+    this.skyMesh.material.uniforms.uSky.value = this.skyRT.texture;
+    this._buildEnvMap();
+    this.sunLight.shadow.needsUpdate = true;
   }
 
   // -------------------------------------------------------------------------
@@ -151,12 +169,12 @@ export class Environment {
     this._setupShadow();
 
     // Planet-shine: warm bounce from the gas giant's lit face
-    this.planetLight = new THREE.DirectionalLight(0xe6a877, 0.55);
+    this.planetLight = new THREE.DirectionalLight(0xe6a877, 0.65);
     this.planetLight.position.copy(this.planetDir).multiplyScalar(100000);
     this.group.add(this.planetLight);
 
     // Faint cool ambient so unlit faces aren't pure black on screen
-    this.ambient = new THREE.HemisphereLight(0x2c3b60, 0x0c0a10, 0.32);
+    this.ambient = new THREE.HemisphereLight(0x536e95, 0x221a1e, 0.37);
     this.group.add(this.ambient);
 
     // Rim: a cool light from beyond the subject, re-aimed every frame so
@@ -217,6 +235,7 @@ export class Environment {
   /** Render the procedural sky into a cube map (one-off; ~1 s on CPU GL). */
   _bakeSky(size) {
     const old = this.skyRT;
+    this.noiseVol ??= this.renderer.capabilities.isWebGL2 ? makeNoiseVolumeTexture() : makeNoiseAtlasTexture();
     const rt = new THREE.WebGLCubeRenderTarget(size, {
       type: THREE.UnsignedByteType,
       generateMipmaps: true,
@@ -229,9 +248,7 @@ export class Environment {
         uGalC: { value: this.galC },
         uNebA: { value: this.nebulaDir },
         uNebB: { value: this.nebulaDirB },
-        uTexel: { value: (Math.PI / 2) / size },
-        uDustGain: { value: Math.min(1, size / 1024) },
-        uNoiseVol: { value: this.noiseVol || (this.noiseVol = makeNoiseVolumeTexture(64, 8)) }
+        uNoiseVol: { value: this.noiseVol }
       },
       vertexShader: /* glsl */`
         varying vec3 vDir;
@@ -246,31 +263,9 @@ export class Environment {
         uniform vec3 uGalC;
         uniform vec3 uNebA;
         uniform vec3 uNebB;
-        uniform float uTexel;
-        uniform float uDustGain;
         varying vec3 vDir;
         ${LOG_DEPTH_F}
         ${GLSL_NOISE}
-
-        // Unresolved background stars: one candidate per 3D cell (2x2x2
-        // neighbourhood), gaussian PSF ~a texel wide so the bake never aliases
-        vec3 starDust(vec3 d, float density, float prob, float gain) {
-          vec3 p = d * density;
-          vec3 base = floor(p - 0.5);
-          float sigma = max(uTexel * density * 0.55, 0.04);
-          vec3 acc = vec3(0.0);
-          for (int i = 0; i < 8; i++) {
-            float fi = float(i);
-            vec3 c = base + vec3(mod(fi, 2.0), mod(floor(fi * 0.5), 2.0), floor(fi * 0.25));
-            vec3 h = hash33(c);
-            if (h.x > prob) continue;
-            vec3 off = p - (c + hash33(c + 7.31));
-            off -= d * dot(off, d);
-            float b = exp(-dot(off, off) / (sigma * sigma)) * pow(h.y, gain);
-            acc += mix(vec3(1.0, 0.76, 0.55), vec3(0.7, 0.8, 1.0), h.z) * b;
-          }
-          return acc;
-        }
 
         void main() {
           ${LOG_DEPTH_F_MAIN}
@@ -279,7 +274,7 @@ export class Environment {
 
           // Domain warp gives the clouds a filamentary, sheared structure
           vec3 w = nz4(d * 2.1 + 1.7).xyz;
-          vec3 dw = normalize(d + w * 0.07);
+          vec3 dw = normalize(d + w * 0.084 + nz4(d * 6.4 + w * 0.5).yzx * 0.018);
           float lat = asin(clamp(dot(dw, N), -1.0, 1.0));
           float lon = atan(dot(d, E), dot(d, C));
 
@@ -304,7 +299,7 @@ export class Environment {
           float patches = smoothstep(0.54, 0.78, fbm(dw * 7.5 + 9.0, 5)) * (0.7 + 0.5 * riftFine) * exp(-lat * lat / (2.0 * thick * thick));
           float absorb = clamp(max(lanes, patches * 0.88), 0.0, 0.96);
 
-          vec3 mwCol = mix(vec3(0.62, 0.74, 1.0), vec3(1.0, 0.84, 0.64), clamp(bulge * 0.75 + core, 0.0, 1.0));
+          vec3 mwCol = mix(vec3(0.32, 0.68, 1.0), vec3(1.0, 0.72, 0.48), clamp(bulge * 0.75 + core, 0.0, 1.0));
           vec3 mw = mwCol * light * (1.0 - absorb);
           mw *= mix(vec3(1.0), vec3(1.0, 0.76, 0.54), clamp(absorb * 0.92, 0.0, 1.0));
 
@@ -318,7 +313,7 @@ export class Environment {
           float neb = pow(fa, 7.0);
           float shape = fbm(dw * 4.4 + 40.0, 6);
           float mask = neb * smoothstep(0.4, 0.82, shape);
-          vec3 nebCol = mix(vec3(0.10, 0.58, 0.70), vec3(0.92, 0.22, 0.60),
+          vec3 nebCol = mix(vec3(0.08, 0.58, 0.76), vec3(0.58, 0.20, 0.48),
                             smoothstep(0.42, 0.72, fbm(d * 3.0 + 55.0, 4)));
           vec3 nebula = nebCol * mask * 1.65;
           nebula *= 1.0 - 0.88 * smoothstep(0.6, 0.84, ridged(d * 9.0 + 60.0, 4)) * smoothstep(0.1, 0.5, neb);
@@ -339,14 +334,21 @@ export class Environment {
           vec3 cirrus = mix(vec3(0.18, 0.28, 0.55), vec3(0.48, 0.30, 0.22), smoothstep(0.35, 0.7, shape))
                       * pow(ci, 3.0) * (0.32 + 0.68 * disk);
 
-          // --- Stars too faint to resolve -----------------------------------
-          float sd = 0.22 + 1.65 * disk * along * (1.0 - absorb * 0.92);
-          vec3 stars = starDust(d, 130.0, 0.58, 3.0) * sd
-                     + starDust(d + 0.37, 210.0, 0.72, 4.0) * sd * 0.9;
-
-          vec3 col = vec3(0.0008, 0.0011, 0.0022)
-                   + mw * 0.072 + emis * 0.044 + nebula * 0.048 + cirrus * 0.011
-                   + stars * 0.135 * uDustGain;
+          // Backlit cavity walls. A stretched noise field gives each
+          // cloud a luminous lip followed by a much darker dust front.
+          // All scales are angular, baked once, continuous across cube faces.
+          vec3 flow = dw + (nz4(dw * 3.6 + 12.5).yzx - 0.5) * 0.10;
+          float wall = fbm(flow * vec3(3.0, 7.5, 5.2) + 32.6, 6);
+          float detail = ridged(flow * 17.0, 4);
+          float folds = wall + 0.065 * (detail - 0.5);
+          float lip = exp(-24.0 * abs(folds - 0.565)) * smoothstep(0.2, 0.82, detail);
+          float cavity = 0.30 + 0.70 * smoothstep(0.42, 0.58, folds);
+          float gas = maskB + 0.85 * mask + 0.5 * disk * along;
+          vec3 ion = mix(vec3(0.11, 0.57, 0.89), vec3(1.0, 0.48, 0.26),
+                         smoothstep(0.4, 0.72, shapeB + bulge * 0.22));
+          vec3 col = vec3(0.0016, 0.0030, 0.0065)
+                   + mw * 0.099 + emis * 0.078 + nebula * cavity * 0.102 + cirrus * 0.052
+                   + ion * (gas + 0.08) * (1.0 - absorb) * lip * 0.108;
           // gamma-2 encoding: 8-bit cube without banding in the blacks
           gl_FragColor = vec4(sqrt(max(col, vec3(0.0))), 1.0);
         }`,
@@ -433,7 +435,6 @@ export class Environment {
     geom.setAttribute('aColor', new THREE.BufferAttribute(cat.color, 3));
     geom.setAttribute('aSize', new THREE.BufferAttribute(cat.size, 1));
     geom.setAttribute('aSpike', new THREE.BufferAttribute(cat.spike, 1));
-    geom.setDrawRange(0, Math.min(this.gfx.preset.starCount, STAR_MAX));
     const mat = new THREE.ShaderMaterial({
       uniforms: { uPixelRatio: { value: 1 }, uDefocus: { value: 0 } },
       vertexShader: /* glsl */`
@@ -454,7 +455,7 @@ export class Environment {
           vSpike = aSpike;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mv;
-          float s = aSize * (1.0 + 2.2 * aSpike);
+          float s = aSize * (1.0 + 3.5 * aSpike);
           gl_PointSize = s * uPixelRatio * blur;
           vPx = 0.5 * s;                  // unblurred radius in CSS px
           ${LOG_DEPTH_V_MAIN}
@@ -469,8 +470,9 @@ export class Environment {
           vec2 p = gl_PointCoord * 2.0 - 1.0;
           float r = length(p);
           float rp = r * vPx;                         // distance in CSS px
-          // crisp PSF: ~0.7 px gaussian core + faint exponential halo
-          float a = exp(-rp * rp) + 0.05 * exp(-rp / 1.6);
+          // Screen-space point spread. Even the faint stars are drawn
+          // here, so upscaling the sky texture can't turn them into blobs.
+          float a = exp(-2.2 * rp * rp) + 0.023 * exp(-rp / 1.6);
           if (vSpike > 0.0) {
             vec2 q = abs(p) * vPx;
             float len = vPx * 0.3;
@@ -486,9 +488,22 @@ export class Environment {
       blending: THREE.AdditiveBlending
     });
     this.stars = new THREE.Points(geom, mat);
+    this.fitStarField();
     this.stars.renderOrder = -99;
     this.stars.frustumCulled = false;
     this.group.add(this.stars);
+  }
+
+  // The field of view stays constant when a drawer shrinks the battle.
+  // Thin the catalogue by screen area in these short views. It's sorted
+  // by brightness so landmark stars stay in place as the panel opens.
+  fitStarField() {
+    const ratio = this.renderer.getPixelRatio();
+    const height = this.renderer.domElement.height / ratio;
+    const scale = THREE.MathUtils.clamp(height / 410, 0.3, 1);
+    const count = Math.min(this.gfx.preset.starCount, STAR_MAX);
+    this.stars.geometry.setDrawRange(0, Math.round(count * scale * scale));
+    this.stars.material.uniforms.uPixelRatio.value = ratio * (0.65 + 0.35 * scale);
   }
 
   // -------------------------------------------------------------------------
@@ -642,7 +657,8 @@ export class Environment {
           }
           vec3 col = albedo * uSunColor * lit * term * tint * shadow * 0.82;
           // Night side: faint ring-shine + deep cosmic starlight
-          col += albedo * vec3(0.42, 0.62, 0.95) * 0.0045;
+          float shine = pow(max(1.0 - abs(dot(n, uRingN)), 0.0), 3.0);
+          col += (vec3(0.12, 0.28, 0.56) + albedo * (0.32 + shine)) * 0.013;
           // Atmospheric Rayleigh + sunset Mie veil: electric azure along the sunlit
           // limb and a warm golden-amber scattering band hugging the twilight arc
           float rimF = pow(max(1.0 - mu, 0.0), 2.8);   // mu can round past 1
@@ -740,7 +756,7 @@ export class Environment {
           float fwd = pow(max(dot(rd, uSunDir), 0.0), 5.0) * (1.0 - a) * 1.45;
           float opp = pow(max(dot(-rd, uSunDir), 0.0), 10.0) * 0.38;
           vec3 col = t.rgb * uSunColor * (0.01 + shadow * (face * (0.9 + opp) + fwd));
-          gl_FragColor = vec4(col, a * 0.95);
+          gl_FragColor = vec4(col, a * 0.84);
         }`,
       transparent: true,
       side: THREE.DoubleSide,
@@ -807,6 +823,13 @@ export class Environment {
    * plating reflections with some colour instead of pure black.
    */
   _buildEnvMap() {
+    // Three's PMREMGenerator allocates half-float intermediates. Keep the
+    // sky and light the shadow side directly on byte-only framebuffers.
+    if (!this.gfx.hdr) {
+      this.ambient.intensity = 1.55;
+      this.rimLight.intensity = 1.15;
+      return;
+    }
     const envScene = new THREE.Scene();
     const sky = new THREE.Mesh(new THREE.BoxGeometry(2000, 2000, 2000), this._skyMaterial(2.6));
     const k = this.fillScale;
@@ -845,7 +868,6 @@ export class Environment {
     // Keep the far backdrop centred on the camera so it never gets parallax
     this.skyMesh.position.copy(cp);
     this.stars.position.copy(cp);
-    this.stars.material.uniforms.uPixelRatio.value = this.renderer.getPixelRatio();
     this.stars.material.uniforms.uDefocus.value = camera.userData.burnFocus || 0;
     this.sun.position.copy(cp).addScaledVector(this.sunDir, SUN_DIST);
     this.planetGroup.position.copy(cp).addScaledVector(this.planetDir, PLANET_DIST);

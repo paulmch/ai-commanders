@@ -60,7 +60,9 @@ const vertexShader = /* glsl */`
     // the nozzle plane for the throat glow, then out to the plume tip
     float t = clamp(-position.z, 0.0, 1.0);
     float fwd = uR0 * 2.6;
-    vCam = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
+    // Three supplies the inverse transpose of the linear model-view
+    // transform. A row vector undoes rotation and scale in one multiply.
+    vCam = -modelViewMatrix[3].xyz * normalMatrix;
     // Room for the pixel floor of the core and sheath at fleet range
     float z = mix(fwd, -uLen, t);
     float pad = 3.2 * uPixelWorld * length(vCam - vec3(0.0, 0.0, z));
@@ -72,13 +74,20 @@ const vertexShader = /* glsl */`
     float margin = 0.6 + 0.3 * uR0;
     vInside = (vCam.z < fwd + margin && vCam.z > -uLen - margin
       && length(vCam.xy) < boundR(tc) * 1.02 + margin) ? 1.0 : 0.0;
-    gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(lp, 1.0);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(lp, 1.0);
     #include <logdepthbuf_vertex>
   }
 `;
 
 const fragmentShader = /* glsl */`
   uniform sampler2D uNoise;
+  vec4 streakNoise(vec2 p) {
+    #if __VERSION__ >= 300
+      return textureLod(uNoise, p, 0.0);
+    #else
+      return texture2D(uNoise, p, -8.0);
+    #endif
+  }
   uniform vec2 uFlow;    // streak scroll phases (wall clock, wrapped on the CPU)
   uniform vec4 uStreak;  // streak scale across (x, y) and along (A, B), in nozzle radii
   uniform vec3 uRough;   // turbulence floor of core, sheath, halo (1 = smooth)
@@ -177,8 +186,8 @@ const fragmentShader = /* glsl */`
         // Streaming: fine streaks, long in the flow direction and narrow
         // across it, scrolling aft fast enough that none can be followed
         // (two octaves at incommensurate rates); laminar at the throat
-        float n1 = textureLod(uNoise, vec2(q.x / (uR0 * uStreak.x) + uSeed, s / (uR0 * uStreak.z) - uFlow.x), 0.0).r;
-        float n2 = textureLod(uNoise, vec2(q.y / (uR0 * uStreak.y) + uSeed * 1.7 + 0.37, s / (uR0 * uStreak.w) - uFlow.y), 0.0).g;
+        float n1 = streakNoise(vec2(q.x / (uR0 * uStreak.x) + uSeed, s / (uR0 * uStreak.z) - uFlow.x)).r;
+        float n2 = streakNoise(vec2(q.y / (uR0 * uStreak.y) + uSeed * 1.7 + 0.37, s / (uR0 * uStreak.w) - uFlow.y)).g;
         float fil = clamp(n1 * n2 * 4.0, 0.0, 1.8);
         float rough = smoothstep(0.0, 0.22, t);
         float coreTurb = mix(1.0, uRough.x + (1.0 - uRough.x) * fil, rough);

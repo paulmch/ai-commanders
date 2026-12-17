@@ -203,12 +203,9 @@ class ViewerSession:
             self.print_errors()   # a page error, or just a loaded machine
             self.browser.close()
             raise
-        # initializeBattle() auto-plays ~300 ms after isInitialized flips
-        self.page.wait_for_timeout(700)
-        self.pause()
-        # llvmpipe frames can take >1 s; the viewer's stalled-tab guard
-        # would otherwise skip every update
+        # Step even a very slow software renderer without idle throttling.
         self.page.evaluate("window.visualizer.slowFrameOk = true")
+        self.pause()
 
     def pause(self) -> None:
         self.page.evaluate("window.visualizer.timeController.pause()")
@@ -228,15 +225,15 @@ class ViewerSession:
         # rays) so clean no-HUD captures show pure hulls, plumes, and ordnance.
         self.page.evaluate("""() => {
             const v = window.visualizer;
+            v?.setCleanView?.(true);
             v?.trackControl?.set?.('off');
             if (v?.contacts) v.contacts.enabled = false;
             if (v?.scene?.weapons?.engagements) v.scene.weapons.engagements.enabled = false;
         }""")
 
     def seek(self, t: float) -> None:
-        # Re-pause first: under load the viewer's auto-play timer can fire
-        # after the pause in __init__, and the sequence would then run on
-        # the wall clock instead of stepping
+        # A camera or replay control can resume playback between calls.
+        # Pause and seek together to keep each capture on its requested tick.
         self.page.evaluate(
             "t => { const tc = window.visualizer.timeController; tc.pause(); tc.seek(t); }", t)
         self.wait_frames(1)

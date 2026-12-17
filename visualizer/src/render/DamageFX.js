@@ -452,6 +452,7 @@ export const WASH_GLOW = 1.25;
  */
 function washMaterial() {
   return new THREE.ShaderMaterial({
+    extensions: { derivatives: true },
     uniforms: {
       uNoise: { value: getNoiseTexture() }, uDir: { value: new THREE.Vector3(0, 0, 1) },
       uHeat: { value: 0 }, uSpan: { value: 1 }, uSeed: { value: 0 }, uGain: { value: WASH_GLOW }
@@ -1050,9 +1051,11 @@ class ShipView {
       this.washMat.uniforms.uSeed.value = (this.seed % 977) / 977;
       this.washGroup = new THREE.Group();
       this.washGroup.userData.damageFx = true;
-      for (const p of this.parts) {
-        const mesh = new THREE.Mesh(p.geom, this.washMat);   // the hull's own geometry: never disposed here
-        mesh.frustumCulled = false;
+      // Reuse the kit's static batches. They contain exactly the original
+      // parts in hull space, without a separate draw for every fitting.
+      for (const surface of this.group.children) {
+        if (!surface.userData.kitSurface) continue;
+        const mesh = new THREE.Mesh(surface.geometry, this.washMat);
         mesh.renderOrder = 7;
         mesh.userData.damageFx = true;
         mesh.castShadow = false;

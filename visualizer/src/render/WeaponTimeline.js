@@ -412,8 +412,9 @@ export function spinalMuzzleInto(ud, W, L, out) {
   return out.set(0, W * y, L * z);
 }
 
-/** Twin-barrel turret: barrel centres across the gun (x, in units of the turret size s). */
+/** Barrel centres and lip position from the pitch pivot, in units of turret size s. */
 export const TWIN_BARREL_X = [-0.2, 0.2];
+export const TURRET_MUZZLE_Z = 1.4;
 
 /**
  * Which barrel (0/1) of a twin turret a shot leaves from: the recorded

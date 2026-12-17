@@ -87,7 +87,8 @@ const UP_FRAG = /* glsl */`
   }`;
 
 export class BloomChain {
-  constructor({ mips = 6, threshold = 1.3, knee = 0.5, scatter = 0.7, karis = 0.15 } = {}) {
+  constructor({ mips = 6, threshold = 1.3, knee = 0.5, scatter = 0.7, karis = 0.15, type = THREE.HalfFloatType } = {}) {
+    this.type = type;
     this.threshold = threshold;
     this.karis = karis;
     this.knee = knee;
@@ -117,7 +118,7 @@ export class BloomChain {
 
   _makeTarget(w, h) {
     return new THREE.WebGLRenderTarget(Math.max(1, w), Math.max(1, h), {
-      type: THREE.HalfFloatType, depthBuffer: false,
+      type: this.type, depthBuffer: false,
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
       wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping
     });

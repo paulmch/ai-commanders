@@ -146,7 +146,9 @@ const ribbonFragment = /* glsl */`
     float q = xpx / uLinePx;
     float body = exp(-q * q * 1.1) + uHalo * exp(-q * q * 0.12);
     if (uDashBase > 0.0) {
-      float lod = max(0.0, log2(uDashPx * fw / uDashBase));
+      // A period can also be shorter than the reference tick. Without
+      // negative levels a close-up becomes one solid line across the hull.
+      float lod = clamp(log2(uDashPx * fw / uDashBase), -14.0, 16.0);
       float l0 = floor(lod);
       float p0 = uDashBase * exp2(l0);
       float m = mix(pattern(p0, fw, xpx), pattern(p0 * 2.0, fw, xpx), lod - l0);
@@ -696,8 +698,9 @@ export class Tracks {
       kMin = Math.min(kMin, k); kMax = Math.max(kMax, k);
       trackEmphasis(isFocus, viewDist / unit, emph);
       const pu = v.pred.material.uniforms;
-      pu.uIntensity.value = PRED_INTENSITY * emph.intensity;
-      pu.uLinePx.value = PRED_LINE_PX * emph.width;
+      const close = 1 - THREE.MathUtils.smoothstep(viewDist / L, 3, 10);
+      pu.uIntensity.value = PRED_INTENSITY * emph.intensity * (1 - 0.58 * close);
+      pu.uLinePx.value = PRED_LINE_PX * emph.width * (1 - 0.52 * close);
       pu.uNear.value = nearFade;
       v.actual.material.uniforms.uIntensity.value = ACTUAL_INTENSITY * emph.intensity;
       v.actual.material.uniforms.uNear.value = nearFade;

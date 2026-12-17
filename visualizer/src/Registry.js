@@ -10,12 +10,10 @@
  * NO AMMO. Per-frame updates write only values that changed.
  */
 import { killStateAt } from './HudIndex.js';
-import { getShipClassName, SHIP_SILHOUETTES } from './shipSilhouettes.js';
+import { getShipClassName, shipPortrait } from './shipSilhouettes.js';
 import { node, setText, defaultDoc } from './hudDom.js';
 import { fittingsAt, fittingsFlag } from './FittingsIndex.js';
 import { pipStrip } from './FittingsHud.js';
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
 
 // Row heights (px) of the three registry densities, plus the panel chrome
 // (title bar, two fleet headers, padding) they share.
@@ -73,8 +71,11 @@ export class Registry {
   relayout() {
     const sidebar = this.root?.parentElement;
     const height = sidebar?.clientHeight || 0;
-    const density = registryDensity(this.rows.size, height ? height - 48 : Infinity);
+    // A scrollable touch drawer needs full-height targets at every fleet size.
+    const drawer = this.root?.closest?.('.mobile-replay');
+    const density = drawer ? '' : registryDensity(this.rows.size, height ? height - 48 : Infinity);
     this.root?.classList.toggle('compact', density !== '');
+    this.root?.classList.toggle('spaced', density === 'compact' && height - 48 - CHROME_PX >= this.rows.size * 35);
     this.root?.classList.toggle('dense', density === 'dense');
   }
 
@@ -85,20 +86,14 @@ export class Registry {
     this.lists.beta?.replaceChildren();
     for (const [shipId, info] of Object.entries(ships || {})) {
       const li = node(d, 'li');
-      const svg = d.createElementNS(SVG_NS, 'svg');
-      svg.setAttribute('class', 'registry-silhouette');
-      svg.setAttribute('viewBox', '0 0 120 80');
-      svg.setAttribute('aria-hidden', 'true');
-      const path = d.createElementNS(SVG_NS, 'path');
-      path.setAttribute('d', (SHIP_SILHOUETTES[info.type] || SHIP_SILHOUETTES.destroyer).body);
-      svg.appendChild(path);
+      const portrait = shipPortrait(d, info.type, 'registry-silhouette');
       const identity = node(d, 'span', null, 'registry-identity');
       const health = node(d, 'span', null, 'registry-health');
       const bar = node(d, 'i');
       health.append(bar);
       identity.append(node(d, 'span', info.name || shipId, 'registry-name'), node(d, 'span', getShipClassName(info.type), 'registry-class'), health);
       const status = node(d, 'span', null, 'registry-status');
-      li.append(svg, identity, status);
+      li.append(portrait, identity, status);
       li.tabIndex = 0;
       li.setAttribute('role', 'button');
       li.setAttribute('aria-label', `Inspect ${info.name || shipId}`);

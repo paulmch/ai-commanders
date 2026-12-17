@@ -6,7 +6,7 @@ import { DecisionPanel } from './DecisionPanel.js';
 
 import { BattleLoader } from './BattleLoader.js';
 import { fetchRecording, readRecordingFile } from './RecordingCodec.js';
-import { demos, setupReplayGallery } from './ReplayGallery.js';
+import { demos, HOSTED, showFileSelector } from './ReplayGallery.js';
 import { MobileReplay } from './MobileReplay.js';
 import { frameMeter } from './FrameMeter.js';
 import { Interpolator } from './Interpolator.js';
@@ -14,7 +14,7 @@ import { SceneManager } from './SceneManager.js';
 import { TimeController } from './TimeController.js';
 import { CameraController } from './CameraController.js';
 import { stepHighlight } from './Director.js';
-import { ContactOverlay } from './ContactOverlay.js';
+import { ContactOverlay, pickShip } from './ContactOverlay.js';
 import { initialLabelMode, saveLabelMode, nextLabelMode } from './TacticalLayout.js';
 import {
   LOST_AFTER_FAILURES, backoffDelay, checkpointNumber, classifyVerdict, defaultMaxLag,
@@ -87,11 +87,12 @@ class BattleVisualizer {
   /**
    * Initialize the visualizer
    */
-  async init() {
+  init() {
     this.cacheElements();
     this.decisions = new DecisionPanel(this);
     this.initHud();   // scoreboard, kill feed, command net, combat log, registry, timeline markers
-    this.contacts = new ContactOverlay(document.getElementById('shipContacts'), id => this.selectShip(id));
+    this.contacts = new ContactOverlay(document.getElementById('shipContacts'), id => this.selectShip(id),
+      ids => this.mobile.showGroup(ids));
     // Label density (L): auto / minimal / full; ?labels= for one page load, else the saved choice
     let storage = null;
     try { storage = window.localStorage; } catch { /* blocked storage */ }
@@ -107,22 +108,6 @@ class BattleVisualizer {
     this.initLiveUi();
     this.mobile = new MobileReplay(this);
     this.hideLoading();
-
-    // ?live=1 connects to a running battle server; ?recording=<url>
-    // auto-loads a recording, skipping the file selector (used by the
-    // launch scripts and the Playwright harness)
-    const params = new URLSearchParams(window.location.search);
-    // Pages has no battle server. Public links can only load bundled demos.
-    const hosted = import.meta.env?.MODE === 'pages';
-    if (hosted) setupReplayGallery(this.elements.fileSelector);
-    const autoUrl = hosted ? demos.get(params.get('demo'))?.url.href : params.get('recording');
-    if (!hosted && params.get('live')) {
-      this.startLiveMode(params.get('live_base') || '/live');
-    } else if (autoUrl) {
-      this.loadFromUrl(autoUrl);
-    } else {
-      this.showFileSelector();
-    }
   }
 
   /**
@@ -195,13 +180,7 @@ class BattleVisualizer {
       eventList: document.getElementById('eventList'),
       collapseEventLog: document.getElementById('collapseEventLog'),
 
-      // File selector
-      selectFileBtn: document.getElementById('selectFileBtn'),
-      fileInput: document.getElementById('fileInput'),
-      urlInput: document.getElementById('urlInput'),
-      loadUrlBtn: document.getElementById('loadUrlBtn'),
       loadNewBtn: document.getElementById('loadNewBtn'),
-      liveBtn: document.getElementById('liveBtn'),
 
       // Live mode
       liveHud: document.getElementById('liveHud'),
@@ -229,39 +208,12 @@ class BattleVisualizer {
     });
     document.getElementById('contactsBtn').addEventListener('click', () => this.cycleLabelMode());
     document.getElementById('scaleBtn')?.addEventListener('click', () => this.cycleScaleMode());
-    // File selection
-    this.elements.selectFileBtn.addEventListener('click', () => {
-      this.elements.fileInput.click();
-    });
-
-    this.elements.fileInput.addEventListener('change', (e) => {
-      if (e.target.files.length > 0) {
-        this.loadFromFile(e.target.files[0]);
-      }
-    });
-
-    this.elements.loadUrlBtn.addEventListener('click', () => {
-      const url = this.elements.urlInput.value.trim();
-      if (url) {
-        this.loadFromUrl(url);
-      }
-    });
-
-    this.elements.urlInput.addEventListener('keypress', (e) => {
-      if (e.key === 'Enter') {
-        this.elements.loadUrlBtn.click();
-      }
-    });
-
     // Load new recording button
     this.elements.loadNewBtn?.addEventListener('click', () => {
       this.resetAndShowFileSelector();
     });
 
-    // Live mode entry + HUD toggles
-    this.elements.liveBtn?.addEventListener('click', () => {
-      window.location.href = '?live=1';
-    });
+    // Live HUD toggles
     this.elements.liveFollowBtn?.addEventListener('click', () => {
       if (this.live) this.setLiveFollow(!this.live.follow);
     });
@@ -293,13 +245,69 @@ class BattleVisualizer {
     });
 
     // Camera mode buttons
-    this.elements.followBtn.addEventListener('click', () => this.setCameraMode('follow'));
-    this.elements.orbitBtn.addEventListener('click', () => this.setCameraMode('orbit'));
-    this.elements.freeBtn.addEventListener('click', () => this.setCameraMode('free'));
+    for (const mode of ['follow', 'orbit', 'free']) {
+      this.elements[mode + 'Btn'].addEventListener('click', () => {
+        if (this.mobile.active) this.mobile.show('');
+        if (mode === 'orbit') this.trackShip(this.selectedShipId);
+        else this.setCameraMode(mode);
+      });
+    }
 
     // Close telemetry panel
     this.elements.closeTelemetry.addEventListener('click', () => {
-      this.deselectShip();
+      if (this.mobile.active) this.mobile.show('');
+      else this.deselectShip();
+    });
+
+    // OrbitControls handles the gesture itself. Only a short, single-pointer
+    // tap may select a hull. A tap to dismiss a drawer is consumed once.
+    let tap = null;
+    const canvas = this.elements.canvas;
+    const notice = document.getElementById('graphicsNotice');
+    document.getElementById('leaveGraphics').onclick = () => this.resetAndShowFileSelector();
+    // Mobile browsers may reclaim the GPU while a tab is in the background.
+    // Freeze playback in place and keep the loaded file and camera intact.
+    canvas.addEventListener('webglcontextlost', e => {
+      if (!this.scene) return;
+      e.preventDefault();
+      tap = null;
+      this.graphicsLost = true;
+      notice.classList.remove('hidden');
+      this.scene.releaseGraphics();
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      const scene = this.scene;
+      // Run after WebGLRenderer's own restore listener has initialized GL.
+      requestAnimationFrame(() => {
+        if (!scene || scene !== this.scene || !this.graphicsLost || scene.renderer.getContext().isContextLost()) return;
+        try {
+          scene.restoreGraphics();
+          this.graphicsLost = false;
+          this.resizeBattleView();
+          notice.classList.add('hidden');
+        } catch (error) {
+          console.error('Unable to restore the battle view:', error);
+          this.teardownBattle();
+          showFileSelector('The browser could not restore 3D graphics. Try opening the replay again.');
+        }
+      });
+    });
+    canvas.addEventListener('pointerdown', e => {
+      tap = e.isPrimary && e.button === 0 && this.isInitialized && !this.scene.cleanView
+        ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) tap = null;
+    });
+    canvas.addEventListener('pointercancel', () => { tap = null; });
+    canvas.addEventListener('pointerup', e => {
+      const start = tap;
+      tap = null;
+      if (!start || e.pointerId !== start.id || e.timeStamp - start.t > 550 ||
+          Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) return;
+      if (this.mobile.active && this.mobile.panel) { this.mobile.show(''); return; }
+      const id = pickShip(this.scene, e.clientX, e.clientY, e.pointerType === 'touch' ? 22 : 8);
+      if (id && (id !== this.selectedShipId || this.cameraController.mode === 'free')) this.selectShip(id);
     });
 
     // Collapse event log
@@ -329,6 +337,7 @@ class BattleVisualizer {
 
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
+      if (!this.elements.fileSelector.classList.contains('hidden')) return;
       if (this.hullInspector?.open) return;
       if (this.draftSplash?.mode === 'replay') {
         if (e.code === 'Escape') {
@@ -400,19 +409,33 @@ class BattleVisualizer {
     });
 
     // Window resize
-    window.addEventListener('resize', () => {
-      if (this.scene) {
-        this.scene.onResize();
-        const cam = this.cameraController;
-        if (cam?.fleetFramed && !cam.director.enabled) cam.focusFleet(this.currentState?.ships, this.directorFrame(true));
-      }
-    });
+    window.addEventListener('resize', () => this.resizeBattleView());
+    // Let inputs bypass the lower refresh rate of an idle mobile view.
+    this.wakeDisplay = () => { this.lastInteraction = performance.now(); };
+    for (const event of ['pointerdown', 'keydown', 'click']) {
+      document.addEventListener(event, this.wakeDisplay, { capture: true, passive: true });
+    }
+  }
+
+  resizeBattleView() {
+    if (!this.isInitialized || this.graphicsLost) return;
+    this.wakeDisplay();
+    const aspect = this.scene.camera.aspect;
+    this.scene.onResize();
+    if (this.hullInspector?.open) this.shipCutaway3D.render();
+    this._frameAt = 0;
+    const cam = this.cameraController;
+    cam.resizeView(aspect, this.directorFrame(true));
+    if (cam.fleetFramed && !cam.director.enabled && this.currentState) {
+      cam.focusFleet(this.currentState.ships, this.directorFrame(true));
+    }
   }
 
   /**
    * Load battle from file
    */
   async loadFromFile(file) {
+    this.demoName = null;
     this.hideFileSelector();
     this.showLoading();
     this.setLoadingStatus('Reading file...');
@@ -422,11 +445,8 @@ class BattleVisualizer {
       await this.initializeBattle(data, file.name);
     } catch (error) {
       console.error('Failed to load file:', error);
-      this.setLoadingStatus(`Error: ${error.message}`);
-      setTimeout(() => {
-        this.hideLoading();
-        this.showFileSelector();
-      }, 2000);
+      this.teardownBattle();
+      showFileSelector(error.message);
     }
   }
 
@@ -434,6 +454,7 @@ class BattleVisualizer {
    * Load battle from URL
    */
   async loadFromUrl(url) {
+    this.demoName = [...demos.values()].find(demo => demo.url.href === url)?.name;
     this.hideFileSelector();
     this.showLoading();
     this.setLoadingStatus('Fetching recording...');
@@ -444,11 +465,8 @@ class BattleVisualizer {
       await this.initializeBattle(data, url.split('/').pop());
     } catch (error) {
       console.error('Failed to load URL:', error);
-      this.setLoadingStatus(`Error: ${error.message}`);
-      setTimeout(() => {
-        this.hideLoading();
-        this.showFileSelector();
-      }, 2000);
+      this.teardownBattle();
+      showFileSelector(error.message);
     }
   }
 
@@ -456,8 +474,12 @@ class BattleVisualizer {
    * Initialize battle with loaded data
    */
   async initializeBattle(data, filename) {
-    this.setLoadingStatus('Initializing...');
+    const session = this.live;
+    this.setLoadingStatus('Reading battle events…');
     this.setLoadingProgress(20);
+    // Let the browser paint between the CPU-heavy stages on a phone.
+    await this.delay(16);
+    if (session !== this.live) return;
 
     // Parse battle data
     this.loader = new BattleLoader();
@@ -466,8 +488,9 @@ class BattleVisualizer {
 
     // Initialize scene
     this.setLoadingStatus('Creating tactical display...');
-    this.scene?.dispose();   // no-op after a reset; guards any other reload path
+    this.disposeScene();   // no-op after a reset; guards any other reload path
     this.scene = new SceneManager(this.elements.canvas);
+    this.scene.controls.addEventListener('change', this.wakeDisplay);
     if (this.scene.weapons?.engagements) this.scene.weapons.engagements.mode = this.contacts.mode;
     this.tracks = new Tracks(this.scene, new TrajectoryPredictor(this.loader));
     this.tracks.hud = this.trackHud;
@@ -503,7 +526,9 @@ class BattleVisualizer {
     this.needsFleetFraming = !directorOn;
 
     // Create ships
-    this.setLoadingStatus('Spawning fleet assets...');
+    this.setLoadingStatus('Building ships…');
+    await this.delay(16);
+    if (session !== this.live) return;
     for (const [shipId, shipInfo] of Object.entries(this.loader.ships)) {
       this.scene.createShip(shipId, shipInfo.faction, shipInfo.type);
     }
@@ -530,7 +555,6 @@ class BattleVisualizer {
     this.isInitialized = true;
     this.mobile.resize();
     this.directorChip?.setVisible(true);
-    await this.delay(300);
     this.hideLoading();
 
     // Start animation loop
@@ -548,10 +572,7 @@ class BattleVisualizer {
     const startTime = Number(replayParams.get('t'));
     if (replayParams.has('t') && Number.isFinite(startTime)) this.timeController.seek(startTime);
     const initialShip = replayParams.get('ship');
-    if (initialShip && this.loader.ships[initialShip]) {
-      this.selectShip(initialShip);
-      this.pendingEvidenceFocus = initialShip;
-    }
+    if (initialShip && this.loader.ships[initialShip]) this.selectShip(initialShip);
     if (!this.live && replayParams.get('sequence') === '1' && this.approachView?.hasData()) {
       const draft = data.provenance?.draft;
       this.timeController.pause();
@@ -561,6 +582,7 @@ class BattleVisualizer {
           alpha: normaliseDraftEntry(draft.alpha, 'alpha', data.alpha_model),
           beta: normaliseDraftEntry(draft.beta, 'beta', data.beta_model),
           onContinue: () => this.approachView.startSequence(),
+          onSkip: () => this.approachView.enterBattle(),
         });
       } else {
         this.approachView.startSequence();
@@ -596,22 +618,50 @@ class BattleVisualizer {
    * Main animation loop
    */
   startAnimationLoop() {
-    let lastTimestamp = 0;
+    let lastTimestamp, lastDraw;
     const meter = new URLSearchParams(location.search).get('perf') === '1'
       ? frameMeter(document.getElementById('frameMeter')) : null;
 
     const animate = (timestamp) => {
-      const deltaTime = (timestamp - lastTimestamp) / 1000;
+      if (this.graphicsLost) {
+        lastTimestamp = undefined;
+        meter?.reset();
+        this.animationId = requestAnimationFrame(animate);
+        return;
+      }
+      const elapsed = (timestamp - (lastTimestamp ?? timestamp)) / 1000;
+      // A stalled tab must not fast-forward the battle. Still sample the
+      // current playhead, even on a slow first frame or a manual seek.
+      const deltaTime = elapsed > 1 && !this.slowFrameOk ? 0 : elapsed;
       lastTimestamp = timestamp;
+      // The modal pauses the clock. Keep its 2D inspection responsive,
+      // rendering the underlying WebGL scene again on a hit jump or close.
+      if (this.hullInspector?.open && !this.live && !this.slowFrameOk && this.currentState &&
+          !this.pendingEvidenceFocus && this.scene.currentTime === this.timeController.currentTime &&
+          this.hullInspector.lastState === this.timeController.currentTime) {
+        this.shipCutaway3D.spin(timestamp);
+        meter?.reset();
+        this.animationId = requestAnimationFrame(animate);
+        return;
+      }
       if (this.draftSplash?.mode === 'replay' || (this.approachView?.open && !this.slowFrameOk)) {
         meter?.reset();
         this.animationId = requestAnimationFrame(animate);
         return;
       }
 
-      // Headless harnesses (scripts/viewer_snapshot.py) render frames far
-      // slower than realtime and opt out of the stalled-tab guard.
-      if (this.isInitialized && (deltaTime < 1 || this.slowFrameOk)) {
+      // At rest only ambient effects (exhaust, stars) still move. Limit
+      // those draws on mobile, including a live wait at a checkpoint.
+      // Clock advances, controls, metrics and capture runs stay responsive.
+      const clock = this.timeController;
+      if (this.scene.gfx.mobile && !meter && !this.slowFrameOk && (!clock.isPlaying || clock.buffering) &&
+          this.currentState && this.scene.currentTime === clock.currentTime && !this.pendingEvidenceFocus &&
+          timestamp - this.lastInteraction > 750 && timestamp - lastDraw < 65) {
+        this.animationId = requestAnimationFrame(animate);
+        return;
+      }
+      lastDraw = timestamp;
+      if (this.isInitialized) {
         // Update time. Live follow-head tracks the newest frame instead of
         // free-running (which would auto-pause at the still-growing end).
         if (this.live?.started && this.live.follow && !this.live.ended && this.timeController.isPlaying) {
@@ -661,9 +711,11 @@ class BattleVisualizer {
         }
         this.updateRelayObjectiveHud(currentPlaybackTime);
         if (this.pendingEvidenceFocus) {
-          this.cameraController.focusOnShip(this.pendingEvidenceFocus, this.currentState.ships);
-          this.cameraController.setMode('orbit', this.pendingEvidenceFocus);
+          const id = this.pendingEvidenceFocus;
           this.pendingEvidenceFocus = null;
+          if (this.mobile.active && this.selectedShipId !== id) {
+            this.selectShip(id, { keepDecision: this.decisions.open });
+          } else this.trackShip(id);
         }
         const burn = this.cameraController.burnView;
         const firstBurnFrame = burn && !burn.last;
@@ -705,13 +757,11 @@ class BattleVisualizer {
 
         // Spawn hit effects when projectiles visually reach their targets
         // (based on extrapolated travel time, not recording event timestamps)
-        const visualImpacts = this.loader.getVisualImpacts(Math.max(this.lastHitEventTime, currentPlaybackTime - 6), currentPlaybackTime);
-        for (const impact of visualImpacts) {
-          this.scene.spawnHitEffect(
-            impact.impact_position,
-            impact.kinetic_energy_gj,
-            impact.timestamp
-          );
+        if (!this.scene.damageFX.ownsImpacts()) {
+          const since = Math.max(this.lastHitEventTime, currentPlaybackTime - 6);
+          for (const impact of this.loader.getVisualImpacts(since, currentPlaybackTime)) {
+            this.scene.spawnHitEffect(impact.impact_position, impact.kinetic_energy_gj, impact.timestamp);
+          }
         }
         this.lastHitEventTime = currentPlaybackTime;
 
@@ -757,8 +807,11 @@ class BattleVisualizer {
       if (shaking) this.cameraController.removeShake();
       meter?.frame(timestamp);
       if (this.isInitialized && !this.scene.cleanView) {
-        this.contacts.update(this.scene, this.currentState?.ships, this.selectedShipId);
-        this.offscreen?.update(this.scene, this.currentState?.ships, this.loader.ships, this.selectedShipId);
+        const inbound = this.contacts.update(this.scene, this.currentState?.ships, this.selectedShipId);
+        this.offscreen?.update(this.scene, this.currentState?.ships, this.loader.ships, this.selectedShipId, inbound);
+        if (this.mobile.active && this.selectedShipId) {
+          this.mobile.updateFocus(this.currentState?.ships[this.selectedShipId], this.scene.currentTime, inbound);
+        }
         this.directorChip?.update(this.cameraController.directorState());
       }
 
@@ -803,6 +856,7 @@ class BattleVisualizer {
     document.getElementById('liveFleetsBtn')?.addEventListener('click', () => this.showDraftRecap());
     this.elements.liveStatusText?.addEventListener('click', () => {
       if (this.live?.ended && this.live.endShown) this.showEndCard();
+      else if (this.mobile.active) this.mobile.show(this.mobile.panel === 'view' ? '' : 'view');
     });
   }
 
@@ -817,8 +871,13 @@ class BattleVisualizer {
     const now = performance.now();
     if (!fresh && this._frameAt && now - this._frameAt < 500) return this._frame;
     this._frameAt = now;
-    const width = window.innerWidth || 1;
-    this._frame = freeViewFrame(width, viewInsets(document, width));
+    const width = this.scene.viewport.width;
+    const insets = this.mobile.active ? { left: 0, right: 0 } : viewInsets(document, width);
+    this._frame = freeViewFrame(width, insets);
+    // Orbit controls keep their subject at the screen centre, so the
+    // larger column limits how far its silhouette may extend either way.
+    this._frame.orbitWidth = Math.max(.32, 1 - 2 * Math.max(insets.left, insets.right) / width);
+    if (this.mobile.active && this.scene.viewport.height > width) this._frame.widthShare = 0.88;
     return this._frame;
   }
 
@@ -835,6 +894,7 @@ class BattleVisualizer {
   frameFaction(faction) {
     const cam = this.cameraController;
     if (!cam || !this.currentState) return;
+    if (this.selectedShipId) this.deselectShip();
     if (cam.director.enabled) {
       cam.focusFleet(this.currentState.ships, this.directorFrame(true));
       return;
@@ -911,6 +971,7 @@ class BattleVisualizer {
       bannerUntil: banner ? now + 8000 : 0,
     };
     this.hideFileSelector();
+    this.mobile.resize();
     this.elements.liveHud.classList.remove('hidden');
     // HUD clocks (deliberation timer, delay, retry countdown) tick between polls
     this.live.uiTimer = setInterval(() => this.updateLiveHud(), 500);
@@ -1307,7 +1368,7 @@ class BattleVisualizer {
         : `WAITING FOR THE BATTLE${live.stage ? ` · ${live.stage}` : ''}`;
       dot = 'deciding';
     } else if (deciding && atEdge) {
-      text = `CP${live.checkpoint} · COMMANDERS DECIDING ${formatClock(elapsed)}`;
+      text = `CP${live.checkpoint} · ${this.mobile.active ? '' : 'COMMANDERS '}DECIDING ${formatClock(elapsed)}`;
       dot = 'deciding';
     } else {
       text = `LIVE · T+${Math.round(current)}s`;
@@ -1317,18 +1378,21 @@ class BattleVisualizer {
     }
     if (live.bannerUntil > now) text = `${live.banner} · ${text}`;
     if (this.elements.liveStatusText.textContent !== text) this.elements.liveStatusText.textContent = text;
-    this.elements.liveStatusText.classList.toggle('clickable', !!(live.ended && live.endShown));
+    const showResult = live.ended && live.endShown;
+    this.elements.liveStatusText.disabled = !(showResult || this.mobile.active);
+    this.elements.liveStatusText.title = showResult ? 'Show battle results' : this.mobile.active ? 'Live controls' : '';
     const dotClass = `live-dot ${dot}${dot === 'live' ? ' active' : ''}`;
     if (this.elements.liveDot.className !== dotClass) this.elements.liveDot.className = dotClass;
 
     // Delay chip: how far the playhead runs behind the battle server
     const delayEl = document.getElementById('liveDelay');
     if (delayEl) {
-      const show = live.started && !live.ended;
+      const show = live.started && !live.ended && live.connected;
       delayEl.classList.toggle('hidden', !show);
       if (show) {
         const delay = liveDelay(Math.max(live.simTimeS, available), current);
-        const label = !live.follow ? `−${Math.round(delay)}s · PAUSED HEAD`
+        const label = this.mobile.active ? (delay < 2.5 ? 'LIVE EDGE' : `−${Math.round(delay)}s`)
+          : !live.follow ? `−${Math.round(delay)}s · PAUSED HEAD`
           : live.paceState === 'catching-up' ? `⏩ −${Math.round(delay)}s`
             : delay < 2.5 ? 'AT LIVE EDGE' : `DELAY −${Math.round(delay)}s`;
         if (delayEl.textContent !== label) delayEl.textContent = label;
@@ -1538,7 +1602,9 @@ class BattleVisualizer {
    * Update battle info in header
    */
   updateBattleInfo() {
-    this.elements.battleName.textContent = this.loader.metadata.battleName || 'FLEET ENGAGEMENT';
+    const title = this.loader.metadata.battleName;
+    const short = this.demoName && (title === 'Battle' || title?.length > 40);
+    this.elements.battleName.textContent = short ? this.demoName : title || 'FLEET ENGAGEMENT';
     fitBattleTitle(this.elements.battleName, this.elements.battleName.textContent);   // one line + tooltip
     this.elements.totalTime.textContent = this.formatTime(this.loader.duration);
   }
@@ -1582,17 +1648,17 @@ class BattleVisualizer {
   /**
    * Select a ship
    */
-  selectShip(shipId) {
+  selectShip(shipId, { keepDecision = false } = {}) {
     // Update selection state
     this.selectedShipId = shipId;
-    this.decisions.selectShip(shipId);
+    if (!keepDecision) this.decisions.selectShip(shipId);
 
     // Update ship list UI
     this.registry.select(shipId);
 
     // Show telemetry panel
     this.elements.shipTelemetry.classList.remove('hidden');
-    if (!this.decisions.open) this.mobile?.show('info');
+    this.mobile.selectionChanged();
 
     // Update telemetry header
     const shipInfo = this.loader.ships[shipId];
@@ -1609,10 +1675,18 @@ class BattleVisualizer {
       ? 'var(--alpha-primary)'
       : 'var(--beta-primary)';
 
-    // Focus camera on ship
+    // A deep link or a tap while leaving the approach can precede the
+    // first interpolated pose. Frame it as soon as the ship has a position.
+    this.pendingEvidenceFocus = null;
     if (this.currentState?.ships[shipId]) {
-      this.cameraController.focusOnShip(shipId, this.currentState.ships);
-    }
+      this.trackShip(shipId, this.cameraController.mode === 'follow' ? 'follow' : 'orbit');
+    } else this.pendingEvidenceFocus = shipId;
+  }
+
+  trackShip(shipId, mode = 'orbit') {
+    if (!this.currentState?.ships[shipId]) return;
+    this.cameraController.focusOnShip(shipId, this.currentState.ships, this.directorFrame(true).orbitWidth);
+    this.setCameraMode(mode, shipId);
   }
 
   /**
@@ -1620,8 +1694,9 @@ class BattleVisualizer {
    */
   deselectShip() {
     this.selectedShipId = null;
+    this.pendingEvidenceFocus = null;
     this.elements.shipTelemetry.classList.add('hidden');
-    this.mobile?.changed('info', false);
+    this.mobile.selectionChanged();
 
     this.registry.select(null);
 
@@ -1646,7 +1721,6 @@ class BattleVisualizer {
     const cue = i >= 0 ? cues[(i + 1) % cues.length] : cues.find(c => c.t >= t) || cues[0];
     this.setLiveFollow(false);
     this.deselectShip();
-    this.pendingEvidenceFocus = null;
     this.needsFleetFraming = false;
     this.cameraController.focusBurn({ ...cue, burnFrame });
     const tr = fx.timeline.torpedoes.get(cue.id);
@@ -1674,6 +1748,7 @@ class BattleVisualizer {
     this.scene.cleanView = on;
     document.getElementById('app').classList.toggle('clean-view', on);
     this._frameAt = 0;
+    if (this.mobile.active) this.resizeBattleView();
   }
 
   /**
@@ -2050,14 +2125,14 @@ class BattleVisualizer {
   /**
    * Set camera mode
    */
-  setCameraMode(mode) {
+  setCameraMode(mode, shipId = this.selectedShipId) {
     // Update buttons
     this.elements.followBtn.classList.toggle('active', mode === 'follow');
     this.elements.orbitBtn.classList.toggle('active', mode === 'orbit');
     this.elements.freeBtn.classList.toggle('active', mode === 'free');
 
     // Set camera mode
-    this.cameraController.setMode(mode, this.selectedShipId);
+    this.cameraController.setMode(mode, shipId);
   }
 
   /**
@@ -2396,6 +2471,7 @@ class BattleVisualizer {
 
   // Loading helpers
   showLoading() {
+    this.setLoadingProgress(5);
     this.elements.loading.classList.remove('hidden');
   }
 
@@ -2411,10 +2487,6 @@ class BattleVisualizer {
     this.elements.loadingProgress.style.width = `${percent}%`;
   }
 
-  showFileSelector() {
-    this.elements.fileSelector.classList.remove('hidden');
-  }
-
   hideFileSelector() {
     this.elements.fileSelector.classList.add('hidden');
   }
@@ -2424,11 +2496,23 @@ class BattleVisualizer {
    */
   resetAndShowFileSelector() {
     this.teardownBattle();
-    if (import.meta.env?.MODE === 'pages') {
+    const params = new URLSearchParams(location.search);
+    if (HOSTED || params.has('demo') || params.has('live') || params.has('recording')) {
       // Don't carry a demo's camera and time into a user-selected file.
       window.history.replaceState(null, '', window.location.pathname);
     }
-    this.showFileSelector();
+    showFileSelector();
+  }
+
+  disposeScene() {
+    // OrbitControls can outlive a replay through its document listeners.
+    // Unsubscribe first or it keeps the camera, scene and entire trace alive.
+    this.cameraController?.dispose();
+    this.scene?.controls.removeEventListener('change', this.wakeDisplay);
+    this.scene?.dispose();
+    this.scene = null;
+    this.cameraController = null;
+    this.tracks = null;
   }
 
   /**
@@ -2436,9 +2520,12 @@ class BattleVisualizer {
    * Shared by the file selector reset and a live battle switch.
    */
   teardownBattle() {
+    this.graphicsLost = false;
+    document.getElementById('graphicsNotice').classList.add('hidden');
     if (this.scene) this.setCleanView(false);
+    if (this.hullInspector.open) this.hullInspector.root.close();
     this.decisions.setOpen(false);
-    this.approachView?.setOpen(false);
+    this.approachView?.setData(null);
     this._lastRelayState = null;
     document.getElementById('approachBtn')?.classList.add('hidden');
     document.getElementById('relayBadge')?.classList.add('hidden');
@@ -2467,12 +2554,17 @@ class BattleVisualizer {
 
     // Tear down the scene: ships, effects, tracks, render targets,
     // listeners and the renderer (the next load builds a fresh one)
-    this.scene?.dispose();
+    this.disposeScene();
 
     // Reset state
     this.isInitialized = false;
     this.mobile.resize();
     this.contacts.clear();
+    // Drop the old trace and renderer before inflating the next recording.
+    // Disposing GPU buffers alone leaves the camera and tracks holding the
+    // entire scene and simulation graph reachable while in the archive.
+    this.timeController = null;
+    this.loader = null;
     document.getElementById('viewControls').classList.add('hidden');
     this.selectedShipId = null;
     this.lastTime = 0;
@@ -2512,9 +2604,14 @@ class BattleVisualizer {
   }
 }
 
-// Initialize on load
-const visualizer = new BattleVisualizer();
-visualizer.init();
-
-// Exposed for automation (Playwright verification, headless snapshot capture)
-window.visualizer = visualizer;
+// In the single-file build the module is evaluated with the archive.
+// Wait for the first recording to mount the battle controls in both builds.
+let visualizer;
+export function getVisualizer() {
+  if (!visualizer) {
+    visualizer = new BattleVisualizer();
+    visualizer.init();
+    window.visualizer = visualizer;   // browser checks and snapshot capture
+  }
+  return visualizer;
+}

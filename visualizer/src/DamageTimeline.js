@@ -954,14 +954,19 @@ export function hullWearAt(timeline, shipId, now, st = null, out = {}) {
   return out;
 }
 
+/** Latest impact in the recording at the playhead. Ignore incidental marks. */
+export function lastImpactAt(sd, now) {
+  const marks = sd?.marks;
+  if (!marks) return null;
+  for (let i = marksUpTo(marks, now) - 1; i >= 0; i--) {
+    if (marks[i].kind === 'slug' || marks[i].kind === 'torpedo') return marks[i];
+  }
+  return null;
+}
+
 /** Time of the latest slug or torpedo hit on a ship at or before `now` (-Infinity if none). */
 export function lastHitAt(sd, now) {
-  const marks = sd?.marks;
-  if (!marks) return -Infinity;
-  for (let i = marksUpTo(marks, now) - 1; i >= 0; i--) {
-    if (marks[i].kind === 'slug' || marks[i].kind === 'torpedo') return marks[i].t;
-  }
-  return -Infinity;
+  return lastImpactAt(sd, now)?.t ?? -Infinity;
 }
 
 /** Severity, aim and vent parameters (all seeded, no Math.random). */

@@ -5,6 +5,7 @@ import { BattleLoader } from '../src/BattleLoader.js';
 import { Projectiles } from '../src/render/Projectiles.js';
 import { shotBarrel, assignBarrels, TWIN_BARREL_X } from '../src/render/WeaponTimeline.js';
 import { shipEventIndex, updateHullDetails } from '../src/render/HullRigs.js';
+import { coilCharge, MUZZLE_LOOK } from '../src/render/GunLooks.js';
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 const shot = (t, ship, slot, extra = {}) => ({
@@ -123,4 +124,59 @@ test('only the barrel that fired recoils, as a pure function of battle time', ()
   pose(30); pose(2);
   assert.deepEqual(pose(11.06), again);
   assert.deepEqual(pose(20), [0, 0, 0]);
+});
+
+test('the charge peak travels from breech to bore before the flash in every gun class', () => {
+  const drive = new THREE.Vector4();
+  for (const { charge, ionize } of MUZZLE_LOOK) {
+    assert.ok(charge > ionize && charge >= 0.5);
+    const power = u => coilCharge((u - 1) * charge, charge, drive).toArray();
+    assert.deepEqual(power(0), [0, 0, 0, 0]);
+    for (const [i, t] of [0.23, 0.46, 0.67, 0.98].entries()) {
+      const bands = power(t);
+      assert.equal(bands.indexOf(Math.max(...bands)), i);
+    }
+    assert.ok(power(1.05).every(p => p > 0));
+    assert.deepEqual(power(2), [0, 0, 0, 0]);
+  }
+});
+
+test('only the recorded barrel charges, follows the turret and clears on a seek or live update', () => {
+  const loader = recording([shot(10, 'alpha', 'weapon_1', { barrel: 1 })]);
+  const fx = renderer(), ship = fx.manager.ships.get('alpha');
+  const rig = ship.userData.gunTurrets[0];
+  ship.add(rig.mount);
+  const coils = () => ({ drive: new THREE.Vector4(0, 0, 0, 0), radius: 0.05, offsets: [-0.48, -0.3, -0.12] });
+  for (const barrel of rig.barrels) barrel.userData.coils = coils();
+  const [a, b] = rig.barrels.map(barrel => barrel.userData.coils.drive);
+  const spinal = coils();
+  ship.userData.spinalCoils = spinal;
+  try {
+    rig.yaw.rotation.y = 0.4;
+    fx.update(loader, 9.35);
+    const early = b.toArray();
+    assert.ok(early[0] > 0 && early[1] === 0 && early[3] === 0);
+    assert.equal(a.lengthSq() + spinal.drive.lengthSq(), 0);
+    near(rig.yaw.rotation.y, 0.4);
+    const center = rig.barrels[1].localToWorld(new THREE.Vector3(0, 0, 1.4 * rig.s - 0.48));
+    near(new THREE.Vector3().fromBufferAttribute(fx.flashes.geometry.attributes.aCenter, 0).distanceTo(center), 0);
+    fx.update(loader, 9.92);
+    assert.ok(b.w > 0.8);
+    fx.update(loader, 22);
+    assert.equal(b.lengthSq(), 0);
+    fx.update(loader, 9.35);
+    assert.deepEqual(b.toArray(), early);
+    ship.userData.dyingNow = true;
+    fx.update(loader, 9.35);
+    assert.equal(b.lengthSq(), 0);
+    ship.userData.dyingNow = false;
+    fx.update(loader, 13.85);
+    assert.equal(spinal.drive.lengthSq(), 0);
+    loader.events.push(shot(14, 'alpha', 'weapon_0', { weapon_name: 'Siege Coiler' }));
+    fx.update(loader, 13.85);
+    assert.ok(spinal.drive.w > 0);
+    assert.equal(a.lengthSq() + b.lengthSq(), 0);
+    fx.clear();
+    assert.equal(spinal.drive.lengthSq(), 0);
+  } finally { fx.dispose(); }
 });

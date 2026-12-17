@@ -20,15 +20,18 @@ export function isGzipBytes(bytes) {
   return u8.length >= 2 && u8[0] === GZIP_MAGIC_0 && u8[1] === GZIP_MAGIC_1;
 }
 
-/** Inflate gzip bytes to a Uint8Array (browser DecompressionStream). */
-export async function inflateGzip(bytes) {
+function inflateStream(blob) {
   if (typeof DecompressionStream === 'undefined') {
     throw new Error('This browser cannot open compressed (.json.gz) recordings: no '
       + 'DecompressionStream. Use a current Chrome/Firefox/Safari, or gunzip the file '
       + 'and open the .json');
   }
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  return blob.stream().pipeThrough(new DecompressionStream('gzip'));
+}
+
+/** Inflate gzip bytes to a Uint8Array (browser DecompressionStream). */
+export async function inflateGzip(bytes) {
+  return new Uint8Array(await new Response(inflateStream(new Blob([bytes]))).arrayBuffer());
 }
 
 /** Recording bytes (plain or gzip) -> JSON text. */
@@ -49,10 +52,14 @@ export async function fetchRecording(url, init = undefined) {
   if (!response.ok) {
     throw new Error(`Failed to load recording: HTTP ${response.status} ${response.statusText || ''}`.trim());
   }
-  return parseRecordingBytes(await response.arrayBuffer());
+  return readRecordingFile(await response.blob());
 }
 
 /** Parse a recording File / Blob picked or dropped by the user. */
 export async function readRecordingFile(file) {
-  return parseRecordingBytes(await file.arrayBuffer());
+  // Only inspect the header in JS. Let the browser consume the stream
+  // directly, without retaining a full inflated Uint8Array alongside the
+  // JSON string and the parsed battle on a memory-constrained device.
+  const header = await file.slice(0, 2).arrayBuffer();
+  return new Response(isGzipBytes(header) ? inflateStream(file) : file).json();
 }

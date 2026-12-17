@@ -399,7 +399,7 @@ test('coilgun muzzle emits pre-fire coil charge and lingering magnetic plasma ex
     return n;
   };
   try {
-    fx.update(loader, 1.70); // before charge window (spinal charge = 0.18s)
+    fx.update(loader, 1.70); // coils are winding up, before the final 0.18 s tip glint
     assert.equal(cloudCount(), 0);
     fx.update(loader, 1.94); // inside pre-fire charge window (-0.06s)
     assert.ok(fx.flashes.count > 0, 'pre-fire magnetic charge draws glow nodes');

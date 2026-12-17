@@ -66,11 +66,27 @@ test('a picked/dropped file loads in either format', async () => {
   assert.deepEqual(await readRecordingFile(new Blob([plainBytes])), expected);
 });
 
+test('a picked gzip file only needs a two-byte header and the inflation stream', async () => {
+  const file = new Blob([gzBytes]);
+  const recording = {
+    slice(start, end) {
+      assert.deepEqual([start, end], [0, 2]);
+      return file.slice(start, end);
+    },
+    stream: () => file.stream(),
+    arrayBuffer: () => assert.fail('requested the whole recording')
+  };
+  assert.deepEqual(await readRecordingFile(recording), expected);
+  await assert.rejects(readRecordingFile(new Blob([gzBytes.slice(0, -6)])));
+});
+
 test('no DecompressionStream: a clear error for gzip, plain still loads', async () => {
   const real = globalThis.DecompressionStream;
   try {
     globalThis.DecompressionStream = undefined;
     await assert.rejects(parseRecordingBytes(gzBytes), /DecompressionStream/);
+    await assert.rejects(readRecordingFile(new Blob([gzBytes])), /DecompressionStream/);
+    assert.deepEqual(await readRecordingFile(new Blob([plainBytes])), expected);
     assert.deepEqual(await parseRecordingBytes(plainBytes), expected);
   } finally {
     globalThis.DecompressionStream = real;

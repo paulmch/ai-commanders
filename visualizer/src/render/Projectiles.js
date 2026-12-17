@@ -5,10 +5,12 @@ import { WeaponRibbons, WeaponFlashes, WeaponMarkers, TorpedoBodies, MotorPlumes
 import { TargetingLines } from './TargetingLines.js';
 import {
   WeaponTimeline, makeSample, sampleTrack, seedFor, tracerLength, bellHeatAt,
-  missOpacity, beamPulse, torpedoPower, ION_LIFE, IMPACT_LIFE, OWNED_MOMENTS, TWIN_BARREL_X,
+  missOpacity, beamPulse, torpedoPower, ION_LIFE, IMPACT_LIFE, OWNED_MOMENTS, TWIN_BARREL_X, TURRET_MUZZLE_Z,
   spinalMuzzleInto, dudSkims, TERMINAL_BEND_S, torpedoMissOpacity
 } from './WeaponTimeline.js';
-import { SLUG_LOOK, MUZZLE_LOOK, MUZZLE_CHARGE_MAX, muzzlePop, muzzleCharge, plasmaDriftFactor, POP_LIGHTS } from './GunLooks.js';
+import {
+  SLUG_LOOK, MUZZLE_LOOK, MUZZLE_CHARGE_MAX, COIL_AFTERGLOW, muzzlePop, muzzleCharge, coilCharge, plasmaDriftFactor, POP_LIGHTS
+} from './GunLooks.js';
 import { washAt } from '../DamageTimeline.js';
 import {
   RCS_LAYOUT, ENGINE, PULSE, JET_COUNT, attitudeAt, jetLevels, makePulses, pulsesAt, tickAt
@@ -78,6 +80,7 @@ export class Projectiles {
     this.jetLv = new Float32Array(JET_COUNT);
     this.timeline = null;
     this.time = 0;
+    this.charged = [];
     // Muzzle light pops: the strongest flashes of the frame borrow a pool
     // light each (picked from battle time alone, released when none fire)
     this.pops = Array.from({ length: POP_LIGHTS }, () => ({ w: 0, pos: new THREE.Vector3(), reach: 0, light: null }));
@@ -124,6 +127,7 @@ export class Projectiles {
   update(loader, time) {
     this.prepare(loader);
     this.time = time;
+    this.clearCharges();
     // Close-up context for the wakes: orbit target and distance
     const ctl = this.manager.controls;
     this.viewDist = ctl ? this.manager.camera.position.distanceTo(ctl.target) : Infinity;
@@ -454,7 +458,7 @@ export class Projectiles {
       const pitch = THREE.MathUtils.clamp(Math.atan2(v.y, Math.hypot(v.x, v.z)), -GUN_DEPRESSION_DEG * Math.PI / 180, Math.PI / 2);
       out.dir.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
       // mount > yaw (0, .2s, 0) > pitch (0, .32s, .15s) > barrel tip 1.4s
-      out.pos.set(0.15 * s * Math.sin(yaw), 0.52 * s, 0.15 * s * Math.cos(yaw)).addScaledVector(out.dir, 1.4 * s);
+      out.pos.set(0.15 * s * Math.sin(yaw), 0.52 * s, 0.15 * s * Math.cos(yaw)).addScaledVector(out.dir, TURRET_MUZZLE_Z * s);
       // Twin turret: from the barrel that fired (recorded, else alternating)
       if (rig.barrels?.length === 2) {
         const bx = TWIN_BARREL_X[shot.barrel === 1 ? 1 : 0] * s;
@@ -568,7 +572,10 @@ export class Projectiles {
     tr.bodyIndex = -1;
     tr.drawScale = tk;
     tr.detail = THREE.MathUtils.smoothstep(bodyPx, 12, 38);
-    if (mf > 0.3) {
+    // The full marker already represents tiny rounds. Keep the actual
+    // model during separation, in clean shots and as the marker fades.
+    const separating = tr.launch && time < tr.ignitionAt + 1;
+    if (mf > 0.3 && (bodyPx > 8 || separating || this.manager.cleanView)) {
       const heat = bodyPx > 4 ? bellHeatAt(tr, st, tick) : 0;
       tr.bodyIndex = this.bodies.add(this.a, this.bodyQ, gx, gy, tk, heat, power > 0 ? 0.5 + 0.5 * thr : 0);
     }
@@ -919,11 +926,39 @@ export class Projectiles {
     return out.copy(this.axis).multiplyScalar(0.11).addScaledVector(this.dir, -r);
   }
 
+  // Reset only the barrels we actually lit. A seek past the entire shot,
+  // including when the ship disappears, must leave no residual emission.
+  clearCharges() {
+    for (const drive of this.charged) drive.setScalar(0);
+    this.charged.length = 0;
+  }
+
+  charge(coils, age, duration, k, seed) {
+    const { drive, radius, offsets } = coils;
+    coilCharge(age, duration, drive);
+    this.charged.push(drive);
+    if (age >= 0) return;
+    // Soft spill in the existing flash batch, even with mobile bloom off.
+    // Cap the pixel floor in barrel radii so distant salvos fade away.
+    const r = radius * k;
+    const pixel = this.pixelAt(this.a);
+    const halo = Math.min(9 * r, Math.max(2.35 * r, pixel * 6));
+    const gain = 0.38 + 1.18 * Math.min(1, pixel * 3 / r);
+    for (let i = 0; i < offsets.length; i++) {
+      const power = drive.getComponent(i);
+      if (power < 0.02) continue;
+      this.b.copy(this.a).addScaledVector(this.dir, offsets[i] * k);
+      this.flashes.add(this.b, this.dir, halo, gain * power, 4, seed);
+    }
+    if (drive.w > 0) this.flashes.add(this.a, this.dir, halo, 0.8 * gain * drive.w, 4, seed);
+  }
+
   muzzle(m, age) {
     const cls = m.cls ?? (m.spinal ? 2 : 0), look = MUZZLE_LOOK[cls] || MUZZLE_LOOK[0];
     if (age < -look.charge || age > look.cloudLife) return;
     const ship = this.manager.ships.get(m.ship);
-    if (!ship?.visible) return;
+    if (!ship?.visible || (age < 0 && (ship.userData.dyingNow || this.manager.destroyedShips?.has(m.ship)))) return;
+    const hk = this.shipK(ship);
     // Hull kits can supply an exact mount without coupling this module to a
     // particular hull revision. Otherwise the firing turret (by weapon slot)
     // or the spinal mount, at the same muzzle the round is lifted from.
@@ -934,44 +969,50 @@ export class Projectiles {
       this.dir.copy(Z).applyQuaternion(this.q);
     } else {
       const mz = this.shotMuzzle(m, ship);
-      this.a.copy(mz.pos).multiplyScalar(this.shipK(ship)).applyQuaternion(ship.quaternion).add(ship.position);
+      this.a.copy(mz.pos).multiplyScalar(hk).applyQuaternion(ship.quaternion).add(ship.position);
       this.dir.copy(mz.dir).applyQuaternion(ship.quaternion);
-      // The firing turret holds the shot's bearing through charge and flash;
-      // its angles come from the recording, never from the rig's own slew.
+      // Let the turret finish slewing during buildup. Only hold the launch
+      // bearing through the final glint and the discharge.
       const rig = mz.rig;
-      if (rig?.yaw && rig.pitch && age <= MUZZLE_LIFE) {
+      if (rig?.yaw && rig.pitch && age >= -look.ionize && age <= MUZZLE_LIFE) {
         rig.yawAngle = mz.yaw; rig.pitchAngle = mz.pitch;
         rig.yaw.rotation.y = mz.yaw; rig.pitch.rotation.x = -mz.pitch;
       }
+      if (age < COIL_AFTERGLOW) {
+        const barrel = rig?.barrels?.[m.barrel];
+        const coils = rig ? barrel?.userData.coils : ship.userData.spinalCoils;
+        if (coils) {
+          if (age < 0) {
+            // Follow the displayed metal, including a previous round's
+            // recoil. The flash and slug still use the recorded launch ray.
+            if (barrel) {
+              barrel.localToWorld(this.a.set(0, 0, TURRET_MUZZLE_Z * rig.s));
+              this.dir.copy(Z).transformDirection(barrel.matrixWorld);
+            } else this.dir.copy(Z).applyQuaternion(ship.quaternion);
+          }
+          this.charge(coils, age, look.charge, hk, m.seed);
+        }
+      }
     }
+    if (age < -look.ionize) return;
     // Coil discharge sized to the hull: the plume that fits a dreadnought
     // turret would swallow a frigate's whole beam.
     const hullK = THREE.MathUtils.clamp((ship.userData.size?.width || 5.6) / 5.6, 0.4, 1);
-    const hk = this.shipK(ship);   // kit units -> scene km at the hull's draw scale
-    const k = look.size * hullK * hk;
+    // A broad plume reads at fleet distance. At macro range keep the
+    // discharge tight enough to see the other barrel and the recoil.
+    const size = look.size * hullK * hk;
+    const camera = this.manager.camera;
+    const heightShare = 0.5 * size * camera.projectionMatrix.elements[5] / Math.max(camera.near, camera.position.distanceTo(this.a));
+    const macro = THREE.MathUtils.smoothstep(heightShare, 0.085, 0.32);
+    const k = size * (1 - macro * (cls >= 2 ? 0.49 : 0.32));
 
-    // Phase 1: brief pre-fire electromagnetic coil charge racing down the bore
+    // Phase 1: the charge reaches the crown just before release.
     if (age < 0) {
-      const u = muzzleCharge(age, look.charge);
+      const u = muzzleCharge(age, look.ionize);
       if (u <= 0) return;
-      const flick = 0.84 + 0.16 * Math.sin(this.time * 95 + m.seed * 61);
-      const boreLen = k * (cls >= 2 ? 1.25 : 0.85);
-      // Glowing electromagnetic flux ring & plasma pre-ionization at muzzle tip
-      this.flashes.add(this.a, this.dir, k * (0.14 + 0.26 * u), 0.75 * u * flick, 0, m.seed);
-      this.flashes.add(this.a, this.dir, k * (0.20 + 0.34 * u), 0.95 * u * flick, 5, m.seed);
-      this.flashes.add(this.a, this.dir, k * (0.24 + 0.36 * u), 0.55 * u * flick, 7.06, m.seed);
-      // Surging bore-charge ribbon + coil nodes slightly forward/around the rails
-      this.b.copy(this.a).addScaledVector(this.dir, -boreLen * (1 - u * 0.7));
-      this.ribbons.add(this.a, this.b, k * 0.08 * (0.5 + 0.5 * u), 1.15 * u * flick, 0, m.seed, cls, cls);
-      const nodes = cls >= 2 ? 4 : 2;
-      for (let i = 0; i < nodes; i++) {
-        const frac = ((i + 0.35) / nodes) * (1 - u * 0.75);
-        this.b.copy(this.a).addScaledVector(this.dir, -boreLen * frac);
-        this.flashes.add(this.b, this.dir, k * (0.16 + 0.18 * u), 0.75 * u * flick, 5, (m.seed + i * 0.19) % 1);
-      }
-      if (cls >= 2) {
-        this.offerPop(this.a, 0.22 * u * flick * look.light, look.reach * 0.75 * hullK, hk);
-      }
+      this.flashes.add(this.a, this.dir, k * (0.42 - 0.19 * u), 0.55 * u, 0, m.seed);
+      this.flashes.add(this.a, this.dir, k * (0.24 + 0.31 * u), 0.3 * u * u, 7.06, m.seed);
+      this.offerPop(this.a, 0.04 * u * look.light, look.reach * 0.75 * hullK, hk);
       return;
     }
 
@@ -998,7 +1039,7 @@ export class Projectiles {
         this.b.copy(this.a).addScaledVector(this.dir, k * (1.0 + age * 12));
         this.flashes.add(this.b, this.dir, k * (0.08 + age * 2.4), 0.7 * f * f, 0, m.seed + 0.43);
       }
-      this.offerPop(this.a, muzzlePop(age, MUZZLE_LIFE) * look.light, look.reach * hullK, hk);
+      this.offerPop(this.a, muzzlePop(age, MUZZLE_LIFE) * look.light * (1 - 0.82 * macro), look.reach * hullK, hk);
     }
 
     // Phase 3: Expanse-style magnetic plasma exhaust cloud billowing forward
@@ -1019,14 +1060,17 @@ export class Projectiles {
       this.s1.z += (sp[2] + sv[2] * age - hp[2]) * SCALE;
     }
 
+    // At arm's length the additive exhaust puffs can stack into a white
+    // disc. Keep their drift, but narrow the cone and let the tracer lead.
     const cloudK = k * look.cloudSize;
-    const birth = THREE.MathUtils.smoothstep(age, 0, 0.035);
+    const puffK = cloudK * (1 - 0.26 * macro);
+    const birth = THREE.MathUtils.smoothstep(age, 0, 0.035) * (1 - 0.69 * macro);
     // 3a. Forward bore plasma exhaust cone (plus soft cohesive core halo)
     const coreU = age / look.cloudLife;
     const drift = plasmaDriftFactor(age, 2.5);
     const coreDist = cloudK * 3.1 * drift;
     this.b.copy(this.s1).addScaledVector(this.dir, coreDist + cloudK * 0.18);
-    this.flashes.add(this.b, this.dir, cloudK * (0.28 + 0.95 * Math.pow(coreU, 0.52)),
+    this.flashes.add(this.b, this.dir, puffK * (0.28 + 0.95 * Math.pow(coreU, 0.52)),
       0.34 * birth * Math.pow(1 - coreU, 1.45), 7 + Math.min(0.98, Math.pow(coreU, 0.62)), (m.seed + 0.77) % 1);
     for (let i = 0; i < look.puffs; i++) {
       const r0 = random(m.seed + 1.13, i * 3 + 1);
@@ -1043,7 +1087,7 @@ export class Projectiles {
         .addScaledVector(this.dir, dist + cloudK * 0.14)
         .addScaledVector(this.t1, Math.cos(ang) * lat)
         .addScaledVector(this.t2, Math.sin(ang) * lat);
-      const rad = cloudK * (0.16 + 0.58 * Math.pow(u, 0.55)) * (0.78 + 0.52 * r0);
+      const rad = puffK * (0.16 + 0.58 * Math.pow(u, 0.55)) * (0.78 + 0.52 * r0);
       const fade = birth * Math.pow(1 - u, 1.55);
       const cool = Math.min(0.98, Math.pow(u, 0.68) * (0.84 + 0.24 * r2));
       this.flashes.add(this.b, this.dir, rad, 0.42 * fade * (0.8 + 0.35 * (1 - r1)), 7 + cool, (m.seed + i * 0.137) % 1);
@@ -1082,7 +1126,7 @@ export class Projectiles {
             .addScaledVector(this.s3, dist + cloudK * 0.08)
             .addScaledVector(perpA, Math.cos(ang) * spread)
             .addScaledVector(this.dir, Math.sin(ang) * spread * 0.65);
-          const rad = cloudK * (0.11 + 0.40 * Math.pow(u, 0.55)) * (0.75 + 0.45 * r0);
+          const rad = puffK * (0.11 + 0.40 * Math.pow(u, 0.55)) * (0.75 + 0.45 * r0);
           const fade = birth * Math.pow(1 - u, 1.6);
           const cool = Math.min(0.98, Math.pow(u, 0.65) * (0.86 + 0.22 * r2));
           this.flashes.add(this.b, this.s3, rad, 0.38 * fade, 7 + cool, (m.seed + 0.5 + idx * 0.113) % 1);
@@ -1441,6 +1485,7 @@ export class Projectiles {
   }
 
   clear() {
+    this.clearCharges();
     this.releasePops();
     this.trace = null; this.timeline = null;
     this.events = null; this.slugs = null; this.torpedoes = null; this.beams = null;

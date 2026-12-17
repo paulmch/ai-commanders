@@ -228,6 +228,26 @@ function fireGeom() { return _fireGeom || (_fireGeom = new THREE.IcosahedronGeom
 function smallFireGeom() { return _smallFireGeom || (_smallFireGeom = new THREE.IcosahedronGeometry(1, 14)); }
 function shellGeom() { return _shellGeom || (_shellGeom = new THREE.IcosahedronGeometry(1, 24)); }
 
+// Most blasts in a fleet shot are small enough that the displacement
+// shader was sampling the noise hundreds of times per visible pixel. Keep
+// the same shader, timing and radius, and share the two smaller spheres.
+let distantSphere, mediumSphere;
+
+/** A blast can switch geometries mid-flight. Only its last one is in the scene. */
+export function disposeBlastGeometries() {
+  for (const g of [_fireGeom, _smallFireGeom, _shellGeom, _ejectaGeom, distantSphere, mediumSphere]) {
+    g?.dispose();
+  }
+}
+
+function fitSphere(mesh, pixels, full) {
+  if (!mesh.visible) return;
+  const radius = mesh.scale.x * pixels;
+  mesh.geometry = radius < 10 ? (distantSphere ??= new THREE.IcosahedronGeometry(1, 3))
+    : radius < 36 ? (mediumSphere ??= new THREE.IcosahedronGeometry(1, 8))
+      : full();
+}
+
 function easeOut(t, k = 3) { return 1 - Math.exp(-t * k); }
 
 const _dq = new THREE.Quaternion();
@@ -535,7 +555,8 @@ export class Blast {
     // Fireball
     if (K.fireR > 0) {
       const big = o.kind === 'reactor' || o.kind === 'meltdown';
-      this.fire = new THREE.Mesh(big ? fireGeom() : smallFireGeom(), fireballMaterial());
+      this.fireGeometry = big ? fireGeom : smallFireGeom;
+      this.fire = new THREE.Mesh(this.fireGeometry(), fireballMaterial());
       this.fire.material.uniforms.uSeed.value = this.seed;
       this.fire.material.uniforms.uTurb.value = K.fireTurb;
       this.fire.renderOrder = 35;
@@ -658,6 +679,7 @@ export class Blast {
     if (age > this.duration) return false;
     this.group.visible = true;
     const k = this._place(age);
+    const pixels = (this.ctx.pixelsPerKm?.(this.group.position) ?? Infinity) * k;
 
     // Flash: instant, then fast exponential decay. Up close the sprite
     // would fill the frame with one flat HDR disc, so its footprint is
@@ -665,6 +687,7 @@ export class Blast {
     // the fireball, shell and sparks carry the rest of the blast.
     const f = Math.exp(-age / K.flashFade);
     this.flash.material.opacity = Math.min(1, f * 1.2);
+    this.flash.visible = this.flash.material.opacity * K.flash > 0.001;
     const camPos = this.ctx.camera?.position;
     const cap = camPos ? camPos.distanceTo(this.group.position) * 0.4 / k : Infinity;
     this.flash.scale.setScalar(Math.min(cap, this.flashScale * (1 + age * 1.5)));
@@ -683,6 +706,7 @@ export class Blast {
       u.uIntensity.value = 1.4 * (0.5 + 0.5 * Math.exp(-age / (life * 0.35)));
       u.uTurb.value = K.fireTurb * (0.7 + p * 0.9);
       this.fire.visible = age < life;
+      fitSphere(this.fire, pixels, this.fireGeometry);
     }
     for (const lobe of this.lobes) {
       const t = age - lobe.delay;
@@ -691,6 +715,7 @@ export class Blast {
       const reach = s * K.fireR * easeOut(Math.max(0, t), 1.2);
       lobe.mesh.position.copy(lobe.direction).multiplyScalar(reach * (0.65 + p * 0.8));
       lobe.mesh.scale.setScalar(Math.max(0.001, reach * lobe.size * (1 + p * 0.4)));
+      fitSphere(lobe.mesh, pixels, smallFireGeom);
       const u = lobe.mesh.material.uniforms;
       u.uTime.value = Math.max(0, t) * 1.3;
       u.uHeat.value = 1.05 * Math.pow(1 - p, 0.9);
@@ -716,6 +741,7 @@ export class Blast {
       // the front tears open as it thins out
       this.shell.material.uniforms.uTear.value = 0.42 + 0.3 * p;
       this.shell.visible = p < 1;
+      fitSphere(this.shell, pixels, shellGeom);
     }
     if (this.core) {
       const c = K.core, f = Math.exp(-age / c.life);
@@ -727,6 +753,7 @@ export class Blast {
       const P = K.plasma, p = Math.min(1, age / P.life);
       this.plasma.visible = p < 1;
       this.plasma.scale.setScalar(s * P.r * (0.03 + easeOut(p * 2.4, 1.3)));
+      fitSphere(this.plasma, pixels, shellGeom);
       // violet-white while it is bright, cooling to orange as it fades
       const u = this.plasma.material.uniforms, k = THREE.MathUtils.smoothstep(p, 0.35, 0.9);
       u.uTear.value = 0.3 + 0.35 * p;
@@ -791,6 +818,24 @@ export class Blast {
 // ---------------------------------------------------------------------------
 // Ship destruction: drift (dying hulk) -> reactor breach -> hull breakup
 // ---------------------------------------------------------------------------
+// A tiny shard costs a draw per paint, lamp and hull material. Draw it
+// with its dominant surface in one pass. Keep every plate for a close-up.
+function fragment(mesh) {
+  const { material: plates, geometry } = mesh;
+  if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+  const main = geometry.groups.reduce((a, b) => b.count > a.count ? b : a);
+  return { mesh, plates, dominant: plates[main.materialIndex], radius: geometry.boundingSphere.radius };
+}
+
+function fragmentHeat(piece, pixels, heat, opacity) {
+  const { mesh, plates, dominant, radius } = piece;
+  mesh.material = pixels * radius < 14 ? dominant : plates;
+  for (const m of plates) {
+    m.emissiveIntensity = heat;
+    m.opacity = opacity;
+  }
+}
+
 export class ShipDestruction {
   /**
    * @param {Object} ctx  { scene, tryLight, freeLight, postfx, camera, spawnBlast(o) }
@@ -925,7 +970,7 @@ export class ShipDestruction {
           sec.mesh.quaternion.copy(g.quaternion);
           this.chunkGroup.add(sec.mesh);
           const entry = {
-            mesh: sec.mesh, overlay: sec.overlay, wear: sec.wear, p0: worldCenter, vel, q0: g.quaternion.clone(),
+            ...fragment(sec.mesh), overlay: sec.overlay, wear: sec.wear, p0: worldCenter, vel, q0: g.quaternion.clone(),
             spinAxis, spinRate: 0.05 + 0.2 * rnd(), heat: 0.9 + 0.4 * rnd()
           };
           this.sections.push(entry);
@@ -957,7 +1002,7 @@ export class ShipDestruction {
         c.mesh.quaternion.copy(g.quaternion);
         this.chunkGroup.add(c.mesh);
         this.chunks.push({
-          mesh: c.mesh, p0: worldCenter, vel, q0: g.quaternion.clone(), spinAxis, spinRate: Math.min(spinRate, 3.0),
+          ...fragment(c.mesh), p0: worldCenter, vel, q0: g.quaternion.clone(), spinAxis, spinRate: Math.min(spinRate, 3.0),
           heat: 0.8 + rnd() * 0.8, size: c.size
         });
       }
@@ -1065,6 +1110,7 @@ export class ShipDestruction {
     // hull is drawn round it at the hull's draw scale for this frame
     const k = this._k();
     const centre = _dc.copy(this.wreckOrigin).addScaledVector(this.driftVel, blastAge);
+    const pixels = (this.ctx.pixelsPerKm?.(centre) ?? Infinity) * k;
     this.blastPos.copy(centre).addScaledVector(this.reactorOff, k);
     if (this.chunkGroup) {
       this.chunkGroup.position.copy(centre);
@@ -1085,11 +1131,7 @@ export class ShipDestruction {
       c.mesh.quaternion.copy(c.q0).multiply(q);
       // white-hot edges cool to a dull ember glow over ~10 s
       const heat = c.heat * (0.75 * Math.exp(-blastAge / 1.6) + 0.25 * Math.exp(-blastAge / 6));
-      const mats = Array.isArray(c.mesh.material) ? c.mesh.material : [c.mesh.material];
-      for (const m of mats) {
-        m.emissiveIntensity = heat * 0.22;
-        m.opacity = Math.max(0, fade);
-      }
+      fragmentHeat(c, pixels, heat * 0.22, fade);
     }
     // Big sections: slow tumble, torn edges glow and cool, long linger
     const secFade = blastAge > WRECK_LIFE - 6 ? Math.max(0, (WRECK_LIFE - blastAge) / 6) : 1;
@@ -1098,11 +1140,7 @@ export class ShipDestruction {
       q.setFromAxisAngle(sec.spinAxis, sec.spinRate * blastAge);
       sec.mesh.quaternion.copy(sec.q0).multiply(q);
       const heat = sec.heat * (1.5 * Math.exp(-blastAge / 2.2) + 0.75 * Math.exp(-blastAge / 11));
-      const mats = Array.isArray(sec.mesh.material) ? sec.mesh.material : [sec.mesh.material];
-      for (const m of mats) {
-        m.emissiveIntensity = heat * 0.03;
-        m.opacity = secFade;
-      }
+      fragmentHeat(sec, pixels, heat * 0.03, secFade);
       if (sec.overlay) {
         sec.overlay.material.uniforms.uHeat.value = heat;
         sec.overlay.material.uniforms.uFade.value = secFade;
@@ -1157,8 +1195,7 @@ export class ShipDestruction {
       this.ctx.scene.remove(this.chunkGroup);
       for (const c of [...this.chunks, ...this.sections]) {
         c.mesh.geometry.dispose();
-        const mats = Array.isArray(c.mesh.material) ? c.mesh.material : [c.mesh.material];
-        for (const m of mats) m.dispose();
+        for (const m of c.plates) m.dispose();
         if (c.overlay) { c.overlay.geometry.dispose(); c.overlay.material.dispose(); }
         if (c.wear) { c.wear.geometry.dispose(); c.wear.material.dispose(); }
       }

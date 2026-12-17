@@ -280,3 +280,17 @@ export function getShipClassName(shipType) {
   };
   return names[shipType] || 'UNKNOWN';
 }
+
+// In the kit order rendered by scripts/ship_portraits.mjs. A single image
+// is shared by the draft and the registry, including during live updates.
+const portraitRows = ['corvette', 'frigate', 'destroyer', 'cruiser', 'cruiser_torpedo',
+  'battlecruiser', 'battleship', 'dreadnought', 'dreadnought_siege'];
+
+export function shipPortrait(doc, shipType, cls) {
+  const portrait = doc.createElement('span');
+  portrait.className = cls + ' ship-portrait';
+  portrait.setAttribute('aria-hidden', 'true');
+  const row = portraitRows.indexOf(shipType);
+  if (row >= 0) portrait.style.backgroundPositionY = (row * 100 / (portraitRows.length - 1)) + '%';
+  return portrait;
+}

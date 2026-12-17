@@ -1,3 +1,20 @@
+// The playhead lives in the header. Each footer timestamp belongs to the
+// impact itself, so seeking between hits doesn't suggest a new hit.
+export function impactReadout(hit, simultaneous = 1) {
+  if (!hit) return { title: 'No impacts yet', effects: [] };
+  const spec = hit.physHit;
+  const zone = (spec?.panel || spec?.flank || hit.section || 'Hull').replaceAll('_', ' ').toUpperCase();
+  const result = hit.throughPenetration ? 'Through hit' : hit.penetrated ? 'Breach' : 'Stopped';
+  const title = [`T+${Number(hit.t.toFixed(2))}s`];
+  if (simultaneous > 1) title.push(`${simultaneous} hits`);
+  title.push(zone, result);
+  const effects = [];
+  if (Number.isFinite(hit.energy)) effects.push(hit.energy.toFixed(1) + ' GJ');
+  if (Number.isFinite(spec?.dv)) effects.push(`Δv ${Number(spec.dv.toPrecision(3))} m/s`);
+  if (Number.isFinite(spec?.spin)) effects.push(`Δω ${Number(spec.spin.toPrecision(3))}°/s`);
+  return { title: title.join(' · '), effects };
+}
+
 /** A paused inspection of the selected ship. Move its actual cutaway into
  * the dialog so the angle, mode and damage stay in sync with telemetry. */
 export class HullInspector {
@@ -21,17 +38,22 @@ export class HullInspector {
     });
     root.addEventListener('close', () => {
       this.anchor.replaceWith(this.plot);
-      this.view.pinnedModule = null;
-      this.view.render();
+      this.view.pin(null);
     });
+    this.view.onPin = name => {
+      if (!this.open) return;
+      for (const row of this.list.children) {
+        const selected = row.dataset.name === name;
+        row.setAttribute('aria-pressed', String(selected));
+        if (selected) row.scrollIntoView({ block: 'nearest' });
+      }
+    };
     this.list.onclick = e => {
       const row = e.target.closest('button');
       if (!row) return;
       const name = row.dataset.name;
       if (this.view.mode === 'armor') this.plot.querySelector('[data-mode="internals"]').click();
-      this.view.pinnedModule = this.view.pinnedModule === name ? null : name;
-      for (const b of this.list.children) b.setAttribute('aria-pressed', b.dataset.name === this.view.pinnedModule);
-      this.view.render();
+      this.view.pin(name);
     };
   }
 
@@ -48,6 +70,7 @@ export class HullInspector {
     this.root.querySelector('h2').textContent = this.app.elements.shipName.textContent;
     this.lastState = null;
     this.root.showModal();
+    this.list.scrollTop = 0;
     this.app.updateArmorDisplay(this.app.selectedShipId, this.app.currentState?.ships?.[this.app.selectedShipId]);
   }
 
@@ -67,34 +90,45 @@ export class HullInspector {
     this.next.disabled = !this.hits.some(m => m.t > time + 1e-6);
     const m = this.hits.findLast(m => m.t <= time);
     const info = this.root.querySelector('.hull-impact');
-    const parts = [`T+${time.toFixed(2)} s`];
-    if (m) {
-      const spec = m.physHit;
-      const simultaneous = this.hits.filter(h => h.t === m.t).length;
-      if (simultaneous > 1) parts.push(`${simultaneous} HITS`);
-      parts.push(`LAST HIT +${m.t.toFixed(2)} s`, (spec?.panel || spec?.flank || m.section).replaceAll('_', ' ').toUpperCase(),
-        m.energy.toFixed(1) + ' GJ', m.throughPenetration ? 'THROUGH' : m.penetrated ? 'BREACH' : 'STOPPED');
-      if (Number.isFinite(spec?.dv)) parts.push(`Δv ${spec.dv} m/s`);
-      if (Number.isFinite(spec?.spin)) parts.push(`Δω ${spec.spin}°/s`);
-    } else parts.push('NO IMPACTS YET');
-    info.textContent = parts.join('  ·  ');
+    this.root.querySelector('.inspection-time').textContent = 'T+' + time.toFixed(2) + 's';
+    const readout = impactReadout(m, this.hits.filter(h => h.t === m?.t).length);
+    const detail = document.createElement('span');
+    for (const effect of readout.effects) {
+      const value = document.createElement('b');
+      value.textContent = effect;
+      detail.append(value);
+    }
+    info.replaceChildren(readout.title, detail);
 
-    // Keep focus and list scroll stable when stepping through hits.
+    // Show the worst damage first. Preserve the order of compartments
+    // with equal health and reuse their rows when stepping through hits.
     const rows = new Map(Array.from(this.list.children, b => [b.dataset.name, b]));
-    for (const [name, mod] of Object.entries(damage.modules)) {
+    const entries = Object.entries(damage.modules);
+    if (!blown) entries.sort((a, b) => (a[1].health ?? 0) - (b[1].health ?? 0));
+    let lost = 0, damaged = 0, index = 0;
+    for (const [name, mod] of entries) {
       let row = rows.get(name);
       if (!row) {
         row = document.createElement('button');
         row.type = 'button';
         row.dataset.name = name;
-        row.setAttribute('aria-pressed', 'false');
         row.append(document.createTextNode(name), document.createElement('span'));
-        this.list.append(row);
       }
+      const current = this.list.children[index++];
+      if (row !== current) this.list.insertBefore(row, current || null);
       rows.delete(name);
+      row.setAttribute('aria-pressed', String(name === this.view.pinnedModule));
       row.className = blown ? 'destroyed' : mod.status;
+      if (row.className === 'destroyed') lost++;
+      else if (row.className === 'damaged') damaged++;
+      const hp = row.className === 'destroyed' ? 0 : (mod.health ?? 0);
+      row.style.setProperty('--health', Math.max(0, Math.min(100, hp)) + '%');
       row.lastChild.textContent = row.className === 'destroyed' ? 'LOST' : mod.health == null ? 'DMG' : Math.round(mod.health) + '%';
     }
     for (const row of rows.values()) row.remove();
+    const counts = [lost && lost + ' lost', damaged && damaged + ' damaged'];
+    this.root.querySelector('.compartment-count').textContent = counts.filter(Boolean).join(' · ');
+    if (this.view.pinnedModule) this.list.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
+    else this.list.scrollTop = 0;
   }
 }

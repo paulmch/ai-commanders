@@ -414,6 +414,22 @@ const FRAMERS = { wide, shoulder, launch, runin, orbit, pullback, chase, flyby }
 export function shotPose(shot, t, world) {
   const frame = FRAMERS[shot?.type]?.(shot, t, world);
   if (!frame || !Number.isFinite(frame.position.x) || !Number.isFinite(frame.target.x)) return null;
+  // The wide, launch and detonation shots already fit their own bounds.
+  // A lead composed for a widescreen flyby can put the entire ship beyond
+  // the edge of a phone. Preserve the bearing, shorten the lead and leave
+  // turning room for the hull, continuously as the viewport narrows.
+  const aspect = world.aspect * Math.min(1, (world.widthShare ?? 1) / 0.73);
+  if (aspect < 1.15 && ['shoulder', 'chase', 'flyby', 'runin', 'orbit'].includes(shot.type)) {
+    const centre = world.pos(shot.subject);
+    const length = world.length(shot.subject);
+    const offset = frame.position.clone().sub(centre);
+    const distance = fitDistance(0.55 * length, world.fov, aspect, 1, 1.18);
+    if (offset.length() < distance) frame.position.copy(centre).add(offset.setLength(distance));
+    const lead = frame.target.clone().sub(centre);
+    const weight = THREE.MathUtils.smoothstep(aspect, 0.58, 1.15);
+    lead.multiplyScalar(weight + (1 - weight) * Math.min(1, 0.055 * length / Math.max(lead.length(), 1e-8)));
+    frame.target = lead.add(centre);
+  }
   if (shot.type !== 'wide') clearObstacles(frame.position, obstaclesOf(world, t));
   return slideToFreeArea(frame, world.shift || 0, world.fov, world.aspect);
 }

@@ -24,6 +24,7 @@
  */
 import { eventId } from './DecisionIndex.js';
 import { FittingFold } from './FittingsIndex.js';
+import { blastFrameTime } from './DamageTimeline.js';
 
 /** Class weights of the engine's time-limit verdict (battle_runner._evaluate_fleet_tactical_advantage). */
 export const SHIP_VALUES = {
@@ -606,6 +607,12 @@ class KillFold {
     for (const r of byShip.values()) {
       const t = r.dyingT ?? r.destroyedT;
       if (t == null) continue;
+      // The destruction event can precede its rendered frame by one tick.
+      // Keep the event time for the log, but count a dying ship down to
+      // the same frame as the 3D blast, hull inspection and ship strip.
+      if (r.dyingT != null && r.destroyedT != null) {
+        r.blastT = blastFrameTime(this.traceDead.get(r.shipId), r.destroyedT);
+      }
       // Killer for kills the engine did not attribute: the last hit that landed
       // on the ship within a minute before it was knocked out (marked inferred).
       if (!r.killerId && r.cause !== 'reactor_overheat') {
@@ -625,7 +632,7 @@ class KillFold {
 
 /**
  * One record per lost ship, sorted by the moment it was knocked out:
- * {shipId, name, type, faction, t, dyingT, destroyedT, detonateAt, killerId,
+ * {shipId, name, type, faction, t, dyingT, destroyedT, blastT, detonateAt, killerId,
  *  killerName, killerFaction, weapon, ordnanceId, cause, inferred, eventId}
  */
 export function buildKills(events, ids, trace, ships) {
@@ -642,8 +649,9 @@ export function buildKills(events, ids, trace, ships) {
  */
 export function killStateAt(kill, t) {
   if (t < kill.t - 1e-6) return null;
-  if (kill.destroyedT != null && t >= kill.destroyedT - 1e-6) return { state: 'destroyed', in: 0 };
-  const end = kill.destroyedT ?? kill.detonateAt;
+  const destroyed = kill.blastT ?? kill.destroyedT;
+  if (destroyed != null && t >= destroyed - 1e-6) return { state: 'destroyed', in: 0 };
+  const end = destroyed ?? kill.detonateAt;
   return { state: 'dying', in: end != null ? Math.max(0, end - t) : null };
 }
 

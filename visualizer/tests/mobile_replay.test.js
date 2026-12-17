@@ -47,3 +47,15 @@ test('changing drawers closes the feed and desktop playback is unaffected', () =
   assert.equal(ui.viewer.decisions.open, true);
   assert.equal(ui.panel, 'ships');
 });
+
+test('selecting a ship closes the registry but preserves an intentional orders lookup', () => {
+  const ui = replay();
+  ui.show('ships');
+  ui.selectionChanged();
+  assert.equal(ui.panel, '');
+  ui.viewer.decisions.setOpen(true);
+  ui.selectionChanged();
+  assert.equal(ui.panel, 'orders');
+  ui.viewer.decisions.setOpen(false);
+  assert.equal(ui.panel, '');
+});

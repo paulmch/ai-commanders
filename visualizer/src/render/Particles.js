@@ -323,6 +323,7 @@ export class PuffCloud {
       const startR = (o.spread || 0) * Math.cbrt(rnd());
       this.puffs.push({
         sprite: s,
+        rotation: s.material.rotation,
         origin: d.clone().multiplyScalar(startR),
         vel: d.clone().multiplyScalar(speed),
         spin: (rnd() - 0.5) * 0.6,
@@ -342,16 +343,18 @@ export class PuffCloud {
     if (!vis) return;
     for (const p of this.puffs) {
       const a = age - p.delay;
-      if (a < 0) { p.sprite.material.opacity = 0; continue; }
+      p.sprite.visible = a >= 0;
+      if (a < 0) continue;
       const f = Math.min(1, a / (this.duration - p.delay));
       const drag = 1 / (1 + a * 0.55);
       p.sprite.position.copy(p.origin).addScaledVector(p.vel, a * drag);
       const size = p.size0 * (1 + p.grow * (1 - Math.exp(-a * 0.7)));
       p.sprite.scale.set(size, size, 1);
-      p.sprite.material.rotation += p.spin * 0.016;
+      p.sprite.material.rotation = p.rotation + p.spin * a;
       // Envelope: quick bloom-in, long tail
       const env = Math.min(1, a / 0.25) * Math.pow(1 - f, 1.6);
       p.sprite.material.opacity = Math.min(1, env * (0.55 + 0.45 * p.seed));
+      p.sprite.visible = p.sprite.material.opacity * this.intensity > 0.001;
       const cool = Math.min(1, f * (1.1 + p.seed * 0.4));
       if (cool < 0.5) this.tmp.copy(this.hot).lerp(this.warm, cool * 2);
       else this.tmp.copy(this.warm).lerp(this.cool, (cool - 0.5) * 2);

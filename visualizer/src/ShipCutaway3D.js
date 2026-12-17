@@ -239,7 +239,7 @@ function armorColors(pct, breached) {
   if (pct < 0.96) {
     return { fill: [0, 212, 255], stroke: 'rgba(0, 224, 255, 0.65)', tag: '#00d4ff' };
   }
-  return { fill: [0, 255, 148], stroke: 'rgba(0, 255, 156, 0.48)', tag: '#00ff9c' };
+  return { fill: [36, 210, 170], stroke: 'rgba(108, 255, 218, 0.62)', tag: '#65efc5' };
 }
 
 function moduleColors(type, status) {
@@ -531,7 +531,11 @@ export class ShipCutaway3D {
   _bindEvents() {
     const c = this.canvas;
     c.addEventListener('pointerdown', (e) => {
+      if (this.dragging || e.button !== 0) return;
       this.dragging = true;
+      this.pointer = e.pointerId;
+      this.dragTravel = 0;
+      this.hoverPos = null;
       this.autoRotate = false;
       this.dragX = e.clientX;
       this.dragY = e.clientY;
@@ -540,38 +544,54 @@ export class ShipCutaway3D {
       this._onSpinStateChange?.(false);
     });
     c.addEventListener('pointermove', (e) => {
-      const rect = c.getBoundingClientRect();
-      this.hoverPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
       if (this.dragging) {
+        if (e.pointerId !== this.pointer) return;
         const dx = e.clientX - this.dragX;
         const dy = e.clientY - this.dragY;
+        this.dragTravel += Math.hypot(dx, dy);
         this.dragX = e.clientX;
         this.dragY = e.clientY;
         this.yaw += dx * 0.012;
         this.pitch = Math.max(-1.42, Math.min(1.42, this.pitch + dy * 0.012));
+      } else {
+        const rect = c.getBoundingClientRect();
+        this.hoverPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
       }
       this.render();
     });
     const endDrag = (e) => {
-      if (!this.dragging) return;
+      if (!this.dragging || e.pointerId !== this.pointer) return;
       this.dragging = false;
-      c.releasePointerCapture?.(e.pointerId);
+      if (c.hasPointerCapture?.(e.pointerId)) c.releasePointerCapture(e.pointerId);
       c.classList.remove('dragging');
+      if (e.type === 'pointerup' && this.dragTravel < 7) {
+        const rect = c.getBoundingClientRect();
+        this.hoverPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        const hit = this._pickHover();
+        this.pin(hit?.name, hit?.id);
+      }
     };
     c.addEventListener('pointerup', endDrag);
     c.addEventListener('pointercancel', endDrag);
+    c.addEventListener('lostpointercapture', endDrag);
     c.addEventListener('pointerleave', () => {
       this.hoverPos = null;
-      this.hoveredItem = null;
-      this._updateTooltip(null);
       this.render();
     });
+  }
+
+  pin(name, panel = null) {
+    this.pinnedModule = name && name !== this.pinnedModule ? name : null;
+    this.pinnedPanel = panel && panel !== this.pinnedPanel ? panel : null;
+    this.hoverPos = null;
+    this.onPin?.(this.pinnedModule);
+    this.render();
   }
 
   setMode(mode) {
     if (CUTAWAY_MODES.includes(mode)) {
       this.mode = mode;
-      this.render();
+      this.pin(null);
     }
   }
 
@@ -593,7 +613,24 @@ export class ShipCutaway3D {
     return this.autoRotate;
   }
 
+  spin(timestamp) {
+    if (!this.autoRotate || this.dragging || timestamp - this.lastSpinMs < 1000 / 30 - 1) return;
+    this._advance(timestamp);
+    this.render();
+  }
+
+  _advance(timestamp) {
+    if (this.lastSpinMs > 0) {
+      this.yaw += Math.max(0, Math.min(0.1, (timestamp - this.lastSpinMs) / 1000)) * 0.28;
+    }
+    this.lastSpinMs = timestamp;
+  }
+
   update(shipId, shipType, damageState, marks = [], now = 0, reactorState = null) {
+    if (shipId !== this.shipId) {
+      this.pinnedModule = this.pinnedPanel = null;
+      this.hoverPos = null;
+    }
     this.shipId = shipId;
     this.shipType = shipType || 'destroyer';
     this.damageState = damageState;
@@ -603,11 +640,7 @@ export class ShipCutaway3D {
 
     if (this.autoRotate && !this.dragging) {
       const tMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (this.lastSpinMs > 0) {
-        const dt = Math.min(0.1, (tMs - this.lastSpinMs) / 1000);
-        this.yaw += dt * 0.28;
-      }
-      this.lastSpinMs = tMs;
+      this._advance(tMs);
     }
     this.render();
   }
@@ -627,9 +660,9 @@ export class ShipCutaway3D {
     // A closed drawer has no CSS size. Falling back to the backing store
     // here would multiply its already-scaled dimensions by DPR every frame.
     if (!rect.width || !rect.height) return;
-    const cssW = Math.max(160, Math.round(rect.width));
-    const cssH = Math.max(120, Math.round(rect.height));
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cssW = Math.max(1, Math.round(rect.width));
+    const cssH = Math.max(1, Math.round(rect.height));
+    const dpr = Math.min(2, window.devicePixelRatio || 1, Math.sqrt(1400000 / (cssW * cssH)));
     const width = Math.round(cssW * dpr), height = Math.round(cssH * dpr);
     if (this.canvas.width !== width) this.canvas.width = width;
     if (this.canvas.height !== height) this.canvas.height = height;
@@ -833,7 +866,8 @@ export class ShipCutaway3D {
 
     // Resolve hover target before drawing so we can highlight it
     const pinned = this.pinnedModule && this._hitMods.find(m => m.name === this.pinnedModule);
-    this.hoveredItem = this._pickHover() || (pinned ? { kind: 'module', ...pinned } : null);
+    const panel = this.pinnedPanel && this._hitPolys.find(p => p.id === this.pinnedPanel);
+    this.hoveredItem = this._pickHover() || (pinned ? { kind: 'module', ...pinned } : panel ? { kind: 'panel', ...panel } : null);
     this._updateTooltip(this.hoveredItem);
 
     // Painter's algorithm: draw farthest -> nearest
@@ -845,6 +879,7 @@ export class ShipCutaway3D {
     }
 
     for (const item of drawList) {
+      if (pinned && item.kind !== 'impact') ctx.globalAlpha = 0.34;
       if (item.kind === 'panel') {
         this._drawPanel(ctx, item);
       } else if (item.kind === 'module') {
@@ -852,6 +887,7 @@ export class ShipCutaway3D {
       } else if (item.kind === 'impact') {
         this._drawImpact(ctx, item);
       }
+      ctx.globalAlpha = 1;
     }
 
     // A selected interior compartment must remain visible through its outer deck.
@@ -885,6 +921,7 @@ export class ShipCutaway3D {
 
     // Draw crisp 3D axis/orientation labels (BOW, STERN, PORT, STBD, DORS)
     this._drawAxisLabels(ctx, cssW, cssH);
+    if (pinned) this._drawLocator(ctx, pinned, cssW, cssH);
     if (this.mode === 'armor' && cssW >= 480 && !isDetonated && this.damageState) {
       this._drawPlateLabels(ctx, drawList, cssW, cssH);
     }
@@ -893,21 +930,37 @@ export class ShipCutaway3D {
   }
 
   _drawBackdrop(ctx, w, h) {
-    // Radial tactical glow
-    const g = ctx.createRadialGradient(w * 0.5, h * 0.5, 8, w * 0.5, h * 0.5, Math.max(w, h) * 0.62);
-    g.addColorStop(0, 'rgba(0, 180, 220, 0.09)');
-    g.addColorStop(1, 'rgba(4, 10, 18, 0.0)');
+    const cx = w / 2, cy = h / 2;
+    const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, Math.max(w, h) * 0.63);
+    g.addColorStop(0, '#133146');
+    g.addColorStop(0.65, '#0a1928');
+    g.addColorStop(1, '#061120');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
 
-    // Faint horizon reticle
-    ctx.strokeStyle = 'rgba(0, 212, 255, 0.08)';
-    ctx.lineWidth = 1;
+    const r = Math.min(w * 0.43, h * 0.45);
+    ctx.strokeStyle = '#7bbee31c';
+    ctx.lineWidth = 0.8;
     ctx.beginPath();
-    ctx.moveTo(8, h * 0.5);
-    ctx.lineTo(w - 8, h * 0.5);
-    ctx.moveTo(w * 0.5, 8);
-    ctx.lineTo(w * 0.5, h - 8);
+    const step = Math.max(20, r / 5);
+    for (let x = cx % step; x < w; x += step) {
+      ctx.moveTo(x, 0); ctx.lineTo(x, h);
+    }
+    for (let y = cy % step; y < h; y += step) {
+      ctx.moveTo(0, y); ctx.lineTo(w, y);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = '#88cef42e';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    for (let i = 0; i < 72; i++) {
+      const a = i * Math.PI / 36, x = Math.cos(a), y = Math.sin(a);
+      const l = i % 9 === 0 ? 8 : 3;
+      ctx.moveTo(cx + r * x, cy + r * y);
+      ctx.lineTo(cx + (r + l) * x, cy + (r + l) * y);
+    }
     ctx.stroke();
   }
 
@@ -1020,7 +1073,7 @@ export class ShipCutaway3D {
 
     const baseAlpha = this.mode === 'armor'
       ? (frontFacing ? 0.47 + 0.17 * item.light : 0.07)
-      : (frontFacing ? (health.pct < 0.95 ? 0.34 : 0.13) : 0.05);
+      : (frontFacing ? (health.pct < 0.95 ? 0.20 : 0.07) : 0.02);
 
     if (health.breached) {
       // Breached panel: hollow red-dashed frame so internal damage shows through
@@ -1052,6 +1105,20 @@ export class ShipCutaway3D {
           : 'rgba(0, 190, 220, 0.12)';
       ctx.lineWidth = isHovered ? 1.6 : frontFacing ? 0.9 : 0.5;
       ctx.stroke();
+      if (this.mode === 'armor' && frontFacing && item.facing > 0.22) {
+        // Project inset seams on the actual plates, so fittings foreshorten
+        // and disappear naturally as the face turns away from the viewer.
+        const x = proj.reduce((n, p) => n + p.sx, 0) / proj.length;
+        const y = proj.reduce((n, p) => n + p.sy, 0) / proj.length;
+        ctx.beginPath();
+        for (const p of proj) ctx.lineTo(p.sx * 0.91 + x * 0.09, p.sy * 0.91 + y * 0.09);
+        ctx.closePath();
+        ctx.strokeStyle = '#03131fb8';
+        ctx.lineWidth = 1.15;
+        ctx.stroke();
+        ctx.fillStyle = '#d7f6ffe0';
+        for (const p of proj) ctx.fillRect(p.sx * 0.83 + x * 0.17 - 0.8, p.sy * 0.83 + y * 0.17 - 0.8, 1.6, 1.6);
+      }
     }
   }
 
@@ -1073,7 +1140,7 @@ export class ShipCutaway3D {
       ctx.shadowBlur = 4;
     } else if (c.glow && (mod.critical || status === 'damaged') && status !== 'destroyed') {
       ctx.shadowColor = c.glow;
-      ctx.shadowBlur = mod.critical ? 8 : 5;
+      ctx.shadowBlur = mod.critical ? 3 : 1.5;
     }
 
     // Draw every visible face of the space-filling 3D compartment block
@@ -1626,23 +1693,67 @@ export class ShipCutaway3D {
     ctx.restore();
   }
 
-  _drawAxisLabels(ctx, w, h) {
-    const labels = [
-      { text: 'BOW', pos: [HALF_L * 1.18, 0, 0], color: 'rgba(0, 212, 255, 0.78)' },
-      { text: 'STERN', pos: [-HALF_L * 1.18, 0, 0], color: 'rgba(122, 165, 194, 0.65)' },
-      { text: 'P', pos: [0, -HULL_R * 1.34, 0], color: 'rgba(255, 130, 100, 0.68)' },
-      { text: 'S', pos: [0, HULL_R * 1.34, 0], color: 'rgba(90, 240, 170, 0.68)' },
-      { text: 'D', pos: [0, 0, HULL_R * 1.34], color: 'rgba(160, 210, 255, 0.62)' },
-    ];
+  _drawLocator(ctx, entry, w, h) {
+    const { sx, sy } = entry;
+    const dir = sx > w / 2 ? -1 : 1;
+    const y = sy > h / 2 ? 17 : h - 17;
+    const label = entry.name;
+    const width = Math.min(w * 0.62, label.length * 7.6 + 16);
+    const left = y === 17 && w >= 320 && h >= 185 ? 76 : 7; // clear the orientation axes
+    const x = Math.min(w - width / 2 - 7, Math.max(width / 2 + left, sx + dir * 44));
     ctx.save();
-    ctx.font = w >= 480 ? '12px "Share Tech Mono", monospace' : '9px "Share Tech Mono", monospace';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx, (sy + y) / 2);
+    ctx.lineTo(x, y);
+    ctx.strokeStyle = '#ffe397';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#ffd56c';
+    ctx.beginPath();
+    ctx.arc(sx, sy, 3, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.fillStyle = '#08121df5';
+    ctx.fillRect(x - width / 2, y - 10, width, 20);
+    ctx.fillStyle = '#ffe0a2';
+    ctx.font = '600 15px Rajdhani, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, x, y + 5, width - 8);
+    ctx.restore();
+  }
+
+  _drawAxisLabels(ctx, w, h) {
+    ctx.save();
+    ctx.font = '12px "Share Tech Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    for (const l of labels) {
-      const p = projectPoint3D(l.pos[0], l.pos[1], l.pos[2], this.yaw, this.pitch, w, h);
-      if (Math.hypot(p.sx - w / 2, p.sy - h / 2) < 18) continue;
-      ctx.fillStyle = l.color;
-      ctx.fillText(l.text, Math.max(14, Math.min(w - 14, p.sx)), Math.max(10, Math.min(h - 10, p.sy)));
+    // Move the orientation triad off the shell. Its axes turn with the ship.
+    if (w >= 320 && h >= 185) {
+      const origin = { x: 37, y: 38 };
+      for (const [label, v, color] of [
+        ['B', [1, 0, 0], '#61daff'], ['S', [0, 1, 0], '#6ae8bf'], ['D', [0, 0, 1], '#ffc478']
+      ]) {
+        const { cx, cy } = rotatePoint3D(...v, this.yaw, this.pitch);
+        if (cx * cx + cy * cy < 0.08) continue;
+        ctx.beginPath();
+        ctx.moveTo(origin.x, origin.y);
+        ctx.lineTo(origin.x + cx * 21, origin.y - cy * 21);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fillText(label, origin.x + cx * 29, origin.y - cy * 29);
+      }
+    }
+    for (const [name, side, color] of [['BOW', 1, '#6ddffe'], ['STERN', -1, '#9cbcca']]) {
+      const p = projectPoint3D(side * HALF_L * 1.13, 0, 0, this.yaw, this.pitch, w, h);
+      if (Math.hypot(p.sx - w / 2, p.sy - h / 2) < Math.min(w, h) * 0.23) continue;
+      const x = Math.max(21, Math.min(w - 21, p.sx));
+      const y = Math.max(12, Math.min(h - 12, p.sy + (p.sy > h / 2 ? 15 : -15)));
+      ctx.fillStyle = '#071523d9';
+      ctx.fillRect(x - 20, y - 8, 40, 16);
+      ctx.fillStyle = color;
+      ctx.fillText(name, x, y + 0.5);
     }
     ctx.restore();
   }
@@ -1687,7 +1798,7 @@ export class ShipCutaway3D {
         this.tooltipEl.textContent = `REACTOR CRITICAL · DETONATION IN ${Math.max(0, rs.ttd).toFixed(1)}s`;
         this.tooltipEl.className = 'cutaway-readout critical';
       } else {
-        this.tooltipEl.textContent = 'DRAG TO ORBIT · HOVER TO INSPECT';
+        this.tooltipEl.textContent = 'Drag to orbit · Tap to inspect';
         this.tooltipEl.className = 'cutaway-readout';
       }
       return;

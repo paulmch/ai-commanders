@@ -2,35 +2,32 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#060d17">
   <title>AI Commanders - Tactical Command</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700;900&family=Share+Tech+Mono&family=Rajdhani:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="license" href="./assets/fonts.txt" title="Typeface licenses">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="mobile.css">
 </head>
 <body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="fleetMark" viewBox="0 0 36 36">
+      <path d="M18 1 34 31 18 23 2 31Z" fill="#56ddff"/>
+      <path d="m18 10 8 14-8-4-8 4Z" fill="#071624"/>
+      <path d="m18 26 9 5-9 4-9-4Z" fill="#ff9f64"/>
+    </symbol>
+  </svg>
   <div id="app">
-    <!-- Scan line overlay -->
-    <div class="scanlines"></div>
-
-    <!-- Corner accents -->
-    <div class="corner-accent top-left"></div>
-    <div class="corner-accent top-right"></div>
-    <div class="corner-accent bottom-left"></div>
-    <div class="corner-accent bottom-right"></div>
-
-    <canvas id="canvas"></canvas>
+    <canvas id="canvas" aria-label="Battle view. Drag to orbit, pinch or scroll to zoom, tap a ship to track it."></canvas>
     <div id="frameMeter" hidden aria-hidden="true"></div>
     <button id="restoreHud" class="mobile-only" aria-label="Show replay controls">HUD</button>
 
     <!-- Battle Header -->
     <header id="battleHeader">
       <div class="header-left">
-        <div class="system-status">
-          <span class="status-dot"></span>
-          <span class="status-text">TACTICAL DISPLAY ONLINE</span>
+        <div class="brand">
+          <svg aria-hidden="true"><use href="#fleetMark"/></svg>
+          AI COMMANDERS
         </div>
       </div>
       <div class="header-center">
@@ -88,8 +85,9 @@
          OffscreenIndicators.js. -->
     <div id="liveHud" class="live-hud hidden">
       <span class="live-dot" id="liveDot"></span>
-      <span class="live-status-text" id="liveStatusText">CONNECTING&hellip;</span>
+      <button type="button" class="live-status-text" id="liveStatusText" disabled>CONNECTING&hellip;</button>
       <span class="live-delay hidden" id="liveDelay" title="How far playback runs behind the battle server (broadcast delay)"></span>
+      <button class="mobile-only" id="liveReturn">Back to archive</button>
       <div class="live-toggles">
         <button class="live-toggle" id="livePaceBtn" title="REALTIME: play at the chosen speed a little behind the battle, catching up only when far behind. LIVE EDGE: stay on the newest frame.">REALTIME</button>
         <button class="live-toggle active" id="liveFollowBtn" title="Keep playback locked to the live broadcast">&#10687; FOLLOW</button>
@@ -132,6 +130,22 @@
       <div class="decision-body" data-body></div>
     </aside>
     <div id="shipContacts" aria-label="Ships in view"></div>
+    <section id="shipFocus" class="mobile-only" aria-label="Selected ship" hidden>
+      <button id="focusDetails" aria-controls="shipTelemetry" aria-expanded="false">
+        <span class="focus-identity"><strong id="focusName"></strong><b id="focusHull"></b></span>
+        <span class="focus-meter" aria-hidden="true"><i></i></span>
+        <span id="focusStatus"></span>
+        <span class="focus-more">Details <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10l5-5 5 5"/></svg></span>
+      </button>
+      <button id="focusCenter" aria-label="Recenter ship and orbit" title="Recenter ship">
+        <svg class="focus-replay" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6M10 9l5 3-5 3z"/></svg>
+        <span class="focus-replay">Replay</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/><circle cx="12" cy="12" r="1"/></svg>
+      </button>
+      <button id="focusFleet" aria-label="Return to fleet view">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg>
+      </button>
+    </section>
 
     <!-- Ship Registry Panel -->
     <div id="leftSidebar">
@@ -186,7 +200,7 @@
           SHIP TELEMETRY
         </div>
         <button type="button" class="cutaway-btn inspect-hull" id="inspectHull" title="Inspect armor and compartments (M)" aria-haspopup="dialog">HULL <kbd>M</kbd></button>
-        <button class="panel-close" id="closeTelemetry">×</button>
+        <button class="panel-close" id="closeTelemetry" aria-label="Close telemetry">×</button>
       </div>
       <div class="panel-content">
         <div class="ship-identity">
@@ -243,20 +257,20 @@
             <div class="cutaway-modes" id="cutawayModes">
               <button type="button" class="cutaway-btn active" data-mode="xray" title="Translucent armor shell + internal 3D modules">X-RAY</button>
               <button type="button" class="cutaway-btn" data-mode="armor" title="Solid sectioned armor plating">ARMOR</button>
-              <button type="button" class="cutaway-btn" data-mode="internals" title="Wireframe hull + internal modules &amp; citadels">INT</button>
+              <button type="button" class="cutaway-btn" data-mode="internals" title="Wireframe hull + internal modules &amp; citadels">INTERNALS</button>
             </div>
           </div>
           <div class="cutaway-stage">
-            <canvas id="shipCutawayCanvas" class="cutaway-canvas" width="248" height="172"></canvas>
+            <canvas id="shipCutawayCanvas" class="cutaway-canvas" width="248" height="172" aria-label="Hull cutaway. Drag to orbit, tap to inspect a compartment or armor panel."></canvas>
             <div class="cutaway-presets" id="cutawayPresets">
               <button type="button" class="cutaway-preset" data-preset="iso">ISO</button>
               <button type="button" class="cutaway-preset" data-preset="port">PORT</button>
               <button type="button" class="cutaway-preset" data-preset="stbd">STBD</button>
               <button type="button" class="cutaway-preset" data-preset="top">TOP</button>
               <button type="button" class="cutaway-preset" data-preset="bow">BOW</button>
-              <button type="button" class="cutaway-preset active" id="cutawaySpinBtn" title="Toggle auto-rotate">↻</button>
+              <button type="button" class="cutaway-preset active" id="cutawaySpinBtn" aria-label="Toggle automatic rotation" title="Toggle auto-rotate">↻</button>
             </div>
-            <div class="cutaway-readout" id="cutawayReadout">DRAG TO ORBIT · HOVER TO INSPECT</div>
+            <div class="cutaway-readout" id="cutawayReadout">Drag to orbit · Tap to inspect</div>
           </div>
           </div>
           <div class="armor-schematic">
@@ -352,8 +366,8 @@
       <div class="controls-container">
         <div class="control-group transport">
           <button class="transport-btn" id="playPauseBtn" aria-label="Play">
-            <span class="btn-icon play">▶</span>
-            <span class="btn-icon pause hidden">❚❚</span>
+            <svg class="btn-icon play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3.5v17l14-8.5z"/></svg>
+            <svg class="btn-icon pause hidden" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg>
           </button>
         </div>
 
@@ -374,7 +388,7 @@
 
         <div class="control-group time">
           <div class="time-display">
-            <input type="text" class="time-input" id="timeInput" value="00:00" title="Enter time (MM:SS or seconds)">
+            <input type="text" class="time-input" id="timeInput" value="00:00" aria-label="Seek to time" title="Enter time (MM:SS or seconds)">
             <span class="time-separator">/</span>
             <span class="total-time" id="totalTime">00:00</span>
           </div>
@@ -408,54 +422,66 @@
         </div>
         <div class="control-group load">
           <button class="transport-btn secondary" id="loadNewBtn" title="Load New Recording" aria-label="Replay archive">
-            <span class="btn-icon">📁</span>
+            <svg class="btn-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5h7l2 2h9v12H3zm0-9h18"/></svg>
           </button>
         </div>
       </div>
       <nav class="mobile-only" id="mobileNav" aria-label="Battle panels">
-        <button data-panel="ships" aria-controls="leftSidebar">Ships</button>
-        <button data-panel="orders" aria-controls="decisionPanel">Orders</button>
-        <button data-panel="net" aria-controls="commsFeed">Net</button>
-        <button data-panel="view" aria-controls="viewControls">View</button>
+        <button data-panel="ships" aria-controls="leftSidebar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 5 11-5-3-5 3zM6 12l-4 9 6-3 2 1m8-7 4 9-6-3-2 1"/></svg>
+          Ships
+        </button>
+        <button data-panel="orders" aria-controls="decisionPanel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 8h8m-8 4h8m-8 4h4"/></svg>
+          Orders
+        </button>
+        <button data-panel="net" aria-controls="commsFeed">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 7 6 15m8-8 4 8M8 18h8"/><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/></svg>
+          Net
+        </button>
+        <button data-panel="view" aria-controls="viewControls">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+          View
+        </button>
       </nav>
     </footer>
 
-    <!-- Pre-Battle Tactical Orbital Approach Overlay (src/ApproachView.js) -->
+    <!-- Hull inspector reuses the telemetry cutaway. -->
     <dialog id="hullInspector" aria-labelledby="inspectorTitle">
       <header>
-        <div><small>ENGINEERING / HULL INSPECTION</small><h2 id="inspectorTitle"></h2></div>
-        <button type="button" data-close aria-label="Close hull inspector">CLOSE · ESC</button>
+        <div><small>HULL INSPECTION <span class="inspection-time"></span></small><h2 id="inspectorTitle"></h2></div>
+        <button type="button" data-close aria-label="Close hull inspector">Close <kbd>Esc</kbd></button>
       </header>
       <div class="hull-grid">
         <div class="hull-plot"></div>
         <aside>
-          <small>COMPARTMENTS</small>
+          <small>COMPARTMENTS <span class="compartment-count"></span></small>
           <div class="hull-list"></div>
         </aside>
       </div>
       <footer>
-        <button type="button" data-prev>‹ PREV HIT</button>
+        <button type="button" data-prev aria-label="Previous hit">‹ <span>Prev hit</span></button>
         <div class="hull-impact" aria-live="polite"></div>
-        <button type="button" data-next>NEXT HIT ›</button>
+        <button type="button" data-next aria-label="Next hit"><span>Next hit</span> ›</button>
       </footer>
     </dialog>
     <div id="approachOverlay" class="approach-overlay hidden" role="dialog" aria-modal="true" tabindex="-1" aria-label="Pre-battle tactical orbital approach">
       <div class="approach-modal">
         <div class="approach-header">
           <div class="approach-title-wrap">
-            <span class="approach-kicker">PRE-ENGAGEMENT //</span>
-            <h2>TACTICAL ORBITAL APPROACH</h2>
+            <span class="approach-kicker">PRE-BATTLE</span>
+            <h2>Orbital approach</h2>
             <div class="approach-stats" id="approachStatsBar"></div>
           </div>
           <div class="approach-header-actions">
-            <button type="button" class="approach-enter-btn" id="approachEnterBattleBtn" title="Close overlay and jump to T+0 tactical battle">ENTER 3D BATTLE (T+0)</button>
+            <button type="button" class="approach-enter-btn" id="approachEnterBattleBtn" title="Close overlay and jump to T+0 tactical battle">Enter 3D battle</button>
             <button type="button" class="approach-close-btn" id="approachCloseBtn" aria-label="Close approach view">&times;</button>
           </div>
         </div>
         <div class="approach-body">
           <div class="approach-map-col">
             <div class="approach-canvas-wrap">
-              <canvas id="approachCanvas"></canvas>
+              <canvas id="approachCanvas" aria-label="Fleet approach to the relay. Solid trails show acceleration, dashed trails show coasting."></canvas>
             </div>
             <div class="approach-controls">
               <button type="button" class="approach-ctrl-btn" id="approachPlayBtn">▶ PLAY</button>
@@ -471,7 +497,7 @@
             </div>
           </div>
           <aside class="approach-sidebar">
-            <div class="approach-sidebar-title">REACTIVE ADMIRAL ORDERS &amp; RATIONALES</div>
+            <div class="approach-sidebar-title">Admiral orders &amp; reasoning</div>
             <div class="approach-turns-list" id="approachTurnsList"></div>
             <div class="approach-handoff-summary" id="approachHandoffSummary"></div>
           </aside>
@@ -480,16 +506,12 @@
     </div>
 
     <!-- Loading Overlay -->
-    <div id="loading" class="overlay">
+    <div id="loading" class="overlay" role="status">
       <div class="loading-content">
-        <div class="loading-spinner">
-          <div class="spinner-ring"></div>
-          <div class="spinner-ring"></div>
-          <div class="spinner-ring"></div>
-        </div>
+        <svg class="loading-mark" aria-hidden="true"><use href="#fleetMark"/></svg>
         <div class="loading-text">
-          <span class="loading-title">INITIALIZING TACTICAL DISPLAY</span>
-          <span class="loading-status" id="loadingStatus">Loading battle data...</span>
+          <span class="loading-title">AI COMMANDERS</span>
+          <span class="loading-status" id="loadingStatus">Loading battle data…</span>
         </div>
         <div class="loading-bar">
           <div class="loading-bar-fill" id="loadingProgress"></div>
@@ -497,36 +519,40 @@
       </div>
     </div>
 
-    <!-- File selector (initially visible) -->
-    <div id="fileSelector" class="overlay">
+    <!-- Preview images are only requested if the archive is opened. -->
+    <div id="fileSelector" class="overlay gallery hidden">
       <div class="selector-content">
-        <div class="selector-header">
-          <span class="selector-icon">⬡</span>
-          <h2>BATTLE ARCHIVE</h2>
-          <p>Select a recording to replay</p>
-        </div>
-        <div class="selector-options">
+        <header class="selector-header">
+          <div class="brand">
+            <svg aria-hidden="true"><use href="#fleetMark"/></svg>
+            AI COMMANDERS
+          </div>
+          <h1>Replay archive</h1>
           <input type="file" id="fileInput" accept=".json,.gz,application/json,application/gzip" hidden>
-          <button class="selector-btn primary" id="selectFileBtn">
-            <span class="btn-icon">📁</span>
-            SELECT RECORDING FILE
+          <button class="selector-btn" id="selectFileBtn" aria-label="Open a local recording">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8z"/></svg>
+            Open file
           </button>
-          <div class="selector-divider">
-            <span>OR</span>
-          </div>
-          <div class="url-input-group">
-            <input type="text" id="urlInput" placeholder="Enter recording URL..." class="url-input">
-            <button class="selector-btn" id="loadUrlBtn">LOAD</button>
-            <button class="selector-btn live" id="liveBtn" title="Connect to a live battle">&#9679; LIVE</button>
-          </div>
+        </header>
+        <div class="url-input-group" hidden>
+          <input type="text" inputmode="url" id="urlInput" aria-label="Recording URL" placeholder="Recording URL" class="url-input">
+          <button class="selector-btn" id="loadUrlBtn">Load</button>
+          <button class="selector-btn live" id="liveBtn" title="Connect to a live battle">Live</button>
         </div>
-        <div class="recent-battles" id="recentBattles">
-          <!-- Populated dynamically -->
-        </div>
+        <p id="recordingError" role="alert"></p>
+        <nav aria-label="Battle replays"></nav>
       </div>
     </div>
   </div>
 
-  <script type="module" src="src/main.js"></script>
+  <div id="graphicsNotice" class="overlay hidden" role="status">
+    <div class="loading-content">
+      <svg class="loading-mark" aria-hidden="true"><use href="#fleetMark"/></svg>
+      <span class="loading-title">VIEW PAUSED</span>
+      <span class="loading-status">Waiting for the browser to restore 3D graphics.</span>
+      <button type="button" class="selector-btn" id="leaveGraphics">Return to archive</button>
+    </div>
+  </div>
+  <script type="module" src="src/start.js"></script>
 </body>
 </html>

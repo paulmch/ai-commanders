@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { panelShown as shown, viewInsets } from './ViewInsets.js';
+import { THREAT_IMMINENT_S, WAVE_DISTANT_S } from './ContactOverlay.js';
 
 /**
  * Edge chevrons for what is outside the view (LV-09): one per fleet with
@@ -30,9 +31,11 @@ export function edgePoint(cx, cy, x, y, rect) {
 export function projectToScreen(point, camera, width, height, rect, scratch = new THREE.Vector3()) {
   const view = scratch.copy(point).applyMatrix4(camera.matrixWorldInverse);
   const behind = view.z > -camera.near;
-  scratch.copy(point).project(camera);
-  let { x, y } = scratch;
-  if (behind) { x = -x; y = -y; }
+  // Avoid projecting a point on the camera plane to infinity. Its bearing
+  // is still useful for a fast object passing behind the camera.
+  if (behind) view.z = -Math.max(camera.near, Math.abs(view.z));
+  scratch.applyMatrix4(camera.projectionMatrix);
+  const { x, y } = scratch;
   const sx = (x + 1) * width / 2;
   const sy = (1 - y) * height / 2;
   const onScreen = !behind && sx >= rect.left && sx <= rect.right && sy >= rect.top && sy <= rect.bottom;
@@ -47,15 +50,17 @@ export function projectToScreen(point, camera, width, height, rect, scratch = ne
  * Slide an edge point along its edge until it is clear of the blockers
  * (a chevron under the track HUD reads as part of it).
  */
-export function avoidBlockers(edge, blockers, step = 18, tries = 24) {
+export function avoidBlockers(edge, blockers, step = 18, tries = 24, bounds = null) {
   const inside = (x, y) => blockers.some(b => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom);
   if (!inside(edge.x, edge.y)) return edge;
   // Along a vertical edge (left/right) move in y, along a horizontal one in x
-  const vertical = Math.abs(Math.cos(edge.angle)) > Math.abs(Math.sin(edge.angle));
+  const vertical = bounds ? Math.min(Math.abs(edge.x - bounds.left), Math.abs(edge.x - bounds.right)) < 1
+    : Math.abs(Math.cos(edge.angle)) > Math.abs(Math.sin(edge.angle));
   for (let i = 1; i <= tries; i++) {
     for (const sign of [-1, 1]) {
       const x = vertical ? edge.x : edge.x + sign * i * step;
       const y = vertical ? edge.y + sign * i * step : edge.y;
+      if (bounds && (x < bounds.left - 1 || x > bounds.right + 1 || y < bounds.top - 1 || y > bounds.bottom + 1)) continue;
       if (!inside(x, y)) return { ...edge, x, y };
     }
   }
@@ -93,11 +98,14 @@ export class OffscreenIndicators {
   chevron(key, cls) {
     let c = this.chevrons.get(key);
     if (!c) {
-      const button = document.createElement('button');
-      button.type = 'button';
+      const warning = key === 'inbound';
+      const button = document.createElement(warning ? 'span' : 'button');
       button.className = `offscreen-chevron ${cls}`;
       button.innerHTML = '<span class="oc-arrow">▶</span><span class="oc-label"></span>';
-      button.addEventListener('click', () => (key.startsWith('fleet:') ? this.onFleet?.(key.slice(6)) : this.onShip?.(key.slice(5))));
+      if (!warning) {
+        button.type = 'button';
+        button.addEventListener('click', () => (key.startsWith('fleet:') ? this.onFleet?.(key.slice(6)) : this.onShip?.(key.slice(5))));
+      }
       this.root.appendChild(button);
       c = { button, arrow: button.querySelector('.oc-arrow'), label: button.querySelector('.oc-label'), text: '' };
       this.chevrons.set(key, c);
@@ -106,13 +114,14 @@ export class OffscreenIndicators {
   }
 
   /** Screen boxes a chevron must not sit under (corner HUD panels). */
-  blockers() {
+  blockers(left, top) {
     const boxes = [];
     for (const id of BLOCKER_IDS) {
       const el = document.getElementById(id);
       if (!shown(el)) continue;
       const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) boxes.push({ left: r.left - 8, top: r.top - 8, right: r.right + 8, bottom: r.bottom + 8 });
+      if (r.width > 0 && r.height > 0) boxes.push({ left: r.left - left - 8, top: r.top - top - 8,
+        right: r.right - left + 8, bottom: r.bottom - top + 8 });
     }
     return boxes;
   }
@@ -128,13 +137,14 @@ export class OffscreenIndicators {
    * @param {Object} ships - loader.ships {id: {name, faction}}
    * @param {string|null} selectedId
    */
-  update(scene, states, ships, selectedId) {
+  update(scene, states, ships, selectedId, inbound = null) {
     this.root.hidden = !this.enabled;
     if (!this.enabled || !scene?.camera) return;
-    const width = window.innerWidth, height = window.innerHeight;
+    const { width, height, left, top } = scene.viewport;
     const camera = scene.camera;
     camera.updateMatrixWorld();
-    const rect = this.insetRect(width, height);
+    const rect = top > 0 ? { left: 22, top: 22, right: width - 22, bottom: height - 22 }
+      : this.insetRect(width, height);
     const cx = (rect.left + rect.right) / 2, cy = (rect.top + rect.bottom) / 2;
     const target = scene.controls?.target || new THREE.Vector3();
     const groups = { alpha: [], beta: [] };
@@ -149,7 +159,20 @@ export class OffscreenIndicators {
       if (id === selectedId && !proj.onScreen) selected = { id, pos: ship.position };
     }
     const seen = new Set();
-    this._blockers = this.blockers();
+    this._touchBounds = top > 0 ? rect : null;
+    this._blockers = this.blockers(left, top);
+    // At ship scale the leading round can be hundreds of screens away.
+    // Show one bearing for the soonest arrival, only until it enters view.
+    if (inbound?.track?.visible && inbound.eta < WAVE_DISTANT_S) {
+      const p = projectToScreen(inbound.track.position, camera, width, height, rect, this.scratch);
+      if (!p.onScreen) {
+        const edge = edgePoint(cx, cy, p.x, p.y, rect);
+        const eta = Math.max(0, Math.ceil(inbound.eta)) + 's';
+        this.place('inbound', 'inbound', edge, eta, 'Incoming torpedo in ' + eta);
+        this.chevrons.get('inbound').button.classList.toggle('imminent', inbound.eta < THREAT_IMMINENT_S);
+        seen.add('inbound');
+      }
+    }
     for (const faction of ['alpha', 'beta']) {
       const off = groups[faction];
       if (!off.length) continue;
@@ -175,7 +198,10 @@ export class OffscreenIndicators {
   }
 
   place(key, cls, edge, text, title) {
-    edge = avoidBlockers(edge, this._blockers || []);
+    edge = avoidBlockers(edge, this._blockers || [], this._touchBounds ? 22 : 18, 24, this._touchBounds);
+    if (this._touchBounds || key === 'inbound') {
+      this._blockers.push({ left: edge.x - 41, right: edge.x + 41, top: edge.y - 41, bottom: edge.y + 41 });
+    }
     const c = this.chevron(key, cls);
     c.button.hidden = false;
     if (text !== c.text) {

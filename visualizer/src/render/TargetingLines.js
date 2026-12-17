@@ -159,7 +159,7 @@ export class TargetingLines {
     // shooters' screen positions (px, the contact layer's scale) for the grouping
     const cam = mgr.camera;
     cam.updateMatrixWorld();
-    const halfH = (globalThis.innerHeight || 720) / 2, halfW = halfH * (cam.aspect || 1);
+    const halfH = (mgr.viewport?.height || globalThis.innerHeight || 720) / 2, halfW = halfH * (cam.aspect || 1);
     const lines = this.mode === 'full'
       ? pairs.map(e => ({ from: [e.from], to: e.to, faction: e.faction, n: 1, heat: e.heat, active: e.active }))
       : aggregateEngagements(pairs, (id) => {

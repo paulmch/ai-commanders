@@ -207,6 +207,13 @@ test('kills: dying and destroyed collapse to one record; the hulk counts down to
   assert.equal(killStateAt(k1, 149), null);
   assert.deepEqual(killStateAt(k1, 160), { state: 'dying', in: 10 });
   assert.equal(killStateAt(k1, 170).state, 'destroyed');
+  const [delayed] = buildKills(events, ids(events), [
+    { t: 170, ships: { beta_1: { dying: true } } },
+    { t: 171, ships: { beta_1: { destroyed: true } } }
+  ], ships);
+  assert.equal(delayed.destroyedT, 170, 'event timestamp is unchanged');
+  assert.deepEqual(killStateAt(delayed, 170), { state: 'dying', in: 1 });
+  assert.equal(killStateAt(delayed, 171).state, 'destroyed');
   assert.equal(k2.weapon, 'coilgun');
   assert.equal(killStateAt(k2, 210).in, 10, 'live: no destruction yet -> predicted fuse');
   assert.equal(k3.weapon, 'meltdown');

@@ -32,11 +32,11 @@ export const WAVE_GAP_S = 8;
 export const BRACKET_PX = 10;
 /** Gap (px) between a hull's reserved box and the chip next to it. */
 const GAP_PX = 6;
-/** Advance of the chips' 10 px mono face (Share Tech Mono), px per character. */
-export const CHAR_PX = 5.6;
+/** Share Tech Mono at 13 CSS pixels plus a little room for symbols. */
+export const CHAR_PX = 7;
 
-export const CARD = { w: 126, h: 34 };
-const CHIP_H = 16, WAVE_H = 15;
+export const CARD = { w: 142, h: 42 };
+const CHIP_H = 27, WAVE_H = 23;
 
 export const normalizeLabelMode = m => (LABEL_MODES.includes(m) ? m : DEFAULT_LABEL_MODE);
 export const nextLabelMode = m => LABEL_MODES[(LABEL_MODES.indexOf(normalizeLabelMode(m)) + 1) % LABEL_MODES.length];
@@ -81,8 +81,11 @@ export function groupLabel(members) {
 }
 
 /** Torpedo-wave chip text: "15 TORP ▸ Halberd-1 · 6s", "+10" for later waves at the same target. */
-export function waveLabel(wave, targetShort = '') {
+export function waveLabel(wave, targetShort = '', compact = false) {
   const eta = Number.isFinite(wave.eta) ? `${Math.max(0, Math.round(wave.eta))}s` : '--';
+  // On phones show just the approaching wave. Further waves are counted
+  // by the target's inbound readout, with their own, later impact times.
+  if (compact) return `${wave.count} TORP${targetShort ? ' › ' + targetShort : ''} · ${eta}`;
   return `${wave.count} TORP${targetShort ? ` ▸ ${targetShort}` : ''} · ${eta}${wave.later > 0 ? ` +${wave.later}` : ''}`;
 }
 
@@ -187,12 +190,25 @@ export function placeChip(x, y, r, w, h, side, occupied, view, verticalFirst = f
   const fits = b => b.x >= margin && b.y >= top && b.x + b.w <= width - margin && b.y + b.h <= height - bottom &&
     !occupied.some(o => overlaps(b, o));
   const sides = [side || 1, -(side || 1)];
-  const step = h + 3;
+  const step = h + (verticalFirst ? 7 : 3);
   if (verticalFirst) {
-    // above / below, the near end at the anchor: off a stream of rounds flying sideways
-    for (const dy of [-1, 1]) {
-      const b = { x: side < 0 ? x - w + 4 : x - 4, y: dy < 0 ? y - r - GAP_PX - h : y + r + GAP_PX, w, h };
-      if (fits(b)) return b;
+    // On a narrow display place names above the battle, waves below. A
+    // label at the edge can move inward without covering the flight path.
+    const clampX = x0 => Math.max(margin, Math.min(x0, width - margin - w));
+    const below = verticalFirst === 'below';
+    const shift = below ? w * 0.18 : w * 0.5;
+    const xs = [0, side, -side].map(dir => clampX(x - w / 2 + dir * shift));
+    // Keep waves below their leading rounds before crossing to the
+    // opposite side of the action, where the fleet names already sit.
+    for (const dy of below ? [1, -1] : [-1, 1]) {
+      for (let row = 0; row < 6; row++) {
+        const distance = r + GAP_PX + row * step;
+        const by = dy < 0 ? y - distance - h : y + distance;
+        for (const bx of xs) {
+          const b = { x: bx, y: by, w, h };
+          if (fits(b)) return b;
+        }
+      }
     }
   }
   for (const reach of [r + GAP_PX, r + GAP_PX + 26]) {
@@ -242,6 +258,18 @@ export function layoutTactical({ view, panels = [], ships = [], waves = [], miss
   mode = normalizeLabelMode(mode);
   const sorted = [...ships].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const occupied = [...panels, ...sorted.map(shipBox)];
+  const narrow = view.width < 680 && view.height > 260;
+  // Keep the stream of projectiles and the relay visible between the two
+  // formations. Once ships disperse, their individual boxes take over.
+  if (sorted.length > 1 && view.height > 230) {
+    const xs = sorted.map(s => s.x), ys = sorted.map(s => s.y);
+    const left = Math.min(...xs), right = Math.max(...xs);
+    const top = Math.min(...ys), bottom = Math.max(...ys);
+    if (bottom - top < view.height * 0.26 && right - left > view.width * 0.28) {
+      const gap = narrow ? 24 : 12;
+      occupied.push({ x: left, y: top - gap, w: right - left, h: bottom - top + gap * 2 });
+    }
+  }
   // Chips sit on the outside flank, away from the other side's ships:
   // the space between the fleets (where the shots and torpedoes fly) stays clear
   const cx = {};
@@ -273,23 +301,33 @@ export function layoutTactical({ view, panels = [], ships = [], waves = [], miss
     for (const s of rest) out.set(s.id, { kind: 'none', box: null, leader: null, group: null });
   }
 
-  // Placement priority: selected, dying, waves (soonest first), groups, single chips
+  // Placement priority: selected, dying, groups, single chips, waves, misses.
   cards.sort((a, b) => Number(b.id === selectedId) - Number(a.id === selectedId) || Number(!!b.dying) - Number(!!a.dying));
   const place = (x, y, r, w, h, side, vertical = false) => {
     const box = placeChip(x, y, r, w, h, side, occupied, view, vertical);
-    if (box) occupied.push(box);
+    const pad = vertical ? 5 : 2;
+    if (box) occupied.push({ x: box.x - pad, y: box.y - pad, w: w + 2 * pad, h: h + 2 * pad });
     return box;
   };
   for (const s of cards) {
     const r = Math.max(BRACKET_PX, s.r || 0);
-    const box = place(s.x, s.y, r, CARD.w, CARD.h, sideOf(s));
+    const box = place(s.x, s.y, r, CARD.w, CARD.h, sideOf(s), narrow);
     out.set(s.id, { kind: box ? 'card' : 'none', box, leader: box ? leaderTo(s.x, s.y, r, box) : null, group: null });
+  }
+  for (const g of groups) {
+    g.box = place(g.x, g.y, g.r, textWidth(g.text, 31), CHIP_H, g.side, narrow);
+    g.leader = g.box ? leaderTo(g.x, g.y, g.r, g.box) : null;
+    for (const id of g.ids) out.set(id, { kind: 'group', box: null, leader: null, group: g.key });
+  }
+  for (const s of chips) {
+    const r = Math.max(BRACKET_PX, s.r || 0);
+    const box = place(s.x, s.y, r, textWidth(s.short ?? shortName(s.name), 18), CHIP_H, sideOf(s), narrow);
+    out.set(s.id, { kind: box ? 'chip' : 'none', box, leader: box ? leaderTo(s.x, s.y, r, box) : null, group: null });
   }
   const wavesOut = [];
   for (const w of waves) {
     const side = Math.abs(w.x - (w.tx ?? w.x)) < 1 ? 1 : (w.x < w.tx ? -1 : 1);   // trailing the head, away from its target
-    const wb = { w: textWidth(w.text, 10), h: WAVE_H };
-    const box = place(w.x, w.y, 5, wb.w, wb.h, side, true);
+    const box = place(w.x, w.y, 5, textWidth(w.text, 15), WAVE_H, side, 'below');
     wavesOut.push({ ...w, box, leader: box ? leaderTo(w.x, w.y, 5, box) : null });
   }
   // Miss markers: a short-lived chip at the closest point, on the side away
@@ -297,18 +335,8 @@ export function layoutTactical({ view, panels = [], ships = [], waves = [], miss
   const missesOut = [];
   for (const m of mode === 'minimal' ? [] : misses) {
     const side = Math.abs(m.x - (m.tx ?? m.x)) < 1 ? 1 : (m.x < m.tx ? -1 : 1);
-    const box = place(m.x, m.y, 4, textWidth(m.text, 10), WAVE_H, side, true);
+    const box = place(m.x, m.y, 4, textWidth(m.text, 15), WAVE_H, side, true);
     missesOut.push({ ...m, box, leader: box ? leaderTo(m.x, m.y, 4, box) : null });
-  }
-  for (const g of groups) {
-    g.box = place(g.x, g.y, g.r, textWidth(g.text, 18), CHIP_H, g.side);
-    g.leader = g.box ? leaderTo(g.x, g.y, g.r, g.box) : null;
-    for (const id of g.ids) out.set(id, { kind: 'group', box: null, leader: null, group: g.key });
-  }
-  for (const s of chips) {
-    const r = Math.max(BRACKET_PX, s.r || 0);
-    const box = place(s.x, s.y, r, textWidth(s.short ?? shortName(s.name)), CHIP_H, sideOf(s));
-    out.set(s.id, { kind: box ? 'chip' : 'none', box, leader: box ? leaderTo(s.x, s.y, r, box) : null, group: null });
   }
   return { ships: out, groups, waves: wavesOut, misses: missesOut };
 }

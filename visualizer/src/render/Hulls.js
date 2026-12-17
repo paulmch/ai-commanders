@@ -5,7 +5,8 @@ import {
 } from './Textures.js';
 import { buildHullLights } from './HullLights.js';
 import { buildMarkings, buildFloodlights, flankDetails, hullCode, LIVERY_FLOOD, GLASS_GLOW } from './HullMarkings.js';
-import { TWIN_BARREL_X } from './WeaponTimeline.js';
+import { TWIN_BARREL_X, TURRET_MUZZLE_Z } from './WeaponTimeline.js';
+import { coilgunGeometry, coilgunMesh } from './Coilgun.js';
 export { updateHullDetails } from './HullRigs.js';
 
 /**
@@ -53,8 +54,6 @@ const BELL_TINT = [1.75, 1.35, 1.05];
 const BELL_LIP_TINT = [0.8, 0.78, 0.8];
 /** Hull codes (with their emblem) against the size each class's slot was laid out for. */
 const CODE_SCALE = 1.12;
-/** Soot on a gun's muzzle brake (multiplies the gunmetal). */
-const MUZZLE_SOOT = [0.42, 0.36, 0.33];
 /** Opaque structure that casts and receives shadows (not lamps or glass). */
 const SHADOW_MATS = new Set(['hull', 'trim', 'paint', 'dark', 'barrel', 'hazard', 'radiator']);
 
@@ -126,7 +125,7 @@ export const ACCENT_GLOW = 2.35;
 // SceneManager drives the window emissiveIntensity (2.6 at full hull); the
 // colour carries the level, so windows glow like a warship's portholes
 // rather than a liner's promenade deck.
-const WINDOW_EMISSIVE = new THREE.Color(0xffe4bd).multiplyScalar(0.5);
+const WINDOW_EMISSIVE = new THREE.Color(0xffdfae).multiplyScalar(0.78);
 
 export { LIVERY_FLOOD };
 
@@ -162,6 +161,31 @@ const hullLights = THREE.ShaderChunk.lights_fragment_begin.replace(pointLoop,
 
 export function shadeHull(shader) {
   shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', hullLights);
+  // The emissive engine liners use Lambert and have no roughness input.
+  if (!shader.fragmentShader.includes('#include <roughnessmap_fragment>')) return;
+  shader.fragmentShader = shader.fragmentShader
+    // All three plated materials share a packed map and one UV set.
+    // Reuse a single fetch for recess shading and the metallic finish.
+    .replace(/#include <roughnessmap_fragment>\s+#include <metalnessmap_fragment>/, /* glsl */`
+      #if defined(USE_ROUGHNESSMAP) && defined(USE_METALNESSMAP)
+        vec3 plateORM = texture2D(roughnessMap, vRoughnessMapUv).rgb;
+        diffuseColor.rgb *= plateORM.r;
+        float roughnessFactor = roughness * plateORM.g;
+        float metalnessFactor = metalness * plateORM.b;
+      #else
+        #include <roughnessmap_fragment>
+        #include <metalnessmap_fragment>
+      #endif`)
+    // Broad sky bounce on the upward bevels and a warm reflection off
+    // the keel. Fall off toward the camera-facing centre of each plate.
+    .replace('#include <opaque_fragment>', /* glsl */`
+      float grazing = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+      float sheen = grazing * grazing;
+      vec3 skyEdge = mix(vec3(0.26, 0.125, 0.054), vec3(0.12, 0.42, 0.80),
+                         smoothstep(-0.55, 0.50, geometryNormal.y));
+      float finish = 0.26 + (1.0 - roughnessFactor) * 0.72;
+      outgoingLight += skyEdge * finish * (0.21 * sheen + 0.79 * sheen * sheen);
+      #include <opaque_fragment>`);
 }
 
 export function buildShipMaterials(faction) {
@@ -469,6 +493,7 @@ export class HullKit {
     this.drive = null;        // {shape:'torch'|'box'|'drum', ...} set by the class builder
     this.hasSpinal = false;   // weapon_0 is a spinal mount (turrets start at weapon_1)
     this.spinalMuzzle = null; // hull-local muzzle point of the spinal mount
+    this.barrelModels = new Map(); // one static shape per turret size, independent recoil and charge
     this.reactorPos = new THREE.Vector3(0, 0, -this.L * 0.3);
     this._m = new THREE.Matrix4();
   }
@@ -549,7 +574,7 @@ export class HullKit {
     const plated = TONED_MATS.has(mat);
     if (tint) [r, g, b] = tint;
     else if (plated) {
-      const t = 1 + (this.tintRnd() - 0.5) * (mat === 'paint' ? 0.14 : 0.2);
+      const t = 1 + (this.tintRnd() - 0.5) * (mat === 'paint' ? 0.16 : 0.31);
       const warm = (this.tintRnd() - 0.5) * 0.04;
       r = t * (1 + warm); g = t; b = t * (1 - warm);
     }
@@ -1579,10 +1604,36 @@ export class HullKit {
   }
 
   // -- assembly -------------------------------------------------------------
+  /** The fixed gun is also a hull part for damage, debris and picking. */
+  spinal(y, z, length, radius) {
+    // Keep the hull's seeded windows and fittings in place. The former
+    // shaft, brake and (on capitals) three collar pairs drew two UV offsets
+    // per drum, including the siege gun's retained rear section.
+    const siege = this.shipType === 'dreadnought_siege';
+    const collars = siege || this.shipType === 'dreadnought';
+    const drums = siege ? 7 : collars ? 8 : 2;
+    for (let i = 0; i < drums * 2; i++) this.rnd();
+    if (collars) for (let i = 0; i < 6; i++) this.tintRnd();
+    this.spinalMuzzle = new THREE.Vector3(0, y, z);
+    // Keep the destroyer's sleeves inside the ventral PD arc. Only the
+    // capital ships carried the full-diameter coil packs.
+    const barrel = coilgunGeometry(length, radius, { heavy: collars, spinal: true });
+    const geom = barrel.toNonIndexed().translate(0, y, z);
+    geom.userData.coils = barrel.userData.coils;
+    geom.computeBoundingBox();
+    this.parts.push({ geom, mat: 'barrel', center: geom.boundingBox.getCenter(new THREE.Vector3()), spinal: true });
+  }
+
   /** Merge the parts into one mesh per material under `group`. */
-  _mergeInto(group, mats) {
+  _mergeInto(group, mats, retainParts = false) {
     const byMat = new Map();
     for (const p of this.parts) {
+      if (p.spinal) {
+        const mesh = coilgunMesh(p.geom, shadeHull);
+        group.userData.spinalCoils = mesh.userData.coils;
+        group.add(mesh);
+        continue;
+      }
       if (!byMat.has(p.mat)) byMat.set(p.mat, []);
       byMat.get(p.mat).push(p.geom);
     }
@@ -1590,7 +1641,23 @@ export class HullKit {
       if (!mats[key]) { console.error('hull material missing:', key); continue; }
       const merged = BufferGeometryUtils.mergeGeometries(geoms, false);
       if (!merged) { console.error('hull merge failed for', key); continue; }
+      if (retainParts) {
+        // Hits and break-up still need the original part boundaries. These
+        // non-indexed, read-only attributes are concatenated in input order,
+        // so their CPU views can share the merged mesh's backing storage.
+        // Detached debris clones a part before applying any transform.
+        for (const [name, attr] of Object.entries(merged.attributes)) {
+          let offset = 0;
+          for (const geom of geoms) {
+            const part = geom.attributes[name];
+            const end = offset + part.array.length;
+            part.array = attr.array.subarray(offset, end);
+            offset = end;
+          }
+        }
+      }
       const mesh = new THREE.Mesh(merged, mats[key]);
+      mesh.userData.kitSurface = true;
       mesh.name = `hull_${key}`;
       // ready for the sun shadow pass (lights only cost when it is on)
       mesh.castShadow = SHADOW_MATS.has(key);
@@ -1638,21 +1705,18 @@ export class HullKit {
     pk._mergeInto(pitch, mats);
     // Twin barrels, each its own group so the one that fired recoils
     // (HullRigs) and the round leaves its muzzle (Projectiles)
+    if (!this.barrelModels.has(s)) {
+      const barrel = coilgunGeometry(s * 1.245, s * (heavy ? 0.105 : 0.094), { heavy });
+      this.barrelModels.set(s, barrel.translate(0, 0, s * TURRET_MUZZLE_Z));
+    }
+    const barrel = this.barrelModels.get(s);
     const barrels = TWIN_BARREL_X.map((bx) => {
       const g = new THREE.Group();
       g.name = 'turret_barrel';
       g.position.x = bx * s;
-      const bk = new HullKit({ length: this.L, width: this.W }, pk.rnd() * 1e6);
-      bk.soot = false;
-      bk.drum('barrel', s * (heavy ? 0.07 : 0.06), s * 1.25, s * 0.78, { sides: 8 });
-      bk.drum('barrel', s * (heavy ? 0.095 : 0.085), s * 0.14, s * 1.33, { sides: 8, tint: MUZZLE_SOOT });   // muzzle brake, sooted
-      bk.drum('barrel', s * (heavy ? 0.074 : 0.064), s * 0.16, s * 1.19, { sides: 8, tint: MUZZLE_SOOT.map(v => v * 1.5) });
-      bk.drum('barrel', s * 0.09, s * 0.12, s * 0.45, { sides: 8 });                     // recoil collar
-      if (heavy) {
-        // coil sleeves down the barrel (same material: one draw per barrel)
-        for (const cz of [0.62, 0.86, 1.1]) bk.drum('barrel', s * 0.1, s * 0.07, s * cz, { sides: 10 });
-      }
-      bk._mergeInto(g, mats);
+      const mesh = coilgunMesh(barrel, shadeHull);
+      g.userData.coils = mesh.userData.coils;
+      g.add(mesh);
       pitch.add(g);
       return g;
     });
@@ -1676,9 +1740,20 @@ export class HullKit {
       bk.drum('hull', s * 0.084, s * 0.02, 0, { sides: 12, x: sign * s * 0.3, rot: [0, Math.PI / 2, 0] });
     }
     bk.box('hull', s * 0.2, s * 0.2, s * 0.32, 0, 0, s * 0.24, { bevel: 0.55, tint: graphite });
-    bk.drum('hull', s * 0.05, s * 0.36, s * 0.5, { sides: 8, tint: [0.36, 0.42, 0.51] });
-    bk.drum('hull', s * 0.08, s * 0.05, s * 0.68, { sides: 12, tint: graphite });
-    bk.drum('hull', s * 0.052, s * 0.009, s * 0.705, { sides: 12, tint: [0.04, 0.62, 1.75] });
+    bk.drum('hull', s * 0.05, s * 0.34, s * 0.49, { sides: 8, open: true, tint: [0.36, 0.42, 0.51] });
+    // Sink a convex optic behind the bezel. The glass catches a moving
+    // highlight inside the recorded beam origin at 0.72 s.
+    const bezel = [[0.048, 0.645], [0.08, 0.659], [0.08, 0.7], [0.073, 0.71],
+      [0.059, 0.71], [0.052, 0.701], [0.052, 0.666]].map(([r, z]) => new THREE.Vector2(s * r, s * z));
+    bk.add('hull', new THREE.LatheGeometry(bezel, 12).rotateX(Math.PI / 2), bk.xf(0, 0, 0), graphite);
+    const lensBase = s * 0.668, lensDepth = s * 0.018;
+    const glass = new THREE.SphereGeometry(1, 12, 3, 0, Math.PI * 2, 0, Math.PI / 2)
+      .scale(s * 0.053, lensDepth, s * 0.053).rotateX(Math.PI / 2);
+    const { position, color } = bk.add('hull', glass, bk.xf(0, 0, lensBase), graphite).attributes;
+    for (let i = 0; i < position.count; i++) {
+      const t = ((position.getZ(i) - lensBase) / lensDepth) ** 4;
+      color.setXYZ(i, 0.01 + 0.025 * t, 0.035 + 0.72 * t, 0.09 + 1.5 * t);
+    }
     bk.box('hull', s * 0.14, s * 0.06, s * 0.14, s * 0.2, s * 0.2, -s * 0.05, { bevel: 0.3, seg: 1 });
     const geoms = bk.parts.map(p => p.geom);
     const ball = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(geoms, false), mats.hull);
@@ -1741,7 +1816,7 @@ export class HullKit {
 
   build(group, mats) {
     const faction = mats.faction || this.faction || 'alpha';
-    this._mergeInto(group, mats);
+    this._mergeInto(group, mats, true);
     if (this.radiators.length) {
       const tex = getRadiatorTextures();
       const radiatorMaterial = new THREE.MeshStandardMaterial({
@@ -1804,6 +1879,7 @@ export class HullKit {
     // `turrets` stays unset so the legacy nearest-enemy loop in
     // SceneManager.updateShip skips; HullRigs drives gunTurrets instead
     group.userData.gunTurrets = turrets;
+    group.userData.barrelModels = [...this.barrelModels.values()];
     group.userData.pdTurrets = pds;
     group.userData.pdMounts = pds.map(r => ({
       name: r.name, pos: r.mount.position.clone().add(new THREE.Vector3(0, r.s * 0.3, 0).applyAxisAngle(new THREE.Vector3(0, 0, 1), r.mount.rotation.z))
@@ -2057,10 +2133,8 @@ function hullDestroyer(k) {
   // (Projectiles' SPINAL default: y -0.31 W, z 0.56 L)
   k.box('accent', W * 0.07, W * 0.04, L * 0.78, 0, -W * 0.31, L * 0.05, { bevel: 0 });
   k.box('trim', W * 0.15, W * 0.1, L * 0.8, 0, -W * 0.29, L * 0.03, { bevel: 0.3 });
-  k.drum('barrel', W * 0.06, L * 0.12, L * 0.5, { y: -W * 0.31, sides: 10 });
-  k.drum('dark', W * 0.085, L * 0.03, L * 0.545, { y: -W * 0.31, sides: 10 });   // brake face = muzzle
+  k.spinal(-W * 0.31, L * 0.56, L * 0.12, W * 0.085);
   k.box('trim', W * 0.22, W * 0.14, L * 0.12, 0, -W * 0.3, -L * 0.3, { bevel: 0.3 });
-  k.spinalMuzzle = new THREE.Vector3(0, -W * 0.31, L * 0.56);
   // flank armour + pipes
   for (const sx of [-1, 1]) {
     k.armorBelt(W * 0.06, W * 0.4, L * 0.3, sx * W * 0.36, W * 0.02, -L * 0.2, { face: sx > 0 ? '+x' : '-x' });
@@ -2137,9 +2211,7 @@ function hullCruiser(k, opts = {}) {
     // Spinal: ventral rail, muzzle under the bow (SPINAL cruiser: -0.42 W, 0.5 L)
     k.box('accent', W * 0.06, W * 0.04, L * 0.7, 0, -W * 0.42, L * 0.05, { bevel: 0 });
     k.box('trim', W * 0.14, W * 0.1, L * 0.72, 0, -W * 0.4, L * 0.03, { bevel: 0.3 });
-    k.drum('barrel', W * 0.055, L * 0.12, L * 0.44, { y: -W * 0.42, sides: 10 });
-    k.drum('dark', W * 0.08, L * 0.03, L * 0.485, { y: -W * 0.42, sides: 10 });   // brake face = muzzle
-    k.spinalMuzzle = new THREE.Vector3(0, -W * 0.42, L * 0.5);
+    k.spinal(-W * 0.42, L * 0.5, L * 0.12, W * 0.08);
     // weapon_1 port (+X), weapon_2 starboard (-X) batteries
     k.turret('coilgun', ap, 0, L * 0.15, -Math.PI / 2);
     k.turret('coilgun', -ap, 0, L * 0.15, Math.PI / 2);
@@ -2283,9 +2355,7 @@ function hullBattlecruiser(k) {
   k.box('trim', W * 0.07, W * 0.07, L * 0.7, 0, W * 0.26, -L * 0.02, { bevel: 0.3 });
   k.box('accent', W * 0.06, W * 0.04, L * 0.75, 0, -W * 0.245, L * 0.05, { bevel: 0 });
   k.box('trim', W * 0.13, W * 0.09, L * 0.76, 0, -W * 0.23, L * 0.04, { bevel: 0.3 });
-  k.drum('barrel', W * 0.05, L * 0.12, L * 0.5, { y: -W * 0.245, sides: 10 });
-  k.drum('dark', W * 0.07, L * 0.03, L * 0.545, { y: -W * 0.245, sides: 10 });   // brake face = muzzle
-  k.spinalMuzzle = new THREE.Vector3(0, -W * 0.245, L * 0.56);
+  k.spinal(-W * 0.245, L * 0.56, L * 0.12, W * 0.07);
   for (const sx of [-1, 1]) {
     k.armorBelt(W * 0.05, W * 0.3, L * 0.34, sx * W * 0.26, 0, L * 0.19, { face: sx > 0 ? '+x' : '-x', mat: 'paint' });
     k.armorBelt(W * 0.05, W * 0.36, L * 0.22, sx * W * 0.32, 0, -L * 0.3, { face: sx > 0 ? '+x' : '-x' });
@@ -2341,9 +2411,7 @@ function hullBattleship(k) {
   // Heavy spinal rail (SPINAL battleship: -0.335 W, 0.5 L)
   k.box('accent', W * 0.06, W * 0.04, L * 0.66, 0, -W * 0.335, L * 0.08, { bevel: 0 });
   k.box('trim', W * 0.14, W * 0.1, L * 0.68, 0, -W * 0.32, L * 0.06, { bevel: 0.3 });
-  k.drum('barrel', W * 0.055, L * 0.12, L * 0.44, { y: -W * 0.335, sides: 10 });
-  k.drum('dark', W * 0.08, L * 0.03, L * 0.485, { y: -W * 0.335, sides: 10 });   // brake face = muzzle
-  k.spinalMuzzle = new THREE.Vector3(0, -W * 0.335, L * 0.5);
+  k.spinal(-W * 0.335, L * 0.5, L * 0.12, W * 0.08);
   // Sensor farm between the batteries
   k.sensorCluster(0.5 * k.k, -W * 0.28, top, -L * 0.1);
   k.sensorCluster(0.4 * k.k, W * 0.28, top, -L * 0.13);
@@ -2455,13 +2523,7 @@ function hullDreadnought(k, opts = {}) {
     const ky = -W * 0.31;
     k.box('trim', W * 0.16, W * 0.15, L * 0.605, 0, ky, L * 0.1275, { bevel: 0.3 });
     k.box('accent', W * 0.03, W * 0.03, L * 0.58, 0, ky - W * 0.077, L * 0.13, { bevel: 0 });
-    k.drum('barrel', W * 0.06, L * 0.13, L * 0.48, { y: ky, sides: 12 });
-    for (const bz of [L * 0.45, L * 0.478, L * 0.506]) {
-      k.drum('accent', W * 0.078, W * 0.02, bz, { y: ky, sides: 12 });
-      k.drum('trim', W * 0.085, W * 0.035, bz + W * 0.03, { y: ky, sides: 12 });
-    }
-    k.drum('dark', W * 0.09, L * 0.03, L * 0.545, { y: ky, sides: 12 });
-    k.spinalMuzzle = new THREE.Vector3(0, ky, L * 0.56);
+    k.spinal(ky, L * 0.56, L * 0.145, W * 0.09);
   }
   // Sensor farms along the keel line instead of towers
   for (const [tz, sz] of [[L * 0.12, 0.6], [-L * 0.3, 0.5]]) {
@@ -2510,13 +2572,8 @@ function hullDreadnought(k, opts = {}) {
   for (const sx of [-1, 1]) for (const sy of [-1, 1]) k.formationLamp(sx * W * 0.36, sy * W * 0.36, L * 0.2335);
   if (opts.siege) {
     // Siege coiler: one long barrel through the glacis (SPINAL dreadnought_siege: -0.2 W, 0.8 L)
-    k.drum('barrel', W * 0.07, L * 0.6, L * 0.5, { y: -W * 0.2, sides: 12, rTop: W * 0.06 });
-    for (const bz of [L * 0.34, L * 0.6, L * 0.7]) {
-      k.drum('accent', W * 0.11, W * 0.03, bz, { y: -W * 0.2, sides: 10 });
-      k.drum('trim', W * 0.12, W * 0.06, bz + W * 0.05, { y: -W * 0.2, sides: 10 });
-    }
-    k.drum('dark', W * 0.1, L * 0.04, L * 0.78, { y: -W * 0.2, sides: 12 });   // brake face = muzzle
-    k.spinalMuzzle = new THREE.Vector3(0, -W * 0.2, L * 0.8);
+    k.drum('barrel', W * 0.07, L * 0.335, L * 0.3675, { y: -W * 0.2, sides: 12 });
+    k.spinal(-W * 0.2, L * 0.8, L * 0.28, W * 0.1);
     // fire-control mast stands on the bow citadel (top at 0.32 W)
     k.mast(k.mastH * 1.6, W * 0.14, W * 0.32, L * 0.3, -0.3);
   }

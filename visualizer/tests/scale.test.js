@@ -392,6 +392,33 @@ test('a blast on a hull is placed and sized at the hull\'s live draw scale; the 
   for (const b of [onHull, reactor, free, plain]) b.dispose();
 });
 
+test('zooming in on a blast restores its outline and seeking preserves smoke and timing', () => {
+  let pixels = 1e4;
+  const ctx = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(),
+    tryLight: () => null, freeLight() {}, pixelsPerKm: () => pixels };
+  const blast = new Blast(ctx, {
+    position: new THREE.Vector3(0, 0, -2), scale: 1, spawnTime: 50, real: true, kind: 'reactor'
+  });
+  blast.update(51, 0);
+  const fire = blast.fire.geometry, shell = blast.shell.geometry;
+  const scale = blast.fire.scale.x;
+  const puffs = () => blast.puffs.puffs.filter(p => p.sprite.visible).map(p => p.sprite.material.rotation);
+  const smoke = puffs();
+  assert.ok(smoke.length > 0);
+  pixels = 0.1;
+  blast.update(51, 0);
+  assert.ok(blast.fire.geometry.attributes.position.count < fire.attributes.position.count / 10);
+  assert.ok(blast.shell.geometry.attributes.position.count < shell.attributes.position.count / 10);
+  assert.equal(blast.fire.scale.x, scale);
+  blast.update(54, 0);
+  pixels = 1e4;
+  blast.update(51, 0);
+  assert.equal(blast.fire.geometry, fire);
+  assert.equal(blast.shell.geometry, shell);
+  assert.deepEqual(puffs(), smoke);
+  blast.dispose();
+});
+
 test('a wreck rides its real centre at the hull\'s draw scale; its reactor blast keeps the engine radius', () => {
   const g = new THREE.Group();
   const size = hullSize('destroyer');
@@ -417,6 +444,16 @@ test('a wreck rides its real centre at the hull\'s draw scale; its reactor blast
   near(eff.chunkGroup.scale.x, trueK('destroyer'));
   assert.ok(eff.chunks.length > 0);
   for (const c of eff.chunks) assert.ok(c.mesh.position.length() < 40, 'chunk offsets are kit units, not world km');
+  // One draw per shard at fleet distance, all plating restored up close.
+  const piece = eff.chunks.find(c => c.mesh.material.length > 1);
+  const plates = piece.mesh.material;
+  ctx.pixelsPerKm = () => 1;
+  eff.update(103, 1 / 60, 0);
+  assert.ok(plates.includes(piece.mesh.material));
+  ctx.pixelsPerKm = () => 1e6;
+  eff.update(103, 1 / 60, 0);
+  assert.equal(piece.mesh.material, plates);
+  delete ctx.pixelsPerKm;
   // the auto mode magnifies the distant wreck: same group, new scale
   g.userData.k = 0.3;
   eff.update(104, 1 / 60, 0);

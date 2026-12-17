@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import {
   resolveQuality, isSoftwareRenderer, nextQuality, QUALITY_PRESETS, GraphicsSettings
 } from '../src/render/Quality.js';
-import { kelvinToRGB, makeStarCatalogue, makeNoiseVolume } from '../src/render/SkyTextures.js';
+import { kelvinToRGB, makeStarCatalogue, makeNoiseVolume, makeNoiseAtlasTexture } from '../src/render/SkyTextures.js';
 import { sunScreenInfo } from '../src/render/sunScreen.js';
 import { dustLayerScales } from '../src/render/DustMotes.js';
 
@@ -89,6 +89,23 @@ test('star catalogue is deterministic, brightest-first, few spiked stars', () =>
     else if (firstPlain < 0) firstPlain = i;
   }
   assert.ok(spiked > 0 && spiked <= 28);
+});
+
+test('a WebGL 1 sky atlas wraps in X, Y and Z without reading an adjacent slice', () => {
+  const atlas = makeNoiseAtlasTexture();
+  const { width, height, data } = atlas.image;
+  assert.equal(height, width * width);
+  assert.equal(atlas.minFilter, THREE.LinearFilter);
+  const last = width - 1;
+  const pixels = new Uint32Array(data.buffer);
+  const at = (x, y, z) => pixels[(z * width + y) * width + x];
+  assert.notEqual(at(5, 6, 8), at(5, 6, 9));
+  for (let i = 0; i < width; i++) for (let j = 0; j < width; j++) {
+    assert.equal(at(0, i, j), at(last, i, j));
+    assert.equal(at(i, 0, j), at(i, last, j));
+    assert.equal(at(i, j, 0), at(i, j, last));
+  }
+  atlas.dispose();
 });
 
 test('noise volume tiles seamlessly and is centred', () => {

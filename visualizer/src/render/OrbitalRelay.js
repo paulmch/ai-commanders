@@ -8,14 +8,51 @@ export const STATION_RADIUS = 0.62;
 const TAU = Math.PI * 2;
 const amber = 0xffc857;
 
+// Cell traces and ceramic panel joints live in two small, mipmapped
+// textures so they resolve into an even tone as the camera pulls back.
+function stationFinish(solar) {
+  const size = 128;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x % 32, v = y % 32;
+      const tone = ((x >> 5) * 13 + (y >> 5) * 5) % 7;
+      const i = (y * size + x) * 4;
+      const edge = u === 0 || v === 0;
+      if (solar) {
+        const trace = edge ? 88 : x % 8 === 0 ? 31 : 0;
+        const blue = 102 + (x + y) * .17 + tone * 4;
+        data[i] = 18 + trace + tone * 2;
+        data[i + 1] = 45 + trace + tone * 4;
+        data[i + 2] = blue + trace * .6;
+      } else {
+        const seam = edge ? -62 : u === 1 || v === 1 ? 35 : 0;
+        const plate = 174 + tone * 5 + seam;
+        data[i] = plate;
+        data[i + 1] = plate + 5;
+        data[i + 2] = plate + 8;
+      }
+      data[i + 3] = 255;
+    }
+  }
+  const map = new THREE.DataTexture(data, size, size);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.anisotropy = 4;
+  map.needsUpdate = true;
+  return map;
+}
+
 function stationModel() {
   const root = new THREE.Group();
   const drum = new THREE.Group();
   root.add(drum);
-  const ceramic = new THREE.MeshStandardMaterial({ color: 0xc3c9c8, metalness: 0.44, roughness: 0.43 });
+  const ceramic = new THREE.MeshStandardMaterial({ map: stationFinish(false), metalness: 0.42, roughness: 0.4 });
   const strut = new THREE.MeshStandardMaterial({ color: 0x45596b, metalness: 0.68, roughness: 0.42 });
   const foil = new THREE.MeshStandardMaterial({ color: 0xe59a43, metalness: 0.66, roughness: 0.32 });
-  const cell = new THREE.MeshStandardMaterial({ color: 0x23457d, metalness: 0.46, roughness: 0.24 });
+  const cell = new THREE.MeshStandardMaterial({ map: stationFinish(true), metalness: 0.32, roughness: 0.23 });
   const light = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 1.65, 0.44) });
   const window = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.7, 1.7, 2.8) });
 
@@ -41,16 +78,39 @@ function stationModel() {
   hub(foil, 0.09, 0.06, 0);
   for (const sign of [-1, 1]) {
     const y = sign * 0.205;
+    // Recessed collars, service conduits and a ribbon of observation ports.
+    hub(strut, 0.089, 0.012, sign * .059);
+    hub(foil, 0.0875, 0.004, sign * .071);
+    hub(strut, 0.074, 0.012, sign * .085);
+    hub(foil, 0.054, 0.007, sign * .118);
+    for (let i = 0; i < 16; i++) {
+      const a = i * TAU / 16;
+      const radial = (m, w, h, d, r, dy) => box(m, w, h, d, r * Math.sin(a), sign * dy, r * Math.cos(a), a);
+      radial(window, 0.016, 0.004, 0.004, 0.088, .059);
+      radial(strut, .008, .11, .006, .06, .205);
+      if (i % 2 === 0) {
+        radial(foil, .004, .064, .005, .048, .11);
+        radial(ceramic, .012, .023, .013, .062, .242);
+      }
+    }
     hub(ceramic, 0.059, 0.133, y);
     hub(foil, 0.064, 0.018, y);
+    hub(strut, .0605, .006, sign * .15);
+    hub(strut, .0605, .006, sign * .263);
     hub(light, 0.052, 0.006, sign * 0.30);
     hub(strut, 0.008, 0.14, sign * 0.39);
-    hub(light, 0.012, 0.012, sign * 0.46);
+    hub(foil, 0.015, 0.023, sign * 0.442);
+    hub(light, 0.011, 0.009, sign * 0.46);
     // Flaring antenna dish, facing away from the core.
     const dish = new THREE.CylinderGeometry(0.112, 0.022, 0.047, 32, 1, true);
     dish.rotateX(sign < 0 ? Math.PI : 0);
     add(ceramic, dish, 0, sign * 0.344);
     ring(foil, 0.112, 0.004, sign * 0.367);
+    for (let i = 0; i < 4; i++) {
+      const a = i * TAU / 4;
+      const brace = new THREE.BoxGeometry(.003, .003, .132).rotateX(-sign * .59);
+      add(strut, brace, .055 * Math.sin(a), sign * .405, .055 * Math.cos(a), a);
+    }
     box(strut, 1.18, 0.012, 0.018, 0, y);
     for (const side of [-1, 1]) {
       // Split photovoltaic blankets with copper bus bars and edge rails.
@@ -62,6 +122,9 @@ function stationModel() {
         }
       }
       for (const row of [-1, 1]) box(ceramic, 0.532, 0.006, 0.009, side * 0.35, y + row * 0.074);
+      box(strut, .018, .157, .012, side * .086, y);
+      box(foil, .012, .15, .009, side * .613, y);
+      box(ceramic, .03, .028, .035, side * .079, y);
       box(window, 0.009, 0.01, 0.016, side * 0.61, y);
     }
   }
@@ -70,6 +133,7 @@ function stationModel() {
   for (const sign of [-1, 1]) {
     ring(ceramic, 0.28, 0.012, sign * 0.034);
     ring(foil, 0.294, 0.005, sign * 0.034);
+    ring(strut, 0.264, 0.004, sign * .033);
   }
   ring(strut, 0.275, 0.029, 0);
   for (let i = 0; i < 48; i++) {
@@ -79,11 +143,17 @@ function stationModel() {
     if (!(i % 6)) {
       radial(strut, 0.018, 0.025, 0.22, 0.16);
       radial(foil, 0.012, 0.006, 0.18, 0.16, 0.014);
+      for (const r of [.115, .165, .215]) radial(ceramic, .028, .034, .012, r);
       radial(ceramic, 0.033, 0.10, 0.065, 0.28);
-      radial(light, 0.014, 0.018, 0.006, 0.314);
+      radial(strut, .04, .044, .014, .31);
+      radial(foil, .038, .012, .07, .28, .043);
+      radial(strut, .024, .012, .048, .28, .052);
+      radial(window, .012, .003, .008, .28, .059);
+      radial(light, 0.014, 0.018, 0.006, 0.318);
     } else {
       radial(ceramic, 0.032, 0.045, 0.047, 0.283);
-      radial(window, 0.019, 0.005, 0.003, 0.308);
+      radial(strut, .029, .016, .004, .308);
+      radial(window, 0.019, 0.005, 0.003, 0.31);
     }
   }
   batch(drum);
@@ -95,6 +165,7 @@ function stationModel() {
 // over a ship being inspected. Only the front surface is drawn.
 function captureSurface(radius, color) {
   return new THREE.Mesh(new THREE.SphereGeometry(radius, 96, 56), new THREE.ShaderMaterial({
+    extensions: { derivatives: true },
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     uniforms: { tint: { value: color }, intensity: { value: 1 }, time: { value: 0 } },
     vertexShader: `
@@ -128,8 +199,9 @@ function captureSurface(radius, color) {
         float grid = hair(sin(6. * a)) * (1. - smoothstep(.7, 1., abs(n.y)))
                    + hair(sin(6. * asin(clamp(n.y, -1., 1.))));
         float sweep = pow(max(0., cos(a - time * .24)), 16.);
-        float equator = hair(n.y) * (.44 + .55 * sweep);
-        float edge = .48 * rim * rim + .105 * rim + .04 * grid + equator;
+        float ticks = hair(sin(36. * a)) * (1. - smoothstep(.025, .09, abs(n.y)));
+        float equator = hair(n.y) * (.40 + .60 * sweep);
+        float edge = .65 * rim * rim + .16 * rim + .059 * grid + .32 * ticks + equator;
         gl_FragColor = vec4(tint, intensity * (.003 + edge));
       }`
   }));

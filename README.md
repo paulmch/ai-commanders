@@ -25,30 +25,25 @@ Watch the battle in a 3D live viewer, then rewind it to follow an order from the
 
 ## Watch a replay
 
-**[Open the replay viewer](https://paulmch.github.io/ai-commanders/)** in a WebGL-capable browser. No installation or API key is needed. You can also open a recording from your computer. The viewer reads it in your browser.
+**[Open the replay viewer](https://paulmch.github.io/ai-commanders/)** and choose a battle in the archive or use **Open file** for a recording on your phone or computer. The viewer reads local files in your browser. No installation or API key is needed. WebGL 2 is recommended. On compatible WebGL 1 devices the viewer uses a smaller sky texture and skips lighting effects the GPU cannot render.
 
-- **[Opus vs. Sol · 300 points](https://paulmch.github.io/ai-commanders/?demo=opus-sol&gfx=high&sequence=1)** — compare the fleets picked by Claude Opus 5.5 and GPT-6.2 Sol, then select **Watch approach**. All three approach turns play at 30× before the 14 ships enter the 15-minute battle for Orbital Relay Alpha-7. You can also [jump straight to the battle](https://paulmch.github.io/ai-commanders/?demo=opus-sol&gfx=high).
-- **[Sonnet vs. Qwen · 300 points](https://paulmch.github.io/ai-commanders/?demo=sonnet-qwen&gfx=high&sequence=1)** — watch Claude Sonnet 5.5 and Qwen4 Max draft 13 ships between them and approach the same relay, or [start at first contact](https://paulmch.github.io/ai-commanders/?demo=sonnet-qwen&gfx=high).
-- [100-point mixed fleet battle](https://paulmch.github.io/ai-commanders/?demo=fleet&gfx=high) — follow a battleship, a destroyer, frigates, and corvettes through armor breaches, magazine cook-offs, and reactor blasts.
-- [Torpedo strike](https://paulmch.github.io/ai-commanders/?demo=strike&gfx=high) — watch the launch sequence in a duel.
-- [Coilgun duel](https://paulmch.github.io/ai-commanders/?demo=duel&gfx=high) — follow the exchange of fire between two ships.
+- **[Opus vs. Sol · 300 points](https://paulmch.github.io/ai-commanders/?demo=opus-sol&sequence=1)** — compare the fleets picked by Claude Opus 5.5 and GPT-6.2 Sol, then select **Watch approach**. All three approach turns play at 30× before the 14 ships enter the 15-minute battle for Orbital Relay Alpha-7. You can also [jump straight to the battle](https://paulmch.github.io/ai-commanders/?demo=opus-sol).
+- **[Sonnet vs. Qwen · 300 points](https://paulmch.github.io/ai-commanders/?demo=sonnet-qwen&sequence=1)** — watch Claude Sonnet 5.5 and Qwen4 Max draft 13 ships between them and approach the same relay, or [start at first contact](https://paulmch.github.io/ai-commanders/?demo=sonnet-qwen).
+- [100-point mixed fleet battle](https://paulmch.github.io/ai-commanders/?demo=fleet) — follow a battleship, a destroyer, frigates, and corvettes through armor breaches, magazine cook-offs, and reactor blasts.
+- [Torpedo strike](https://paulmch.github.io/ai-commanders/?demo=strike) — watch the launch sequence in a duel.
+- [Coilgun duel](https://paulmch.github.io/ai-commanders/?demo=duel) — follow the exchange of fire between two ships.
 
 <details>
 <summary>Run the viewer locally with Node.js and npm</summary>
 
 ```bash
 git clone https://github.com/paulmch/ai-commanders.git
-cd ai-commanders
-
-mkdir -p visualizer/public/recordings
-cp data/recordings/*.json.gz visualizer/public/recordings/
-
-cd visualizer
+cd ai-commanders/visualizer
 npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173/` and select a recording from `data/recordings/`. Live battles also need the [local battle server](#run-a-live-battle).
+Open `http://localhost:5173/`. The seven bundled demos work directly from the checkout. The local viewer also accepts a recording URL. Live battles need the [local battle server](#run-a-live-battle).
 
 </details>
 
@@ -56,23 +51,38 @@ Open `http://localhost:5173/` and select a recording from `data/recordings/`. Li
 
 *Claude Sonnet 5's eight-corvette torpedo swarm lands its first kill on DeepSeek V4.1 Flash's battle line, while the command net shows the synchronized salvo orders behind it.*
 
-[Watch ignition and the terminal burn in five seconds](docs/images/readme/torpedo-burn.mp4) or [open the terminal-burn demo in the viewer](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&gfx=high). The replay opens paused just after T+57s. Choose ¼× speed, then press **Space**. Use **H** for a clean shot.
+[Watch ignition and the terminal burn in five seconds](docs/images/readme/torpedo-burn.mp4) or [open the terminal-burn demo in the viewer](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal). The replay opens paused just after T+57s. Choose ¼× speed, then press **Space**. Use **H** for a clean shot.
 
 [![A terminal burn with a white-hot nozzle and a translucent blue and amber vacuum plume](docs/images/readme/terminal-burn.png)](docs/images/readme/torpedo-burn.mp4)
 
 The first torpedo ignites at T+3s. The same round starts spending its terminal reserve at T+57s and hits at T+73s. The exhaust fans out continuously from the gimballed bell through course changes. In close-up the camera softens the background stars. Zoom out to bring them back into focus. New traces carry the main throttle and a terminal flag for each powered tick. Older recordings show **EST. TERMINAL** when the viewer infers that phase from the flight. A round can be coasting, disabled, or out of fuel at impact.
 
-[Inspect the heated metal at T+57.28s](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=body&gfx=high&hud=0). Add `&burnFrame=body` to an ignition or terminal link to frame the torpedo from bell to nose. The bell reddens during a burn and cools between pulses. At the nose, the laser heats a small patch of metal that fades after contact ends. These colours illustrate recorded activity and do not represent measured temperatures.
+[Inspect the heated metal at T+57.28s](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=body&hud=0). Add `&burnFrame=body` to an ignition or terminal link to frame the torpedo from bell to nose. The bell reddens during a burn and cools between pulses. At the nose, the laser heats a small patch of metal that fades after contact ends. These colours illustrate recorded activity and do not represent measured temperatures.
 
-[Look down the plume](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=rear&gfx=high&hud=0) or [inspect an RCS port](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=rcs&gfx=high&hud=0). Drag across the rear view to see the exhaust turn end-on. The viewer samples the gas along each line of sight in close-ups and uses a cheaper marker at fleet range. The RCS view centres on the rim of a recessed port on the aft ring. Both views leave orbit and zoom enabled.
+[Look down the plume](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=rear&hud=0) or [inspect an RCS port](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=rcs&hud=0). Drag across the rear view to see the exhaust turn end-on. The viewer samples the gas along each line of sight in close-ups and uses a cheaper marker at fleet range. The RCS view centres on the rim of a recessed port on the aft ring. Both views leave orbit and zoom enabled.
 
 **Recording files.** Battles are saved as gzip-compressed JSON (`battle_*.json.gz`, typically 15-37x smaller than plain indented `.json`), and the sample recordings in `data/recordings/` are stored that way too; pass `--plain-json` to the battle scripts for the old format, and `scripts/run_draft_battle.py --no-recording` for outcome-only sweeps. The viewer (URL, file selector, saved live replay) and every script read both formats, so for local development `.json.gz` files can be copied into `visualizer/public/recordings/` and opened as `?recording=/recordings/<name>.json.gz`. `uv run python scripts/compress_recordings.py <dir> --dry-run` shows what gzipping an existing folder would save; without `--dry-run` it writes verified `.json.gz` copies (`--delete-originals` removes each original once its copy loads back identical).
 
 ### Viewer controls
 
-**On a phone**, drag to orbit and pinch to zoom. Scrub the timeline, skip ten seconds in either direction, or choose a speed. Tap **Ships**, **Orders**, **Net**, or **View** to open a panel. Tap the same tab or the scene to close it. **View → Hide HUD** clears the display. Tap **HUD** to bring the controls back.
+**On a phone**, tap a ship, its label, or a row in **Ships** to track it. A group label opens the roster with those ships highlighted. Drag to orbit and pinch to zoom. The camera follows the ship through turns, timeline jumps and destruction. The strip below the scene shows hull integrity, incoming rounds, hits and reactor warnings.
 
-To check performance on your device, [open the coilgun duel with the frame meter](https://paulmch.github.io/ai-commanders/?demo=duel&ship=alpha&t=36&director=0&gfx=high&perf=1) or add `&perf=1` to a replay link. Every two seconds it shows average FPS and the 95th percentile of the time between frames. A spike in P95 can reveal a hitch even when average FPS looks good.
+<p align="center">
+  <img src="docs/images/readme/phone-tracking.png" width="30%" alt="OCS Sovereign venting gas with six seconds left on its reactor countdown">
+  <img src="docs/images/readme/phone-detonation.png" width="30%" alt="The camera pulls back to frame the blast and the Replay control appears">
+  <img src="docs/images/readme/phone-inspector.png" width="30%" alt="A breach in the forward hull with five lost compartments and two damaged">
+</p>
+
+[Watch the eight-second tracking clip](docs/images/readme/phone-tracking.mp4) or [follow OCS Sovereign in the replay](https://paulmch.github.io/ai-commanders/?demo=fleet&ship=beta_1&t=165.75&director=0).
+
+- Tap **Details** for telemetry and camera modes. **Hull** pauses the replay so you can tap a compartment or armor panel and step through recorded hits.
+- The crosshair recenters the ship. After detonation it becomes a replay button that jumps back five seconds. **×** returns to the fleet.
+- Scrub the timeline or use the ten-second skip buttons. Ticks mark salvos and diamonds mark ship losses. Tap an open tab or the scene to close its drawer.
+- **View** holds graphics settings, the automatic director and live broadcast controls. **Hide HUD** clears the display. Tap **HUD** to restore it.
+
+**Graphics quality** starts at **Low** on touch devices and software renderers. **High** adds shadows and extra lighting effects. Both phone presets limit render resolution while keeping text and controls sharp. Switch with **View → GFX** or **G**. The browser remembers the choice. Add `&gfx=auto` to a replay link to reset it.
+
+To check performance on your device, [open the coilgun duel with the frame meter](https://paulmch.github.io/ai-commanders/?demo=duel&ship=alpha&t=36&director=0&perf=1) or add `&perf=1` to a replay link. Every two seconds it shows average FPS and the 95th percentile of the time between frames. A spike in P95 can reveal a hitch even when average FPS looks good.
 
 | Control | Action |
 | --- | --- |
@@ -95,7 +105,7 @@ To check performance on your device, [open the coilgun duel with the frame meter
 | **Shift+T** | Draw tracks for every ship or only the selected ship (also the ALL/SEL button in the track HUD) |
 | **G** | Switch graphics quality between low and high (`?gfx=low\|high\|auto` in the URL) |
 | **S** | Cycle the hull scale: auto, true, cinematic (`?scale=auto\|true\|cinematic` in the URL; see below) |
-| Click a ship or its registry entry | Select and focus it |
+| Click a ship or its registry entry | Track it in orbit. Choose **Follow** for a chase camera or **Free** to move independently. |
 | Drag / scroll | Orbit / zoom |
 | Timeline or time input | Seek to an exact moment |
 | **FOLLOW** button | Return to following the live battle |
@@ -103,7 +113,9 @@ To check performance on your device, [open the coilgun duel with the frame meter
 
 **Ships are their real size.** Hulls are 65 to 275 m long and fight at tens to hundreds of kilometres. In the default **auto** scale a ship near the camera is drawn at exactly its real size, and everything that touches it is at real scale and in the right place: coilgun slugs and torpedoes arrive at the hull and stop there, a miss passes beside it, point-defense beams leave the turret that fired, a reactor blast is the engine's 10 to 20 km against a 100 m hull, and a torch's exhaust is one straight lance from the bells: a blinding flame a few hull lengths long that continues as a spear fading over tens of kilometres astern, the 3 degree cone the engine's plume wash uses (`?jets=0` hides the spear). A hull too far away to see is enlarged only as far as needed to stay a small readable silhouette (about 2 to 4% of the view height, growing smoothly from real size with no jump), with the contact brackets and labels on top. **S** cycles to **true** (always real size; at distance only the markers remain) and **cinematic** (every hull about 60 times oversize at every range, the look of earlier versions). Screenshots on this page captioned *cinematic scale* were captured in that mode; the others use the default.
 
-Each of the nine hull classes has its own design, drawn to scale in faction livery with its real armament: spinal coilers, battery turrets and point-defense mounts at one physical size on every hull, torpedo banks whose rails and cells empty round by round as the engine launches them, radiators that telescope out and glow with the heat they reject, and RCS thrusters that fire as a ship turns or jinks. Coilgun slugs leave the barrel that fired them. Kinetic torpedo strikes flash and throw spall instead of exploding like warheads. Hits leave cooling craters, scorched plating and venting breaches, and killed ships become burning hulks before their reactors go. Everything, including destruction, reconstructs correctly when you scrub backward.
+Each of the nine hull classes has its own design, drawn to scale in faction livery with its real armament: spinal coilers, battery turrets and point-defense mounts at one physical size on every hull, torpedo banks whose rails and cells empty round by round as the engine launches them, radiators that telescope out and glow with the heat they reject, and RCS thrusters that fire as a ship turns or jinks. Kinetic torpedo strikes flash and throw spall instead of exploding like warheads. Hits leave cooling craters, scorched plating and venting breaches, and killed ships become burning hulks before their reactors go. Everything, including destruction, reconstructs correctly when you scrub backward.
+
+[Watch all four coilgun classes fire up close](docs/images/readme/coilgun-charge.mp4). A blue pulse travels down the barrel and lights the inside of the bore just before the slug leaves. On twin turrets you can tell which barrel will recoil. To see the sequence in the viewer, follow TIS Broadside in **Coilgun duel** and slow playback as you approach T+41 s.
 
 ![Nine hull classes in two facing columns, blue-grey alpha ships on the left and rust-orange beta ships on the right, from siege dreadnought down to corvette](docs/images/readme/hull-lineup.png)
 
@@ -364,7 +376,7 @@ The **Decisions** panel connects those steps:
 
 Summaries use recorded events and only reveal evidence available at the current playhead. Optional model commentary is labeled **Model interpretation**; cited event IDs are validated. Legacy recordings still show the orders and context they contain. Captains and admirals receive execution feedback in their next prompts, so the same evidence also helps them adjust during a battle.
 
-[Open the fleet showcase with Decisions enabled](https://paulmch.github.io/ai-commanders/?demo=fleet&decisions=1&gfx=high).
+[Open the fleet showcase with Decisions enabled](https://paulmch.github.io/ai-commanders/?demo=fleet&decisions=1).
 
 ## Command and communication
 
@@ -403,13 +415,13 @@ These compressed examples exercise different generations of the replay format. T
 
 | Showcase | What happens | Recording |
 | --- | --- | --- |
-| **Opus vs. Sol** | Eight ships face six in a 15-minute battle for Orbital Relay Alpha-7. | [Watch](https://paulmch.github.io/ai-commanders/?demo=opus-sol&gfx=high&sequence=1) · [File](data/recordings/opus_vs_sol_relay.json.gz) |
-| **Sonnet vs. Qwen** | Seven ships face six at Alpha-7. Explore 385 captain decisions. | [Watch](https://paulmch.github.io/ai-commanders/?demo=sonnet-qwen&gfx=high&sequence=1) · [File](data/recordings/sonnet_vs_qwen_relay.json.gz) |
-| **Burn and hull inspection** | Scripted duel with recorded terminal thrust, impact momentum and compartment damage | [Watch](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&gfx=high) · [File](data/recordings/terminal_burn_demo.json.gz) |
-| **100-Point Fleet Showcase** | Mixed-fleet tactical engagement (battleship, destroyer, frigates, corvettes): sectioned 8- and 12-panel lateral armor breaches, magazine cook-offs, gas vents, command net, and consecutive reactor blasts | [Watch](https://paulmch.github.io/ai-commanders/?demo=fleet&gfx=high) · [File](data/recordings/showcase_fleet_battle.json.gz) |
-| **Torpedo Strike Duel** | Torpedo cruiser vs corvette at 500 km ending in mutual destruction: 4-cell torpedo launches, aft torpedo magazine cook-off, bridge citadel breach, and stern reactor kill | [Watch](https://paulmch.github.io/ai-commanders/?demo=strike&gfx=high) · [File](data/recordings/p5_launch_sequence_demo.json.gz) |
-| **Destroyer Gun Duel** | Close-range coilgun exchange showing ballistic lead, conformal hull craters, impact momentum, and flank ablation | [Watch](https://paulmch.github.io/ai-commanders/?demo=duel&gfx=high) · [File](data/recordings/showcase_gun_duel.json.gz) |
-| **Torpedo Launch Showcase** | Four-cell torpedo cruiser salvo: cold ejection, thruster separation, orientation swing, and staggered torch ignition | [Watch](https://paulmch.github.io/ai-commanders/?demo=launch&gfx=high) · [File](data/recordings/p5_plume2_launch_showcase.json.gz) |
+| **Opus vs. Sol** | Eight ships face six in a 15-minute battle for Orbital Relay Alpha-7. | [Watch](https://paulmch.github.io/ai-commanders/?demo=opus-sol&sequence=1) · [File](data/recordings/opus_vs_sol_relay.json.gz) |
+| **Sonnet vs. Qwen** | Seven ships face six at Alpha-7. Explore 385 captain decisions. | [Watch](https://paulmch.github.io/ai-commanders/?demo=sonnet-qwen&sequence=1) · [File](data/recordings/sonnet_vs_qwen_relay.json.gz) |
+| **Burn and hull inspection** | Scripted duel with recorded terminal thrust, impact momentum and compartment damage | [Watch](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal) · [File](data/recordings/terminal_burn_demo.json.gz) |
+| **100-Point Fleet Showcase** | Mixed-fleet tactical engagement (battleship, destroyer, frigates, corvettes): sectioned 8- and 12-panel lateral armor breaches, magazine cook-offs, gas vents, command net, and consecutive reactor blasts | [Watch](https://paulmch.github.io/ai-commanders/?demo=fleet) · [File](data/recordings/showcase_fleet_battle.json.gz) |
+| **Torpedo Strike Duel** | Torpedo cruiser vs corvette at 500 km ending in mutual destruction: 4-cell torpedo launches, aft torpedo magazine cook-off, bridge citadel breach, and stern reactor kill | [Watch](https://paulmch.github.io/ai-commanders/?demo=strike) · [File](data/recordings/p5_launch_sequence_demo.json.gz) |
+| **Destroyer Gun Duel** | Close-range coilgun exchange showing ballistic lead, conformal hull craters, impact momentum, and flank ablation | [Watch](https://paulmch.github.io/ai-commanders/?demo=duel) · [File](data/recordings/showcase_gun_duel.json.gz) |
+| **Torpedo Launch Showcase** | Four-cell torpedo cruiser salvo: cold ejection, thruster separation, orientation swing, and staggered torch ignition | [Watch](https://paulmch.github.io/ai-commanders/?demo=launch) · [File](data/recordings/p5_plume2_launch_showcase.json.gz) |
 
 For historical model trials and commander dialogue from earlier passes, see [battle stories](docs/battle-stories.md) and [pass-4 findings](docs/pass-4-findings.md).
 
@@ -522,10 +534,24 @@ The Python suite checks damage, collision geometry, scoring, and commander messa
 
 To preview the GitHub Pages site, run `npm run build:pages` and then `npm run preview -- --outDir dist-pages` from `visualizer/`. The [Pages workflow](.github/workflows/pages.yml) publishes the viewer on changes to `main` that affect the site. It bundles only the recordings listed in [ReplayGallery.js](visualizer/src/ReplayGallery.js) and excludes `visualizer/public/`.
 
-For screenshots, install Playwright's browser once, stage a recording as above, then capture a frame:
+For an offline copy, run `npm run build:offline` from `visualizer/`. Transfer `build/ai-commanders.html` from the repository root to the device and open it in a browser that runs JavaScript from local files. It contains the same public replays, ship portraits and fonts as the site. You can also use **Open file** for your own recordings. If a phone only shows a document preview, use the hosted viewer.
+
+To check the mobile viewer after a Pages build, run these commands from the repository root. The test serves the build on loopback, emulates a high-density touch screen and checks playback, gestures, rotation, camera framing, graphics recovery, destruction and the hull inspector.
 
 ```bash
 uv run playwright install chromium
+uv run python scripts/check_mobile_viewer.py --out /tmp/phone
+```
+
+Add `--offline` to check the single file with network requests blocked, or `--webgl1` to test without WebGL 2, HDR or depth textures. For a second rendering engine, install Playwright's WebKit and add `--browser webkit`. Chromium also checks two-finger gestures, graphics recovery and whether the browser can release a battle after closing it.
+
+To regenerate the archive stills and the ship portrait atlas from the viewer itself, run `uv run python scripts/render_viewer_assets.py`.
+
+For a custom screenshot, the capture script accepts a recording URL or a file name under `visualizer/public/recordings/`.
+
+```bash
+mkdir -p visualizer/public/recordings
+cp -n data/recordings/showcase_fleet_battle.json.gz visualizer/public/recordings/
 uv run python scripts/viewer_snapshot.py \
   --recording showcase_fleet_battle.json.gz \
   --time 155.5 --focus beta_1 --dist 2.2 --gfx high --out /tmp/battleship.png

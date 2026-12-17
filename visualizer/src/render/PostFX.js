@@ -244,7 +244,7 @@ const COMPOSITE_FRAG = /* glsl */`
   // One lens ghost: soft disc brighter toward its rim, at t along sun->centre
   vec3 ghost(vec2 p, vec2 s, float t, float rad, vec3 col) {
     float gd = length(p - s * t) / rad;
-    return col * smoothstep(1.0, 0.82, gd) * (0.25 + 0.75 * gd * gd) * 0.05;
+    return col * (1.0 - smoothstep(0.82, 1.0, gd)) * (0.25 + 0.75 * gd * gd) * 0.05;
   }
 
   // Lens flare in HDR, driven by the measured sun visibility
@@ -419,15 +419,17 @@ export class PostFX {
     this.width = size.x;
     this.height = size.y;
 
-    this.samples = renderer.capabilities.isWebGL2 ? preset.msaa : 0;
+    this.colorType = this.gfx.hdr ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    this.samples = this._sampleCount();
     this.sceneRT = this._makeSceneTarget();
 
     // Only true emitters bloom - torches, blasts, beams, the sun
-    this.bloom = new BloomChain({ mips: preset.bloomMips, threshold: BLOOM_THRESHOLD, knee: 0.45, scatter: 0.62, karis: 0.15 });
+    this.bloom = new BloomChain({ mips: preset.bloomMips, type: this.colorType,
+      threshold: this.gfx.hdr ? BLOOM_THRESHOLD : 0.78, knee: this.gfx.hdr ? 0.45 : 0.14, scatter: 0.62, karis: 0.15 });
     this.bloom.setSize(this.width, this.height);
     this.BLOOM_BASE = BLOOM_STRENGTH;
 
-    const lin = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
+    const lin = { type: this.colorType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
     // The composite reads one half-float per sample for shafts / visibility.
     const scalar = renderer.capabilities.isWebGL2 && renderer.extensions.has('EXT_color_buffer_float')
       ? { ...lin, format: THREE.RedFormat } : lin;
@@ -529,11 +531,20 @@ export class PostFX {
     this.quad.dispose();
   }
 
+  _sampleCount() {
+    const requested = this.gfx.preset.msaa;
+    if (!requested || !this.renderer.capabilities.isWebGL2) return 0;
+    const gl = this.renderer.getContext();
+    const format = this.gfx.hdr ? gl.RGBA16F : gl.RGBA8;
+    const counts = gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES);
+    return Math.max(0, ...Array.from(counts || []).filter(n => n <= requested));
+  }
+
   _makeSceneTarget() {
     // God rays and AO need the depth buffer (sky = never written)
     this.hasDepthTex = !!(this.gfx.preset.godRays || this.gfx.preset.ao);
     return new THREE.WebGLRenderTarget(this.width, this.height, {
-      type: THREE.HalfFloatType,
+      type: this.colorType,
       samples: this.samples,
       depthTexture: this.hasDepthTex ? new THREE.DepthTexture(this.width, this.height) : undefined
     });
@@ -542,7 +553,7 @@ export class PostFX {
   _applyDefines() {
     const p = this.gfx.preset;
     const defs = {};
-    if (p.fxaa) defs.USE_FXAA = '';
+    if (p.fxaa || !this.samples) defs.USE_FXAA = '';
     else if (p.aberration) defs.USE_CA = '';
     if (p.godRays) defs.USE_GODRAYS = '';
     if (p.streak) defs.USE_STREAK = '';
@@ -553,7 +564,7 @@ export class PostFX {
 
   applyQuality() {
     const p = this.gfx.preset;
-    const samples = this.renderer.capabilities.isWebGL2 ? p.msaa : 0;
+    const samples = this._sampleCount();
     if (samples !== this.samples || !!(p.godRays || p.ao) !== this.hasDepthTex) {
       this.samples = samples;
       this.sceneRT.dispose();
@@ -594,6 +605,7 @@ export class PostFX {
 
   setSize() {
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    if (size.x === this.width && size.y === this.height) return;
     this.width = size.x;
     this.height = size.y;
     // recreate rather than resize: keeps an attached depth texture in step

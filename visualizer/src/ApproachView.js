@@ -1,3 +1,5 @@
+import { ApproachPlot } from './ApproachPlot.js';
+
 /**
  * Pre-Battle Tactical Orbital Approach View & Live Orbital Relay Scoring.
  *
@@ -535,6 +537,7 @@ export class ApproachView {
   /** Load approach_phase & objective_result from the active recording provenance. */
   setData(approachPhase, objectiveResult = null, shipsMeta = null) {
     this.pause();
+    this.plot = null;
     this.approachPhase = approachPhase || null;
     this.objectiveResult = objectiveResult || null;
     this.shipsMeta = shipsMeta || {};
@@ -575,6 +578,7 @@ export class ApproachView {
     const next = Boolean(open && this.model);
     if (this.open === next) return;
     this.open = next;
+    if (!next) this.plot = null;
     this.overlay?.classList.toggle('hidden', !next);
     // Keep tab navigation in the plot while the underlying battle is paused.
     for (const el of this.overlay?.parentElement?.children || []) {
@@ -666,6 +670,7 @@ export class ApproachView {
     const dur = Math.max(1, this.model.durationS);
     if (this.els.scrubber) {
       this.els.scrubber.value = String(Math.round((this.currentTime / dur) * 1000));
+      this.els.scrubber.style.setProperty('--progress', (this.currentTime / dur * 100) + '%');
     }
     if (this.els.playBtn) {
       this.els.playBtn.textContent = this.playing ? '❚❚ PAUSE' : '▶ PLAY';
@@ -688,12 +693,16 @@ export class ApproachView {
         break;
       }
     }
+    const jump = this.currentTime >= dur ? turns.length : activeIdx;
+    if (this.els.turnJumps) {
+      [...this.els.turnJumps.children].forEach((btn, i) => btn.classList.toggle('active', i === jump));
+    }
     if (activeIdx !== this._activeTurnCard && this.els.turnsList) {
       this._activeTurnCard = activeIdx;
       const cards = this.els.turnsList.querySelectorAll('.approach-turn-card');
       cards.forEach((c, idx) => c.classList.toggle('active', idx === activeIdx));
-      if (this.autoEnterBattle && this.playing) {
-        cards[activeIdx]?.scrollIntoView({ block: 'nearest' });
+      if (this.open) {
+        cards[activeIdx]?.scrollIntoView({ block: 'start' });
       }
     }
   }
@@ -720,7 +729,7 @@ export class ApproachView {
     const turns = ap.turns || [];
     if (this.els.turnJumps) {
       const btns = turns.map((tr) =>
-        `<button type="button" class="approach-jump-btn" data-seek="${Number(tr.start_s ?? 0)}">T${tr.turn}</button>`
+        `<button type="button" class="approach-jump-btn" data-seek="${Number(tr.start_s ?? 0)}">T${escapeHtml(tr.turn)}</button>`
       );
       btns.push(`<button type="button" class="approach-jump-btn handoff" data-seek="${this.model.durationS}">T+0</button>`);
       this.els.turnJumps.innerHTML = btns.join('');
@@ -765,7 +774,7 @@ export class ApproachView {
         return `
           <div class="approach-turn-card" data-start="${Number(tr.start_s ?? 0)}">
             <div class="approach-turn-hdr">
-              <span>TURN ${tr.turn} · ${Math.round(tr.start_s ?? 0)}s → ${Math.round(tr.end_s ?? 0)}s</span>
+              <span>TURN ${escapeHtml(tr.turn)} · ${Math.round(tr.start_s ?? 0)}s → ${Math.round(tr.end_s ?? 0)}s</span>
               ${trig}
             </div>
             <div class="approach-turn-grid">
@@ -830,367 +839,29 @@ export class ApproachView {
 
   /** Draw the high-DPI 2D orbital tactical map at `this.currentTime`. */
   draw() {
-    const canvas = this.els.canvas;
-    if (!canvas || !this.model) return;
-    const rect = canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const cssW = Math.max(320, Math.floor(rect.width));
-    const cssH = Math.max(240, Math.floor(rect.height));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
-      canvas.width = Math.round(cssW * dpr);
-      canvas.height = Math.round(cssH * dpr);
-    }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.save();
-    ctx.scale(dpr, dpr);
-
-    // Background deep-space tactical radial gradient
-    const bg = ctx.createRadialGradient(cssW * 0.5, cssH * 0.5, 20, cssW * 0.5, cssH * 0.5, Math.max(cssW, cssH) * 0.72);
-    bg.addColorStop(0, '#091826');
-    bg.addColorStop(0.65, '#050d16');
-    bg.addColorStop(1, '#030810');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, cssW, cssH);
-
-    // World-to-screen projection (isotropic km scale, padded)
-    const padX = 56;
-    const padY = 58;
-    const b = this.model.bounds;
-    const spanX = Math.max(1200, (b.maxX - b.minX) * 1.16);
-    const spanY = Math.max(1000, (b.maxY - b.minY) * 1.38);
-    const scale = Math.min((cssW - padX * 2) / spanX, (cssH - padY * 2) / spanY);
-    const cxWorld = (b.minX + b.maxX) * 0.5;
-    const cyWorld = (b.minY + b.maxY) * 0.5;
-    const toX = (wx) => cssW * 0.5 + (wx - cxWorld) * scale;
-    const toY = (wy) => cssH * 0.5 - (wy - cyWorld) * scale;
-
-    // 1. Tactical km grid (1000 km major lines)
-    const gridKm = spanX > 5000 ? 1000 : 500;
-    ctx.strokeStyle = 'rgba(72, 145, 195, 0.11)';
-    ctx.lineWidth = 1;
-    const gxStart = Math.floor((cxWorld - cssW / (2 * scale)) / gridKm) * gridKm;
-    const gxEnd = Math.ceil((cxWorld + cssW / (2 * scale)) / gridKm) * gridKm;
-    const gyStart = Math.floor((cyWorld - cssH / (2 * scale)) / gridKm) * gridKm;
-    const gyEnd = Math.ceil((cyWorld + cssH / (2 * scale)) / gridKm) * gridKm;
-
-    ctx.beginPath();
-    for (let gx = gxStart; gx <= gxEnd; gx += gridKm) {
-      const sx = toX(gx);
-      ctx.moveTo(sx, 0);
-      ctx.lineTo(sx, cssH);
-    }
-    for (let gy = gyStart; gy <= gyEnd; gy += gridKm) {
-      const sy = toY(gy);
-      ctx.moveTo(0, sy);
-      ctx.lineTo(cssW, sy);
-    }
-    ctx.stroke();
-
-    // Principal axes through (0, 0)
-    ctx.strokeStyle = 'rgba(100, 185, 235, 0.22)';
-    ctx.setLineDash([4, 6]);
-    ctx.beginPath();
-    ctx.moveTo(0, toY(0));
-    ctx.lineTo(cssW, toY(0));
-    ctx.moveTo(toX(0), 0);
-    ctx.lineTo(toX(0), cssH);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // 2. Orbital Relay Objective capture zone
-    const obj = this.model.objective;
-    const ox = obj.positionKm[0] + obj.velocityKps[0] * this.currentTime;
-    const oy = obj.positionKm[1] + obj.velocityKps[1] * this.currentTime;
-    const osx = toX(ox);
-    const osy = toY(oy);
-    const objPx = Math.max(8, obj.radiusKm * scale);
-
-    const relayGlow = ctx.createRadialGradient(osx, osy, 2, osx, osy, objPx * 1.4);
-    relayGlow.addColorStop(0, 'rgba(255, 200, 75, 0.28)');
-    relayGlow.addColorStop(0.7, 'rgba(255, 185, 55, 0.10)');
-    relayGlow.addColorStop(1, 'rgba(255, 185, 55, 0)');
-    ctx.fillStyle = relayGlow;
-    ctx.beginPath();
-    ctx.arc(osx, osy, objPx * 1.4, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = 'rgba(255, 204, 84, 0.78)';
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([5, 4]);
-    ctx.beginPath();
-    ctx.arc(osx, osy, objPx, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Relay beacon diamond
-    ctx.fillStyle = '#ffd060';
-    ctx.beginPath();
-    ctx.moveTo(osx, osy - 5);
-    ctx.lineTo(osx + 5, osy);
-    ctx.lineTo(osx, osy + 5);
-    ctx.lineTo(osx - 5, osy);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.font = '600 10px "Share Tech Mono", monospace';
-    ctx.fillStyle = 'rgba(255, 215, 110, 0.92)';
-    ctx.textAlign = 'center';
-    ctx.fillText(`${obj.name.toUpperCase()} (${Math.round(obj.radiusKm)} KM)`, osx, osy + objPx + 16);
-
-    // 3. Speed-scaled handoff contact ring (drawn around center when near handoff)
-    const handoffKm = Number(this.approachPhase?.handoff_range_km ?? 550);
-    const handoffPx = handoffKm * 0.5 * scale;
-    ctx.strokeStyle = 'rgba(130, 210, 255, 0.16)';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([2, 6]);
-    ctx.beginPath();
-    ctx.arc(osx, osy, handoffPx, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // 4. Draw each task group's full preview path, active path (burn vs coast), and marker
-    const curSamples = {};
-    const turns = this.approachPhase?.turns || [];
-
-    for (const key of this.model.groupOrder) {
-      const tr = this.model.tracks[key];
-      if (!tr || tr.points.length === 0) continue;
-      const isAlpha = tr.faction === 'alpha';
-      const primary = isAlpha ? '#39d5ff' : '#ff8a3c';
-      const glow = isAlpha ? 'rgba(57, 213, 255, 0.35)' : 'rgba(255, 138, 60, 0.35)';
-      const faint = isAlpha ? 'rgba(57, 213, 255, 0.22)' : 'rgba(255, 138, 60, 0.22)';
-
-      // Full planned trajectory (faint dashed preview)
-      ctx.strokeStyle = faint;
-      ctx.lineWidth = 1.2;
-      ctx.setLineDash([3, 4]);
-      ctx.beginPath();
-      tr.points.forEach((p, idx) => {
-        const sx = toX(p.x);
-        const sy = toY(p.y);
-        if (idx === 0) ctx.moveTo(sx, sy);
-        else ctx.lineTo(sx, sy);
-      });
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Active trajectory up to currentTime (thick glow on torch burn, crisp thin on coast)
-      for (let i = 1; i < tr.points.length; i++) {
-        const p0 = tr.points[i - 1];
-        const p1 = tr.points[i];
-        if (p0.t >= this.currentTime) break;
-        const frac = p1.t > this.currentTime ? Math.max(0, (this.currentTime - p0.t) / Math.max(1e-6, p1.t - p0.t)) : 1;
-        const ex = p0.x + (p1.x - p0.x) * frac;
-        const ey = p0.y + (p1.y - p0.y) * frac;
-
-        if (p1.burning) {
-          ctx.strokeStyle = glow;
-          ctx.lineWidth = 6;
-          ctx.beginPath();
-          ctx.moveTo(toX(p0.x), toY(p0.y));
-          ctx.lineTo(toX(ex), toY(ey));
-          ctx.stroke();
-
-          ctx.strokeStyle = primary;
-          ctx.lineWidth = 2.6;
-          ctx.beginPath();
-          ctx.moveTo(toX(p0.x), toY(p0.y));
-          ctx.lineTo(toX(ex), toY(ey));
-          ctx.stroke();
-        } else {
-          ctx.strokeStyle = primary;
-          ctx.lineWidth = 1.25;
-          ctx.globalAlpha = 0.72;
-          ctx.beginPath();
-          ctx.moveTo(toX(p0.x), toY(p0.y));
-          ctx.lineTo(toX(ex), toY(ey));
-          ctx.stroke();
-          ctx.globalAlpha = 1;
-        }
-      }
-
-      // Turn boundary waypoints (T1, T2, T3)
-      for (const turnRec of turns) {
-        const ts = Number(turnRec.start_s ?? 0);
-        if (ts > this.currentTime + 0.5) continue;
-        const wp = sampleTrackAt(tr.points, ts);
-        if (!wp) continue;
-        const wx = toX(wp.x);
-        const wy = toY(wp.y);
-        ctx.fillStyle = '#07131e';
-        ctx.strokeStyle = primary;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(wx, wy, 3.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.font = '10px "Share Tech Mono", monospace';
-        ctx.fillStyle = isAlpha ? 'rgba(130, 232, 255, 0.78)' : 'rgba(255, 185, 130, 0.78)';
-        ctx.textAlign = 'center';
-        const labelOffset = (tr.groupId === 'flank' ? 16 : -10) * (isAlpha ? 1 : -1);
-        ctx.fillText(`T${turnRec.turn}`, wx, wy + labelOffset);
-      }
-
-      // Current animated group marker
-      const cur = sampleTrackAt(tr.points, this.currentTime);
+    if (!this.els.canvas || !this.model) return;
+    const rect = this.els.canvas.getBoundingClientRect();
+    if (rect.width < 50 || rect.height < 50) return;
+    const groups = [];
+    for (const id of this.model.groupOrder) {
+      const track = this.model.tracks[id];
+      const cur = sampleTrackAt(track.points, this.currentTime);
       if (!cur) continue;
-      curSamples[key] = cur;
-      const sx = toX(cur.x);
-      const sy = toY(cur.y);
-
-      // Velocity direction angle on screen (note Y is inverted)
-      const heading = Math.atan2(-(cur.burning ? cur.dirY : cur.vy), (cur.burning ? cur.dirX : cur.vx));
-
-      // Velocity leader ray (60 s coast preview)
-      const predX = toX(cur.x + cur.vx * 60);
-      const predY = toY(cur.y + cur.vy * 60);
-      ctx.strokeStyle = isAlpha ? 'rgba(57, 213, 255, 0.42)' : 'rgba(255, 138, 60, 0.42)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([2, 3]);
-      ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.lineTo(predX, predY);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Active torch plume flare behind chevron when burning
-      if (cur.burning && cur.accelG > 0.01) {
-        const plumeLen = 14 + Math.min(24, cur.accelG * 16);
-        const bx = sx - Math.cos(heading) * plumeLen;
-        const by = sy - Math.sin(heading) * plumeLen;
-        const pGrad = ctx.createLinearGradient(sx, sy, bx, by);
-        pGrad.addColorStop(0, '#ffffff');
-        pGrad.addColorStop(0.35, isAlpha ? '#5ce6ff' : '#ffb86b');
-        pGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-        ctx.strokeStyle = pGrad;
-        ctx.lineWidth = 5;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.lineTo(bx, by);
-        ctx.stroke();
-        ctx.lineCap = 'butt';
+      const turns = [];
+      for (const turn of this.approachPhase.turns || []) {
+        const t = Number(turn.start_s || 0);
+        if (t > this.currentTime + 0.5) continue;
+        const p = sampleTrackAt(track.points, t);
+        if (p) turns.push({ x: p.x, y: p.y, number: turn.turn });
       }
-
-      // Chevron ship-group icon
-      ctx.save();
-      ctx.translate(sx, sy);
-      ctx.rotate(heading);
-      ctx.fillStyle = primary;
-      ctx.strokeStyle = '#030a12';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(9, 0);
-      ctx.lineTo(-6, -5.5);
-      ctx.lineTo(-3, 0);
-      ctx.lineTo(-6, 5.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-
-      // Group label + radiator posture badge (flank above, main below to prevent overlaps)
-      const radTag = shortRadLabel(cur.radMode);
-      const burnTag = cur.burning ? ` · ${cur.accelG.toFixed(1)}g` : '';
-      // Narrow plots have no room outside the starting tracks. The turn
-      // cards already carry the full radiator and acceleration readouts.
-      const compact = cssW < 620;
-      const badge = compact ? tr.label : `${tr.label} [${radTag}${burnTag}]`;
-      ctx.font = '600 10px "Share Tech Mono", monospace';
-      ctx.textAlign = isAlpha ? 'right' : 'left';
-      const tw = ctx.measureText(badge).width + 8;
-      const tx = isAlpha ? Math.max(tw, sx - 14) : Math.min(cssW - tw, sx + 14);
-      const ty = sy + (tr.groupId === 'flank' ? (compact ? -26 : -14) : (compact ? 36 : 20));
-      ctx.fillStyle = 'rgba(4, 12, 20, 0.88)';
-      ctx.fillRect(isAlpha ? tx - tw + 4 : tx - 4, ty - 9, tw, 13);
-      ctx.fillStyle = primary;
-      ctx.fillText(badge, tx, ty);
+      const drive = cur.burning ? ' · ' + cur.accelG.toFixed(1) + 'g' : '';
+      groups.push({
+        track, cur, turns, alpha: track.faction === 'alpha', main: track.groupId === 'main',
+        flank: track.groupId === 'flank', label: track.label + ' · ' + shortRadLabel(cur.radMode) + drive
+      });
     }
-
-    // 5. At handoff, plot individual handoff ship positions + triggering pair line
-    if (this.currentTime >= this.model.durationS - 1.5 && this.approachPhase?.handoff_ships) {
-      const hShips = this.approachPhase.handoff_ships;
-      const trig = this.approachPhase.triggering_pair;
-      if (Array.isArray(trig) && trig.length === 2 && hShips[trig[0]] && hShips[trig[1]]) {
-        const pA = hShips[trig[0]].position_km;
-        const pB = hShips[trig[1]].position_km;
-        ctx.strokeStyle = 'rgba(255, 80, 120, 0.85)';
-        ctx.lineWidth = 1.6;
-        ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        ctx.moveTo(toX(pA[0]), toY(pA[1]));
-        ctx.lineTo(toX(pB[0]), toY(pB[1]));
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      for (const [sid, s] of Object.entries(hShips)) {
-        if (!Array.isArray(s.position_km)) continue;
-        const sx = toX(s.position_km[0]);
-        const sy = toY(s.position_km[1]);
-        const isAlpha = sid.startsWith('alpha');
-        ctx.fillStyle = isAlpha ? '#9cf0ff' : '#ffc48a';
-        ctx.beginPath();
-        ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    // 6. Live telemetry HUD overlay (top-left & scale bar bottom-right)
-    const aMain = curSamples['alpha:main'] || Object.entries(curSamples).find(([k]) => k.startsWith('alpha:'))?.[1];
-    const bMain = curSamples['beta:main'] || Object.entries(curSamples).find(([k]) => k.startsWith('beta:'))?.[1];
-    let sepKm = 0;
-    let closeKps = 0;
-    if (aMain && bMain) {
-      const dx = bMain.x - aMain.x;
-      const dy = bMain.y - aMain.y;
-      const dz = bMain.z - aMain.z;
-      sepKm = Math.hypot(dx, dy, dz);
-      if (sepKm > 1e-4) {
-        closeKps = ((aMain.vx - bMain.vx) * dx + (aMain.vy - bMain.vy) * dy + (aMain.vz - bMain.vz) * dz) / sepKm;
-      }
-    }
-    const activeTurn = aMain?.turn ?? bMain?.turn ?? 1;
-
-    ctx.fillStyle = 'rgba(4, 12, 22, 0.82)';
-    ctx.strokeStyle = 'rgba(70, 165, 225, 0.32)';
-    ctx.lineWidth = 1;
-    ctx.fillRect(14, 14, 245, 58);
-    ctx.strokeRect(14, 14, 245, 58);
-
-    ctx.font = '600 11px "Share Tech Mono", monospace';
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#7adfff';
-    ctx.fillText(`TURN ${activeTurn} / ${this.approachPhase?.num_turns ?? 3}   T-${Math.max(0, Math.round(this.model.durationS - this.currentTime))}s`, 24, 32);
-    ctx.fillStyle = '#dcebf5';
-    ctx.fillText(`SEP: ${Math.round(sepKm).toLocaleString()} KM   V-CLOSE: ${closeKps.toFixed(2)} KM/S`, 24, 50);
-    ctx.font = '10px "Share Tech Mono", monospace';
-    ctx.fillStyle = 'rgba(170, 205, 225, 0.72)';
-    ctx.fillText('GLOW = TORCH BURN   DASH = COAST', 24, 65);
-
-    // Scale bar (bottom-right)
-    const barKm = 1000;
-    const barPx = barKm * scale;
-    const bx1 = cssW - 22;
-    const bx0 = bx1 - barPx;
-    const by = cssH - 20;
-    ctx.strokeStyle = 'rgba(160, 210, 240, 0.75)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(bx0, by - 4);
-    ctx.lineTo(bx0, by);
-    ctx.lineTo(bx1, by);
-    ctx.lineTo(bx1, by - 4);
-    ctx.stroke();
-    ctx.font = '10px "Share Tech Mono", monospace';
-    ctx.fillStyle = 'rgba(160, 210, 240, 0.85)';
-    ctx.textAlign = 'center';
-    ctx.fillText(`${barKm.toLocaleString()} KM`, (bx0 + bx1) * 0.5, by - 6);
-
-    ctx.restore();
+    this.plot ??= new ApproachPlot();
+    this.plot.draw(this.els.canvas, rect, this.model, this.approachPhase, this.currentTime, groups);
   }
 
   dispose() {

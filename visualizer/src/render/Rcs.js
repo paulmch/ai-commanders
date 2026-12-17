@@ -981,7 +981,12 @@ const jetVertex = /* glsl */`
     mat4 m = modelMatrix * instanceMatrix;
     vec4 wp = m * vec4(position, 1.0);
     vec4 mv = viewMatrix * wp;
-    mat3 nm = transpose(inverse(mat3(m)));
+    // Each plume's axes are orthogonal with different lengths. Divide
+    // the columns by their squared lengths for the normal transform.
+    mat3 nm = mat3(m);
+    nm[0] /= max(dot(nm[0], nm[0]), 1e-20);
+    nm[1] /= max(dot(nm[1], nm[1]), 1e-20);
+    nm[2] /= max(dot(nm[2], nm[2]), 1e-20);
     vNormal = normalize(mat3(viewMatrix) * (nm * normal));
     vViewDir = normalize(mv.xyz);
     vAxis = normalize(mat3(viewMatrix) * (mat3(m) * vec3(0.0, 0.0, 1.0)));

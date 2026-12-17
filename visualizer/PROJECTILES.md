@@ -1,7 +1,7 @@
 # Projectile rendering handoff
 
-`render/Projectiles.js` owns in-flight weapons and instantaneous effects
-(<= 0.46 battle seconds): coilgun slugs (velocity-aligned tracer, 1 s cooling
+`render/Projectiles.js` owns in-flight weapons and short-lived effects.
+These include coilgun slugs (velocity-aligned tracer, 1 s cooling
 wake, 6 s fading coast for misses), torpedoes (instanced finless body with a
 gimbaled bell, throttle/phase-sized motor plume + exhaust wake, RCS jets and
 puffs, faction arrowhead at fleet range pointing along its travel), continuous PD
@@ -14,8 +14,9 @@ hull), and the fleet-range engagement lines (`TargetingLines.js`, ribbon kind
 torpedoes and the per-ship fire index); `WeaponBatches.js` holds the shared
 draws (ribbons, flashes, fleet-range markers, torpedo bodies + bells);
 `TorpedoRcs.js` is the torpedo thruster math. Slug and torpedo wakes carry the
-firing side in their seed (`factionSeed`). Everything is evaluated from battle time (seek/scrub/pause
-give identical buffers; see tests), no per-frame allocation, no PointLights.
+firing side in their seed (`factionSeed`). Sampling battle time keeps effects
+consistent across pauses and seeks. The strongest nearby discharges can
+borrow up to two lights from the scene's existing pool.
 
 ## Merge hooks
 
@@ -62,6 +63,12 @@ this module only.
   puts a wrecked spinal's scorch on the same point). `muzzleLift()` offsets a
   fresh slug from ship centre to that muzzle and blends the offset out over
   ~2 hull lengths of flight.
+- `Coilgun.js` builds the open bore and three sleeves in one mesh. Each
+  barrel has a separate brightness vector. `GunLooks.coilCharge` samples
+  those three bands and the bore from the time until a recorded shot.
+  The glow follows the turning barrel. Only the final glint and flash
+  lock the turret to the launch bearing. Flash kind 4 adds soft blue light
+  even on phones with bloom off. Seeking clears the previously lit barrels.
 - PD beams start at the lens of the firing ball (`userData.pdMounts` by
   turret name, else by index; seeded hull point on hulls without mounts).
 - Hit flashes sit on the crater `damageFX.surfaceFor(roundId)` resolves (the

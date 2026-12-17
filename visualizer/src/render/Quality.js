@@ -3,8 +3,7 @@
  *
  * Resolution order: `?gfx=low|high` URL parameter, then the choice saved in
  * localStorage by the GFX button / G hotkey, then auto-detection - software
- * rasterisers (SwiftShader, llvmpipe, ...) start on 'low' so the viewer
- * stays usable without a GPU; everything else starts on 'high'.
+ * rasterisers and mobile devices start on 'low'.
  *
  * The render modules (Environment, PostFX, DustMotes) subscribe with
  * onChange() and rebuild what the preset changes; nothing else in the
@@ -21,8 +20,9 @@ export const QUALITY_PRESETS = {
     godRays: false,
     dust: false,
     skySize: 512,        // baked sky cube face size
-    starCount: 3200,     // brightest-first, so low keeps the prominent stars
+    starCount: 9500,     // brightest-first, so low keeps the prominent stars
     bloomMips: 5,
+    fleetPixels: 52,     // switch to the merged hull below this screen length
     shadows: false,      // sun shadow map (hull self-shadowing)
     shadowMapSize: 0,
     streak: false,       // anamorphic lens streak off the bloom chain
@@ -36,8 +36,9 @@ export const QUALITY_PRESETS = {
     godRays: true,
     dust: true,
     skySize: 1024,
-    starCount: 9000,
+    starCount: 18000,
     bloomMips: 6,
+    fleetPixels: 32,
     shadows: true,
     shadowMapSize: 4096, // halved on software GL (Environment._shadowSize)
     streak: true,
@@ -45,6 +46,32 @@ export const QUALITY_PRESETS = {
     pixelRatioCap: 1.5
   }
 };
+
+// Keep even a manually requested high tier within a phone's buffer budget.
+// In particular, avoid 4x MSAA on an HDR colour + depth target and a 4K
+// shadow map. HUD text is native resolution at either setting.
+export const MOBILE_PRESETS = {
+  low: { ...QUALITY_PRESETS.low, bloomMips: 4, fleetPixels: 64 },
+  high: {
+    ...QUALITY_PRESETS.high, msaa: 0, fxaa: true, shadowMapSize: 1024,
+    skySize: 512, starCount: 13500, pixelRatioCap: 1.25, bloomMips: 5, fleetPixels: 44
+  }
+};
+
+export function isMobileDevice(host = globalThis) {
+  const { navigator: nav, screen } = host;
+  return !!(nav?.userAgentData?.mobile || host.matchMedia?.('(pointer: coarse)').matches ||
+    (nav?.maxTouchPoints > 0 && Math.min(screen?.width, screen?.height) <= 1024));
+}
+
+// Half-float sampling alone doesn't guarantee a renderable colour target.
+// Several mobile GPUs expose RGBA16F render targets but no RGBA32F support.
+export function supportsHDR(renderer) {
+  const ext = renderer.extensions;
+  if (renderer.capabilities?.isWebGL2 === false &&
+      !(ext?.has('OES_texture_half_float') && ext.has('OES_texture_half_float_linear'))) return false;
+  return !!(ext?.has?.('EXT_color_buffer_float') || ext?.has?.('EXT_color_buffer_half_float'));
+}
 
 const STORAGE_KEY = 'aic.gfxQuality';
 const SOFTWARE_RE = /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render|mesa offscreen|gdi generic/i;
@@ -59,10 +86,10 @@ export function isSoftwareRenderer(rendererName) {
 }
 
 /** Pick the level: explicit param > saved choice > auto-detect. */
-export function resolveQuality({ param = null, stored = null, rendererName = '' } = {}) {
+export function resolveQuality({ param = null, stored = null, rendererName = '', mobile = false } = {}) {
   if (isValidQuality(param)) return param;
   if (isValidQuality(stored)) return stored;
-  return isSoftwareRenderer(rendererName) ? 'low' : 'high';
+  return mobile || isSoftwareRenderer(rendererName) ? 'low' : 'high';
 }
 
 export function nextQuality(level) {
@@ -109,14 +136,24 @@ export class GraphicsSettings {
     this.renderer = renderer;
     this.rendererName = detectRendererName(renderer);
     this.software = isSoftwareRenderer(this.rendererName);
-    this.level = resolveQuality({ param: readParam(), stored: readStored(), rendererName: this.rendererName });
+    this.mobile = isMobileDevice();
+    this.hdr = supportsHDR(renderer);
+    this.presets = this.mobile ? MOBILE_PRESETS : QUALITY_PRESETS;
+    // Depth textures are optional on WebGL 1. A missing attachment makes
+    // the whole scene target incomplete. Only AO and sun rays need it.
+    if (renderer.capabilities?.isWebGL2 === false && !renderer.extensions.has('WEBGL_depth_texture')) {
+      this.presets = { ...this.presets, high: { ...this.presets.high, ao: false, godRays: false } };
+    }
+    this.level = resolveQuality({
+      param: readParam(), stored: readStored(), rendererName: this.rendererName, mobile: this.mobile
+    });
     this.listeners = new Set();
     this.button = null;
     this._applyPixelRatio();
   }
 
   get preset() {
-    return QUALITY_PRESETS[this.level];
+    return this.presets[this.level];
   }
 
   onChange(fn) {
@@ -181,6 +218,7 @@ export class GraphicsSettings {
   dispose() {
     this.listeners.clear();
     if (_active === this) _active = null;
+    if (globalThis.__gfx === this) delete globalThis.__gfx;
     this.button = null;
     _settings.delete(this.renderer);
   }

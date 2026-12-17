@@ -245,9 +245,9 @@ const flashVertex = /* glsl */`
   void main() {
     vec3 p = (viewMatrix * vec4(aCenter,1.0)).xyz;
     float pixel = uPixelWorld * max(0.01,-p.z);
-    bool puff = aStyle.z > 4.5;
+    bool puff = aStyle.z > 3.5;
     float r = max(aStyle.x,pixel*(puff ? 1.0 : 2.0));
-    // RCS puffs (kind 5) keep their energy when held at the pixel floor, so
+    // Coil glow and RCS puffs keep their energy at the pixel floor, so
     // they fade out with range instead of growing into dots.
     vCover = puff ? min(1.0, aStyle.x*aStyle.x/(r*r)) : 1.0;
     if (aStyle.z < 0.5) {
@@ -334,6 +334,10 @@ const flashFragment = /* glsl */`
       // RCS nozzle glow / exhaust puff: white kernel in a cold blue skirt
       col = vec3(1.9,2.1,2.5)*exp(-r*r*10.0)
         + vec3(0.3,0.55,1.1)*exp(-r*r*3.2)*(1.0-smoothstep(0.55,1.0,r))*0.75;
+    } else if (vStyle.z > 3.5) {
+      // Induction field. Keep a saturated blue edge distinct from the
+      // much brighter white discharge and green PD lasers.
+      col = vec3(0.06, 0.84, 2.5) * core + vec3(0.012, 0.26, 1.05) * halo;
     } else if (vStyle.z > 1.5) {
       float rays = pow(max(0.0,1.0-abs(p.x*p.y)*60.0),3.0)*exp(-r*5.0);
       col += vec3(1.6,0.95,0.4)*rays;
