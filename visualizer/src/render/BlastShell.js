@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { getNoiseTexture } from './Textures.js';
 import { blastsAt, blastFront, BLAST_EXPAND_S } from '../DamageTimeline.js';
 
 /**
  * The reach of a reactor detonation, drawn from the recorded `reactor_blast`
  * event (timeline.blasts): a plasma front that runs out to exactly
- * `radius_km` and hangs there as a cooling bubble, so a spectator sees which
+ * `radius_km`, cooling into ragged arcs, so a spectator sees which
  * ships and torpedoes were inside it, plus a short, hotter inner sphere at
  * the torpedo kill radius. This is the true-scale lethal volume; the big
  * ragged shock shell of the death blast (Explosion.js) stays the spectacle.
@@ -59,6 +60,7 @@ const vertexShader = /* glsl */`
 `;
 
 const fragmentShader = /* glsl */`
+  uniform sampler2D uNoise;
   uniform vec3 uHot;
   uniform vec3 uCool;
   uniform float uLevel;
@@ -73,16 +75,18 @@ const fragmentShader = /* glsl */`
   void main() {
     #include <logdepthbuf_fragment>
     float ndv = abs(dot(normalize(vNormal), normalize(vView)));
-    // limb-brightened: the bubble's outline is the blast radius
-    float rim = pow(max(1.0 - ndv, 0.0), 4.5);       // ndv can round past 1: pow(<0) is NaN on GPUs
-    float limb = pow(max(1.0 - ndv, 0.0), 12.0);
-    // slow ripples over the skin so it reads as a surface, not a HUD ring
-    float a = vLocal.y * 17.0 + sin(vLocal.x * 7.0 + uSeed * 9.0) * 2.2 + sin(vLocal.z * 5.0 - uSeed * 4.0) * 1.7;
-    float rip = 0.7 + 0.3 * sin(a);
-    // uFill 0: a limb-bright skin (the blast front); 1: a soft centre-bright
-    // cloud (the remnant)
-    float skin = rim * rip * 0.45 + limb * 1.0 + 0.012;
-    float cloud = pow(ndv, 2.6) * (0.55 + 0.45 * rip);
+    // Keep the true front at the recorded radius. Break its brightness
+    // into wisps and dark gaps with a seamless, hull-independent field.
+    vec3 p = vLocal;
+    vec3 a = texture2D(uNoise, p.xy * 0.84 + p.z * 0.40 + uSeed * 5.3).rgb;
+    vec3 b = texture2D(uNoise, p.zy * 2.67 - p.x * 0.57 + a.rg * 0.52 - uCoolK * 0.33).rgb;
+    float field = 0.60 * a.g + 0.40 * b.b;
+    float centre = 0.10 + 0.22 * a.r + 0.09 * (b.r - 0.5);
+    float x = (ndv - centre) / (0.066 + 0.14 * b.g);
+    float wisps = smoothstep(0.44, 0.69, field + 0.06 * (b.r - 0.5) - 0.09 * uCoolK);
+    float skin = exp(-x * x) * smoothstep(0.0, 0.21, ndv)
+               * (0.012 + 0.51 * wisps * wisps * wisps) * (0.31 + 0.69 * b.b);
+    float cloud = pow(ndv, 2.6) * smoothstep(0.34, 0.78, field) * (0.27 + 0.86 * b.g);
     vec3 col = mix(uHot, uCool, uCoolK) * mix(skin, cloud, uFill);
     gl_FragColor = vec4(col * uLevel, 1.0);
   }
@@ -95,6 +99,7 @@ function shellGeometry() { return _geom || (_geom = new THREE.IcosahedronGeometr
 function shellMaterial(hot, cool) {
   return new THREE.ShaderMaterial({
     uniforms: {
+      uNoise: { value: getNoiseTexture() },
       uHot: { value: new THREE.Color(...hot) },
       uCool: { value: new THREE.Color(...cool) },
       uLevel: { value: 0 },
@@ -103,7 +108,8 @@ function shellMaterial(hot, cool) {
       uFill: { value: 0 }
     },
     vertexShader, fragmentShader,
-    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    // One layer of light. Back faces keep the front visible from within.
+    transparent: true, depthWrite: false, side: THREE.BackSide,
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation
   });
 }
@@ -139,8 +145,8 @@ export class BlastShells {
     this.group.userData.damageFx = true;
     this.slots = [];
     for (let i = 0; i < SHELL_SLOTS; i++) {
-      const outer = new THREE.Mesh(shellGeometry(), shellMaterial([1.45, 1.25, 1.0], [1.3, 0.38, 0.08]));
-      const kill = new THREE.Mesh(shellGeometry(), shellMaterial([1.5, 1.45, 1.5], [1.5, 0.28, 0.12]));
+      const outer = new THREE.Mesh(shellGeometry(), shellMaterial([0.55, 0.84, 1.24], [0.96, 0.28, 0.075]));
+      const kill = new THREE.Mesh(shellGeometry(), shellMaterial([1.0, 0.85, 0.75], [1.22, 0.28, 0.12]));
       const remnant = new THREE.Mesh(shellGeometry(), shellMaterial([1.0, 0.42, 0.14], [0.42, 0.05, 0.025]));
       remnant.material.uniforms.uFill.value = 1;
       for (const m of [outer, kill, remnant]) {

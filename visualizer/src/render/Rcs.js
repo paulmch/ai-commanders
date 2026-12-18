@@ -16,7 +16,7 @@ import { hullBasis, validUp } from '../HullFrame.js';
  * This module reads the ship's angular acceleration around the playback
  * time out of the recording (`alpha`/`omega`/`turn` when the trace carries
  * them, otherwise a Savitzky-Golay second derivative of the recorded
- * heading), picks the nose/tail jet couples whose torque lines up with it
+ * heading), splits the nose/tail couples between clear nozzle mouths
  * and fires them as short pulses: hard and continuous during an RCS-only
  * turn, faint during a torch-vectored one apart from a full-strength kick
  * when a turn starts and when it reverses into braking, and the odd
@@ -28,6 +28,8 @@ import { hullBasis, validUp } from '../HullFrame.js';
  * jink the spin is redirected, which fires an attitude kick here even when
  * it doesn't persist, and while a dodging ship's nose sweeps the side
  * nozzles add small lateral trims toward where the nose is heading.
+ * The recorded dorsal axis supplies roll independently of nose movement.
+ * The longitudinal jets settle the ship at ignition and cutoff.
  *
  * Everything visible at battle time t is a pure function of the recording
  * around t (pulse timing is hashed from battle-time cells, puffs are
@@ -99,6 +101,7 @@ export const RCS_TIMING = {
   decay: 0.05,
   kickLookback: 0.75, // demand rise over this window = a turn starting/reversing
   kick: 0.4,          // full-strength pulse that opens a vectored turn / its braking
+  rollPulse: 0.34,    // leave a visible gap even on a long, steady roll
   tvGain: 0.3,        // steady RCS level while the torch does the turning
   puffSlot: 1 / 30,   // puff emission grid
   puffLife: 0.6
@@ -200,6 +203,40 @@ export function smoothingWindow(aref) {
   return 4;
 }
 
+// Measure twist after taking out the shortest rotation between headings.
+// In particular, pitching through the world pole isn't a roll command.
+// The recorder rounds up/fwd to four places. Difference over a wider
+// interval on heavy hulls so this noise can't alternate the valves.
+function rollDemand(k, authority) {
+  const { t, n, alive } = k;
+  const step = smoothingWindow(authority);
+  const angle = new Float64Array(n), span = new Uint16Array(n);
+  const a = new THREE.Vector3(), b = new THREE.Vector3();
+  const prev = new THREE.Vector3(), up = new THREE.Vector3();
+  const q = new THREE.Quaternion(), cross = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    b.fromArray(k.fwd, i * 3).normalize();
+    up.fromArray(k.up, i * 3);
+    up.addScaledVector(b, -up.dot(b)).normalize();
+    if (i && alive[i] && alive[i - 1] && up.lengthSq() > 0.9 && prev.lengthSq() > 0.9 && a.dot(b) > 0) {
+      prev.applyQuaternion(q.setFromUnitVectors(a, b));
+      angle[i] = angle[i - 1] + Math.atan2(cross.crossVectors(prev, up).dot(b), prev.dot(up));
+      span[i] = Math.min(2 * step, span[i - 1] + 1);
+    }
+    a.copy(b);
+    prev.copy(up);
+  }
+  for (let i = step; i < n - step; i++) {
+    if (span[i + step] < 2 * step) continue;
+    const h0 = t[i] - t[i - step], h1 = t[i + step] - t[i];
+    if (!(h0 > 0 && h1 > 0)) continue;
+    const dw = (angle[i + step] - angle[i]) / h1 - (angle[i] - angle[i - step]) / h0;
+    const accel = 2 * dw / (h0 + h1);
+    const noise = 4 * FWD_SIGMA / (h0 * h1);
+    if (Math.abs(accel) > noise) k.roll[i] = Math.sign(accel) * Math.min(1, (Math.abs(accel) - noise) / authority);
+  }
+}
+
 /**
  * Evasion state of one trace frame (JINK_*): the recorder's `evade` field
  * when the trace has it, else the execution mode, else (recordings older
@@ -234,7 +271,9 @@ export function buildShipKinematics(trace, shipId, shipType) {
     mode: new Int8Array(n),
     alive: new Uint8Array(n),
     evade: new Uint8Array(n),
-    swing: new Float32Array(3 * n)
+    swing: new Float32Array(3 * n),
+    roll: new Float32Array(n),
+    drive: new Int8Array(n)   // nozzle direction at ignition (-Z) or cutoff (+Z)
   };
   const att = ATTITUDE[shipType] || ATTITUDE.destroyer;
   const aTv = (att.tv + att.rcs) * DEG;
@@ -262,7 +301,10 @@ export function buildShipKinematics(trace, shipId, shipType) {
       if (!k.up) k.up = new Float32Array(3 * n);
       k.up[3 * i] = s.up[0]; k.up[3 * i + 1] = s.up[1]; k.up[3 * i + 2] = s.up[2];
     }
-    thrust[i] = s.thrust || 0;
+    thrust[i] = s.thrust ?? s.throttle ?? 0;
+    if (i && k.alive[i] && k.alive[i - 1] && (thrust[i] > 0.02) !== (thrust[i - 1] > 0.02)) {
+      k.drive[i] = thrust[i] > 0.02 ? -1 : 1;
+    }
     if (Array.isArray(s.alpha)) {
       recA[i] = 1;
       recAlpha[3 * i] = s.alpha[0]; recAlpha[3 * i + 1] = s.alpha[1]; recAlpha[3 * i + 2] = s.alpha[2];
@@ -275,6 +317,8 @@ export function buildShipKinematics(trace, shipId, shipType) {
     jink[i] = jinkOf(s);
   }
 
+  // Match ROLL_RCS_AUTHORITY_FACTOR in weapon_arcs.py.
+  if (k.up) rollDemand(k, 3.3 * aRcs);
   const ok = (j) => j >= 0 && j < n && present[j] && k.alive[j];
 
   // The sim re-decides evasion every tick and a jinking ship flickers
@@ -379,18 +423,17 @@ export function demandLevel(raw) {
   return 0.8;
 }
 
-/** Index i with t[i] <= t < t[i+1] (clamped) and the fraction into it. */
-function locate(k, t) {
+/** Index i with t[i] <= t < t[i+1], clamped at either end. */
+function frameAt(k, t) {
   const T = k.t;
-  if (t <= T[0]) return [0, 0];
-  if (t >= T[k.n - 1]) return [k.n - 1, 0];
+  if (t <= T[0]) return 0;
+  if (t >= T[k.n - 1]) return k.n - 1;
   let lo = 0, hi = k.n - 1;
   while (lo < hi - 1) {
     const mid = (lo + hi) >> 1;
     if (T[mid] <= t) lo = mid; else hi = mid;
   }
-  const span = T[hi] - T[lo];
-  return [lo, span > 0 ? (t - T[lo]) / span : 0];
+  return lo;
 }
 
 /**
@@ -402,10 +445,14 @@ function locate(k, t) {
  */
 export function sampleKinematics(k, t, out) {
   out.alive = false;
+  out.roll = 0;
   if (!k || k.n === 0) return out;
-  const [i, f] = locate(k, t);
+  const i = frameAt(k, t);
+  const span = i + 1 < k.n ? k.t[i + 1] - k.t[i] : 0;
+  const f = span > 0 ? Math.max(0, (t - k.t[i]) / span) : 0;
   const j = f > 0 ? i + 1 : i;
   out.alive = !!k.alive[i];     // the interpolator holds frame0 state until the next frame lands
+  out.roll = k.roll[i] + (k.roll[j] - k.roll[i]) * f;
   const ei = k.evade[i], ej = k.evade[j];
   out.jink = ei === JINK_DODGE || ej === JINK_DODGE ? JINK_DODGE : ei || ej;
   out.evade = out.jink !== JINK_NONE;
@@ -432,7 +479,7 @@ export function sampleKinematics(k, t, out) {
 
 export function newSample() {
   return {
-    alive: false, mode: MODE_NONE, jink: JINK_NONE, evade: false,
+    alive: false, mode: MODE_NONE, jink: JINK_NONE, evade: false, roll: 0,
     fwd: [0, 0, 1], demand: [0, 0, 0], swing: [0, 0, 0]
   };
 }
@@ -570,10 +617,9 @@ export function jetRoles(mounts, free = null, len = 0) {
 /**
  * Unit torque axis of each attitude jet in the body frame: the reaction
  * force is opposite the nozzle axis, torque = r x F about the hull origin.
- * Only radial nozzles turn the ship (a block's side nozzles point the same
- * ways from a few cm along the skin, and are kept for trims), and of those
- * only the ones with at least a third of the best leverage - fore/aft
- * nozzles near the axis get a zero axis and never fire for rotation. Axes
+ * Use the radial nozzle as the reference for a station's pitch/yaw
+ * command. Parallel tangential valves share this command downstream.
+ * Only references with at least a third of the best leverage qualify. Axes
  * are unit length rather than leverage-scaled, so the nose and tail
  * stations fire a balanced couple (a pure torque) wherever they sit.
  * The couple's slight roll on hulls whose blocks sit off the diagonal is
@@ -665,6 +711,57 @@ export function jetTrims(table, ux, uy, out) {
   }
   if (best > 0) for (let i = 0; i < n; i++) out[i] /= best;
   return out;
+}
+
+// Find equivalent valves by geometry, once per hull. No assumption about
+// the order of the mounts, or even that a whole pod survived clearance.
+function nozzlePairs(mounts, roles) {
+  const parallel = [], roll = [], drive = [], axial = [];
+  const opposite = new Int16Array(mounts.length).fill(-1);
+  const jets = mounts.map(({ pos, dir }, i) => ({
+    i, role: roles[i], x: vx(pos, 0), y: vx(pos, 1), z: vx(pos, 2),
+    dx: vx(dir, 0), dy: vx(dir, 1), dz: vx(dir, 2)
+  }));
+  const near = (x, y) => Math.abs(x - y) < 1e-5;
+  for (const a of jets) {
+    if (a.role === ROLE_RADIAL) {
+      // On an X-shaped quad, the adjoining pods each have a tangential
+      // nozzle parallel to this radial one. Their roll moments cancel.
+      const sides = jets.filter(b => b.role === ROLE_SIDE && near(a.z, b.z) &&
+        near(a.dx, b.dx) && near(a.dy, b.dy));
+      if (sides.length === 2) {
+        const [b, c] = sides;
+        if (near((b.x + c.x) * a.dy, (b.y + c.y) * a.dx)) parallel.push([a.i, b.i, c.i]);
+      }
+      continue;
+    }
+    if (a.role === ROLE_BLOCKED) continue;
+    for (const b of jets) {
+      if (b.i <= a.i || b.role !== a.role) continue;
+      // Back-to-back valves on the same line of thrust share a pod.
+      // A reversal must interrupt the previous valve's fade.
+      const reverse = a.role === ROLE_SIDE
+        ? near(a.z, b.z) && near(a.dx, -b.dx) && near(a.dy, -b.dy) &&
+          near((a.x - b.x) * a.dy, (a.y - b.y) * a.dx)
+        : near(a.x, b.x) && near(a.y, b.y) && a.z * b.z > 0 && near(a.dz, -b.dz);
+      if (reverse) { opposite[a.i] = b.i; opposite[b.i] = a.i; continue; }
+      if (!near(a.x, -b.x) || !near(a.y, -b.y)) continue;
+      if (a.role === ROLE_SIDE) {
+        if (near(a.z, b.z) && near(a.dx, -b.dx) && near(a.dy, -b.dy)) {
+          roll.push([a.i, b.i, Math.sign(a.y * a.dx - a.x * a.dy)]);
+        }
+      } else if (near(a.dz, b.dz) && near(a.z, b.z)) {
+        // Same longitudinal push at opposite corners, no turn.
+        drive.push([a.i, b.i, Math.sign(a.dz)]);
+      } else if (near(a.dz, -b.dz) && a.z * b.z > 0) {
+        // Opposite longitudinal pushes make a pure torque across the
+        // beam. Only hulls with a clear path in BOTH directions qualify.
+        const r = Math.hypot(a.x, a.y);
+        if (r > 0) axial.push([a.i, b.i, -a.y * a.dz / r, a.x * a.dz / r]);
+      }
+    }
+  }
+  return { parallel, roll, drive, axial, opposite };
 }
 
 /**
@@ -784,14 +881,10 @@ export class RcsPlanner {
     this.roles = roles || jetRoles(mounts);
     this.axes = jetTorqueAxes(mounts, this.roles);
     this.trimTable = jetTrimTable(mounts, this.roles);
-    // the nozzles that can ever fire (attitude or trim): the renderer skips
-    // the rest (fore/aft and blocked ones, ~40% of a hull's nozzles)
-    const live = [];
-    for (let k = 0; k < this.jetCount; k++) {
-      const a = this.axes, tt = this.trimTable;
-      if (a[3 * k] || a[3 * k + 1] || tt[3 * k] || tt[3 * k + 1]) live.push(k);
-    }
-    this.live = Int16Array.from(live);
+    this.pairs = nozzlePairs(mounts, this.roles);
+    this.levels = new Float32Array(this.jetCount);
+    this.firing = new Int16Array(this.jetCount);
+    this.firingCount = 0;
     this._dem = Array.from({ length: 11 }, () => new Float32Array(this.jetCount));
     this.cells = new Map();
   }
@@ -821,21 +914,75 @@ export class RcsPlanner {
   cellIndex(t) { return Math.floor((t - this.phase) / RCS_TIMING.cell); }
   cellStart(c) { return this.phase + c * RCS_TIMING.cell; }
 
+  // Resolve a whole cell at once. A dodge gets the side nozzles first,
+  // then roll, then pitch/yaw. Roll can happen with a stationary nose.
+  _valves(p, tc, mode, roll, tx, ty, maxOn) {
+    const { level, on } = p;
+    const pair = (a, b, power, duration) => {
+      level[a] = level[b] = power;
+      on[a] = on[b] = duration;
+    };
+    if (!p.trim && Math.abs(roll) > 0.1) {
+      const duration = RCS_TIMING.minPulse +
+        (RCS_TIMING.rollPulse - RCS_TIMING.minPulse) * Math.min(1, Math.abs(roll));
+      for (const [a, b, sense] of this.pairs.roll) {
+        if (roll * sense <= 0) continue;
+        pair(a, b, Math.min(1, 0.45 + Math.abs(roll)), duration);
+        maxOn = Math.max(maxOn, duration);
+      }
+    } else if (!p.trim) {
+      // Split, don't duplicate, the impulse. The two parallel valves
+      // share the radial's timing and take a quarter each.
+      for (const [radial, a, b] of this.pairs.parallel) {
+        if (!on[radial]) continue;
+        pair(a, b, level[radial] * 0.25, on[radial]);
+        level[radial] *= 0.5;
+      }
+    }
+
+    // Ignition / cutoff can be partway through a staggered pulse cell.
+    // Use the recorded edge itself, never a lookahead into the next burn.
+    const k = this.source ? null : this.kin;
+    if (k?.n && this.pairs.drive.length) {
+      const i = frameAt(k, tc);
+      for (let j = k.t[i] < tc ? i + 1 : i; j < k.n && k.t[j] < tc + RCS_TIMING.cell; j++) {
+        if (!k.drive[j]) continue;
+        for (const [a, b, sense] of this.pairs.drive) {
+          if (sense !== k.drive[j]) continue;
+          pair(a, b, 0.65, 0.26);
+          p.axialStart = k.t[j] - tc;
+        }
+        break;
+      }
+    }
+    if (p.axialStart == null && (p.kick || mode === MODE_RCS) && maxOn > 0) {
+      // Short cross-beam assist on the hardest turns and reversals.
+      for (const [a, b, x, y] of this.pairs.axial) {
+        const torque = x * tx + y * ty;
+        if (torque > 0.45) pair(a, b, Math.min(0.7, torque * 0.68), Math.min(maxOn, 0.24));
+      }
+    }
+    return maxOn;
+  }
+
   /** Pulse plan for cell c: shared start offset, per-jet on-time and level. */
   plan(c) {
     let p = this.cells.get(c);
     if (p) return p;
     const P = RCS_TIMING.cell;
     const n = this.jetCount;
-    p = { start: 0, on: new Float32Array(n), level: new Float32Array(n) };
+    p = { start: 0, axialStart: null, trim: false, kick: false,
+      on: new Float32Array(n), level: new Float32Array(n), active: [] };
     const tc = this.cellStart(c);
     const s = this.sample(tc, this._s);
     if (s.alive) {
       const mode = s.mode;
       const jink = s.jink || JINK_NONE;
+      const roll = s.roll || 0;
       const lb = RCS_TIMING.kickLookback;
       const [dn, dp, df1, df2, dq, dqp, dr, drp, dx, dxp, tr] = this._dem;
       this._jetDemandAt(tc, dn);
+      const [tx, ty] = this._d;
       this._jetDemandAt(tc - lb, dp);
       this._jetDemandAt(tc + 0.5, df1);
       this._jetDemandAt(tc + 1.0, df2);
@@ -859,14 +1006,14 @@ export class RcsPlanner {
       const j = this._j;
       j.prevRise = recentRise;
       j.jink = jink;
-      let maxOn = 0, kicked = false;
+      let maxOn = 0;
       for (let k = 0; k < n; k++) {
         j.now = dn[k]; j.prev = dp[k]; j.fut = Math.min(df1[k], df2[k]);
         planJet(j, mode, this._pj);
         p.on[k] = this._pj.on;
         p.level[k] = this._pj.level;
         maxOn = Math.max(maxOn, p.on[k]);
-        if (mode === MODE_TV && this._pj.on >= JINK.kick && this._pj.level >= JINK.kickLevel) kicked = true;
+        if (mode === MODE_TV && this._pj.on >= JINK.kick && this._pj.level >= JINK.kickLevel) p.kick = true;
       }
       if (jink === JINK_DODGE) {
         // Lateral trims: the side nozzles push toward where the nose is
@@ -878,7 +1025,7 @@ export class RcsPlanner {
         const cap = (mode === MODE_RCS ? this.att.wrcs : this.att.wtv) * DEG;
         const sweep = smooth(JINK.sweep[0], JINK.sweep[1], rate / cap);
         let on = 0, level = 0;
-        if (kicked && rate > 0) {
+        if (p.kick && rate > 0) {
           on = JINK.trimOn;
           level = JINK.trimLevel;
         } else if (sweep > 0 && hash01(this.seed, c, 21) < 0.12 + 0.2 * sweep) {
@@ -889,13 +1036,14 @@ export class RcsPlanner {
           jetTrims(this.trimTable, w[0] / rate, w[1] / rate, tr);
           for (let k = 0; k < n; k++) {
             if (tr[k] < 0.05) continue;
+            p.trim = true;
             p.on[k] = Math.max(p.on[k], on);
             p.level[k] = Math.max(p.level[k], level * tr[k]);
           }
           maxOn = Math.max(maxOn, on);
         }
       }
-      if (maxOn === 0) {
+      if (maxOn === 0 && Math.abs(roll) <= 0.1) {
         // Attitude hold: an occasional blip on a random couple, more often
         // while the ship holds armour on a threat or jinks
         const rate = jink === JINK_FACE ? 0.25 : jink === JINK_DODGE ? 0.1 : 0.05;
@@ -909,7 +1057,9 @@ export class RcsPlanner {
           maxOn = RCS_TIMING.minPulse;
         }
       }
+      maxOn = this._valves(p, tc, mode, roll, tx, ty, maxOn);
       p.start = maxOn < P ? (P - maxOn) * hash01(this.seed, c, 3) : 0;
+      for (let i = 0; i < n; i++) if (p.on[i] > 0) p.active.push(i);
     }
     this.cells.set(c, p);
     if (this.cells.size > 48) {
@@ -920,18 +1070,31 @@ export class RcsPlanner {
     return p;
   }
 
-  /** Jet k intensity 0..1 at battle time t (no flicker). */
-  intensity(t, k) {
+  /** Sample only scheduled valves, once per emission slot for the ship. */
+  sampleJets(t) {
     const c = this.cellIndex(t);
-    let best = 0;
+    const levels = this.levels.fill(0);
+    this.firingCount = 0;
+    if (!this.source && this.kin?.n && !this.kin.alive[frameAt(this.kin, t)]) return levels;
     for (let cc = c; cc >= c - 1; cc--) {
       const p = this.plan(cc);
-      const on = p.on[k];
-      if (on <= 0) continue;
-      const e = p.level[k] * pulseEnvelope(t - this.cellStart(cc) - p.start, on);
-      if (e > best) best = e;
+      const tau = t - this.cellStart(cc);
+      for (const k of p.active) {
+        const opposite = this.pairs.opposite[k];
+        if (cc !== c && opposite >= 0 && levels[opposite] > 0) continue;
+        const start = p.axialStart != null && this.roles[k] === ROLE_AXIAL ? p.axialStart : p.start;
+        const e = p.level[k] * pulseEnvelope(tau - start, p.on[k]);
+        if (e <= levels[k]) continue;
+        if (!levels[k]) this.firing[this.firingCount++] = k;
+        levels[k] = e;
+      }
     }
-    return best;
+    return levels;
+  }
+
+  /** Jet k intensity 0..1 at battle time t (no flicker). */
+  intensity(t, k) {
+    return this.sampleJets(t)[k];
   }
 
   flicker(t, k) {
@@ -955,12 +1118,13 @@ const ADDITIVE = {
 /** Jet plume profile along +Z: narrow at the nozzle, flaring, soft tip. */
 function jetGeometry() {
   const pts = [];
-  const along = 14;
+  const along = 9;
   for (let i = 0; i <= along; i++) {
     const t = i / along;
-    const flare = JET_ROOT + (1 - JET_ROOT) * smooth(0, 0.45, t);
-    const taper = Math.pow(1 - smooth(0.5, 1.0, t), 0.6);
-    pts.push(new THREE.Vector2(Math.max(0.01, flare * taper), t));
+    // Let the gas spread into the puff trail. Opacity, not a closed
+    // geometric tip, ends the plume.
+    const flare = JET_ROOT + (1 - JET_ROOT) * smooth(0, 0.85, t);
+    pts.push(new THREE.Vector2(flare, t));
   }
   const g = new THREE.LatheGeometry(pts, 12);
   g.rotateX(Math.PI / 2);   // nozzle at z=0, tip at z=+1
@@ -968,7 +1132,7 @@ function jetGeometry() {
 }
 
 const jetVertex = /* glsl */`
-  attribute vec4 aJet;          // intensity, layer (0 core / 1 sheath), seed
+  attribute vec4 aJet;          // intensity, layer (0 core / 1 sheath), seed, spread
   varying vec2 vUv;
   varying vec3 vNormal;
   varying vec3 vViewDir;
@@ -978,18 +1142,21 @@ const jetVertex = /* glsl */`
   #include <logdepthbuf_pars_vertex>
   void main() {
     vUv = uv;
-    mat4 m = modelMatrix * instanceMatrix;
-    vec4 wp = m * vec4(position, 1.0);
-    vec4 mv = viewMatrix * wp;
+    mat4 m = modelViewMatrix * instanceMatrix;
+    // Same mouth size on all five valves. Jets parallel to the plating
+    // stay narrow enough to clear the hull even at full pressure.
+    vec3 p = position;
+    p.xy *= mix(1.0, aJet.w, smoothstep(0.0, 0.5, uv.y));
+    vec4 mv = m * vec4(p, 1.0);
     // Each plume's axes are orthogonal with different lengths. Divide
     // the columns by their squared lengths for the normal transform.
     mat3 nm = mat3(m);
     nm[0] /= max(dot(nm[0], nm[0]), 1e-20);
     nm[1] /= max(dot(nm[1], nm[1]), 1e-20);
     nm[2] /= max(dot(nm[2], nm[2]), 1e-20);
-    vNormal = normalize(mat3(viewMatrix) * (nm * normal));
+    vNormal = normalize(nm * normal);
     vViewDir = normalize(mv.xyz);
-    vAxis = normalize(mat3(viewMatrix) * (mat3(m) * vec3(0.0, 0.0, 1.0)));
+    vAxis = normalize(m[2].xyz);
     vJet = aJet.xyz;
     gl_Position = projectionMatrix * mv;
     #include <logdepthbuf_vertex>
@@ -1013,8 +1180,8 @@ const jetFragment = /* glsl */`
     float t = vUv.y;
     bool sheath = vJet.y > 0.5;
     float n1 = texture2D(uNoise, vec2(vUv.x * 2.0 + vJet.z, t * 1.4 - uTime * 0.8)).r;
-    float turb = 0.7 + 0.6 * n1;
-    float axial = exp(-t * (sheath ? 2.2 : 3.4)) * (1.0 - smoothstep(0.5, 1.0, t)) * smoothstep(0.0, 0.04, t);
+    float turb = 0.55 + 0.9 * n1;
+    float axial = exp(-t * (sheath ? 2.2 : 3.4)) * (1.0 - smoothstep(0.38, 0.82 + n1 * 0.18, t)) * smoothstep(0.0, 0.04, t);
     float ndv = abs(dot(normalize(vNormal), normalize(vViewDir)));
     float thick = pow(ndv, sheath ? 1.2 : 2.2);
     float endOn = abs(dot(normalize(vViewDir), vAxis));
@@ -1118,6 +1285,9 @@ export class RcsSystem {
       side: THREE.DoubleSide,
       ...ADDITIVE
     });
+    // Both layers add light. Drawing the two faces together gives the
+    // same sum and avoids a second pass for every valve.
+    jetMat.forceSinglePass = true;
     const jetGeom = jetGeometry();
     this.jetAttr = new THREE.InstancedBufferAttribute(new Float32Array(MAX_JETS * 4), 4);
     this.jetAttr.setUsage(THREE.DynamicDrawUsage);
@@ -1148,7 +1318,7 @@ export class RcsSystem {
       },
       vertexShader: puffVertex,
       fragmentShader: puffFragment,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
       ...ADDITIVE
     });
     this.puffs = new THREE.Mesh(pg, puffMat);
@@ -1265,17 +1435,22 @@ export class RcsSystem {
     this._origin.copy(cam.position);
     this.jets.position.copy(this._origin);
     this.puffs.position.copy(this._origin);
-    this.jets.material.uniforms.uTime.value = performance.now() * 0.001;
+    this.jets.material.uniforms.uTime.value = time;
 
     if (this.enabled && ships) {
       for (const [shipId, ship] of ships) {
         if (!ship.visible) continue;
+        const px = (this.ctx.pixelsPerKm?.(ship.position) ?? Infinity) * (ship.userData.k ?? 1);
+        const length = ship.userData.size?.length ?? 8;
+        // A subpixel pod in the fleet overview needs neither a trace
+        // rebuild nor a plume history. Both reconstruct on zooming in.
+        if (px * length < 32) continue;
         const planner = this._plannerFor(shipId, ship);
         if (!planner.source) {
           if (!trace || !trace.length) continue;
           planner.setTrace(trace);
         }
-        this._updateShip(planner, ship, time, nj, np);
+        this._updateShip(planner, ship, time, nj, np, px * planner.dims.block);
         nj = this._nj; np = this._np;
       }
     }
@@ -1306,8 +1481,7 @@ export class RcsSystem {
   }
 
   /** Write a ship's plumes from instance nj and puffs from np; the new counts land in _nj/_np. */
-  _updateShip(planner, ship, time, nj, np) {
-    const live = planner.live;
+  _updateShip(planner, ship, time, nj, np, blockPx = Infinity) {
     const frames = planner.jetFrames;
     const dims = planner.dims;
     const jl = dims.len;
@@ -1326,21 +1500,25 @@ export class RcsSystem {
     const ja = this.jetAttr.array;
     const pp = this.puffPos.array;
     const pc = this.puffCol.array;
-    for (let q = 0; q < live.length; q++) {
-      const k = live[q];
-      const I = planner.intensity(time, k);
+    const levels = planner.sampleJets(time);
+    const live = !ship.userData.dyingNow && !ship.userData.destroyed;
+    for (let i = 0; live && i < planner.firingCount; i++) {
+      const k = planner.firing[i];
+      const I = levels[k];
       if (I < 0.01) continue;
       const fl = planner.flicker(time, k);
-      const Ie = I * fl;
+      // Lift quarter-power valves while preserving the sharp cutoff.
+      const Ie = I * (1.9 - 0.9 * I) * fl;
       const fr = frames[k];
-      for (let layer = 0; layer < 2 && nj < MAX_JETS; layer++) {
+      const layers = blockPx < 0.85 ? 0 : blockPx < 2.5 || I < 0.15 ? 1 : 2;
+      for (let layer = 0; layer < layers && nj < MAX_JETS; layer++) {
         jetInstanceMatrix(fr, dims, layer, Ie, this._m, this._v);
         this._m2.multiplyMatrices(this._shipM, this._m);
         this._m2.toArray(jm, nj * 16);
         ja[nj * 4] = Ie;
         ja[nj * 4 + 1] = layer;
         ja[nj * 4 + 2] = (k * 0.37 + planner.seed * 0.001) % 1;
-        ja[nj * 4 + 3] = 0;
+        ja[nj * 4 + 3] = (planner.roles[k] === ROLE_RADIAL ? 1 : 0.53) * (0.76 + 0.24 * Ie);
         nj++;
       }
       if (np < MAX_PUFFS) {
@@ -1362,18 +1540,21 @@ export class RcsSystem {
     const j1 = Math.floor(time / dt);
     this._nj = nj;
     this._np = np;
-    if (j1 < j0) return;
+    if (j1 < j0 || blockPx < 1.35) return;
     // correction from the traced to the rendered orientation (they differ
     // only if the interpolator smooths differently); applied to past poses
     this._traceQuat(planner, time, this._qc);
     this._qc.invert().premultiply(ship.quaternion);
-    for (let j = j1; j >= j0 && np < MAX_PUFFS; j--) {
+    // Half-rate puffs on small pods, still anchored to battle-time slots.
+    const stride = blockPx < 3.5 ? 2 : 1;
+    for (let j = Math.floor(j1 / stride) * stride; j >= j0 && np < MAX_PUFFS; j -= stride) {
       const te = j * dt;
       const age = time - te;
       let qReady = false;
-      for (let q = 0; q < live.length && np < MAX_PUFFS; q++) {
-        const k = live[q];
-        const I = planner.intensity(te, k);
+      const past = planner.sampleJets(te);
+      for (let i = 0; i < planner.firingCount && np < MAX_PUFFS; i++) {
+        const k = planner.firing[i];
+        const I = past[k];
         if (I < 0.06) continue;
         // faint pulses (trims, the vectored-turn assist) vent fewer puffs
         if (I < 0.5 && hash01(planner.seed, j, k * 5) > 2 * I) continue;
@@ -1405,7 +1586,7 @@ export class RcsSystem {
         const f = age / lifeK;
         const size = hk * pj * (0.16 + 0.6 * (1 - Math.exp(-3.2 * age))) * (0.8 + 0.4 * h2);
         const env = Math.min(1, age / 0.04) * Math.pow(1 - f, 1.8);
-        const a = I * env * 0.22;
+        const a = I * env * 0.22 * stride;
         pp[np * 4] = x; pp[np * 4 + 1] = y; pp[np * 4 + 2] = z; pp[np * 4 + 3] = size;
         pc[np * 4] = a * (0.95 - 0.4 * f);
         pc[np * 4 + 1] = a * (0.97 - 0.33 * f);

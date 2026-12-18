@@ -1,14 +1,13 @@
 import * as THREE from 'three';
 import { getNoiseTexture, getGlowTexture, mulberry32 } from './Textures.js';
 import { SparkBurst, StreakBurst, PuffCloud } from './Particles.js';
+import { ejectaReach, reactorEjecta, updateEjecta } from './ReactorEjecta.js';
 import { blastCloseDim } from './CloseRange.js';
 import { buildDebrisChunks } from './Hulls.js';
-import { createTorch } from './Torch.js';
 import { breakHull } from './DamageFX.js';
 import { WRECK_DRIFT_S, wreckDriftS } from '../DamageTimeline.js';
 
 export { WRECK_DRIFT_S };
-import { sectionCrackGlow } from './HullWear.js';
 
 /**
  * Blasts and ship destruction.
@@ -184,7 +183,7 @@ function shellMaterial() {
   });
 }
 
-// A thin equatorial sheet of reactor ejecta, with broken, turbulent arcs.
+// A sheet of ejecta on the struck armour, for weapon hits.
 function ejectaMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -286,7 +285,9 @@ export function blastExtent(kind, scale, age, floor = 0.25) {
   if (!K || !(age >= 0) || age > K.duration) return 0;
   const s = scale;
   let r = 0;
-  if (K.fireR > 0 && age < K.fireLife) {
+  if (K.fans && age < K.fireLife) {
+    if (1 - age / K.fireLife >= floor) r = s * K.fireR * ejectaReach(age);
+  } else if (K.fireR > 0 && age < K.fireLife) {
     const p = age / K.fireLife;
     if (Math.min(1, age / 0.12) * Math.pow(1 - p, 0.6) >= floor) {
       r = s * K.fireR * (0.25 + easeOut(age * K.fireGrow, 1.6)) * (1 + p * 0.6);
@@ -305,7 +306,7 @@ export function blastExtent(kind, scale, age, floor = 0.25) {
   }
   if (K.ringR > 0 && age < K.ringLife) {
     const p = age / K.ringLife;
-    // (the ring's front sits at 0.77 of its quad, plus noise: ejectaMaterial)
+    // Both the surface sheet and the fastest plasma knots reach ~0.8.
     if (Math.pow(1 - p, 2) >= floor) r = Math.max(r, 0.8 * s * K.ringR * (0.025 + easeOut(p, 2.1)));
   }
   return r;
@@ -324,30 +325,27 @@ export function blastExtentOver(kind, scale, fromAge, toAge, floor = 0.25) {
 const KINDS = {
   // Fusion reactor breach - the ship-killer
   reactor: {
-    duration: 14, flash: 4.2, flashFade: 0.22, screenFlash: 0.7,
-    core: { size: 2.4, life: 0.17, level: 9 },
-    fireR: 1.35, fireGrow: 1.2, fireLife: 6.5, fireTurb: 1.0,
-    shellR: 18, shellLife: 2.4, shellW: 0.32,
-    lobes: 6, ringR: 12, ringLife: 3.2,
-    sparks: 2600, sparkSpeed: [2.5, 16], sparkLife: [2, 7], sparkSize: 0.075,
-    streaks: 520, streakSpeed: [3, 13], streakLife: [1.2, 5], streakLen: 0.9, streakW: 0.022,
-    puffs: 10, puffSize: [0.6, 1.5], puffSpeed: [0.3, 1.4], puffLife: 12,
-    light: 25, lightLife: 2.2
+    duration: 14, flash: 4.9, flashFade: 0.145,
+    core: { size: 2.4, life: 0.215, level: 10 },
+    fireR: 1.35, fireGrow: 1.2, fireLife: 6.5, fireTurb: 2.4,
+    shellR: 18, shellLife: 2.4, shellW: 0.145,
+    fans: true, ringR: 12, ringLife: 3.2,
+    sparks: 980, sparkSpeed: [1.12, 12], sparkLife: [1.9, 6.5], sparkSize: 0.031,
+    streaks: 172, streakSpeed: [2, 12], streakLife: [0.8, 3.8], streakLen: 0.41, streakW: 0.009,
+    puffs: 6, puffSize: [0.9, 2.2], puffSpeed: [0.6, 1.7], puffLife: 10,
+    light: 23, lightLife: 1.5
   },
-  // Overheat meltdown: containment lost to heat rather than a hit. Hotter
-  // and brighter than a reactor kill: a white core flash, a whiter
-  // fireball and a slow violet-white plasma shell that cools to orange.
+  // A thermal meltdown burns hotter and ionises more of the escaping gas.
   meltdown: {
-    duration: 16, flash: 3.8, flashFade: 0.26, screenFlash: 0.85,
-    fireR: 1.45, fireGrow: 1.4, fireLife: 7, fireTurb: 1.15, fireHeat: 1.7,
-    shellR: 22, shellLife: 2.8, shellW: 0.34, shellColor: [0.7, 0.82, 1.25],
-    core: { size: 1.7, life: 0.55, level: 7 },
-    plasma: { r: 4.0, life: 4.5, rimPow: 3.0, level: 0.85, hot: [0.95, 0.88, 1.6], cool: [1.4, 0.5, 0.12] },
-    lobes: 8, ringR: 15, ringLife: 3.6,
-    sparks: 3000, sparkSpeed: [3, 19], sparkLife: [2, 8], sparkSize: 0.08,
-    streaks: 620, streakSpeed: [3.5, 15], streakLife: [1.2, 5.5], streakLen: 1.0, streakW: 0.024,
-    puffs: 10, puffSize: [0.7, 1.7], puffSpeed: [0.4, 1.6], puffLife: 12,
-    light: 34, lightLife: 2.8
+    duration: 16, flash: 5.2, flashFade: 0.155,
+    fireR: 1.45, fireGrow: 1.4, fireLife: 7, fireTurb: 2.6, fireHeat: 1.5,
+    shellR: 22, shellLife: 2.8, shellW: 0.17, shellColor: [0.7, 0.82, 1.25],
+    core: { size: 2.7, life: 0.235, level: 11 },
+    fans: true, ringR: 15, ringLife: 3.6,
+    sparks: 1230, sparkSpeed: [1.25, 14], sparkLife: [2, 7], sparkSize: 0.034,
+    streaks: 205, streakSpeed: [2.4, 14], streakLife: [0.9, 4], streakLen: 0.45, streakW: 0.011,
+    puffs: 6, puffSize: [1.1, 2.4], puffSpeed: [0.7, 2.0], puffLife: 11,
+    light: 29, lightLife: 1.8
   },
   // Torpedo warhead: penetrator flash, fast plasma front, brief fireball
   warhead: {
@@ -490,7 +488,7 @@ export function blastLook(kind, gain) {
   return {
     ...k, sparks: count(k.sparks), streaks: count(k.streaks), puffs: count(k.puffs),
     light: k.light * gain, flash: k.flash * gain, flashFade: k.flashFade * (0.55 + 0.45 * gain),
-    screenFlash: k.screenFlash * Math.min(1, gain),
+    screenFlash: (k.screenFlash || 0) * Math.min(1, gain),
     core: k.core && { ...k.core, level: k.core.level * gain }
   };
 }
@@ -554,8 +552,7 @@ export class Blast {
 
     // Fireball
     if (K.fireR > 0) {
-      const big = o.kind === 'reactor' || o.kind === 'meltdown';
-      this.fireGeometry = big ? fireGeom : smallFireGeom;
+      this.fireGeometry = K.fans && !ctx.mobile ? fireGeom : smallFireGeom;
       this.fire = new THREE.Mesh(this.fireGeometry(), fireballMaterial());
       this.fire.material.uniforms.uSeed.value = this.seed;
       this.fire.material.uniforms.uTurb.value = K.fireTurb;
@@ -566,7 +563,9 @@ export class Blast {
 
     // Shock shell
     if (K.shellR > 0) {
-      this.shell = new THREE.Mesh(shellGeom(), shellMaterial());
+      this.shellGeometry = ctx.mobile ? smallFireGeom : shellGeom;
+      this.shell = new THREE.Mesh(this.shellGeometry(), shellMaterial());
+      if (K.fans) this.shell.material.side = THREE.BackSide;
       this.shell.material.uniforms.uSeed.value = this.seed;
       if (K.shellColor) this.shell.material.uniforms.uColor.value.setRGB(...K.shellColor);
       this.shell.renderOrder = 36;
@@ -574,7 +573,7 @@ export class Blast {
       this.group.add(this.shell);
     }
 
-    // Meltdown: white-hot core flash and a thick, slow plasma shell
+    // Blue-white core flash, followed by separate fans of cooling material.
     if (K.core) {
       this.core = new THREE.Sprite(new THREE.SpriteMaterial({
         map: glow, color: new THREE.Color(K.core.level, K.core.level, K.core.level),
@@ -583,14 +582,10 @@ export class Blast {
       this.core.renderOrder = 41;
       this.group.add(this.core);
     }
-    if (K.plasma) {
-      this.plasma = new THREE.Mesh(shellGeom(), shellMaterial());
-      const u = this.plasma.material.uniforms;
-      u.uSeed.value = this.seed + 3.1;
-      u.uRimPow.value = K.plasma.rimPow;
-      this.plasma.renderOrder = 36;
-      this.plasma.frustumCulled = false;
-      this.group.add(this.plasma);
+    if (K.fans) {
+      this.flash.material.color.setRGB(K.flash * 0.63, K.flash * 0.84, K.flash * 1.3);
+      this.fans = reactorEjecta(rnd, o.axis, ctx.mobile);
+      this.group.add(this.fans);
     }
 
     this.lobes = [];
@@ -603,7 +598,7 @@ export class Blast {
       this.lobes.push({ mesh, direction, delay: 0.08 + rnd() * 0.38, size: 0.45 + rnd() * 0.35 });
       this.group.add(mesh);
     }
-    if (K.ringR) {
+    if (K.ringR && !K.fans) {
       _ejectaGeom ||= new THREE.PlaneGeometry(2, 2);
       this.ejecta = new THREE.Mesh(_ejectaGeom, ejectaMaterial());
       this.ejecta.material.uniforms.uSeed.value = this.seed;
@@ -618,15 +613,17 @@ export class Blast {
 
     // Particles
     const dir = o.dir ? o.dir.clone().normalize() : null;
+    const detail = K.fans && ctx.mobile ? 0.5 : 1;
     this.sparks = new SparkBurst({
-      count: K.sparks, speed: K.sparkSpeed.map(v => v * s), life: K.sparkLife,
+      count: Math.ceil(K.sparks * detail), speed: K.sparkSpeed.map(v => v * s), life: K.sparkLife,
       size: K.sparkSize * s, drag: 0.35, spread: s * 0.25, rnd,
       dir, cone: K.cone ?? 0, intensity: 1.3
     });
     this.group.add(this.sparks.object);
     this.streaks = new StreakBurst({
-      count: K.streaks, speed: K.streakSpeed.map(v => v * s), life: K.streakLife,
+      count: Math.ceil(K.streaks * detail), speed: K.streakSpeed.map(v => v * s), life: K.streakLife,
       length: K.streakLen * s, width: K.streakW * s, drag: 0.3, spread: s * 0.2, rnd,
+      hot: K.fans ? [1.71, 0.79, 0.31] : undefined,
       dir, cone: K.cone ?? 0, intensity: 1.4
     });
     this.group.add(this.streaks.object);
@@ -635,7 +632,7 @@ export class Blast {
       count: K.puffs, size: K.puffSize.map(v => v * s), speed: K.puffSpeed.map(v => v * s),
       duration: K.puffLife, spread: s * 0.3, rnd, stagger: 0.25, grow: 1.2,
       intensity: surface ? (o.kind === 'kineticStrike' || o.kind === 'breach' ? 0.55 : 0.45)
-        : (o.kind === 'reactor' || o.kind === 'meltdown' ? 0.2 : 0.3)
+        : (K.fans ? 0.10 : 0.3)
     });
     if (dir && surface) {
       // spall goes out along the surface normal
@@ -658,7 +655,8 @@ export class Blast {
     this.light = K.light > 0 ? ctx.tryLight(o.kind === 'meltdown' ? 0xffeef8 : 0xffd2a0, 0, s * 60,
       o.kind === 'reactor' || o.kind === 'meltdown' ? 4 : 0) : null;
 
-    // Screen flash scaled by how close the camera is - only for a blast
+    // Weapon flash scaled by camera distance. PostFX samples reactor
+    // exposure directly from battle time. This is only for a blast
     // happening now, not one re-created by a timeline seek
     const spawnAge = ctx.now ? ctx.now() - o.spawnTime : 0;
     this.fresh = spawnAge < 0.5;
@@ -694,9 +692,11 @@ export class Blast {
 
     let fireRadius = 0;
     if (this.fire) {
-      const life = K.fireLife;
+      const life = K.fans ? K.fireLife * 0.46 : K.fireLife;
       const p = Math.min(1, age / life);
-      const r = s * K.fireR * (0.25 + easeOut(age * K.fireGrow, 1.6) * 1.0) * (1 + p * 0.6);
+      const r = s * K.fireR * (K.fans
+        ? 0.08 + 0.54 * easeOut(age * K.fireGrow, 1.6) + 0.14 * p
+        : (0.25 + easeOut(age * K.fireGrow, 1.6)) * (1 + p * 0.6));
       fireRadius = age < life ? r : 0;
       this.fire.scale.setScalar(r);
       const u = this.fire.material.uniforms;
@@ -705,6 +705,13 @@ export class Blast {
       u.uAlpha.value = Math.min(1, age / 0.12) * Math.pow(1 - p, 0.6);
       u.uIntensity.value = 1.4 * (0.5 + 0.5 * Math.exp(-age / (life * 0.35)));
       u.uTurb.value = K.fireTurb * (0.7 + p * 0.9);
+      if (K.fans) {
+        u.uAlpha.value = (1 - p) * (1 - p);
+        u.uIntensity.value = 1.55 + 0.83 * Math.exp(-age / 0.30);
+        const front = Math.min(1, age / K.ringLife);
+        updateEjecta(this.fans, age, K.fireLife, s * K.fireR, pixels, this.kind === 'meltdown',
+          s * K.ringR * (0.025 + easeOut(front, 2.1)), (1 - front) ** 2);
+      }
       this.fire.visible = age < life;
       fitSphere(this.fire, pixels, this.fireGeometry);
     }
@@ -739,9 +746,9 @@ export class Blast {
       const rise = THREE.MathUtils.smoothstep(age, Math.min(0.05, K.shellLife * 0.1), Math.min(0.22, K.shellLife * 0.3));
       this.shell.material.uniforms.uIntensity.value = K.shellW * 1.8 * Math.pow(1 - p, 3.5) * rise;
       // the front tears open as it thins out
-      this.shell.material.uniforms.uTear.value = 0.42 + 0.3 * p;
+      this.shell.material.uniforms.uTear.value = (K.fans ? 0.85 : 0.42) + 0.3 * p;
       this.shell.visible = p < 1;
-      fitSphere(this.shell, pixels, shellGeom);
+      fitSphere(this.shell, pixels, this.shellGeometry);
     }
     if (this.core) {
       const c = K.core, f = Math.exp(-age / c.life);
@@ -749,26 +756,14 @@ export class Blast {
       this.core.material.opacity = Math.min(1, f * 1.4);
       this.core.scale.setScalar(Math.min(cap * 0.8, s * c.size * (0.6 + age * 2.2)));
     }
-    if (this.plasma) {
-      const P = K.plasma, p = Math.min(1, age / P.life);
-      this.plasma.visible = p < 1;
-      this.plasma.scale.setScalar(s * P.r * (0.03 + easeOut(p * 2.4, 1.3)));
-      fitSphere(this.plasma, pixels, shellGeom);
-      // violet-white while it is bright, cooling to orange as it fades
-      const u = this.plasma.material.uniforms, k = THREE.MathUtils.smoothstep(p, 0.35, 0.9);
-      u.uTear.value = 0.3 + 0.35 * p;
-      u.uColor.value.setRGB(
-        P.hot[0] + (P.cool[0] - P.hot[0]) * k, P.hot[1] + (P.cool[1] - P.hot[1]) * k, P.hot[2] + (P.cool[2] - P.hot[2]) * k);
-      u.uIntensity.value = P.level * Math.min(1, age / 0.2) * Math.pow(1 - p, 1.8);
-    }
     this.sparks.setAge(age);
     this.streaks.setAge(age);
     this.puffs.setAge(age);
     // The additive spark/streak burst piles into a white blowout when the
     // camera sits a few blast radii away; fleet range is unchanged
     const dim = camPos ? blastCloseDim(camPos.distanceTo(this.group.position), s * k) : 1;
-    this.sparks.material.uniforms.uIntensity.value = 1.3 * dim;
-    this.streaks.material.uniforms.uIntensity.value = 1.4 * dim;
+    this.sparks.material.uniforms.uIntensity.value = (K.fans ? 1.16 : 1.3) * dim;
+    this.streaks.material.uniforms.uIntensity.value = (K.fans ? 0.88 : 1.4) * dim;
     if (this.crater) {
       const p = Math.min(1, age / this.duration);
       // white-hot for the first instants, orange, then a dull red ember
@@ -779,6 +774,10 @@ export class Blast {
     }
     if (this.light) {
       // inverse-square: the same light on a hull drawn k times the size
+      if (K.fans) {
+        const white = Math.exp(-age * 3);
+        this.light.color.setRGB(1, 0.35 + white * 0.65, 0.082 + white * 0.918);
+      }
       this.light.position.copy(this.group.position);
       this.light.distance = s * 60 * k;
       this.light.intensity = K.light * s * s * k * k * Math.exp(-age / K.lightLife);
@@ -804,7 +803,7 @@ export class Blast {
     if (this.fire) this.fire.material.dispose();
     if (this.shell) this.shell.material.dispose();
     if (this.core) this.core.material.dispose();
-    if (this.plasma) this.plasma.material.dispose();
+    if (this.fans) { this.fans.geometry.dispose(); this.fans.material.dispose(); }
     for (const lobe of this.lobes) lobe.mesh.material.dispose();
     if (this.ejecta) this.ejecta.material.dispose();
     this.sparks.dispose();
@@ -843,7 +842,7 @@ export class ShipDestruction {
    *                        driftVel (Vector3 scene units/s), driftDuration,
    *                        scale, blastScale, spawnTime }
    *
-   * `scale` sizes everything that belongs to the hull (pops, chunk kicks,
+   * `scale` sizes everything that belongs to the hull (chunk kicks,
    * embers) in kit units; all of it is drawn at the hull's live draw scale
    * (render/Scale.js: the wreck pieces sit in groups anchored on the
    * wreck's real, coasting centre and scaled by k each frame). `blastScale`
@@ -876,43 +875,6 @@ export class ShipDestruction {
     this.sections = [];      // big torn hull sections (glowing edges)
     this.cloud = null;       // instanced debris cloud
     this.embers = null;      // long-lived ember sparks
-    this.vents = [];
-    this.pops = [];
-
-    // Drift-phase schedule: hull fires and venting jets in ship-local space
-    const g = this.shipGroup;
-    const L = g?.userData.size?.length || o.scale;
-    const W = g?.userData.size?.width || o.scale * 0.25;
-    if (this.driftDuration > 0 && g) {
-      const popCount = 6 + Math.floor(rnd() * 5);
-      for (let i = 0; i < popCount; i++) {
-        this.pops.push({
-          t: 0.3 + rnd() * (this.driftDuration - 1.0),
-          local: new THREE.Vector3((rnd() - 0.5) * W * 0.9, (rnd() - 0.5) * W * 0.9, (rnd() - 0.5) * L * 0.85),
-          fired: false
-        });
-      }
-      this.pops.sort((a, b) => a.t - b.t);
-      // secondaries walk from the wound toward the reactor, a few of them
-      // cooking off as proper blasts
-      const rz = g.userData.reactorPos ? g.userData.reactorPos.z : -L * 0.3;
-      this.pops.forEach((pop, i) => {
-        const u = popCount > 1 ? i / (popCount - 1) : 0;
-        pop.local.z = L * 0.38 + (rz - L * 0.38) * u + (rnd() - 0.5) * L * 0.08;
-        pop.kind = rnd() < 0.3 ? 'secondary' : 'pop';
-      });
-      // Venting plasma jets from breached tanks
-      const ventCount = 2 + Math.floor(rnd() * 2);
-      for (let i = 0; i < ventCount; i++) {
-        const side = new THREE.Vector3((rnd() - 0.5), (rnd() - 0.5), (rnd() - 0.5) * 0.3).normalize();
-        const local = new THREE.Vector3(side.x * W * 0.45, side.y * W * 0.45, (rnd() - 0.5) * L * 0.7);
-        const torch = createTorch({ radius: W * 0.09, length: L * 0.5, tint: 'chemical', intensity: 0.35 });
-        torch.group.position.copy(local);
-        torch.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), side);
-        g.add(torch.group);
-        this.vents.push({ torch, start: 0.2 + rnd() * this.driftDuration * 0.5, phase: rnd() * 6 });
-      }
-    }
     this.hulkPos = this.basePos.clone();
   }
 
@@ -935,7 +897,6 @@ export class ShipDestruction {
     this.wreckOrigin = origin;
     this.reactorOff = reactorOff;
     this.blastPos = origin.clone().addScaledVector(reactorOff, this._k());
-    for (const v of this.vents) { v.torch.group.visible = false; }
 
     this.ctx.spawnBlast({
       position: origin.clone().add(reactorOff), anchor: origin, shipId: this.shipId, real: true,
@@ -1074,33 +1035,13 @@ export class ShipDestruction {
     if (blastAge > WRECK_LIFE) return false;
 
     if (blastAge < 0) {
-      // DRIFT: coasting dark, tumbling, venting, popping
+      // DamageFX heats and vents the coasting hull on the same clock.
       this.hulkPos.copy(this.basePos).addScaledVector(this.driftVel, age);
       if (g) {
         g.visible = true;
         g.position.copy(this.hulkPos);
         this.tumble.setFromAxisAngle(this.tumbleAxis, this.tumbleRate * age);
         g.quaternion.copy(this.initialOrientation).multiply(this.tumble);
-        for (const v of this.vents) {
-          // pressure pulses on battle time (a paused frame keeps its look);
-          // the wall clock only scrolls the plume's turbulence
-          const a = age - v.start;
-          const on = a > 0 ? Math.min(1, a / 0.6) * (0.55 + 0.45 * Math.sin(now * 1.7 + v.phase)) : 0;
-          v.torch.update(on, wallTime, 0.85, now);
-        }
-      }
-      for (const pop of this.pops) {
-        if (pop.fired || pop.t > age) continue;
-        pop.fired = true;
-        if (age - pop.t < KINDS[pop.kind || 'pop'].duration && g) {
-          const orientation = this.initialOrientation.clone().multiply(
-            this.tumble.setFromAxisAngle(this.tumbleAxis, this.tumbleRate * pop.t));
-          const anchor = this.basePos.clone().addScaledVector(this.driftVel, pop.t);
-          const world = pop.local.clone().applyQuaternion(orientation).add(anchor);
-          const dir = pop.local.clone().setZ(0).normalize().applyQuaternion(orientation);
-          const kind = pop.kind || 'pop';
-          this.ctx.spawnBlast({ position: world, anchor, shipId: this.shipId, scale: this.scale * (kind === 'secondary' ? 0.22 : 0.35), spawnTime: this.spawnTime + pop.t, kind, dir, baseVel: this.driftVel });
-        }
       }
       return true;
     }
@@ -1146,9 +1087,9 @@ export class ShipDestruction {
         sec.overlay.material.uniforms.uFade.value = secFade;
       }
       if (sec.wear) {
-        // the hulk's wear rides on the section; its cracks cool with the edges
+        // Metal over the core cools in place on the separating wreck.
         sec.wear.material.opacity = secFade;
-        sec.wear.userData.uniforms.uGlow.value = sectionCrackGlow(heat);
+        sec.wear.userData.uniforms.uHeat.value = sec.wear.userData.heat * Math.exp(-blastAge / 3.2);
       }
     }
     if (this.embers) {
@@ -1187,10 +1128,6 @@ export class ShipDestruction {
   }
 
   dispose() {
-    for (const v of this.vents) {
-      if (this.shipGroup) this.shipGroup.remove(v.torch.group);
-      v.torch.dispose();
-    }
     if (this.chunkGroup) {
       this.ctx.scene.remove(this.chunkGroup);
       for (const c of [...this.chunks, ...this.sections]) {

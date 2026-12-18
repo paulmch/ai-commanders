@@ -99,7 +99,7 @@ test('damage state is a pure function of time, so scrubbing back removes damage'
   assert.equal(early.breaches, 0);
   assert.equal(early.smoke, 0);
   assert.equal(early.sparks, 0);
-  assert.ok(late.count > 3);
+  assert.equal(late.count, 3);
   assert.ok(late.breaches >= 2);
   assert.equal(late.dying, true);
   assert.equal(late.smoke, 1);
@@ -113,17 +113,13 @@ test('damage state is a pure function of time, so scrubbing back removes damage'
   assert.equal(marksUpTo(tl.ships.get('beta').marks, 10.5), 2);
 });
 
-test('death spiral schedules breaches and secondaries walking toward the reactor', () => {
+test('a critical reactor never invents remote damage or consumes compartment air', () => {
   const tl = buildDamageTimeline(recording());
-  const spiral = tl.ships.get('beta').marks.filter(m => ['breach', 'pop', 'secondary'].includes(m.kind));
-  assert.ok(spiral.length >= 6);
-  for (const m of spiral) assert.ok(m.t >= 30 && m.t < 36, `t ${m.t}`);
-  assert.equal(spiral.filter(m => m.kind === 'breach').length, 2);
-  const pops = spiral.filter(m => m.blast);
-  assert.ok(pops.length >= 4);
-  assert.ok(pops[0].aim.axial > pops[pops.length - 1].aim.axial, 'secondaries walk aft');
-  // nothing is scheduled for a ship that never entered a death spiral
-  assert.ok(tl.ships.get('alpha').marks.every(m => !m.blast));
+  const sd = tl.ships.get('beta');
+  assert.equal(sd.dyingStart, 30);
+  assert.equal(sd.deathTime, 36);
+  assert.equal(sd.marks.filter(m => ['breach', 'pop', 'secondary'].includes(m.kind)).length, 0);
+  assert.equal(damageStateAt(tl, 'beta', 35).breaches, damageStateAt(tl, 'beta', 29).breaches);
 });
 
 test('craters cool to black and vents bleed down', () => {

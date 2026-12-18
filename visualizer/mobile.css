@@ -357,6 +357,28 @@
 .mobile-replay #viewControls :is(#commsBtn, #decisionsBtn) { display: none; }
 .mobile-replay #viewControls #relayBadge { order: -1; grid-column: 1 / -1; max-width: none; }
 .mobile-replay .kill-feed { top: var(--top); width: 94%; }
+/* A stack of events can cover the entire hull in a short close-up.
+   Leave a sliver of the next alert visible so the row invites a swipe. */
+@media (max-height: 740px) {
+  .mobile-replay.has-focus .kill-feed {
+    flex-direction: row;
+    align-items: stretch;
+    width: max-content;
+    max-width: calc(100% - 2 * var(--edge));
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+  }
+  .mobile-replay.has-focus .kill-toast {
+    flex: 0 0 min(270px, 84vw);
+    min-width: 0;
+    padding: 4px 8px;
+    scroll-snap-align: start;
+  }
+  .mobile-replay.has-focus .kill-top { gap: 5px; }
+  .mobile-replay.has-focus .kill-toast.notice .kill-status { padding-left: 0; letter-spacing: 0.03em; }
+}
 .mobile-replay .result-banner {
   inset: calc((100% + var(--top) - var(--dock)) / 2) auto auto 50%;
   transform: translate(-50%, -50%);

@@ -159,6 +159,17 @@ test('ShipCutaway3D projects finite coords across all presets and renders all 3 
   }
 });
 
+test('the cutaway projects escaping air outward and removes the strokes after sealing', () => {
+  const view = Object.assign(Object.create(ShipCutaway3D.prototype), { mode: 'armor', yaw: 0, pitch: 0 });
+  const geom = resolveImpactGeometry({ kind: 'slug', penetrated: true, hitPos: [0, 0, 1] });
+  const imp = { ...geom, ventDir: [0, 0, 1], age: 0.3, air: 0.62 };
+  const open = view._projectImpactShower(imp, 330, 210);
+  assert.ok(open.airStreaks.length > 0);
+  assert.ok(open.airStreaks.every(s => s.head.sx > s.tail.sx));
+  assert.deepEqual(view._projectImpactShower({ ...imp, air: 0 }, 330, 210).airStreaks, []);
+  assert.deepEqual(view._projectImpactShower(imp, 330, 210).airStreaks, open.airStreaks);
+});
+
 test('resolveImpactGeometry handles DamageTimeline physHit, legacy aim fallback, and skips scorch/pop', () => {
   // Real DamageTimeline mark shape (physHit + hitPos/hitDir)
   const physMark = {
@@ -277,6 +288,33 @@ test('ShipCutaway3D renders active 3D spall shower streaks on fresh penetrating 
     hitStrokes - baseStrokes >= 18,
     `fresh penetrating hit should draw cone + spall shower streaks (+${hitStrokes - baseStrokes} strokes)`
   );
+});
+
+test('reactor heat widens in place and the white flash starts at the same point in the cutaway', () => {
+  const view = Object.assign(Object.create(ShipCutaway3D.prototype), { yaw: 0.41, pitch: 0.12 });
+  const gradients = [];
+  const ctx = new Proxy({
+    createRadialGradient(x, y, inner, cx, cy, r) {
+      const stops = [];
+      gradients.push({ x, y, r, stops });
+      return { addColorStop: (t, color) => stops.push(color) };
+    }
+  }, { get: (obj, key) => obj[key] ?? (() => {}) });
+  const pos = [-1.12, 0, 0];
+  view._drawReactorMeltdown(ctx, pos, 0.35, 0.01, 248, 172);
+  view._drawReactorMeltdown(ctx, pos, 0.99, 0.99, 248, 172);
+  const [early, late] = gradients;
+  assert.ok(late.r > early.r);
+  const center = g => [g.x, g.y];
+  assert.deepEqual(center(early), center(late));
+  const flash = age => {
+    gradients.length = 0;
+    view._drawReactorBlast(ctx, pos, age, 248, 172);
+    return gradients.find(g => g.stops.includes('rgba(255,255,255,1)'));
+  };
+  assert.deepEqual(center(flash(0.10)), center(late));
+  assert.equal(flash(0.6), undefined);
+  assert.deepEqual(center(flash(0)), center(late));
 });
 
 test('reactor detonation blast sweeps outward from reactor, turns all modules red/destroyed, and draws blast rays', () => {

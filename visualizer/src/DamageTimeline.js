@@ -5,7 +5,7 @@
  * timeline was reached (playback, seek forward, scrub back).
  *
  * A "mark" is one wound on a hull: a coilgun crater, a torpedo breach, or
- * a scheduled secondary explosion while the ship is in its death spiral.
+ * a secondary explosion such as a magazine cook-off.
  * Marks carry everything the renderer needs to place them without any
  * randomness of its own: a seeded aim (section, azimuth, radial/axial
  * fraction), severity, whether it breached the hull (venting), what vented
@@ -19,6 +19,7 @@
  */
 
 import { hullBasis, lerpUp, validUp } from './HullFrame.js';
+import { getModules3DForShipType } from './shipModules.js';
 
 // ---------------------------------------------------------------------------
 // Deterministic hashing
@@ -149,26 +150,105 @@ export function craterHeat(age, severity = 1) {
 
 const VENT_TAU = { atmo: 16, fuel: 40, coolant: 26, fire: 9 };
 
-/**
- * Venting jet strength (0..1): snaps open, then bleeds down as the
- * compartment empties. Zero before the breach and once it has run dry.
- */
+// Keep the recorded time constant intact. The visible air cloud also
+// depends on which spaces are still pressurised when the plate opens.
 export function ventTau(mark) {
   if (Number.isFinite(mark.ventTau) && mark.ventTau > 0) return mark.ventTau;
   return (VENT_TAU[mark.vent] || 16) * (0.7 + 0.6 * mark.ventSize);
 }
 
-export function ventStrength(mark, age) {
-  if (!mark.vent || age < 0) return 0;
-  const tau = ventTau(mark);
-  const s = mark.ventSize * Math.min(1, age / 0.35) * Math.exp(-age / tau);
-  return s < 0.035 ? 0 : s;
-}
-
 /** Seconds a vent keeps running (for scheduling / culling). */
 export function ventLife(mark) {
-  if (!mark.vent) return 0;
-  return ventTau(mark) * Math.log(Math.max(1.0001, mark.ventSize / 0.035));
+  if (!mark.vent || !(mark.ventSize > 0)) return 0;
+  if (mark.vent !== 'atmo') return ventTau(mark) * Math.log(Math.max(1, mark.ventSize / 0.035));
+  const pressure = mark.ventPressure ?? 1;
+  if (pressure * mark.ventSize < 0.015) return 0;
+  const scale = Math.max(0.65, Math.min(1.2, ventTau(mark) / 18));
+  return scale * (5.7 - 1.6 * Math.min(1, mark.ventSize)) * (0.25 + 0.75 * Math.sqrt(pressure));
+}
+
+/** Instantaneous outflow at the breach, sampled in battle seconds. */
+export function ventStrength(mark, age) {
+  if (!mark.vent || age <= 0) return 0;
+  const life = ventLife(mark);
+  if (age >= life) return 0;
+  const opening = Math.min(1, age / 0.045);
+  if (mark.vent !== 'atmo') {
+    // Tanks and burning magazines have their own supply after isolation.
+    const surge = 1 + 0.35 * Math.exp(-age / 0.38);
+    return Math.min(1, opening * mark.ventSize * surge * Math.exp(-age / ventTau(mark)));
+  }
+  // Fast decompression, then a smaller feed from adjoining spaces
+  // pinched off by closing bulkheads. No long, constant rocket exhaust.
+  const f = age / life;
+  const flow = 0.8 * Math.exp(-5.6 * f) + 0.2 * Math.exp(-1.8 * f);
+  const seal = Math.max(0, (f - 0.32) / 0.68);
+  return opening * Math.min(1, mark.ventSize) * (mark.ventPressure ?? 1)
+    * flow * (1 - seal * seal * (3 - 2 * seal));
+}
+
+const axialZone = x => x > 1 / 3 ? 'fwd' : x < -1 / 3 ? 'aft' : 'mid';
+
+function airZone(m) {
+  const panel = String(m.physHit?.panel ?? '');
+  if (panel === 'nose' || m.section === 'nose') return 'fwd';
+  if (panel === 'tail' || m.section === 'tail') return 'aft';
+  // The smaller hulls have just two armour bands. A hole a little
+  // forward of centre can still be in the central compartment.
+  if (Number.isFinite(m.physHit?.axial)) return axialZone(2 * m.physHit.axial);
+  if (m.hitPos) return axialZone(m.hitPos[2]);
+  if (Number.isFinite(m.physVent?.axial)) return axialZone(2 * m.physVent.axial);
+  if (panel.endsWith('_fwd')) return 'fwd';
+  if (panel.endsWith('_aft')) return 'aft';
+  return 'mid'; // no coordinates on early recordings
+}
+
+// Visual air supply, per ship. Freeze each opening's share on the timeline
+// so skipping, rewinding and live appends need no mutable pressure state.
+function assignAirSupply(sd, shipType) {
+  const spaces = shipType ? getModules3DForShipType(shipType).modules : [];
+  const lostHull = {}, lostRoom = {};
+  for (const { t, name, destroyed } of sd.modules) {
+    if (!destroyed) continue;
+    const hull = /^(forward|central|aft) hull section$/i.exec(name);
+    if (hull) {
+      const zone = { forward: 'fwd', central: 'mid', aft: 'aft' }[hull[1].toLowerCase()];
+      lostHull[zone] = Math.min(lostHull[zone] ?? Infinity, t);
+    } else {
+      const room = spaces.find(r => r.name === name);
+      if (!room || !['crew', 'bridge', 'magazine', 'cargo'].includes(room.type)) continue;
+      const zone = axialZone(room.x);
+      lostRoom[zone] = Math.min(lostRoom[zone] ?? Infinity, t);
+    }
+  }
+  const air = { fwd: 1, mid: 1, aft: 1 };
+  const vents = sd.marks.filter(m => m.vent === 'atmo');
+  for (let i = 0; i < vents.length;) {
+    // All holes opened together share the rush, independent of event order.
+    const area = { fwd: 0, mid: 0, aft: 0 };
+    const remaining = { ...air };
+    let end = i;
+    while (end < vents.length && vents[end].t - vents[i].t < 1e-6) {
+      const m = vents[end++];
+      m.ventZone = airZone(m);
+      area[m.ventZone] += m.ventSize;
+    }
+    for (let j = i; j < end; j++) {
+      const m = vents[j], z = m.ventZone;
+      // The hit that destroys a compartment releases its air. Only
+      // subsequent breaches find a wreck with isolated pockets left.
+      const cap = lostHull[z] < m.eventT ? 0.08 : lostRoom[z] < m.eventT ? 0.3 : 1;
+      m.ventPressure = Math.min(air[z], cap) / Math.max(1, area[z]);
+      remaining[z] = Math.min(remaining[z], cap);
+    }
+    // An intact section can still isolate rooms. Once wrecked it loses
+    // the residual pockets much faster on subsequent hits.
+    for (const z of ['fwd', 'mid', 'aft']) {
+      const drain = remaining[z] <= 0.08 ? 2.2 : 1.4;
+      air[z] = remaining[z] * Math.exp(-drain * area[z]);
+    }
+    i = end;
+  }
 }
 
 /**
@@ -180,30 +260,32 @@ export function reactorPulseRate(ttd) {
 }
 
 /**
- * Dying-reactor glow 0..1 at `ttd` seconds before detonation: pulses at
- * reactorPulseRate over a floor that brightens as the fuse runs down. The
- * phase is the closed-form integral of the rate, so the glow is a pure
- * function of battle time (scrub-exact). 0 once detonated or unknown.
+ * Exterior plate temperature and the maximum distance the heat has travelled
+ * either way from the reactor, as a fraction of hull length. Use the actual
+ * start and end of this ship's failure, so even a short fuse gets the whole
+ * progression. A live trace with no end or fuse warms up without predicting
+ * the detonation. The optional dark coast uses the same clock as the blast.
  */
-export function reactorPulse(ttd) {
-  if (!(ttd >= 0) || !Number.isFinite(ttd)) return 0;
-  const phase = -2 * Math.PI * (0.5 * ttd + 3.5 * Math.log(ttd + 1));
-  const near = 1 - ttd / (ttd + 6);
-  const beat = 0.5 + 0.5 * Math.sin(phase);
-  return Math.min(1, (0.3 + 0.7 * near) * (0.35 + 0.65 * beat * beat));
+export function reactorFailureAt(sd, now, death = null, out = {}) {
+  const end = death ? shipDetonationTime(death, sd?.deathTime) : detonationTime(sd);
+  const start = sd?.dyingStart ?? sd?.dyingEvent?.t ?? death?.time;
+  out.progress = out.heat = out.reach = out.age = 0;
+  if (!Number.isFinite(start) || !Number.isFinite(now) || now < start ||
+      (Number.isFinite(end) && now >= end)) return out;
+  const age = now - start;
+  const f = Number.isFinite(end) ? age / (end - start) : 0.85 * age / (age + 8);
+  out.age = age;
+  out.progress = f;
+  out.reach = 0.032 + 0.118 * f;
+  out.heat = 0.34 + 0.39 * f + 0.27 * f * f * f * f;
+  return out;
 }
 
-/**
- * How far a dying reactor's cracks reach along the hull (fraction of the
- * half length from the reactor) `ttd` seconds before detonation: 0.25 on a
- * long fuse, 1.85 at the end. A ship that is not dying has no fuse (ttd
- * Infinity) and keeps the 0.25 floor: Infinity / Infinity is NaN, and a
- * NaN uniform is undefined behaviour in GLSL ES.
- */
-export function crackSpread(ttd) {
-  if (!Number.isFinite(ttd)) return 0.25;
-  const t = Math.max(0, ttd);
-  return 0.25 + 1.6 * (1 - t / (t + 5));
+/** Hold peak white for 120 ms, then let the glare clear over ~0.4 s. */
+export function reactorFlash(age) {
+  if (!(age >= 0 && age < 0.56)) return 0;
+  const t = Math.max(0, age - 0.12) / 0.17;
+  return Math.exp(-t * t);
 }
 
 /** Seconds spall debris from a mark stays in flight. */
@@ -283,7 +365,7 @@ function normSection(s) {
 /**
  * Build the per-ship damage timeline.
  *
- * @param {Object} rec   recording-shaped: {events, sim_trace}
+ * @param {Object} rec   recording-shaped: {events, sim_trace, ships?}
  * @param {Object} opts  impactTime(event) -> visual time of a coilgun hit
  *                       (defaults to the event timestamp)
  * @returns {{trace, ships: Map<string, ShipDamage>, marks: Mark[]}}
@@ -362,7 +444,7 @@ export function buildDamageTimeline(rec, opts = {}) {
     const hasPos = pos && pos.every(Number.isFinite);
     const hasDir = dir && dir.every(Number.isFinite);
     const hasThrough = typeof d.through_penetration === 'boolean';
-    if (!hasPos && !hasDir && !hasThrough) return null;
+    if (!hasPos && !hasDir && !hasThrough && !d.armor_panel && !Number.isFinite(d.hit_axial)) return null;
     return {
       panel: d.armor_panel,
       dv: d.impact_dv_ms,
@@ -412,7 +494,10 @@ export function buildDamageTimeline(rec, opts = {}) {
       slots.get(d.weapon_slot).push(e.timestamp);
     }
     if (type === 'module_damaged' || type === 'module_destroyed') {
-      ensure(e.ship_id).modules.push({ t: e.timestamp, name: d.module_name || '' });
+      ensure(e.ship_id).modules.push({
+        t: e.timestamp, name: d.module_name || '',
+        destroyed: type === 'module_destroyed' || !!d.destroyed || d.health_pct === 0
+      });
     }
     if (type === 'module_destroyed' || type === 'radiator_damaged') wreckEvents.push(e);
     // Pass-5 damage events (docs/pass-5-recording-additions.md); all optional
@@ -514,18 +599,19 @@ export function buildDamageTimeline(rec, opts = {}) {
     return m;
   };
 
-  const findPhysVent = (shipId, t, ordnanceId) => {
-    if (ordnanceId && penVentByOrdnance.has(ordnanceId)) return penVentByOrdnance.get(ordnanceId);
-    const hit = penVentsByTick.find(p => p.ship === shipId && Math.abs(p.t - t) < 1e-6);
-    return hit ? hit.spec : null;
-  };
-  const findPhysHit = (shipId, t, ordnanceId, d) => {
+  const impactSpecs = (shipId, t, ordnanceId, penetrated, d) => {
+    // A named breach is authoritative even in old recordings without a
+    // penetration flag. A stopped shot must never borrow an anonymous
+    // plume or exit wound from another round in the volley.
+    const match = (byId, byTick) => {
+      if (ordnanceId && byId.has(ordnanceId)) return byId.get(ordnanceId);
+      if (!penetrated) return null;
+      return byTick.find(p => p.ship === shipId && Math.abs(p.t - t) < 1e-6)?.spec ?? null;
+    };
+    const physVent = extractVentSpec(d) || match(penVentByOrdnance, penVentsByTick);
     const base = extractHitSpec(d);
-    const pen = (ordnanceId && penHitByOrdnance.get(ordnanceId))
-      || penHitsByTick.find(p => p.ship === shipId && Math.abs(p.t - t) < 1e-6)?.spec
-      || null;
-    if (!base && !pen) return null;
-    return {
+    const pen = match(penHitByOrdnance, penHitsByTick);
+    const physHit = (base || pen) ? {
       panel: base?.panel ?? pen?.panel,
       dv: base?.dv ?? pen?.dv,
       spin: base?.spin ?? pen?.spin,
@@ -534,7 +620,8 @@ export function buildDamageTimeline(rec, opts = {}) {
       axial: base?.axial ?? pen?.axial ?? null,
       flank: base?.flank || pen?.flank || null,
       through: pen?.through !== undefined ? pen.through : base?.through,
-    };
+    } : null;
+    return { physVent, physHit };
   };
 
   for (const e of events) {
@@ -542,8 +629,6 @@ export function buildDamageTimeline(rec, opts = {}) {
     if (e.event_type === 'hit') {
       const shooterId = d.shooter_id || d.source_ship_id;
       const shooter = shooterId ? shipStateAt(trace, shooterId, e.timestamp) : null;
-      const physVent = extractVentSpec(d) || findPhysVent(e.ship_id, e.timestamp, d.projectile_id);
-      const physHit = findPhysHit(e.ship_id, e.timestamp, d.projectile_id, d);
       addMark(e.ship_id, {
         t: impactTime(e), eventT: e.timestamp, kind: 'slug',
         section: normSection(d.hit_location),
@@ -551,7 +636,7 @@ export function buildDamageTimeline(rec, opts = {}) {
         absorbed: absorbed.get(armorKey(e.ship_id, e.timestamp, d.projectile_id)),
         penetrated: !!d.penetrated, critical: !!d.critical_hit,
         angle: d.impact_angle_deg || 0, ordnanceId: d.projectile_id || null,
-        physVent, physHit,
+        ...impactSpecs(e.ship_id, e.timestamp, d.projectile_id, d.penetrated, d),
       }, shooter ? shooter.pos : null);
     } else if (e.event_type === 'torpedo_impact') {
       const target = d.target_id || e.ship_id;
@@ -565,8 +650,6 @@ export function buildDamageTimeline(rec, opts = {}) {
       // Older recordings carry no explosive split: a round launched with a
       // warhead is an explosive one, everything else a kinetic penetrator
       const explosive = d.explosive_damage_gj ?? ((warheads.get(d.torpedo_id) || 0) > 0 ? dmg : 0);
-      const physVent = extractVentSpec(d) || findPhysVent(target, e.timestamp, d.torpedo_id);
-      const physHit = findPhysHit(target, e.timestamp, d.torpedo_id, d);
       addMark(target, {
         t: e.timestamp, eventT: e.timestamp, kind: 'torpedo',
         section: normSection(d.hit_location),
@@ -574,7 +657,7 @@ export function buildDamageTimeline(rec, opts = {}) {
         // A kinetic armour event only describes part of a mixed hit.
         absorbed: explosive > 0 ? undefined : absorbed.get(armorKey(target, e.timestamp, d.torpedo_id)),
         speed: d.impact_speed_kps || 0, ordnanceId: d.torpedo_id || null,
-        physVent, physHit,
+        ...impactSpecs(target, e.timestamp, d.torpedo_id, pen, d),
       }, torpLast.get(d.torpedo_id) || null);
     }
   }
@@ -612,34 +695,6 @@ export function buildDamageTimeline(rec, opts = {}) {
     }, null);
   }
 
-  // Death spiral: breaches open and secondaries walk along the hull
-  // toward the reactor until the ship lets go (sim 'dying' phase)
-  for (const sd of ships.values()) {
-    if (sd.dyingStart === null) continue;
-    const t0 = sd.dyingStart;
-    const fuse = sd.dyingEvent?.fuse;
-    const t1 = sd.deathTime ?? (fuse != null ? t0 + fuse : t0 + 30);
-    const span = Math.max(0.5, t1 - t0);
-    for (let b = 0; b < 2; b++) {
-      const u = hash01(sd.seed, 7001, b);
-      addMark(sd.id, {
-        t: t0 + 0.15 + b * 0.9 * hash01(sd.seed, 7002, b), eventT: t0, kind: 'breach',
-        section: 'lateral', energy: 12, penetrated: true, critical: false,
-        forceVent: u < 0.5 ? 'fuel' : 'atmo'
-      }, null);
-    }
-    let t = t0 + 0.4 + 0.5 * hash01(sd.seed, 7100);
-    for (let k = 0; t < t1 - 0.1 && k < 60; k++) {
-      const big = hash01(sd.seed, 7200, k) < 0.28;
-      addMark(sd.id, {
-        t, eventT: t, kind: big ? 'secondary' : 'pop', section: 'lateral',
-        energy: big ? 9 : 3, penetrated: big, critical: false,
-        walk: 0.38 - 0.66 * ((t - t0) / span)
-      }, null);
-      t += 0.35 + 0.85 * hash01(sd.seed, 7300, k);
-    }
-  }
-
   const all = [];
   const byOrdnance = new Map();
   for (const sd of ships.values()) {
@@ -653,6 +708,10 @@ export function buildDamageTimeline(rec, opts = {}) {
       if (m.ordnanceId) byOrdnance.set(m.ordnanceId, m);
       all.push(m);
     });
+    const shipType = rec.ships?.[sd.id]?.type || rec[`${sd.id}_specs`]?.ship_type
+      || rec.alpha_fleet?.ships?.find(s => s.ship_id === sd.id)?.ship_type
+      || rec.beta_fleet?.ships?.find(s => s.ship_id === sd.id)?.ship_type;
+    assignAirSupply(sd, shipType);
   }
   all.sort((a, b) => a.t - b.t);
   // A fitting struck by a round is hit when that round is seen to land (a
@@ -936,22 +995,14 @@ export function detonationTime(sd) {
 }
 
 /**
- * Hull wear inputs of a ship at battle time `now`, a pure function of time
- * (scrub-exact): remaining armour per section (armorStateAt), soot 0..1
- * from lost hull integrity and breaches, the dying reactor's crack glow
- * (reactorPulse) and how far the cracks reach (crackSpread). `st` is
- * damageStateAt for the same ship and time (computed when omitted).
- *   -> {armor: {nose, lateral, tail}, soot, glow, spread}
+ * Hull wear at battle time, including the local reactor temperature. Pass
+ * the matching damageStateAt result and reuse out on the per-frame path.
  */
-export function hullWearAt(timeline, shipId, now, st = null, out = {}) {
+export function hullWearAt(timeline, shipId, now, st = null, out = {}, death = null) {
   st = st || damageStateAt(timeline, shipId, now, {});
   out.armor = armorStateAt(timeline, shipId, now, out.armor || null);
-  out.soot = st.dying ? 0.85 : clamp01((1 - st.hull) * 1.3 - 0.06 + 0.035 * st.breaches);
-  const det = st.dying ? detonationTime(timeline?.ships?.get(shipId)) : null;
-  const ttd = det !== null ? Math.max(0, det - now) : Infinity;
-  out.glow = det !== null ? reactorPulse(ttd) : 0;
-  out.spread = crackSpread(ttd);
-  return out;
+  out.soot = clamp01((1 - st.hull) * 1.3 - 0.06 + 0.035 * st.breaches);
+  return reactorFailureAt(timeline?.ships?.get(shipId), now, death, out);
 }
 
 /** Latest impact in the recording at the playhead. Ignore incidental marks. */
@@ -985,11 +1036,9 @@ function finishMark(m, sd) {
     m.severity = Math.min(1.8, 0.18 + 1.25 * skin + (torp ? 0.32 : 0) + (m.penetrated ? 0.25 : 0));
     m.debris = 2 + Math.round((torp ? 23 : 12) * skin);
   } else {
-    const base = m.kind === 'secondary' ? 0.95 : m.kind === 'breach' ? 0.9 :
-      m.kind === 'cookoff' ? 1.15 : m.kind === 'scorch' ? 0.35 + 0.5 * (m.intensity || 0) : 0.45;
+    const base = m.kind === 'cookoff' ? 1.15 : m.kind === 'scorch' ? 0.35 + 0.5 * (m.intensity || 0) : 0.45;
     m.severity = Math.min(1.8, base + 0.1 * Math.log2(1 + E) + (m.penetrated ? 0.25 : 0));
-    m.debris = m.kind === 'secondary' ? 12 : m.kind === 'breach' ? 10 :
-      m.kind === 'cookoff' ? 26 : m.kind === 'scorch' ? 0 : 4;
+    m.debris = m.kind === 'cookoff' ? 26 : m.kind === 'scorch' ? 0 : 4;
   }
   if (m.penetrated) m.debris = Math.min(32, m.debris + 5);
 
@@ -1012,10 +1061,9 @@ function finishMark(m, sd) {
     m.aim.radial = 0.35 + 0.6 * r(3);
     m.aim.axial = -0.5;
   } else {
-    // flank hits lean toward the end the shot came from; death-spiral
-    // secondaries follow their scheduled walk toward the reactor
+    // Flank hits lean toward the end the shot came from.
     const lean = Math.max(-0.3, Math.min(0.3, az * 0.35));
-    const axial = m.walk !== undefined ? m.walk + (r(3) - 0.5) * 0.12 : lean + (r(3) - 0.5) * 0.7;
+    const axial = lean + (r(3) - 0.5) * 0.7;
     m.aim.axial = Math.max(-0.4, Math.min(0.42, axial));
   }
 
@@ -1044,13 +1092,13 @@ function finishMark(m, sd) {
   }
 
   // What comes out of the hole: physical vent metadata from the sim takes
-  // precedence (so the 3D jet aligns with the real thrust vector & blowdown
-  // decay); older recordings fall back to same-tick module inference.
+  // precedence for the type, direction, size and time constant. Older
+  // recordings fall back to same-tick module inference.
   if (m.physVent) {
     m.vent = m.physVent.kind;
     m.ventSize = m.physVent.size > 0
       ? m.physVent.size
-      : Math.min(1, 0.45 + 0.08 * E + (m.kind === 'breach' ? 0.35 : 0));
+      : Math.min(1, 0.45 + 0.08 * E);
     if (m.physVent.tau > 0) m.ventTau = m.physVent.tau;
     if (m.physVent.dir) {
       m.ventDir = m.physVent.dir;
@@ -1069,9 +1117,9 @@ function finishMark(m, sd) {
       m.vent = ventKind(near, m.penetrated);
       m.modules = near;
     }
-    m.ventSize = m.vent ? Math.min(1, 0.45 + 0.08 * E + (m.kind === 'breach' ? 0.35 : 0)) : 0;
+    m.ventSize = m.vent ? Math.min(1, 0.45 + 0.08 * E) : 0;
   }
-  m.blast = m.kind === 'pop' || m.kind === 'secondary' || m.kind === 'cookoff' ? m.kind : null;
+  m.blast = m.kind === 'cookoff' ? m.kind : null;
 }
 
 /** Marks of one ship with t <= now (binary search on the sorted list). */
@@ -1106,11 +1154,13 @@ export function damageStateAt(timeline, shipId, now, out = null) {
   for (let i = 0; i < n; i++) {
     const m = sd.marks[i];
     if (m.penetrated) out.breaches++;
-    if (m.section === 'lateral' && m.kind !== 'pop' && m.kind !== 'scorch') out.lateralHits++;
+    if (m.section === 'lateral' && m.kind !== 'scorch') out.lateralHits++;
   }
   const loss = 1 - hull;
-  out.smoke = dying ? 1 : clamp01((0.55 - hull) / 0.35 + 0.06 * out.breaches);
-  out.sparks = dying ? 1 : clamp01((0.75 - hull) / 0.45 + 0.12 * out.breaches);
+  // Smoke and sparks at impact sites still follow those wounds. A reactor
+  // warning alone must not light up unrelated parts of the ship.
+  out.smoke = clamp01((0.55 - hull) / 0.35 + 0.06 * out.breaches);
+  out.sparks = clamp01((0.75 - hull) / 0.45 + 0.12 * out.breaches);
   out.flicker = dying ? 1 : clamp01((0.6 - hull) / 0.4 + 0.05 * out.breaches);
   out.radiator = clamp01(loss * 1.3 + 0.12 * out.lateralHits - 0.15);
   return out;

@@ -46,7 +46,7 @@ import { freeViewFrame, viewInsets } from './ViewInsets.js';
 import { HullInspector } from './HullInspector.js';
 import { ShipCutaway3D } from './ShipCutaway3D.js';
 import { ApproachView, computeRelayScoreAt } from './ApproachView.js';
-import { detonationTime, marksUpTo, shipDetonationTime } from './DamageTimeline.js';
+import { detonationTime, marksUpTo, reactorFailureAt, shipDetonationTime } from './DamageTimeline.js';
 
 const SCALE_LABELS = { auto: 'AUTO', true: 'TRUE', cinematic: 'CINE' };
 const SCALE_TITLES = {
@@ -1637,7 +1637,7 @@ class BattleVisualizer {
       this.registry.update(this.currentState.ships, t, hud.kills, hud.fittings);
       updateRegistryHeat(this.scene.heat, t);
     }
-    this.killFeed.update(hud.kills, t, hud);
+    this.killFeed.update(hud.kills, t, hud, this.mobile.active ? this.selectedShipId : null);
     // A dying ship is a confirmed kill counting down to its reactor
     // detonation; the banner waits for the end of a replayed recording (a
     // live battle's verdict is the live end card's, never both).
@@ -1846,7 +1846,8 @@ class BattleVisualizer {
       (sd?.dyingStart !== null && sd?.dyingStart !== undefined && currentTime >= sd.dyingStart && blastAge === null)
     );
     const destroyed = Boolean(shipState?.destroyed || blastAge !== null);
-    return { dying, destroyed, detTime, blastAge, ttd };
+    const { heat, progress } = reactorFailureAt(sd, currentTime, death);
+    return { dying, destroyed, detTime, blastAge, ttd, heat, progress };
   }
 
   /**

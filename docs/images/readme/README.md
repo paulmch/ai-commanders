@@ -11,6 +11,36 @@
 | [Coilgun duel](../../../data/recordings/showcase_gun_duel.json.gz) | `alpha` spinal coiler `weapon_0` | 41 s | 30 |
 | [Sonnet vs. Qwen](../../../data/recordings/sonnet_vs_qwen_relay.json.gz) | `beta_1` siege coiler `weapon_0` | 420 s | 30 |
 
+## Reactor failure
+
+[OCS Sovereign’s reactor failure](reactor-failure.mp4) follows `beta_1` in
+[Mixed fleet battle](../../../data/recordings/showcase_fleet_battle.json.gz)
+from T+154.04 to T+181.56 s. Chromium rendered the high preset at 1280 × 720
+with the HUD hidden. The camera orbits from the bow toward the reactor,
+pulls back with the blast, then closes on the wreck. Playback slows to
+real time for the flash at T+171 s and the first three seconds of expansion.
+The clip runs at 24 fps. Frame 180 is the first white frame, counting from zero.
+
+Two shorter views use the same recording and preset. The MP4s run at 24 fps
+at 800 × 450 and the GIFs show every third frame at 640 × 360.
+
+- [Ventral breaches](clip-impact-breach.mp4) follows `beta_1` from T+152.5 to
+  T+157.5 s, orbiting under the ship at 12 degrees per second.
+- [Consecutive detonations](clip-director-kill.mp4) uses the automatic
+  director from T+166.5 to T+172 s. The destroyer `beta_2` goes first,
+  followed by `beta_1`.
+
+The new stills use the high preset at 1600 × 900. Ship-relative camera offsets
+are in hull lengths along the local X, Y and Z axes, measured from the aim
+point. Positive Z points toward the bow.
+
+| Image | Replay time | Framing |
+|---|---|---|
+| `impact-physics-hull.png` | 154 s | OCS Sovereign, aim 0.32 forward of center, offset (−0.65, 0.18, 0.48), 24° lens |
+| `damage-hulk.png` | 170.2 s | OCS Sovereign, aim 0.045 aft of center, offset (−1.27, 0.45, −0.66), 26° lens |
+| `reactor-breach.jpg` | 171.917 s | Close-up clip at frame 202, rendered at the still resolution |
+| `blast-shell.jpg` | 151.82 s | Pass-5 damage demo, `beta_5` between two escorts at cinematic scale |
+
 ## Phone captures
 
 `phone-tracking.mp4` follows OCS Sovereign in [Mixed fleet battle](../../../data/recordings/showcase_fleet_battle.json.gz) at 390 × 844. Chromium rendered the low preset with the HUD visible. The clip samples the replay at 24 frames per battle second. It illustrates the camera movement and does not measure phone performance. The tracking and detonation stills are frames 0 and 144, counting from zero.
@@ -22,7 +52,7 @@ mkdir -p visualizer/public/recordings
 cp -n data/recordings/showcase_fleet_battle.json.gz visualizer/public/recordings/
 uv run python scripts/viewer_clip.py --recording showcase_fleet_battle.json.gz \
   --start 165.75 --duration 8 --fps 24 --width 390 --height 844 --gfx low --hud \
-  --query 'ship=beta_1&director=0&t=165.75' --out /tmp/phone-tracking.mp4
+  --query 'demo=fleet&ship=beta_1&director=0&t=165.75' --out /tmp/phone-tracking.mp4
 ```
 
 `phone-inspector.png` is the `cutaway.png` capture from `uv run python scripts/check_mobile_viewer.py --out /tmp/phone` after a Pages build. It uses the terminal burn demo at T+148.35 s with **Forward Hull Section** selected.
@@ -49,8 +79,8 @@ Captured from the Three.js viewer on November 15, 2026 (pass-5 viewer: sun
 shadows, image-based fill, ambient occlusion, new hulls and effects) with
 headless Chromium (Playwright, SwiftShader WebGL) at 1600 × 900 with
 `--gfx high`. `damage-bow.png`, `damage-mounts.jpg` and `damage-cookoff.png`
-were captured on November 17, 2026; `hero.png`, `dreadnought.png`,
-`plume-wash.png` and `damage-hulk.png` on November 18, 2026, and the
+were captured on November 17, 2026; `hero.png`, `dreadnought.png` and
+`plume-wash.png` on November 18, 2026, and the
 `launch-*.png` set (`launch-cells.png`, `launch-separation.png`, `launch-ignition.png`,
 `launch-tracks.png`, `launch-rail.png`; it replaces the earlier single `launch-sequence.png`) later
 the same day on the regenerated launch recordings
@@ -71,11 +101,9 @@ filters/scrolling, and for `command-net.png` a 2× device-scale crop.
 | `hull-lineup.png` | `rcs_showroom.json` as an empty stage (any recording works: the hulls are spawned far from its ships) | 5s | Showroom: every hull class spawned with the viewer's `createShip`, alpha column facing beta; top to bottom siege dreadnought, dreadnought, battleship, battlecruiser, torpedo cruiser, cruiser, destroyer, frigate, corvette; 12° lens; HUD hidden |
 | `fleet-battle.png` | Claude Sonnet 5 vs DeepSeek V4.1 Flash, 150 pt | 151s | Fleet view one second after the first kill; scoreboard, kill toast, command net, registry, timeline lanes; track legend collapsed |
 | `torpedo-salvo.png` | Showcase s7 (200 pt, battleships vs torpedo swarm) | 203.3s | Two battleships' PD fans on an inbound torpedo, kinetic strike on `alpha_1`; explicit camera; HUD hidden |
-| `reactor-breach.jpg` | Showcase s7 | 205.7s | `alpha_1` battleship reactor breach 1.7 s after the kill, shock ring and debris, the sister ship's plume at the fireball's left edge; 5.5 hull lengths, azimuth −20°, elevation 20°; HUD hidden |
-| `dying-hulk.png` | Showcase s7 | 114s | `alpha_7` destroyer as a dying hulk (killed at 110 s, reactor goes at 118 s): molten cracks, venting, sputtering torch; 1.35 hull lengths, azimuth 20°, elevation 15°; HUD hidden |
+| `dying-hulk.png` (archived) | Showcase s7 | 114s | `alpha_7` destroyer as a dying hulk (killed at 110 s, reactor goes at 118 s): molten cracks, venting, sputtering torch; 1.35 hull lengths, azimuth 20°, elevation 15°; HUD hidden |
 | `command-net.png` | DeepSeek V4.1 Flash mirror, 150 pt (pass-4 engine) | 216s | OCS Lancer-2 and its captain's DEVIATE report to the admiral (merge-floor reasoning, compliance chip), both admirals' standing directives; REPORTS filter; 1200 × 660 viewport at device scale 2, cropped to the right 800 × 450 CSS px |
 | `intent-consequence.png` | Qwen–GPT-OSS | 184.8s | `alpha_2` decision `e152` pinned; camera on the crippled `beta_1` (reactor in 14 s), 2 hull lengths, azimuth 35°, elevation 18°; Decisions panel scrolled to ship execution and observed consequences |
-| `blast-shell.jpg` | Pass-5 damage demo | 152.6s | Reactor blast of `beta_5` (destroyer, killed at 150 s) 2.6 s on: fireball inside the blast shell drawn to the recorded 13 km radius, two escorts beside it, PD lasers still working; 6 hull lengths, azimuth 30°, elevation 18°; HUD hidden |
 | `fittings-hud.png` | Pass-5 damage demo | 180s | OCS Falchion-1 (`beta_2`) selected one second after the frigate TIS Ward-1's reactor blast caught it: kill toast with the blast radius, CAUGHT IN BLAST and DISARMED toasts, fitting pips in the ship registry, FITTINGS block (guns, PD with one damaged turret, drive) in the telemetry card; 5 hull lengths, azimuth 30°, elevation 18° |
 | `dreadnought.png` | Showcase s0 | 96.5s | `alpha_1`, the pass-5 dreadnought, three-quarter view from the sunlit side at full thrust; 3 hull lengths (0.83 km), azimuth −10°, elevation 35°, 20° lens; HUD hidden; scale auto |
 | `launch-cells.png` | Launch showcase | 31.0s | One second into the four-cell salvo: four units ~10 m off their open cells on the dorsal, ventral and flank banks, drifting out with the push-off; 1.0 hull lengths, azimuth 40°, elevation 37°; HUD hidden; scale auto |
@@ -87,17 +115,13 @@ filters/scrolling, and for `command-net.png` a 2× device-scale crop.
 | `damage-bow.png` | Sonnet 5 vs Sonnet 5.5, battle d | 297.6s | Bow of `alpha_1` (Sonnet 5's battlecruiser) after 35 nose hits, 8 of them penetrations (the last at 297 s), all five mounts wrecked; its magazine burns at 298 s. Camera 0.66 hull lengths ahead of the centre, 0.2 above, 0.3 to port, looking at the bow; HUD hidden; scale auto |
 | `damage-mounts.jpg` | Sonnet 5.5 vs Sonnet 5, battle c | 478s | `beta_1` (Sonnet 5's battleship) from above the bow, 27 s after its forward magazine cooked off (451 s): scorched deck, heavy battery `weapon_3` (destroyed at 453 s) smoking, two breaches venting; camera 0.35 lengths ahead, 0.55 above, 0.45 to port; HUD hidden; scale auto |
 | `damage-cookoff.png` | Sonnet 5.5 vs Sonnet 5, battle c | 451.9s | The forward magazine of `beta_1` cooking off (`magazine_cookoff` at 451 s); camera 1.1 lengths ahead, 0.3 above, 0.8 to port; HUD hidden; scale auto |
-| `damage-hulk.png` | Sonnet 5.5 vs Sonnet 5, battle c | 510.5s | `beta_1` as a dying hulk (`ship_dying` at 484 s, reactor at 514 s): molten cracks, venting, a secondary explosion, sputtering torch; camera 1.0 lengths ahead, 0.35 above, 0.7 to port; HUD hidden; scale auto |
 | `torpedo-strike.png` | Pass-5 tactics showcase | 100.5s | Synchronized torpedo salvo landing on the battleship `beta_1` half a second before its reactor goes; 2.6 hull lengths, azimuth 35°, elevation 18°; HUD hidden |
 | `live-deliberation.png` | Claude Sonnet 5 vs DeepSeek V4.1 Flash, replayed through the live endpoints | CP5 (150s) | `?live=1&decisions=1`: live bar, COMMAND DELIBERATION card (both sides' progress, spend), alpha admiral's salvo directive, the salvo one second from impact |
 | `draft-splash.png` | Same, live endpoints | T+4s | Draft splash after both sealed picks: rosters, formations and each admiral's reasoning |
 | `cutaway-3d-armor.png` | `showcase_fleet_battle.json.gz` (current 3D engine) | 155.5s | `beta_1` (battleship) selected in telemetry HUD: interactive 3D `X-RAY` cutaway showing breached nose and `ventral_mid` armor plates, centered Command Bridge & aft Main Reactor citadels with 6-side bulkheads, and live 3D penetration rays; 2.2 hull lengths, azimuth −35°, elevation 18°, scale auto |
 | `cutaway-3d-internals.png` | `showcase_fleet_battle.json.gz` | 124.0s | `beta_3` (corvette) in 3D `ARMOR` mode showing breached `starboard_fwd` and `dorsal_aft` belt panels matching twin escaping-gas hull vents; 2.0 hull lengths, azimuth 42°, elevation 22°, scale auto |
-| `impact-physics-hull.png` | `showcase_fleet_battle.json.gz` | 154.0s | Close-up of `beta_1` battleship bow: conformal crater clipped flush onto the tapered wedge prow, glowing reactor cracks, and escaping gas; 1.55 hull lengths, azimuth −42°, elevation 14°, HUD hidden, scale auto |
 | `clip-coilgun-plasma.gif` / `.mp4` | `showcase_gun_duel.json.gz` (spinal coiler discharge) | 40.82–42.42s | 3.33 s slow-motion (0.48×: 40 frames at 25 battle-fps encoded at 12 fps, 800 × 450, `--focus alpha --dist 2.1 --az 42 --el 22 --orbit 5`) showing pre-fire electromagnetic coil charge, quad lateral magnetic-vent blowback, slug launch, and billowing blue-violet plasma exhaust |
 | `clip-coilgun-barrage.gif` / `.mp4` | `clip_coilgun_barrage.json.gz` (6 Alpha gunships vs broadside battleship at ~170 km, no HUD/tracks/targeting lines) | 71.15–72.80s | 4.17 s tactical slow-motion (0.40×: 50 frames at 30 battle-fps encoded at 12 fps, 800 × 450, `--az 38 --el 18 --dist 2.6 --orbit 4`) showing three magnetic slugs streaking past `OCS Bastion` under full drive burn before a 1.1 GJ battery hit and a 4.3 GJ spinal round strike the sunlit `port_aft` flank |
-| `clip-impact-breach.gif` / `.mp4` | `showcase_fleet_battle.json.gz` | 152.5–157.5s | 5 s close-up orbit (8 fps, 800 × 450, `--orbit 12`) around `beta_1` under penetrating fire, gas vents erupting and secondary explosions |
-| `clip-director-kill.gif` / `.mp4` | `showcase_fleet_battle.json.gz` | 166.5–172.0s | 5.5 s auto-director clip (8 fps, 800 × 450, `--director`) tracking consecutive reactor detonations on `beta_2` and `beta_1` |
 
 ## Hull scale
 
@@ -108,8 +132,8 @@ below carry `--query scale=cinematic` so they still reproduce.
 
 | Scale | Images |
 | --- | --- |
-| auto (default: real-size hulls up close) | `hero.png`, `dreadnought.png`, `plume-wash.png`, `launch-cells.png`, `launch-separation.png`, `launch-ignition.png`, `launch-tracks.png`, `launch-rail.png`, `damage-bow.png`, `damage-mounts.jpg`, `damage-cookoff.png`, `damage-hulk.png` |
-| cinematic (hulls ~60x oversize) | `hull-lineup.png`, `fleet-battle.png`, `torpedo-salvo.png`, `reactor-breach.jpg`, `dying-hulk.png`, `command-net.png`, `intent-consequence.png`, `blast-shell.jpg`, `fittings-hud.png`, `torpedo-strike.png`, `live-deliberation.png`, `draft-splash.png` |
+| auto (default: real-size hulls up close) | `hero.png`, `dreadnought.png`, `plume-wash.png`, `launch-cells.png`, `launch-separation.png`, `launch-ignition.png`, `launch-tracks.png`, `launch-rail.png`, `damage-bow.png`, `damage-mounts.jpg`, `damage-cookoff.png`, `damage-hulk.png`, `reactor-breach.jpg`, `impact-physics-hull.png` |
+| cinematic (hulls ~60x oversize) | `hull-lineup.png`, `fleet-battle.png`, `torpedo-salvo.png`, `dying-hulk.png`, `command-net.png`, `intent-consequence.png`, `blast-shell.jpg`, `fittings-hud.png`, `torpedo-strike.png`, `live-deliberation.png`, `draft-splash.png` |
 
 What was re-shot and why. `hero.png` and `dreadnought.png` are close-ups of
 one hull framed in hull lengths: the same commands at the new default give
@@ -139,9 +163,8 @@ cloud around the destroyer. The two dreadnought frames were taken from the
 staged copy of the same battle, `p4c_vfix_showcase_s0.json` (substitute it
 for `showcase_s0_200pt.json` in the commands if that file is not staged).
 The other frames with a lit torch were re-shot the same day with their
-commands as written: `dying-hulk.png`, `damage-hulk.png`, `reactor-breach.jpg`,
-`torpedo-salvo.png`, `blast-shell.jpg`, `fittings-hud.png`, `torpedo-strike.png`
-and `intent-consequence.png` (the showcase s7 frames from its staged copy
+commands as written: `dying-hulk.png`, `torpedo-salvo.png`, `fittings-hud.png`,
+`torpedo-strike.png` and `intent-consequence.png` (the showcase s7 frames from its staged copy
 `p4c_vfix_showcase_s7.json`). Besides the torch they show the current viewer's
 point-defence beams and HUD layout. `fleet-battle.png` and `command-net.png`
 (torches a few pixels long) were not re-shot: their recordings were not
@@ -186,7 +209,7 @@ Stage recordings in `visualizer/public/recordings/` as described in the
 
 ## Capture commands
 
-Each replay image is one `scripts/viewer_snapshot.py` command (add `--port` if
+Most earlier replay images use one `scripts/viewer_snapshot.py` command (add `--port` if
 your dev server is not on 5173, and `--init-timeout 420` on a loaded machine:
 software GL bakes the sky and compiles every shader at load). `capture-helpers.js` holds the JavaScript the
 commands pass through `--eval`: it only calls the viewer's own API
@@ -215,10 +238,6 @@ $SNAP $CINE --recording sonnet5_vs_dsv41flash_150pt_20260926.json.gz --time 151 
 $SNAP $CINE --recording showcase_s7_200pt.json --time 203.3 \
   --camera=-100.27,-14.827,34.354 --target=-112.369,-24.971,1.112 --hide-ui --eval "$TRACKS_OFF" --out torpedo-salvo.png
 
-# reactor-breach.jpg (captured as PNG, then JPEG q95 4:4:4)
-$SNAP $CINE --recording showcase_s7_200pt.json --time 205.7 --focus alpha_1 --dist 5.5 --az -20 --el 20 \
-  --hide-ui --eval "$TRACKS_OFF" --out reactor-breach.png
-
 # dying-hulk.png
 $SNAP $CINE --recording showcase_s7_200pt.json --time 114 --focus alpha_7 --dist 1.35 --az 20 --el 15 \
   --hide-ui --eval "$TRACKS_OFF" --out dying-hulk.png
@@ -235,7 +254,7 @@ $SNAP --recording intent_qwen_gptoss.json.gz --query "ship=alpha_2&decisions=1&d
   --eval "$(cat $H); window.visualizer.deselectShip(); readmeDecisionTo('03')" --out intent-consequence.png
 
 # blast-shell.jpg (captured as PNG, then JPEG q95 4:4:4)
-$SNAP $CINE --recording p5_damage_demo.json --time 152.6 --focus beta_5 --dist 6 --az 30 --el 18 \
+$SNAP $CINE --recording p5_damage_demo.json --time 151.82 --focus beta_5 --dist 5.5 --az 30 --el 18 \
   --hide-ui --eval "$TRACKS_OFF" --out blast-shell.png
 
 # fittings-hud.png
@@ -276,10 +295,6 @@ $SNAP --recording p5_sonnet55_vs_sonnet5_c.json --time 478 --hide-ui \
 # damage-cookoff.png
 $SNAP --recording p5_sonnet55_vs_sonnet5_c.json --time 451.9 --hide-ui \
   --eval "$(cat $H); $TRACKS_OFF; readmeNear('beta_1', -1.1, 0.3, 0.8, 0.2)" --out damage-cookoff.png
-
-# damage-hulk.png
-$SNAP --recording p5_sonnet55_vs_sonnet5_c.json --time 510.5 --hide-ui \
-  --eval "$(cat $H); $TRACKS_OFF; readmeNear('beta_1', -1.0, 0.35, 0.7, 0)" --out damage-hulk.png
 
 # torpedo-strike.png
 $SNAP $CINE --recording p5_readme_torpedo_strike.json --time 100.5 --focus beta_1 --dist 2.6 --az 35 --el 18 \

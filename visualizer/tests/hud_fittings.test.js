@@ -320,6 +320,22 @@ test('kill feed: the blast line on a destroyed ship, amber notice toasts, determ
   assert.equal(JSON.stringify(texts()), at111);
 });
 
+test('phone alerts put the tracked ship first, keeping the other alerts available', () => {
+  const hud = hudOf(), doc = new FakeDocument(), root = doc.createElement('div');
+  const feed = new KillFeed({ root, doc });
+  const order = () => root.children.map(el => el.dataset.shipId);
+  feed.update(hud.kills, 101, hud);
+  assert.deepEqual(order(), ['beta_1', 'beta_2']);
+  feed.update(hud.kills, 101, hud, 'beta_2');
+  assert.deepEqual(order(), ['beta_2', 'beta_1']);
+  root.scrollLeft = 96;
+  feed.update(hud.kills, 101.5, hud, 'beta_2');
+  assert.equal(root.scrollLeft, 96);
+  feed.update(hud.kills, 101.5, hud, 'beta_1');
+  assert.equal(root.scrollLeft, 0);
+  assert.deepEqual(order(), ['beta_1', 'beta_2']);
+});
+
 test('timeline: disarmed / adrift / cook-off marks, a ring and blast summary on the kill, a flag for a failed directive', () => {
   const hud = hudOf();
   const marks = timelineMarks(hud, 150, ships);

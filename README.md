@@ -117,6 +117,10 @@ Each of the nine hull classes has its own design, drawn to scale in faction live
 
 [Watch all four coilgun classes fire up close](docs/images/readme/coilgun-charge.mp4). A blue pulse travels down the barrel and lights the inside of the bore just before the slug leaves. On twin turrets you can tell which barrel will recoil. To see the sequence in the viewer, follow TIS Broadside in **Coilgun duel** and slow playback as you approach T+41 s.
 
+[Watch the RCS jets switch and the bow vent twice](docs/images/readme/rcs-and-breaches.mp4). A pod can fire up to three of its five nozzles together. Side jets handle roll and share turns with the outward jets. Fore and aft jets pulse during hard turns and when the main drive starts or stops. Nozzles facing an obstruction stay dark.
+
+Follow OCS Falchion in **Mixed fleet battle**. The [first bow hit at T+88 s](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_2&t=86) throws a cloud of cold vapor ahead of the ship. The stream narrows as bulkheads close. The [next hit at T+155 s](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_2&t=153) opens the same damaged section and releases very little air. The viewer estimates the remaining air separately for the bow, middle and stern. The recorded motion and battle outcome stay unchanged.
+
 ![Nine hull classes in two facing columns, blue-grey alpha ships on the left and rust-orange beta ships on the right, from siege dreadnought down to corvette](docs/images/readme/hull-lineup.png)
 
 *Every hull class to scale in both liveries: siege dreadnought, dreadnought, battleship, battlecruiser, torpedo cruiser, cruiser, destroyer, frigate and corvette.*
@@ -153,9 +157,13 @@ Each of the nine hull classes has its own design, drawn to scale in faction live
 
 *A corvette's rail round leaves the same way: off the rail, clear on its thrusters, then the torch.*
 
-![A battleship's reactor breach: an orange fireball inside an expanding shock shell, debris streaks, and a sister ship's engine plume crossing the blast](docs/images/readme/reactor-breach.jpg)
+![OCS Sovereign venting above and below the hot plating just forward of the engines](docs/images/readme/damage-hulk.png)
 
-*Seconds later that battleship's reactor goes up (cinematic scale). Destruction is part of the recording: the camera can move, but the event stays tied to battle time.*
+*[Watch OCS Sovereign’s reactor fail up close](docs/images/readme/reactor-failure.mp4). The plates over the reactor turn dull red first. As the heat spreads to neighboring panels, new jets of vapor break through.*
+
+![Blue wisps racing ahead of white-hot metal and orange debris as the reactor bursts](docs/images/readme/reactor-breach.jpg)
+
+*The close view goes white for a moment at T+171 s. As the glare fades, you can follow the debris back to the drifting wreck. [Jump to the last five seconds of the countdown](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_1&t=166).*
 
 **Damage is specific.** A hit can knock out an individual gun mount, torpedo tube, point-defense turret or the drive, and the ship registry shows one pip per fitting so you can see a battleship that still has most of its hull but none of its guns. Every death is a reactor blast with a shell drawn out to its real radius; ships inside it lose armour and fittings, torpedoes inside it die or go blind, and a destroyed magazine cooks off.
 
@@ -171,17 +179,13 @@ Each of the nine hull classes has its own design, drawn to scale in faction live
 
 *That forward magazine cooking off.*
 
-![A battleship covered in glowing orange cracks, venting gas from a dozen breaches, a secondary explosion behind its turrets and a guttering blue torch](docs/images/readme/damage-hulk.png)
-
-*The same ship as a dying hulk, a few seconds before its reactor lets go: molten cracks spreading from the wounds, secondary explosions, a sputtering torch.*
-
 ![The replay HUD with fitting pips in the ship registry, a kill toast naming the blast radius and the ship it caught, and a DISARMED notice](docs/images/readme/fittings-hud.png)
 
 *One pip per gun, tube and point-defense turret; the kill toast says what the reactor blast caught (cinematic scale).*
 
-![An orange reactor fireball inside a translucent blast shell, with escort ships beside it](docs/images/readme/blast-shell.jpg)
+![A destroyer breaking apart between two escorts, with point-defense beams crossing the expanding blast](docs/images/readme/blast-shell.jpg)
 
-*The shell marks the blast radius the engine used, so you can see which ships and torpedoes were inside it (cinematic scale: the escorts are drawn about 60 times their size against the 13 km shell).*
+*The faint arcs around the destroyer expand to the blast radius in the recording. This view uses cinematic scale, which enlarges ships about 60 times while keeping the blast at its recorded size.*
 
 **The drive is a hazard.** A torch carries about 300 TW of jet power. A ship in another ship's exhaust takes heat, then armour and fitting damage, and its crew accumulates a radiation dose; the washed plating glows. An interlock throttles a drive that would wash an allied ship, and commanders see plume and crew warnings in their status.
 
@@ -209,9 +213,9 @@ Select any ship in the viewer to inspect its live **interactive 3D Armor & Inter
 
 *3D `ARMOR` view on the corvette `OCS Dart`: independent `starboard_fwd` and `dorsal_aft` belt panels are breached while the other six side panels remain intact, matching the twin escaping-gas vents on the hull.*
 
-![Close-up of a battleship bow showing a conformal crater clipped flush onto the tapered wedge prow, glowing reactor cracks, and venting gas against a ringed gas giant](docs/images/readme/impact-physics-hull.png)
+![Two dark craters on the sloped bow of OCS Sovereign, above the open bore of its spinal gun](docs/images/readme/impact-physics-hull.png)
 
-*Conformal hull-surface impact geometry: craters clip cleanly onto tapered wedge bows with zero floating overhang, paired with physical impact momentum and escaping-gas vents.*
+*Each crater follows the angle of the plate it hit. Two streams of gas escape from breaches farther aft.*
 
 **Short battle clips.** The automatic director (**A**) films a replay from a shot list built out of the recording, and `scripts/viewer_clip.py` renders any time range to MP4 or GIF:
 
@@ -223,11 +227,14 @@ Select any ship in the viewer to inspect its live **interactive 3D Armor & Inter
 
 *Tactical slow-motion (0.40×): three hypervelocity magnetic slugs streak past `OCS Bastion` under active burn before a heavy battery hit and a 4.3 GJ spinal round slam into its sunlit `port_aft` flank ([MP4](docs/images/readme/clip-coilgun-barrage.mp4)).*
 
-![Five-second close-up clip orbiting a battleship under penetrating fire as gas vents erupt and secondary explosions tear through the hull](docs/images/readme/clip-impact-breach.gif)
+![Two jets of vapor burst through the underside of a battleship, then narrow as the ship turns](docs/images/readme/clip-impact-breach.gif)
 
-*Close-up orbit of `OCS Sovereign` taking penetrating strikes, venting gas, and breaking apart ([MP4](docs/images/readme/clip-impact-breach.mp4)).*
+*The first burst from OCS Sovereign’s ventral breaches quickly tapers off. The reactor is just starting to heat the stern ([MP4](docs/images/readme/clip-impact-breach.mp4)).*
 
-![Five-and-a-half-second auto-director clip following a destroyer and battleship through back-to-back reactor detonations](docs/images/readme/clip-director-kill.gif)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/readme/reactor-breach.jpg">
+  <img src="docs/images/readme/clip-director-kill.gif" alt="The automatic camera follows a destroyer as its reactor explodes, then a battleship detonates alongside it">
+</picture>
 
 *Automatic camera director tracking a fleet engagement through consecutive reactor detonations ([MP4](docs/images/readme/clip-director-kill.mp4)).*
 

@@ -324,17 +324,104 @@ def check(page, base, out, chromium):
     page.evaluate("visualizer.selectShip('beta_1')")
     draw()
     page.evaluate(CHECK_VIEW, "beta_1")
+
+    def reactor_bay():
+        return page.evaluate("""() => {
+          const v = visualizer.scene.damageFX.views.get('beta_1');
+          const mesh = v.reactorVents, u = v.wear.uniforms;
+          if (!mesh?.visible) return null;
+          const z = v.group.userData.reactorPos.z;
+          if (u.uReactorZ.value !== z) throw Error('heat away from core');
+          for (let k = 0; k < mesh.count; k++) {
+            const opening = mesh.instanceMatrix.array[16 * k + 14];
+            if (Math.abs(opening - z) > u.uReach.value) throw Error('cold port');
+          }
+          return [u.uHeat.value, u.uReach.value / v.L, mesh.count];
+        }""")
+
+    mid = reactor_bay()
+    assert mid and 0 < mid[1] < 0.15, mid
     feed = page.locator('#killFeed [data-ship-id="beta_1"].dying .kill-status')
     assert feed.text_content().endswith("IN 6s")
     assert page.locator("#focusStatus").text_content().endswith("· 6s")
     shot("critical")
     pause(170.5)
+    hot = reactor_bay()
+    assert hot and all(b > a for a, b in zip(mid, hot)) and hot[1] <= 0.15, (mid, hot)
     assert feed.text_content().endswith("IN 1s")
     assert page.locator("#focusStatus").text_content().endswith("· 1s")
     pause(171.1)
     assert page.locator("#focusStatus").text_content() == "Destroyed"
+    assert reactor_bay() is None
+    exposure = "visualizer.scene.postfx.compositeMat.uniforms.uReactorFlash.value.z"
+    assert page.evaluate(exposure) > 0.9
+    shot("ignition")
+    pause(172.15)
+    assert page.evaluate(exposure) == 0
+    assert page.evaluate("""visualizer.scene.blasts.some(b =>
+      b.spawnTime === 171 && b.fans?.visible && b.fans.geometry.instanceCount > 0)""")
+    shot("ejecta")
+    pause(165.75)
+    page.evaluate(CHECK_VIEW, "beta_1")
+    assert reactor_bay() == mid
+    pause(152)
+    assert reactor_bay() is None
+    print("Reactor heat, vent growth, flash, breakup, rewind and countdowns passed", flush=True)
+
+    # Falchion takes two similar bow strikes. The first opens the forward
+    # hull, while the second only releases the air left behind the seals.
+    pause(88.44)
+    page.evaluate("visualizer.selectShip('beta_2')")
+    draw()
+
+    def bow_flow():
+        page.evaluate(CHECK_VIEW, "beta_2")
+        return page.evaluate("""() => {
+          const v = visualizer.scene.damageFX.views.get('beta_2');
+          const mesh = v.vents;
+          if (!mesh?.visible) return 0;
+          const { aVent, aFlow } = mesh.geometry.attributes;
+          for (let i = 0; i < mesh.count; i++) {
+            if (aVent.getZ(i) === 0) return aFlow.getY(i);
+          }
+          return 0;
+        }""")
+
+    opening = bow_flow()
+    assert opening > 0.3
+    shot("release")
+    pause(90)
+    assert 0 < bow_flow() < opening * 0.5
+    pause(94)
+    assert bow_flow() == 0
+    pause(155.44)
+    assert 0 < bow_flow() < opening * 0.1
+    shot("depleted")
+    # On a short screen the stack of three notices would cover the stern.
+    # Keep the ship's own alert in view and the other events within a swipe.
+    for w, h in [(320, 568), (568, 320)]:
+        resize(w, h)
+        page.evaluate(CHECK_VIEW, "beta_2")
+        assert page.locator("#killFeed").evaluate("""feed => {
+          const first = feed.firstElementChild;
+          return first.dataset.shipId === 'beta_2' && feed.children.length === 3 &&
+            feed.scrollWidth > feed.clientWidth && feed.offsetHeight <= first.offsetHeight &&
+            first.getBoundingClientRect().left >= feed.getBoundingClientRect().left - 1;
+        }"""), "Damage alerts should share one row with Falchion first"
+        shot(f"breach-{w}")
+    resize(390, 844)
+    pause(88.44)
+    assert bow_flow() == opening
+    pause(121.06)
+    page.evaluate(CHECK_VIEW, "beta_2")
+    assert page.evaluate("""() => {
+      const { rcs, currentTime } = visualizer.scene;
+      const jets = rcs.planners.get('beta_2').sampleJets(currentTime);
+      return rcs.jets.visible && jets.slice(0, 5).filter(i => i > 0.1).length === 3;
+    }"""), "Expected three open valves on Falchion's first RCS pod"
+    shot("rcs")
     return_to_archive(page, chromium)
-    print("Destruction, rewind and synchronized countdowns passed", flush=True)
+    print("RCS valves, decompression, isolation and replay scrubbing passed", flush=True)
 
     page.goto(base + "?demo=burn&director=0&ship=alpha&t=148.35")
     pause(148.35)

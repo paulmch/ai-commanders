@@ -12,8 +12,7 @@ import { getNoiseTexture } from './Textures.js';
  *    bare structure ringed with soot
  *  - soot and scorching that spreads with lost hull integrity, so a beaten
  *    ship reads darker even at fleet range
- *  - a dying hulk's reactor glow: cracks along the plating that pulse
- *    faster as the detonation nears (DamageTimeline.reactorPulse)
+ *  - local heat conduction through the plating over a failing reactor
  *
  * The overlay is the hull's own geometry (ship-local `userData.parts`),
  * inflated a hair along the normal and depth-tested LessEqual, lit by the
@@ -48,8 +47,12 @@ export function wearSectionWeights(nz, zf, out = [0, 0, 0]) {
   return out;
 }
 
-/** Merge the wear-covered hull parts into one position+normal geometry. */
-export function wearGeometry(parts) {
+// Vary the thermal response across the kit's actual plates, stiffeners and
+// recessed machinery. One constant byte per vertex keeps edges on the joints.
+const CONDUCTION = { hull: 235, trim: 152, dark: 182, paint: 255 };
+
+/** Merge the wear-covered hull parts into one overlay geometry. */
+export function wearGeometry(parts, beam) {
   const list = [];
   for (const p of parts || []) {
     if (p.mat && !WEAR_MATS.has(p.mat)) continue;
@@ -59,6 +62,15 @@ export function wearGeometry(parts) {
     let b = new THREE.BufferGeometry();
     b.setAttribute('position', pos);
     b.setAttribute('normal', nor);
+    // Tiny external fittings and mast rods have little contact with the casing.
+    const box = g.boundingBox;
+    let transfer = CONDUCTION[p.mat] ?? CONDUCTION.hull;
+    if (box && beam > 0) {
+      const area = (box.max.x - box.min.x) * (box.max.y - box.min.y);
+      transfer *= 0.18 + 0.82 * Math.min(1, area / (0.008 * beam * beam));
+    }
+    const conduct = new Uint8Array(pos.count).fill(transfer);
+    b.setAttribute('aConduct', new THREE.BufferAttribute(conduct, 1, true));
     if (g.index) { b.setIndex(g.index); b = b.toNonIndexed(); }
     list.push(b);
   }
@@ -68,25 +80,27 @@ export function wearGeometry(parts) {
 }
 
 const WEAR_VERTEX_PARS = /* glsl */`
+  attribute float aConduct;
   uniform float uInflate;
   uniform vec3 uOrigin;
   varying vec3 vWearPos;
   varying vec3 vWearNor;
+  varying float vConduct;
 `;
 
 const WEAR_FRAGMENT_PARS = /* glsl */`
   uniform sampler2D uWearNoise;
   uniform vec3 uLoss;
   uniform float uSoot;
-  uniform float uGlow;
-  uniform float uSeam;
+  uniform float uHeat;
   uniform float uReactorZ;
-  uniform float uSpread;
+  uniform float uReach;
   uniform float uHalfL;
   uniform float uFreq;
   uniform float uSeed;
   varying vec3 vWearPos;
   varying vec3 vWearNor;
+  varying float vConduct;
   vec4 wearTri(vec3 p, vec3 n) {
     vec3 w = abs(n);
     w = w * w;
@@ -106,7 +120,7 @@ const WEAR_FRAGMENT_MAIN = /* glsl */`
   vec3 wp = vWearPos * uFreq;
   vec4 n1 = wearTri(wp + uSeed, wn);                 // big patches (hull-width blobs)
   vec4 n2 = wearTri(wp * 4.0 - uSeed * 1.3, wn);     // ragged edges, pitting
-  vec4 n3 = wearTri(wp * 1.7 + uSeed * 0.7, wn);     // soot blotches, cracks
+  vec4 n3 = wearTri(wp * 1.7 + uSeed * 0.7, wn);     // soot blotches
   // patch field, remapped so the stripped area tracks the section's loss;
   // the plating strips where the field falls under it
   float field = smoothstep(0.28, 0.72, n1.b * 0.6 + n1.r * 0.4 + (n2.g - 0.5) * 0.22);
@@ -125,17 +139,27 @@ const WEAR_FRAGMENT_MAIN = /* glsl */`
   bare += vec3(0.16, 0.155, 0.15) * gouge;
   vec3 temper = mix(vec3(0.2, 0.11, 0.045), vec3(0.06, 0.07, 0.15), smoothstep(0.3, 0.7, n2.r));
   vec3 sootC = vec3(0.025, 0.022, 0.02);
-  // dying reactor: cracks glowing through the plating, spreading out from
-  // the reactor along the hull as the fuse runs down
-  float reach = uSpread * uHalfL;
-  float nearReactor = 1.0 - smoothstep(reach, reach + 0.35 * uHalfL, abs(vWearPos.z - uReactorZ));
-  float crack = (1.0 - smoothstep(0.0, 0.035, abs(n3.g - 0.5))) * smoothstep(0.3, 0.7, n1.b + 0.25) * nearReactor;
-  float glowA = crack * uGlow;
   wearStrip = strip;
-  wearGlow = glowA;
   float a = clamp(strip * 0.94 + (rim * 0.7 + soot * 0.78) * (1.0 - strip), 0.0, 0.96);
-  // cooled cracks stay as scorched seams (torn sections after the blast)
-  a = max(a, max(glowA, crack * uSeam));
+  // Heat soaks into metal from the casing out. The leading edge follows
+  // broad variations in plate thickness. Distance imposes a hard limit
+  // even on completely stripped plating and on the smallest hulls.
+  float dz = abs(vWearPos.z - uReactorZ);
+  if (dz < uReach) {
+    float depth = length(wp.xy);
+    float stock = vConduct * (1.0 - 0.46 * smoothstep(0.18, 0.35, depth));
+    float thickness = (n1.r - 0.5) * 0.86 + (n3.b - 0.5) * 0.48 + (n2.g - 0.5) * 0.18;
+    float front = clamp(0.94 + thickness * 0.74, 0.55, 1.0);
+    float band = 1.0 - smoothstep(0.045, front, dz / max(0.0001, uReach));
+    float hot = stock * max(0.0, 0.93 + thickness * 1.65 + strip * 0.08);
+    float temp = clamp(uHeat * hot * band, 0.0, 1.0);
+    // Tempered red steel, cherry, amber, then white at the hottest points.
+    vec3 glow = vec3(1.05, 0.043, 0.009) * smoothstep(0.06, 0.52, temp);
+    glow += vec3(2.15, 0.57, 0.043) * smoothstep(0.40, 0.84, temp);
+    glow += vec3(3.30, 2.45, 0.90) * smoothstep(0.78, 1.0, temp);
+    wearEmission = glow * (0.57 + 0.78 * n2.b);
+    a = max(a, 0.79 * smoothstep(0.04, 0.44, temp));
+  }
   if (a < 0.004) discard;
   vec3 skin = mix(sootC, temper, rim / max(1e-3, rim + soot));
   diffuseColor = vec4(mix(skin, bare, strip), a * diffuseColor.a);   // .a = material opacity
@@ -162,10 +186,9 @@ export class HullWear {
       uWearNoise: { value: null },     // shared noise, fetched on first build
       uLoss: { value: new THREE.Vector3() },
       uSoot: { value: 0 },
-      uGlow: { value: 0 },
-      uSeam: { value: 0 },             // dark crack seams (torn sections only)
+      uHeat: { value: 0 },
       uReactorZ: { value: ud.reactorPos?.z ?? -0.3 * this.L },
-      uSpread: { value: 0.3 },
+      uReach: { value: 0 },
       uHalfL: { value: this.L * 0.5 },
       uFreq: { value: 0.45 / this.W },
       uSeed: { value: (seed % 997) * 0.0137 },
@@ -175,7 +198,7 @@ export class HullWear {
   }
 
   _build() {
-    const geom = wearGeometry(this.group.userData.parts);
+    const geom = wearGeometry(this.group.userData.parts, this.W);
     if (!geom) { this.failed = true; return; }
     this.uniforms.uWearNoise.value ||= getNoiseTexture();
     this.material = createWearMaterial(this.uniforms);
@@ -190,23 +213,21 @@ export class HullWear {
   /**
    * @param {{nose, lateral, tail}} armor  remaining fraction per section (0..1)
    * @param {number} soot  0..1
-   * @param {number} glow  0..1 dying-reactor crack glow
-   * @param {number} spread  how far along the hull the cracks reach from
-   *                         the reactor (fraction of the half length,
-   *                         DamageTimeline.crackSpread: 0.25 .. 1.85)
+   * @param {number} heat  0..1 temperature over the reactor
+   * @param {number} reach  distance from the reactor as a fraction of length
    * @returns {boolean} whether the overlay is drawn this frame
    */
-  update(armor, soot, glow, spread = 0.3) {
+  update(armor, soot, heat, reach) {
     // Every uniform stays finite whatever the caller passes: GLSL ES leaves
     // NaN undefined, and a driver that propagates it would paint the skin
     // black or NaN (which bloom then smears across the frame)
     const u = this.uniforms;
     u.uLoss.value.set(lossOf(armor?.nose), lossOf(armor?.lateral), lossOf(armor?.tail));
     u.uSoot.value = unit(soot);
-    u.uGlow.value = unit(glow);
-    u.uSpread.value = Number.isFinite(spread) ? Math.max(0, spread) : 0.3;
+    u.uHeat.value = unit(heat);
+    u.uReach.value = unit(reach) * this.L;
     const L = u.uLoss.value;
-    const any = Math.max(L.x, L.y, L.z, u.uSoot.value, u.uGlow.value) > WEAR_EPS;
+    const any = Math.max(L.x, L.y, L.z, u.uSoot.value, u.uHeat.value) > WEAR_EPS;
     if (!any) { if (this.mesh) this.mesh.visible = false; return false; }
     if (!this.mesh && !this.failed) this._build();
     if (!this.mesh) return false;
@@ -216,25 +237,18 @@ export class HullWear {
 
   /**
    * A frozen copy of this skin for a torn hull section (ShipDestruction):
-   * the hulk's last armour loss, soot and crack reach on the section's own
-   * hull `parts`, whose geometry is shifted by -origin like the section
-   * mesh. The noise and section weights still run in ship-local
-   * coordinates (uOrigin), so stripped patches and cracks stay where the
-   * hulk had them. The reactor has gone: the cracks no longer pulse but
-   * stay as dark seams, and the caller drives uGlow from the section's
-   * cooling heat (sectionCrackGlow) and fades it with `material.opacity`.
-   * Null when there is no wear to carry over (or no geometry); the caller
-   * owns the mesh. Its uniforms are `mesh.userData.uniforms`.
+   * uOrigin keeps plating, damage and the hot metal in the original hull
+   * coordinates so they stay attached to the right piece as it cools.
    * @param {Array} parts   hull kit parts of the section (ship-local)
    * @param {THREE.Vector3} origin  the section's ship-local centroid
-   * @param {{armor, soot, spread}} wear  wear at the detonation (hullWearAt)
+   * @param {{armor, soot, reach, heat}} wear  wear at the detonation (hullWearAt)
    */
   sectionSkin(parts, origin, wear) {
     const a = wear?.armor;
     const loss = [lossOf(a?.nose), lossOf(a?.lateral), lossOf(a?.tail)];
     const soot = unit(wear?.soot);
-    if (Math.max(...loss, soot) <= WEAR_EPS) return null;
-    const geom = wearGeometry(parts);
+    if (Math.max(...loss, soot, unit(wear?.heat)) <= WEAR_EPS) return null;
+    const geom = wearGeometry(parts, this.W);
     if (!geom) return null;
     geom.translate(-origin.x, -origin.y, -origin.z);
     const u = {};
@@ -242,14 +256,14 @@ export class HullWear {
     for (const [k, v] of Object.entries(this.uniforms)) u[k] = { value: v.value?.isVector3 ? v.value.clone() : v.value };
     u.uLoss.value.set(...loss);
     u.uSoot.value = soot;
-    u.uGlow.value = 0;
-    u.uSeam.value = 0.6;
-    u.uSpread.value = Number.isFinite(wear?.spread) ? Math.max(0, wear.spread) : 0.3;
+    u.uHeat.value = unit(wear.heat);
+    u.uReach.value = unit(wear.reach) * this.L;
     u.uOrigin.value.copy(origin);
     const mesh = new THREE.Mesh(geom, createWearMaterial(u));
     mesh.name = 'hull_wear_section';
     mesh.frustumCulled = false;
     mesh.userData.uniforms = u;
+    mesh.userData.heat = u.uHeat.value;
     return mesh;
   }
 
@@ -260,15 +274,6 @@ export class HullWear {
     this.material.dispose();
     this.mesh = null;
   }
-}
-
-/**
- * Crack glow 0..1 of a torn section from its cooling heat
- * (ShipDestruction: ~2-3 at the blast, ~0.3 after 10 s): white-hot cracks
- * that fade to the dark seams over the first seconds.
- */
-export function sectionCrackGlow(heat) {
-  return Number.isFinite(heat) ? Math.min(1, Math.max(0, heat * 0.45)) : 0;
 }
 
 /** The shared-program wear material bound to `uniforms` (one per ship). */
@@ -285,11 +290,13 @@ export function createWearMaterial(uniforms) {
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vWearPos = position + uOrigin;
         vWearNor = normal;
+        vConduct = aConduct;
         transformed += normal * uInflate;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\n${WEAR_FRAGMENT_PARS}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        float wearStrip = 0.0, wearGlow = 0.0;
+        float wearStrip = 0.0;
+        vec3 wearEmission = vec3(0.0);
         {
           ${WEAR_FRAGMENT_MAIN}
         }`)
@@ -298,8 +305,8 @@ export function createWearMaterial(uniforms) {
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
         metalnessFactor = mix(0.12, 0.7, wearStrip);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        totalEmissiveRadiance += vec3(2.6, 0.7, 0.16) * wearGlow * 1.6;`);
+        totalEmissiveRadiance += wearEmission;`);
   };
-  mat.customProgramCacheKey = () => 'hull-wear-v2';
+  mat.customProgramCacheKey = () => 'hull-wear-v3';
   return mat;
 }

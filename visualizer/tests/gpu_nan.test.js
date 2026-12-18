@@ -52,7 +52,7 @@ function smokeView() {
   const groups = new Map([['alpha', boxShip(8, 2)], ['beta', boxShip(8, 2)]]);
   Object.assign(fx, {
     sm: { ships: groups }, scene: new THREE.Scene(), SCALE: 0.001, views: new Map(), shipIds: [],
-    planeGeom: new THREE.PlaneGeometry(1, 1), coneGeom: new THREE.CylinderGeometry(1, 0.16, 1, 8, 1, true),
+    planeGeom: new THREE.PlaneGeometry(1, 1),
     craterMat: new THREE.MeshBasicMaterial(), ventMat: new THREE.MeshBasicMaterial(), smokeMat: new THREE.MeshBasicMaterial(),
     raycaster: new THREE.Raycaster(), probe: new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })),
     _cands: [], _hits: [], _ds: {}, _st: { pos: [0, 0, 0], vel: [0, 0, 0], fwd: [0, 0, 1], hull: 1, dying: false, destroyed: false },
@@ -111,7 +111,6 @@ test('the smoke ring keeps no expired puff, and its buffers do not depend on the
 const REVIEWED = new Map(Object.entries({
   // pow() bases
   'render/BlastShell.js|pow|ndv': 'abs(dot(...))',
-  'render/DamageFX.js|pow|vEdge': 'vent: abs(dot(...))',
   'render/DamageFX.js|pow|1.0 - fl': 'smoke: fl = clamp(f, 0.0, 1.0)',
   'render/DamageFX.js|pow|facing': 'plume wash: facing < 0.03 is discarded first',
   'render/Environment.js|pow|clouds': 'fbm() clamps to 0..1',
@@ -129,7 +128,6 @@ const REVIEWED = new Map(Object.entries({
   // sqrt / inversesqrt / log2 arguments
   'render/MotorPlume.js|inversesqrt|1.0 + 9.0*ray.z*ray.z*ray.z*ray.z': '1 plus a nonnegative fourth power',
   'render/MotorPlume.js|log2|1.0 + depth': 'vFragDepth = 1 + clip w and the segment fraction is nonnegative',
-  'render/DamageFX.js|sqrt|s': 'vent strength: product of non-negatives, zeroed below 0.035',
   'render/DamageFX.js|inversesqrt|c2': 'c2 = dot(c, c) > 1e-30 (smaller is discarded)',
   'render/PostFX.js|sqrt|(fi + 0.5) / 16.0': 'loop index fi >= 0',
   'render/PostFX.js|sqrt|(fi + 0.5) / float(TAPS)': 'loop index fi >= 0',
@@ -145,9 +143,7 @@ const NORMALIZE = new Map(Object.entries({
   'render/BlastShell.js|position': 'sphere vertex, never the centre',
   'render/BlastShell.js|vNormal': 'interpolated normal (zero only between opposite vertex normals)',
   'render/BlastShell.js|vView': 'view vector (zero only at the camera)',
-  'render/DamageFX.js|-mv.xyz': 'view vector (zero only at the camera)',
   'render/DamageFX.js|aNorm * 1.15 + rnd': 'spark direction: zero only if the random kick exactly cancels the normal',
-  'render/DamageFX.js|mat3(modelViewMatrix) * mat3(instanceMatrix) * normal': 'normal attribute (vent cone)',
   'render/Environment.js|cameraPosition - vWorld': 'view vector (zero only at the camera)',
   'render/Environment.js|closest - uCenter': 'planet: ray closest point vs centre (zero only through the exact centre)',
   'render/Environment.js|d + w * 0.084 + nz4(d * 6.4 + w * 0.5).yzx * 0.018': 'unit direction plus two bounded noise vectors, total length <= sqrt(3) * .102 < 1',
@@ -166,8 +162,8 @@ const NORMALIZE = new Map(Object.entries({
   'render/HullWear.js|vWearNor': 'interpolated normal (flat-shaded hull parts)',
   'render/PostFX.js|p + 1e-5': 'flare: screen offset from the optical centre (zero on one exact texel)',
   'render/PostFX.js|s + 1e-5': 'flare: sun offset from the optical centre (zero on one exact texel)',
-  'render/Rcs.js|mat3(viewMatrix) * (mat3(m) * vec3(0.0, 0.0, 1.0))': 'rotated unit axis',
-  'render/Rcs.js|mat3(viewMatrix) * (nm * normal)': 'normal attribute',
+  'render/Rcs.js|m[2].xyz': 'plume axis with positive length',
+  'render/Rcs.js|nm * normal': 'normal attribute transformed by the plume frame',
   'render/Rcs.js|mv.xyz': 'view vector (zero only at the camera)',
   'render/Rcs.js|vNormal': 'interpolated normal (zero only between opposite vertex normals)',
   'render/Rcs.js|vViewDir': 'view vector (zero only at the camera)',

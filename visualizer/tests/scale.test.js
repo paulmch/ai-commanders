@@ -13,8 +13,9 @@ import { HULL_CLASSES, assembleHull, hullSize, buildHull, buildShipMaterials } f
 import { SceneManager } from '../src/SceneManager.js';
 import { CameraController } from '../src/CameraController.js';
 import { BattleLoader } from '../src/BattleLoader.js';
-import { buildDamageTimeline, shipStateAt, localBasis, blastFront } from '../src/DamageTimeline.js';
+import { buildDamageTimeline, shipStateAt, localBasis, blastFront, reactorFlash } from '../src/DamageTimeline.js';
 import { DamageFX } from '../src/render/DamageFX.js';
+import { reactorExposure } from '../src/render/PostFX.js';
 import { Blast, ShipDestruction, blastExtentOver } from '../src/render/Explosion.js';
 import {
   WeaponTimeline, makeSample, sampleTrack, closestPass, passClearance, missClearance,
@@ -171,7 +172,7 @@ function stubFx(loader, kOf) {
   const visual = new Map(loader.getVisualImpacts(-Infinity, Infinity).map(h => [h.projectile_id, h.timestamp]));
   Object.assign(fx, {
     sm, scene, SCALE: 0.001, views: new Map(), shipIds: [], blastSpawned: new Set(),
-    planeGeom: new THREE.PlaneGeometry(1, 1), coneGeom: new THREE.CylinderGeometry(1, 0.16, 1, 8, 1, true),
+    planeGeom: new THREE.PlaneGeometry(1, 1),
     craterMat: new THREE.MeshBasicMaterial(), ventMat: new THREE.MeshBasicMaterial(),
     raycaster: new THREE.Raycaster(), probe: new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })),
     _cands: [], _hits: [], _st: { pos: [0, 0, 0], vel: [0, 0, 0], fwd: [0, 0, 1], hull: 1, dying: false, destroyed: false },
@@ -392,6 +393,45 @@ test('a blast on a hull is placed and sized at the hull\'s live draw scale; the 
   for (const b of [onHull, reactor, free, plain]) b.dispose();
 });
 
+test('a reactor saturates the close camera briefly, then reveals the breakup on the battle clock', () => {
+  const camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.001, 1000);
+  camera.updateMatrixWorld();
+  const blast = { kind: 'reactor', spawnTime: 50, group: new THREE.Group(), scale: 1 };
+  const measure = (age, reduced = false, blasts = [blast]) =>
+    reactorExposure(camera, blasts, 50 + age, reduced, new THREE.Vector4());
+  blast.group.position.set(0, 0, -4);
+  const peak = measure(0);
+  near(peak.x, 0.5);
+  near(peak.y, 0.5);
+  near(peak.z, 1);
+  assert.ok(peak.w > 0.8);
+  assert.deepEqual(measure(0.10), peak);
+  assert.deepEqual(measure(0.04, false, [blast, { ...blast, kind: 'meltdown' }]), peak);
+  const second = { ...blast, group: new THREE.Group() };
+  second.group.position.set(6, 0, -18);
+  assert.equal(measure(0, false, [second]).z, peak.z);
+  for (const reduced of [true, false]) {
+    assert.deepEqual(measure(0, reduced, [second, blast]), measure(0, reduced));
+    assert.deepEqual(measure(0, reduced, [blast, second]), measure(0, reduced));
+  }
+  assert.ok(measure(0.10, true).w < peak.w / 3);
+  assert.ok(measure(0.22).z > 0.5);
+  assert.ok(measure(0.30).z < 0.4 && measure(0.30).z > 0.1);
+  assert.ok(measure(0.42).z < 0.08);
+  for (const t of [-1, -0.01, 0.57, Infinity, NaN]) assert.equal(reactorFlash(t), 0);
+  assert.equal(measure(1).z, 0);
+  assert.deepEqual(measure(0.1), peak);
+  assert.equal(measure(0, false, [{ ...blast, kind: 'impact' }]).z, 0);
+  blast.group.position.set(1, -1, -4);
+  assert.ok(measure(0).x > 0.5 && measure(0).y < 0.5);
+  blast.group.position.set(0, 0, -200);
+  assert.ok(measure(0).w < 0.1 && measure(0).z < 0.2);
+  blast.group.position.set(10, 0, -2);
+  assert.equal(measure(0).z, 0);
+  blast.group.position.set(0, 0, 2);
+  assert.equal(measure(0).z, 0);
+});
+
 test('zooming in on a blast restores its outline and seeking preserves smoke and timing', () => {
   let pixels = 1e4;
   const ctx = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(),
@@ -417,6 +457,50 @@ test('zooming in on a blast restores its outline and seeking preserves smoke and
   assert.equal(blast.shell.geometry, shell);
   assert.deepEqual(puffs(), smoke);
   blast.dispose();
+});
+
+test('reactor ejecta follow the ship axis and rewind at both desktop and phone detail', () => {
+  for (const kind of ['reactor', 'meltdown']) {
+    let desktopCount;
+    for (const mobile of [false, true]) {
+      let pixels = 1000;
+      const scene = new THREE.Scene();
+      const axis = new THREE.Vector3(1, 0, 0);
+      const blast = new Blast({
+        scene, mobile, camera: new THREE.PerspectiveCamera(), pixelsPerKm: () => pixels,
+        tryLight: () => null, freeLight() {}
+      }, { position: new THREE.Vector3(0, 0, -12), scale: 1, spawnTime: 50, real: true, kind, axis });
+      const { geometry, material, quaternion } = blast.fans;
+      assert.ok(geometry.isInstancedBufferGeometry);
+      near(new THREE.Vector3(0, 0, 1).applyQuaternion(quaternion).distanceTo(axis), 0);
+      blast.update(50.6, 0);
+      const count = geometry.instanceCount;
+      if (mobile) assert.ok(count < desktopCount);
+      else desktopCount = count;
+      const reach = blast.fans.scale.x, ion = material.uniforms.uIon.value.clone();
+      assert.ok(ion.y > 0);
+      pixels = 0.1;
+      blast.update(50.6, 0);
+      assert.ok(geometry.instanceCount > 0 && geometry.instanceCount < count);
+      near(blast.fans.scale.x, reach);
+      pixels = 1000;
+      blast.update(54, 0);
+      assert.ok(blast.fans.visible && blast.fans.scale.x > reach);
+      assert.equal(material.uniforms.uIon.value.y, 0);
+      blast.update(58, 0);
+      assert.equal(blast.fans.visible, false);
+      blast.update(50.6, 0);
+      assert.ok(blast.fans.visible);
+      near(blast.fans.scale.x, reach);
+      assert.deepEqual(material.uniforms.uIon.value, ion);
+      assert.equal(geometry.instanceCount, count);
+      let disposed = 0;
+      for (const resource of [geometry, material]) resource.addEventListener('dispose', () => disposed++);
+      blast.dispose();
+      assert.equal(disposed, 2);
+      assert.equal(scene.children.length, 0);
+    }
+  }
 });
 
 test('a wreck rides its real centre at the hull\'s draw scale; its reactor blast keeps the engine radius', () => {

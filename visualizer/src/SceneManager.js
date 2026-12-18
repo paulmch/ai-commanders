@@ -102,7 +102,6 @@ export class SceneManager {
     this.flares = [];               // lightweight sprite pings
     this.destructionEffects = [];   // ShipDestruction instances
     this.destroyedShips = new Set();
-    this.dyingPopTimes = new Map();
     this.deathInfo = {};
 
     this.SCALE = 1 / 1000;
@@ -180,6 +179,7 @@ export class SceneManager {
 
     // Shared context for effect objects
     this.fxCtx = {
+      mobile: this.gfx.mobile,
       scene: this.scene,
       camera: this.camera,
       postfx: this.postfx,
@@ -530,7 +530,7 @@ export class SceneManager {
       // drawn drive radius (kit units) the spear starts from (render/DriveJet.js)
       driveRadius: shipDriveR,
       k, drawn: { length: size.length * k, width: size.width * k }, trueLengthKm: trueLengthM(shipType) / 1000,
-      hullFraction: 1, smoothThrust: 0, wasDying: false, dyingVents: null,
+      hullFraction: 1, smoothThrust: 0, wasDying: false,
       navPhase: Math.random() * 10
     });
     this.scene.add(group);
@@ -562,25 +562,6 @@ export class SceneManager {
     for (const t of ship.userData.torches || []) t.update(0, this.elapsed);
   }
 
-  _setDyingVents(ship, on) {
-    const ud = ship.userData;
-    if (on && !ud.dyingVents) {
-      const L = ud.size.length, W = ud.size.width;
-      ud.dyingVents = [];
-      for (let i = 0; i < 2; i++) {
-        const side = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, (Math.random() - 0.5) * 0.3).normalize();
-        const torch = createTorch({ radius: W * 0.08, length: L * 0.45, tint: 'chemical', intensity: 0.35 });
-        torch.group.position.set(side.x * W * 0.45, side.y * W * 0.45, (Math.random() - 0.5) * L * 0.7);
-        torch.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), side);
-        ship.add(torch.group);
-        ud.dyingVents.push({ torch, phase: Math.random() * 6 });
-      }
-    } else if (!on && ud.dyingVents) {
-      for (const v of ud.dyingVents) { ship.remove(v.torch.group); v.torch.dispose(); }
-      ud.dyingVents = null;
-    }
-  }
-
   updateShip(shipId, state) {
     let ship = this.ships.get(shipId);
     if (!ship) {
@@ -599,7 +580,6 @@ export class SceneManager {
       } else {
         ship.visible = false;
       }
-      this._setDyingVents(ship, false);
       this.heat.hide(ship);
       return;
     }
@@ -625,15 +605,8 @@ export class SceneManager {
     const hull = Math.max(0, Math.min(100, state.hull ?? 100)) / 100;
     ud.hullFraction = hull;
 
-    // Sim-side death spiral: the trace carries the tumble and the
-    // sputtering torch; layer venting, fires and failing lights on top.
-    if (state.dying) {
-      ud.wasDying = true;
-      // breaches, venting and walking secondaries: DamageFX, on battle time
-    } else {
-      this._setDyingVents(ship, false);
-      if (this.dyingPopTimes.has(shipId)) this.dyingPopTimes.delete(shipId);
-    }
+    // The trace carries the tumble. DamageFX handles local reactor heat.
+    if (state.dying) ud.wasDying = true;
 
     // Radiator deploy/glow and hull heat, on battle time (render/Heat.js)
     this.heat.updateShip(ship, state);
@@ -710,7 +683,6 @@ export class SceneManager {
       s.r = (ship.userData.drawn?.length || 8) * 0.6;
       const distance = this.camera.position.distanceTo(s.pos) / ship.scale.x;
       for (const torch of ship.userData.torches) torch.fitBounds(distance);
-      for (const vent of ship.userData.dyingVents || []) vent.torch.fitBounds(distance);
       n++;
     }
     return n;
@@ -1053,7 +1025,7 @@ export class SceneManager {
     const subjectCount = this._collectShadowSubjects();
     this.environment.update(this.camera, this.delta, this.controls.target, viewingDistance,
       this._shadowSubjects, subjectCount);
-    this.postfx.update(this.delta);
+    this.postfx.update(this.delta, this.blasts, this.currentTime);
 
     // (Blast shake is CameraController.applyShake / removeShake, wrapped
     // round this call by main.js: battle time, deterministic under scrubbing)

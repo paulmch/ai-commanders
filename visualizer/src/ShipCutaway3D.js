@@ -19,6 +19,7 @@
  *   z in [-1, +1]: +1 dorsal (up), -1 ventral (down)
  */
 import { getModules3DForShipType } from './shipModules.js';
+import { reactorFlash, ventStrength } from './DamageTimeline.js';
 
 export const CUTAWAY_MODES = ['xray', 'armor', 'internals'];
 
@@ -483,14 +484,6 @@ export function reactorBlastRadius(blastAge) {
   return 4.2 * (1 - Math.exp(-blastAge * 3.4));
 }
 
-function meltdownPulse(ttd) {
-  if (!(ttd >= 0) || !Number.isFinite(ttd)) return 0;
-  const phase = -2 * Math.PI * (0.5 * ttd + 3.5 * Math.log(ttd + 1));
-  const near = 1 - ttd / (ttd + 6);
-  const beat = 0.5 + 0.5 * Math.sin(phase);
-  return Math.min(1, (0.3 + 0.7 * near) * (0.35 + 0.65 * beat * beat));
-}
-
 /**
  * Interactive 3D ship cutaway & sectioned-armor hologram controller.
  */
@@ -687,13 +680,12 @@ export class ShipCutaway3D {
     const blastAge =
       rs && Number.isFinite(rs.blastAge) && rs.blastAge >= 0
         ? rs.blastAge
-        : rs?.destroyed
+        : rs?.destroyed && !rs.heat
           ? 10.0
           : -1;
     const blastR = reactorBlastRadius(blastAge);
     const isDetonated = blastAge >= 0;
-    const ttd = !isDetonated && rs?.dying && Number.isFinite(rs.ttd) ? Math.max(0, rs.ttd) : null;
-    const corePulse = ttd !== null ? meltdownPulse(ttd) : 0;
+    const coreHeat = isDetonated ? 0 : (rs?.heat ?? 0);
 
     const reactorMod =
       spec3d.modules.find((m) => m.type === 'reactor' && m.name.includes('Main')) ||
@@ -771,7 +763,8 @@ export class ShipCutaway3D {
           const h = panelHealth(mark.physHit?.panel || panelId, this.damageState);
           if (!h.breached && h.pct <= 0.26) backfaceSpall = true;
         }
-        resolvedImpacts.push({ ...geom, age, backfaceSpall });
+        const air = mark.vent === 'atmo' ? ventStrength(mark, age) : 0;
+        resolvedImpacts.push({ ...geom, age, backfaceSpall, air, ventDir: mark.ventDir });
       }
     }
 
@@ -816,9 +809,9 @@ export class ShipCutaway3D {
 
         const faces = this._projectCompartmentBox(m, cssW, cssH, offset);
         let hitFlash = computeModuleHitFlash(m, resolvedImpacts);
-        // Reactor meltdown countdown pulses the reactor core & its armored bay
-        if (corePulse > 0 && (m.type === 'reactor' || (m.type === 'armor' && m.name.toLowerCase().includes('reactor')))) {
-          hitFlash = Math.max(hitFlash, corePulse * (m.type === 'reactor' ? 0.95 : 0.45));
+        // The same heat as on the exterior, local to the reactor bay.
+        if (coreHeat > 0 && (m.type === 'reactor' || (m.type === 'armor' && m.name.toLowerCase().includes('reactor')))) {
+          hitFlash = Math.max(hitFlash, coreHeat * (m.type === 'reactor' ? 0.95 : 0.45));
         }
 
         drawList.push({
@@ -912,9 +905,9 @@ export class ShipCutaway3D {
       this._drawImpact(ctx, item);
     }
 
-    // Reactor meltdown countdown pulse or active detonation blast fireball + 3D ejecta
-    if (corePulse > 0) {
-      this._drawReactorMeltdown(ctx, reactorPos, corePulse, cssW, cssH);
+    // The local hot spot gives way to the detonation.
+    if (coreHeat > 0) {
+      this._drawReactorMeltdown(ctx, reactorPos, coreHeat, rs.progress, cssW, cssH);
     } else if (isDetonated && blastAge < 4.5) {
       this._drawReactorBlast(ctx, reactorPos, blastAge, cssW, cssH);
     }
@@ -1258,6 +1251,23 @@ export class ShipCutaway3D {
     let coneRing = null;
     const spallStreaks = [];
     const ricochetStreaks = [];
+    // Cold, outward strokes distinguish escaping air from incoming spall.
+    // Use the very same pressure curve as the exterior replay.
+    const airStreaks = [];
+    if (imp.air > 0.02) {
+      const d = imp.ventDir;
+      const axis = d && Math.hypot(...d) > 0.001 ? normalize3(d[2], -d[0], d[1]) : imp.outNormal;
+      const { u, v } = orthoBasis(axis);
+      const reach = 0.86 * Math.sqrt(imp.air);
+      for (let k = 0; k < 8; k++) {
+        const a = showerHash01(imp.seed, k, 31) * Math.PI * 2;
+        const f = (showerHash01(imp.seed, k, 32) + imp.age * 1.8) % 1;
+        const offset = axis.map((c, i) => reach * (c + 0.24 * (u[i] * Math.cos(a) + v[i] * Math.sin(a))));
+        const point = t => projectPoint3D(ix + t * offset[0], iy + t * offset[1], iz + t * offset[2],
+          this.yaw, this.pitch, w, h);
+        airStreaks.push({ tail: point(Math.max(0, f - 0.48)), head: point(f), alpha: (1 - f * f) * imp.air });
+      }
+    }
 
     const showInternal = this.mode !== 'armor';
 
@@ -1405,6 +1415,7 @@ export class ShipCutaway3D {
       pOut,
       coneRing,
       spallStreaks,
+      airStreaks,
       ricochetStreaks,
     };
   }
@@ -1423,6 +1434,15 @@ export class ShipCutaway3D {
     } = item;
     const fade = Math.max(0.22, Math.exp(-age / 24));
     ctx.save();
+
+    for (const { tail, head, alpha } of item.airStreaks) {
+      ctx.strokeStyle = `rgba(152, 231, 255, ${Math.min(1, alpha * 1.6)})`;
+      ctx.lineWidth = 1 + alpha * 2;
+      ctx.beginPath();
+      ctx.moveTo(tail.sx, tail.sy);
+      ctx.lineTo(head.sx, head.sy);
+      ctx.stroke();
+    }
 
     // 1. Volumetric 3D spall cone envelope (rotates cleanly with the 3D ship)
     if (penetrated && coneRing && coneRing.length >= 3) {
@@ -1570,26 +1590,20 @@ export class ShipCutaway3D {
     ctx.restore();
   }
 
-  _drawReactorMeltdown(ctx, reactorPos, pulse, w, h) {
+  _drawReactorMeltdown(ctx, reactorPos, heat, progress, w, h) {
     const p = projectPoint3D(reactorPos[0], reactorPos[1], reactorPos[2], this.yaw, this.pitch, w, h);
-    const coreR = Math.max(8, 0.28 * p.scale * (0.75 + 0.55 * pulse));
+    const coreR = Math.max(7, p.scale * (0.105 + 0.28 * progress));
     ctx.save();
     const g = ctx.createRadialGradient(p.sx, p.sy, 1, p.sx, p.sy, coreR * 1.9);
-    g.addColorStop(0, `rgba(255, 252, 224, ${(0.88 * pulse).toFixed(2)})`);
-    g.addColorStop(0.35, `rgba(255, 130, 32, ${(0.68 * pulse).toFixed(2)})`);
-    g.addColorStop(0.7, `rgba(255, 32, 72, ${(0.38 * pulse).toFixed(2)})`);
+    g.addColorStop(0, `rgba(255, 252, 224, ${(0.88 * heat).toFixed(2)})`);
+    g.addColorStop(0.35, `rgba(255, 130, 32, ${(0.68 * heat).toFixed(2)})`);
+    g.addColorStop(0.7, `rgba(255, 63, 24, ${(0.38 * heat).toFixed(2)})`);
     g.addColorStop(1, 'rgba(255, 20, 60, 0)');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(p.sx, p.sy, coreR * 1.9, 0, Math.PI * 2);
     ctx.fill();
 
-    // Pulsing containment-breach warning ring around the reactor bay
-    ctx.strokeStyle = `rgba(255, 76, 98, ${(0.45 + 0.5 * pulse).toFixed(2)})`;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.arc(p.sx, p.sy, coreR * (0.9 + 0.5 * pulse), 0, Math.PI * 2);
-    ctx.stroke();
     ctx.restore();
   }
 
@@ -1670,9 +1684,21 @@ export class ShipCutaway3D {
       }
     }
 
-    // 3. Expanding blinding plasma fireball centered on the detonating reactor bay
+    // 3. The same white ignition peak as the exterior, centred on the
+    // cutaway's reactor and fading into the expanding amber cloud.
     if (blastAge < 2.2) {
-      const rise = Math.min(1, blastAge / 0.14 + 0.35);
+      const flash = reactorFlash(blastAge);
+      if (flash > 0) {
+        const radius = Math.max(w, h) * 0.42;
+        const glare = ctx.createRadialGradient(pCore.sx, pCore.sy, 0, pCore.sx, pCore.sy, radius);
+        glare.addColorStop(0.24, 'rgba(255,255,255,' + flash + ')');
+        glare.addColorStop(1, 'rgba(206,232,255,0)');
+        ctx.fillStyle = glare;
+        ctx.beginPath();
+        ctx.arc(pCore.sx, pCore.sy, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const rise = Math.min(1, blastAge / 0.14 + 0.35) * (1 - flash);
       const decay = Math.exp(-blastAge / 0.78);
       const alpha = rise * decay;
       const maxR = Math.max(w, h) * (0.14 + 0.44 * (1 - Math.exp(-blastAge * 3.8)));
@@ -1791,10 +1817,10 @@ export class ShipCutaway3D {
     if (!item) {
       const rs = this.reactorState;
       const blastAge = rs && Number.isFinite(rs.blastAge) ? rs.blastAge : -1;
-      if (blastAge >= 0 || rs?.destroyed) {
+      if (blastAge >= 0 || (rs?.destroyed && !rs.heat)) {
         this.tooltipEl.textContent = 'REACTOR DETONATED · ALL SYSTEMS DESTROYED';
         this.tooltipEl.className = 'cutaway-readout critical';
-      } else if (rs?.dying && Number.isFinite(rs.ttd)) {
+      } else if ((rs?.dying || rs?.heat) && Number.isFinite(rs.ttd)) {
         this.tooltipEl.textContent = `REACTOR CRITICAL · DETONATION IN ${Math.max(0, rs.ttd).toFixed(1)}s`;
         this.tooltipEl.className = 'cutaway-readout critical';
       } else {

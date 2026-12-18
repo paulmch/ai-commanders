@@ -64,7 +64,42 @@ export function avoidBlockers(edge, blockers, step = 18, tries = 24, bounds = nu
       if (!inside(x, y)) return { ...edge, x, y };
     }
   }
+  // A swipeable row of alerts can span the whole top of a phone.
+  // Continue around the nearest corner. If bearings already fill that
+  // edge, allow one more button beside them.
+  if (bounds && !vertical) {
+    const left = edge.x < (bounds.left + bounds.right) / 2;
+    const dy = edge.y < (bounds.top + bounds.bottom) / 2 ? step : -step;
+    for (const inset of [0, 2 * step]) {
+      const x = left ? bounds.left + inset : bounds.right - inset;
+      if (x < bounds.left || x > bounds.right) continue;
+      for (let i = 0; i <= tries; i++) {
+        const y = edge.y + dy * i;
+        if (y < bounds.top - 1 || y > bounds.bottom + 1) break;
+        if (!inside(x, y)) return { ...edge, x, y };
+      }
+    }
+  }
   return edge;
+}
+
+// A close-up can put a breach, muzzle flash or engine plume directly
+// behind a phone's edge buttons. Reserve just the two places where the
+// projected hull axis meets the edge, including a little beyond each end.
+function protectShipEnds(boxes, rect, ship, center, camera, height, scratch) {
+  const size = ship.userData.drawn || ship.userData.size;
+  if (!size) return;
+  const depth = -scratch.copy(ship.position).applyMatrix4(camera.matrixWorldInverse).z;
+  const scale = 0.5 * height * camera.projectionMatrix.elements[5] / depth;
+  const axis = scratch.set(0, 0, 1).applyQuaternion(ship.quaternion).transformDirection(camera.matrixWorldInverse);
+  const span = scale * size.length * Math.hypot(axis.x, axis.y);
+  if (span < 90) return;
+  const pad = Math.min(64, 20 + 0.75 * size.width * scale);
+  for (const sign of [-1, 1]) {
+    const { x, y } = edgePoint(center.x, center.y, center.x + sign * axis.x, center.y - sign * axis.y, rect);
+    if (Math.hypot(x - center.x, y - center.y) > 0.9 * span + pad) continue;
+    boxes.push({ left: x - pad, right: x + pad, top: y - pad, bottom: y + pad });
+  }
 }
 
 /**
@@ -149,6 +184,8 @@ export class OffscreenIndicators {
     const target = scene.controls?.target || new THREE.Vector3();
     const groups = { alpha: [], beta: [] };
     let selected = null;
+    this._touchBounds = top > 0 ? rect : null;
+    this._blockers = this.blockers(left, top);
     for (const [id, state] of Object.entries(states || {})) {
       if (!state || state.destroyed) continue;
       const ship = scene.ships.get(id);
@@ -157,10 +194,11 @@ export class OffscreenIndicators {
       const proj = projectToScreen(ship.position, camera, width, height, rect, this.scratch);
       if (!proj.onScreen && groups[faction]) groups[faction].push(ship.position);
       if (id === selectedId && !proj.onScreen) selected = { id, pos: ship.position };
+      if (id === selectedId && proj.onScreen && this._touchBounds && ship.visible) {
+        protectShipEnds(this._blockers, rect, ship, proj, camera, height, this.scratch);
+      }
     }
     const seen = new Set();
-    this._touchBounds = top > 0 ? rect : null;
-    this._blockers = this.blockers(left, top);
     // At ship scale the leading round can be hundreds of screens away.
     // Show one bearing for the soonest arrival, only until it enters view.
     if (inbound?.track?.visible && inbound.eta < WAVE_DISTANT_S) {

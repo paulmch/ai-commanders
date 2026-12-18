@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { reactorFlash } from '../DamageTimeline.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { BloomChain } from './Bloom.js';
 import { getGraphicsSettings } from './Quality.js';
@@ -191,6 +192,7 @@ const COMPOSITE_FRAG = /* glsl */`
   uniform float uBloomStrength;
   uniform float uGodStrength;
   uniform float uFlash;
+  uniform vec4 uReactorFlash;   // centre in UV, exposure, apparent reach
   uniform vec3 uFlashColor;
   uniform float uAberration;
   uniform float uVignette;
@@ -389,6 +391,18 @@ const COMPOSITE_FRAG = /* glsl */`
       g = mix(g, (n - 0.5) / 255.0, uBurnFocus * (1.0 - smoothstep(0.08, 0.25, brightness)));
     }
     col += g;
+
+    // The sensor clips all three channels together for the first instant
+    // of a reactor breach. Apply after grading so even an LDR phone can
+    // show neutral white. The halo recedes before the hot debris cools.
+    if (uReactorFlash.z > 0.0) {
+      vec2 p = (uv - uReactorFlash.xy) * vec2(uAspect, 1.0) / uReactorFlash.w;
+      float d2 = dot(p, p);
+      float halo = exp(-1.75 * d2) * 1.62 + 0.27 * exp(-0.54 * d2);
+      float glare = exp(-p.y * p.y * 620.0 - p.x * p.x * 0.84);
+      float clip = uReactorFlash.z * (halo + 0.55 * glare);
+      col = mix(col, vec3(1.0), min(1.0, clip));
+    }
     gl_FragColor = vec4(col, 1.0);
   }`;
 
@@ -407,6 +421,39 @@ export const ADAPT_MIN = 0.5;
 export const AO_STRENGTH = 0.95;   // how far full occlusion darkens (high tier)
 export const AO_RADIUS = 0.07;    // screen heights
 export const AO_MAX_WORLD = 4.0;   // cap on the radius in kit units (extreme close-ups stay local); x PostFX.worldUnit km
+
+const _flashPos = new THREE.Vector3();
+
+/**
+ * Brightest visible reactor in this frame, on the battle clock. A chain
+ * reaction can't stack several flashes into a sustained white screen.
+ * Project after camera shake. Neither an off-screen nor a distant death
+ * should bleach the whole shot.
+ */
+export function reactorExposure(camera, blasts, now, reduced, out) {
+  out.set(0, 0, 0, 1);
+  for (const blast of blasts) {
+    if (blast.kind !== 'reactor' && blast.kind !== 'meltdown') continue;
+    const flash = reactorFlash(now - blast.spawnTime);
+    if (!flash) continue;
+    const p = _flashPos.copy(blast.group.position).applyMatrix4(camera.matrixWorldInverse);
+    const depth = -p.z;
+    if (depth <= camera.near) continue;
+    p.applyMatrix4(camera.projectionMatrix);
+    const edge = Math.max(Math.abs(p.x), Math.abs(p.y));
+    if (edge >= 1.12 || p.z > 1) continue;
+    const rel = Math.min(1, 3.2 * blast.scale * camera.projectionMatrix.elements[5] / depth);
+    const level = flash * (1 - THREE.MathUtils.smoothstep(edge, 0.84, 1.12));
+    const exposure = level * Math.min(1, 4 * rel);
+    const radius = (0.024 + 0.91 * rel) * Math.min(1, camera.aspect);
+    // Two reactors can reach peak white on the same tick. Keep the larger
+    // flash in view even if the distant ship occurs first in the recording.
+    if (exposure < out.z || (exposure === out.z && radius <= out.w)) continue;
+    out.set(0.5 + 0.5 * p.x, 0.5 + 0.5 * p.y, exposure, radius);
+  }
+  if (reduced && out.z > 0) out.w *= 0.22;
+  return out;
+}
 
 export class PostFX {
   constructor(renderer, scene, camera) {
@@ -478,6 +525,7 @@ export class PostFX {
         uBloomStrength: { value: this.BLOOM_BASE },
         uGodStrength: { value: 0.45 },
         uFlash: { value: 0 },
+        uReactorFlash: { value: new THREE.Vector4(0, 0, 0, 1) },
         uFlashColor: { value: new THREE.Color(1, 0.96, 0.9) },
         uAberration: { value: 0.0018 },
         uVignette: { value: 0.32 },
@@ -509,6 +557,7 @@ export class PostFX {
     this.quad = new FullScreenQuad(this.compositeMat);
 
     this.flash = 0;
+    this.reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
     this.time = 0;
     this.sun = { uv: new THREE.Vector2(-1, -1), onScreen: 0, radiusUv: new THREE.Vector2(), visible: false };
     this._offGfx = this.gfx.onChange(() => this.applyQuality());
@@ -579,10 +628,9 @@ export class PostFX {
     this.flash = Math.min(1.2, this.flash + amount);
   }
 
-  update(delta) {
+  update(delta, blasts, now) {
     this.time += delta;
-    // Fast exponential decay: a reactor breach whites the frame for a few
-    // hundred ms, never seconds
+    // Ordinary weapon flashes use a short exposure tail.
     this.flash *= Math.exp(-delta * 6.0);
     if (this.flash < 0.002) this.flash = 0;
     const u = this.compositeMat.uniforms;
@@ -591,9 +639,10 @@ export class PostFX {
     u.uBurnFocus.value = this.camera.userData.burnFocus || 0;
     u.uBloomStrength.value = this.BLOOM_BASE + this.flash * 0.4;
 
+    this.camera.updateMatrixWorld();
+    reactorExposure(this.camera, blasts, now, this.reducedMotion?.matches, u.uReactorFlash.value);
     const sun = this.scene.userData.sun;
     if (sun) {
-      this.camera.updateMatrixWorld();
       sunScreenInfo(this.camera, sun.dir, sun.angularRadius, this.sun);
       if (sun.color) u.uSunColor.value.copy(sun.color);
     } else {

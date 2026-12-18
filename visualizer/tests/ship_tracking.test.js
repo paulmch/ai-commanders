@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { CameraController, shipViewDistance } from '../src/CameraController.js';
 import { SceneManager } from '../src/SceneManager.js';
 import { pickShip } from '../src/ContactOverlay.js';
+import { avoidBlockers, OffscreenIndicators } from '../src/OffscreenIndicators.js';
 import { shipStatus } from '../src/MobileReplay.js';
 import { lastHitAt, lastImpactAt } from '../src/DamageTimeline.js';
 
@@ -63,6 +64,27 @@ test('a tapped ship stays centered through fast motion and arbitrary forward/bac
   assert.equal(cam.directorState().hold, null);
 });
 
+test('portrait tracking makes room for the first rush of air and restores pinch on rewind', () => {
+  const { cam, camera, scene, states, controls, distance } = trackingRig();
+  const air = { t: 10, vent: 'atmo', ventSize: 0.75 };
+  const marks = [air, { ...air, t: 20, ventPressure: 0.08 }];
+  scene.damageFX = { timeline: { ships: new Map([['s', { marks }]]) } };
+  const seek = t => {
+    scene.currentTime = t;
+    cam.update(states, { time: t, orbitWidth: 1 });
+    controls.update();
+    return distance();
+  };
+  const start = seek(9);
+  const peak = seek(10.5);
+  assert.ok(peak > start * 1.2 && peak < start * 1.31);
+  near(seek(13), start);
+  near(seek(20.5), start);
+  near(seek(10.5), peak);
+  camera.position.lerp(controls.target, 0.25);
+  near(seek(9), start * 0.75);
+});
+
 test('drawers and rotation preserve pinch zoom, including after a scale switch', () => {
   const { resize, camera, distance, cam, states, ship } = trackingRig();
   camera.position.multiplyScalar(1.3);
@@ -101,6 +123,13 @@ test('wreck drift and blast framing are sampled at the playhead and reverse on r
   cam.update(states);
   assert.deepEqual(controls.target.toArray(), [18, 4, 0]);
   assert.ok(distance() > start * 5);
+  const widest = distance();
+  scene.currentTime = 21.5;
+  cam.update(states);
+  assert.ok(distance() < widest && distance() > start);
+  scene.currentTime = 14;
+  cam.update(states);
+  near(distance(), widest);
   states.s.destroyed = false;
   scene.destroyedShips.clear();
   scene.destructionEffects.length = 0;
@@ -109,6 +138,45 @@ test('wreck drift and blast framing are sampled at the playhead and reverse on r
   cam.update(states);
   near(distance(), start);
   assert.ok(controls.target.equals(ship.position));
+});
+
+test('phone indicators slide clear of a close bow and stern without changing bearing', () => {
+  const { scene, camera, ship, states } = trackingRig();
+  camera.position.set(0, 0, 2);
+  camera.lookAt(0, 0, 0);
+  const overlay = Object.assign(Object.create(OffscreenIndicators.prototype), {
+    root: {}, enabled: true, scratch: new THREE.Vector3(), chevrons: new Map(), blockers: () => []
+  });
+  const move = (edge) => {
+    overlay.update(scene, states, {}, 's');
+    return avoidBlockers(edge, overlay._blockers, 22, 24, overlay._touchBounds);
+  };
+  const left = { x: 22, y: 293, angle: Math.PI };
+  const right = { x: 368, y: 293, angle: 0 };
+  for (const edge of [left, right]) {
+    const shifted = move(edge);
+    assert.equal(shifted.x, edge.x);
+    assert.equal(shifted.angle, edge.angle);
+    assert.ok(Math.abs(shifted.y - edge.y) > 40);
+  }
+  ship.rotation.y = 0;
+  assert.equal(move(left), left, 'looking down the hull leaves the edges free');
+  ship.rotation.y = Math.PI / 2;
+  camera.position.z = 100;
+  assert.equal(move(right), right, 'fleet range leaves the edges free');
+});
+
+test('a full-width alert row sends the arrow around the nearest free corner', () => {
+  const bounds = { left: 22, top: 22, right: 546, bottom: 126 };
+  const row = { left: 2, top: -8, right: 566, bottom: 50 };
+  const first = { left: 0, top: 56, right: 63, bottom: 101 };
+  const arrow = avoidBlockers({ x: 155, y: 22, angle: -2.7 }, [row, first], 22, 24, bounds);
+  assert.equal(arrow.x, bounds.left);
+  assert.equal(arrow.angle, -2.7);
+  assert.ok(arrow.y > first.bottom && arrow.y <= bounds.bottom);
+  const second = { left: 0, top: 76, right: 63, bottom: 160 };
+  const crowded = avoidBlockers({ x: 155, y: 22, angle: -2.7 }, [row, first, second], 22, 24, bounds);
+  assert.ok(crowded.x > first.right && crowded.y > row.bottom);
 });
 
 test('direct tap uses the projected hull segment, canvas offset and touch allowance', () => {

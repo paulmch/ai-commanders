@@ -74,14 +74,16 @@ export class KillFeed {
     this.onSeek = onSeek;
     this.doc = doc;
     this.key = '';
+    this.trackedId = null;
   }
 
   /**
    * @param {Object[]} kills - hud.kills
    * @param {number} t
    * @param {Object} [hud] - loader.hud: notices and blasts (absent / empty on older recordings)
+   * @param {string|null} [trackedId] - bring this ship's events to the front on phones
    */
-  update(kills, t, hud = null) {
+  update(kills, t, hud = null, trackedId = null) {
     if (!this.root) return;
     const items = feedAt(kills, t);
     // Kills first; notices fill what is left of a five-toast stack
@@ -89,10 +91,19 @@ export class KillFeed {
     const blasts = hud?.blasts || {};
     const key = items.map(i => `${i.kill.shipId}:${i.state}:${i.in != null ? Math.ceil(i.in) : ''}`).join('|') +
       '#' + notices.map(n => n.id).join('|');
-    if (key === this.key) return;
+    if (key === this.key && trackedId === this.trackedId) return;
     this.key = key;
-    this.root.replaceChildren(...items.map(i => this.toast(i, blasts[i.kill.shipId])), ...notices.map(n => this.notice(n)));
-    this.root.hidden = items.length + notices.length === 0;
+    const buttons = items.map(i => this.toast(i, blasts[i.kill.shipId])).concat(notices.map(n => this.notice(n)));
+    if (trackedId) {
+      // Reveal a newly tracked ship or its first alert. Let the user
+      // stay on another alert through subsequent countdown ticks.
+      buttons.sort((a, b) => (b.dataset.shipId === trackedId) - (a.dataset.shipId === trackedId));
+      const firstAlert = buttons[0]?.dataset.shipId === trackedId && this.root.firstChild?.dataset.shipId !== trackedId;
+      if (trackedId !== this.trackedId || firstAlert) this.root.scrollLeft = 0;
+    }
+    this.trackedId = trackedId;
+    this.root.replaceChildren(...buttons);
+    this.root.hidden = !buttons.length;
   }
 
   /** Amber toast for a notice (FittingsIndex): who, what happened, what it cost. */
@@ -131,6 +142,7 @@ export class KillFeed {
 
   clear() {
     this.key = '';
+    this.trackedId = null;
     this.root?.replaceChildren();
     if (this.root) this.root.hidden = true;
   }

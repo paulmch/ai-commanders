@@ -4,6 +4,7 @@ import { fitDistance, frameGroups, slideToFreeArea, shotPose } from './DirectorC
 import { STATION_RADIUS } from './render/OrbitalRelay.js';
 import { RCS_LAYOUT } from './render/TorpedoRcs.js';
 import { FREE_TRUE_K } from './render/Scale.js';
+import { marksUpTo } from './DamageTimeline.js';
 
 export { frameGroups, slideToFreeArea };
 
@@ -654,7 +655,12 @@ export class CameraController {
     const age = wreck && scene.currentTime - wreck.spawnTime - wreck.driftDuration;
     if (wreck && age >= 0) {
       const extent = scene.deathBlastExtent(id, 2, 6);
-      const radius = THREE.MathUtils.lerp(extent, 8 * length, THREE.MathUtils.smoothstep(age, 5, 14));
+      // Follow the incandescent debris back to the coasting hull. Blending
+      // in log distance keeps this move smooth across the jump from a
+      // kilometre-scale fireball to ship-size fragments.
+      const wreckRadius = Math.min(extent, length * (2.1 + 0.095 * age));
+      const settle = THREE.MathUtils.smoothstep(age, 3.2, 9.5);
+      const radius = extent > 0 ? extent * (wreckRadius / extent) ** settle : 0;
       const blast = fitDistance(radius, fov, aspect, 1, 1.15);
       fit = THREE.MathUtils.lerp(fit, Math.max(fit, blast), 1 - Math.exp(-1.6 * (age + 0.08)));
     } else if (scene.viewport?.height < 520 && aspect > 1.25) {
@@ -666,6 +672,23 @@ export class CameraController {
       up.set(0, 1, 0).applyQuaternion(quaternion);
       const across = Math.min(1, Math.max(1 / aspect, 0.56 + Math.abs(axis.dot(up))));
       fit *= THREE.MathUtils.lerp(1, across, THREE.MathUtils.smoothstep(aspect, 1.25, 2.3));
+    } else if (aspect < 1 && scene.viewport?.width <= 600) {
+      // In portrait, the leading cloud can leave the frame in a fraction
+      // of a second. Ease out once for a large release, preserving pinch,
+      // pivot and bearing. A spent compartment won't move the camera.
+      const marks = scene.damageFX?.timeline?.ships.get(id)?.marks;
+      const now = scene.currentTime;
+      let room = 0;
+      for (let i = marks ? marksUpTo(marks, now) - 1 : -1; i >= 0; i--) {
+        const m = marks[i], age = now - m.t;
+        if (age > 2.4) break;
+        if (m.vent !== 'atmo') continue;
+        const peak = m.ventSize * (m.ventPressure ?? 1);
+        const rise = THREE.MathUtils.smoothstep(age, 0, 0.38);
+        const fade = 1 - THREE.MathUtils.smoothstep(age, 0.9, 2.4);
+        room = Math.max(room, THREE.MathUtils.smoothstep(peak, 0.24, 0.76) * rise * fade);
+      }
+      fit *= 1 + 0.29 * room * (1 - THREE.MathUtils.smoothstep(aspect, 0.68, 1));
     }
     fit /= length;
     if (Math.abs(fit / this.orbitFit - 1) > 1e-6) {

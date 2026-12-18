@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  buildDamageTimeline, shipStateAt, marksUpTo, damageStateAt, ventTau, localBasis,
+  buildDamageTimeline, shipStateAt, marksUpTo, damageStateAt, ventLife, ventStrength, localBasis,
   hash01, SPALL_LIFE, impactScale, hullWearAt, washAt, worldToLocalDir
 } from '../DamageTimeline.js';
 import { getNoiseTexture, getPuffTexture, getGlowTexture, getStarTexture, mulberry32 } from './Textures.js';
@@ -49,8 +49,7 @@ export function mountVentTime(seed, k) {
  *  - the persistent part of every weapon hit (kinetic strike, breach,
  *    pierce, graze, legacy warhead), on the displayed hull at the crater
  *  - cumulative hull wear (HullWear): armour stripped per section, soot,
- *    and a dying reactor's pulsing crack glow
- *  - death-spiral secondaries walking along the hull toward the reactor
+ *    a local hot spot and escaping coolant as the reactor fails
  *  - hull breakup helpers for ShipDestruction: 2-3 big sections with
  *    glowing torn edges, an instanced debris cloud
  *
@@ -93,7 +92,15 @@ const HEAT_GLSL = /* glsl */`
   float dmgSq(float x) { return x * x; }
 `;
 
-const VENT_TYPE = { atmo: 0, fuel: 1, coolant: 2, fire: 3 };
+const VENT_TYPE = { atmo: 0, fuel: 1, coolant: 2, fire: 3, reactor: 4 };
+// Axial offset (lengths from the core), azimuth, fraction of fuse elapsed.
+// The inner seals fail first. Leave dark gaps between the larger ruptures.
+const REACTOR_PORTS = [
+  [ 0.000,  1.97, 0.00], [ 0.011, -1.12, 0.10],
+  [-0.022,  0.22, 0.25], [ 0.038, -2.95, 0.39],
+  [-0.034, -0.56, 0.55], [ 0.061,  1.12, 0.66],
+  [-0.056,  2.71, 0.76], [ 0.087, -1.96, 0.87]
+];
 const CRATER_CAP = 192;
 const VENT_CAP = 40;
 const SPARK_EMITTERS = 8;
@@ -203,80 +210,168 @@ function craterMaterial(uNow, { instanced = true } = {}) {
   });
 }
 
-function ventMaterial(uNow, uTime) {
+// One draw per venting hull. Each instance has a short stream, a detached
+// front of expanding vapour and a spray of faster condensate. Their centres
+// travel in three dimensions. Only the soft cross sections face the camera.
+function ventGeometry(capacity, mobile = false) {
+  const pos = [], uv = [], index = [];
+  const counts = mobile ? [10, 10, 8] : [14, 16, 16];
+  for (const [family, count] of counts.entries()) {
+    for (let i = 0; i < count; i++) {
+      const k = pos.length / 3;
+      const tag = family + (i + 0.5) / count;
+      pos.push(-1, -1, tag, 1, -1, tag, 1, 1, tag, -1, 1, tag);
+      const u = hash01(721, family, i), v = hash01(417, family, i);
+      uv.push(u, v, u, v, u, v, u, v);
+      index.push(k, k + 1, k + 2, k, k + 2, k + 3);
+    }
+  }
+  const g = new THREE.InstancedBufferGeometry();
+  g.userData.streamCount = counts[0] * 6;
+  g.userData.mistCount = (counts[0] + counts[1]) * 6;
+  g.setIndex(index);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('aFlow', new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2)
+    .setUsage(THREE.DynamicDrawUsage));
+  g.setAttribute('aVent', new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3));
+  return g;
+}
+
+function ventMaterial() {
   return new THREE.ShaderMaterial({
-    uniforms: { uNow, uTime, uNoise: { value: getNoiseTexture() }, uIntensity: { value: 1.1 } },
+    uniforms: { uNoise: { value: getNoiseTexture() } },
     vertexShader: /* glsl */`
-      attribute vec4 aVent;    // t0, size, tau, type
-      attribute vec4 aVent2;   // seed
-      uniform float uNow;
-      uniform float uTime;
-      varying float vAlong;
-      varying float vStrength;
-      varying float vType;
-      varying float vSeed;
-      varying float vEdge;
-      varying vec2 vUv;
+      attribute vec2 aFlow;  // age, flow at the mouth
+      attribute vec3 aVent;  // seed, opening pressure x area, contents
+      varying vec4 vField;
+      varying vec4 vTint;
       #include <common>
       #include <logdepthbuf_pars_vertex>
       void main() {
-        float age = uNow - aVent.x;
-        float s = aVent.y * min(1.0, max(age, 0.0) / 0.35) * exp(-max(age, 0.0) / aVent.z);
-        if (age < 0.0 || s < 0.035) s = 0.0;
-        float seed = aVent2.x;
-        // pressure sputter: turbulence on wall-clock time
-        float sp = 0.8 + 0.2 * sin(uTime * (6.0 + seed * 5.0) + seed * 40.0) * sin(uTime * 2.7 + seed * 13.0);
-        vStrength = s * sp;
-        vec3 p = position;
-        float ss = sqrt(s);
-        p.y *= 0.3 + 0.7 * ss;
-        p.xz *= 0.5 + 0.5 * ss;
-        p.x += sin(uTime * 2.1 + seed * 9.0 + position.y * 2.5) * 0.07 * position.y;
-        p.z += cos(uTime * 1.7 + seed * 5.0 + position.y * 2.0) * 0.05 * position.y;
-        vAlong = position.y;
-        vType = aVent.w;
-        vSeed = seed;
-        vUv = uv;
-        vec4 mv = modelViewMatrix * instanceMatrix * vec4(p, 1.0);
-        vec3 nv = normalize(mat3(modelViewMatrix) * mat3(instanceMatrix) * normal);
-        vEdge = abs(dot(nv, normalize(-mv.xyz)));
+        float age = aFlow.x;
+        float flow = aFlow.y;
+        float tag = position.z;
+        bool steam = aVent.z > 3.5;
+        if (age <= 0.0 || (!steam && ((tag >= 1.0 && age > 1.75) || (tag >= 2.0 && age > 0.87)))) {
+          gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+          return;
+        }
+        float seed = aVent.x;
+        float peak = aVent.y;
+        float kind = aVent.z;
+        float f = fract(tag);
+        vec2 rnd = fract(uv + seed * vec2(1.0, 3.19));
+        float angle = 6.283185 * rnd.x;
+        vec2 radial = vec2(cos(angle), sin(angle));
+        vec3 col = kind < 0.5 ? vec3(0.63, 0.82, 1.0)
+                 : kind < 1.5 ? vec3(0.42, 0.91, 1.0)
+                 : kind < 2.5 ? vec3(1.0, 0.82, 0.51)
+                 : vec3(2.1, 0.48, 0.09);
+        float y, spread, radius, stretch, density;
+        if (steam) {
+          // Boiling coolant, replenished until breakup. Hot, narrow roots,
+          // then distinct translucent knots travelling out in a loose fan.
+          bool fleck = tag >= 2.0;
+          float vent = 0.76 + 0.16 * sin(age * (6.1 + seed) + 32.0 * seed)
+                            + 0.08 * sin(age * 15.3 + 9.0 * seed);
+          float strength = flow * vent;
+          float t = fract(f + age * (0.84 + seed * 0.31 + (fleck ? 1.4 : 0.0)));
+          float u = tag < 1.0 ? f * f * 0.6 : t;
+          y = u * (0.20 + 1.62 * flow) * (0.74 + 0.46 * rnd.x);
+          spread = y * (0.035 + (tag < 1.0 ? 0.12 : 0.30) * rnd.y);
+          radius = (0.015 + y * (0.16 + 0.16 * rnd.x)) * (0.62 + 0.57 * strength);
+          stretch = (0.028 + 0.10 * u) * (0.28 + strength);
+          float warmth = exp(-y * 5.2);
+          col = mix(vec3(0.52, 0.65, 0.79), vec3(2.4, 0.66, 0.12), warmth);
+          // As containment fails the gas right against the metal becomes
+          // incandescent. The expanding fringe stays cool and transparent.
+          float runaway = smoothstep(0.69, 0.98, flow);
+          col += mix(vec3(1.8, 1.55, 0.88), vec3(3.2, 3.8, 4.5), runaway)
+               * exp(-y * (19.0 - 11.0 * runaway)) * flow;
+          density = strength * (0.52 + 0.46 * rnd.y) * (1.0 - smoothstep(0.02, 0.90, u));
+          if (tag < 1.0) density *= 0.84 * (1.0 - smoothstep(0.08, 0.6, u));
+          else density *= 0.57 * smoothstep(0.01, 0.23, u);
+          if (fleck) {
+            radius = 0.003 + 0.006 * rnd.y;
+            stretch = 0.012 + 0.033 * rnd.x;
+            col = mix(vec3(5.2, 2.5, 0.78), vec3(1.3, 0.17, 0.018), t);
+            density *= 2.5 * smoothstep(0.38, 0.84, flow);
+          }
+        } else if (tag < 1.0) {
+          // A moving pressure front reaches the tip before the stream
+          // can span its full length. The throat then narrows as it seals.
+          float head = sqrt(max(0.0, flow));
+          float u = f * f;
+          y = u * (0.32 + 1.42 * head);
+          spread = y * (0.018 + 0.082 * rnd.y) * sin(11.0 * age - y * 8.0 + angle);
+          radius = (0.028 + 0.21 * y) * (0.52 + 0.64 * head);
+          stretch = 0.038 + 0.17 * f * head;
+          density = flow * (0.55 + 0.45 * rnd.y) * (1.0 - u) * smoothstep(0.0, 0.12, age * 5.0 - y);
+          col += vec3(0.88, 0.74, 0.56) * exp(-y * 9.0 - age * 0.48);
+          // A long-lived punctured tank settles into a faint, narrow spray.
+          if (kind > 0.5 && kind < 2.5) {
+            float jet = 0.38 + 0.62 * exp(-age * 0.65);
+            y *= jet;
+            spread *= jet;
+            radius *= jet;
+            stretch *= jet;
+            density *= jet;
+          }
+        } else {
+          // The first impulse runs ahead of the leak, thinning as the
+          // cloud expands. A spent compartment cannot launch a fresh fan.
+          bool ice = tag >= 2.0;
+          float flight = max(0.0, age - f * (ice ? 0.16 : 0.34));
+          float speed = (0.45 + 0.96 * rnd.y) * (ice ? 3.85 : 2.65);
+          y = flight * speed * (0.38 + 0.8 * peak) * (kind < 0.5 ? 1.0 : 0.62);
+          spread = y * (0.055 + f * (ice ? 0.42 : 0.3));
+          radius = ice ? 0.0045 + 0.005 * rnd.y : min(0.64, 0.034 + y * (0.16 + 0.15 * rnd.x));
+          stretch = ice ? 0.012 + 0.016 * rnd.y : radius * 0.35;
+          float fade = 1.0 - smoothstep(0.24, ice ? 0.71 : 1.41, flight);
+          density = peak * smoothstep(0.0, 0.09, flight) * fade * (ice ? 1.05 : 0.78) / (1.0 + y * y * (ice ? 0.29 : 0.91));
+          if (kind > 0.5) density *= kind > 2.5 ? 0.26 : 0.42;
+          if (ice) col += vec3(0.37, 0.45, 0.58);
+        }
+        mat4 m = modelViewMatrix * instanceMatrix;
+        vec4 mv = m * vec4(radial.x * spread, y, radial.y * spread, 1.0);
+        float scale = length(m[1].xyz);
+        vec2 axis = tag >= 1.0 ? mv.xy - m[3].xy : m[1].xy;
+        float projected = length(axis);
+        axis = projected > 0.00001 ? axis / projected : vec2(0.0, 1.0);
+        projected = length(m[1].xy);
+        vec2 halfSize = vec2(radius * scale);
+        halfSize.y += stretch * projected;
+        vec2 corner = position.xy * halfSize;
+        mv.xy += vec2(axis.y, -axis.x) * corner.x + axis * corner.y;
+        // End-on billows overlap more. Ease off before they blow out.
+        density *= 0.46 + 0.54 * projected / max(0.00001, scale);
+        // Never paint a wall of fog across a camera passing through gas.
+        float extent = max(projectionMatrix[0].x, projectionMatrix[1].y) * halfSize.x;
+        density *= smoothstep(0.76, 2.1, -mv.z / max(extent, 0.00001));
+        vField = vec4(position.xy, rnd + vec2(0.037 * age, -0.15 * age + 0.11 * y));
+        vTint = vec4(col, density);
         gl_Position = projectionMatrix * mv;
-        if (s <= 0.0) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+        if (age <= 0.0 || density < 0.001) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
         #include <logdepthbuf_vertex>
       }`,
     fragmentShader: /* glsl */`
       uniform sampler2D uNoise;
-      uniform float uTime;
-      uniform float uIntensity;
-      varying float vAlong;
-      varying float vStrength;
-      varying float vType;
-      varying float vSeed;
-      varying float vEdge;
-      varying vec2 vUv;
+      varying vec4 vField;
+      varying vec4 vTint;
       #include <logdepthbuf_pars_fragment>
       void main() {
         #include <logdepthbuf_fragment>
-        float t = vAlong;
-        vec4 n = texture2D(uNoise, vec2(vUv.x * 2.2 + vSeed, t * 0.85 - uTime * 1.15 + vSeed * 3.0));
-        vec4 n2 = texture2D(uNoise, vec2(vUv.x * 4.2 - vSeed + n.g * 0.18, t * 1.7 - uTime * 2.05));
-        float body = pow(max(1.0 - t, 0.0), 1.9) * smoothstep(0.0, 0.10, t) * (1.0 - smoothstep(0.48, 1.0, t));
-        // Soft turbulent Fresnel silhouette: smoothstep drops to exact 0 well
-        // inside the cone's geometric rim so straight frustum borders vanish
-        // completely into billowing vacuum vapor filaments.
-        float edge = pow(vEdge, 3.2) * smoothstep(0.28 + 0.16 * t, 0.90, vEdge + (n.r - 0.5) * 0.24);
-        float wisps = smoothstep(0.22, 0.80, n.r * 0.58 + n2.g * 0.55 + n.b * 0.22 - t * 0.34) * 1.9 + 0.05;
-        vec3 col = vType < 0.5 ? vec3(0.76, 0.88, 1.0)
-                 : vType < 1.5 ? vec3(0.52, 0.94, 1.0)
-                 : vType < 2.5 ? vec3(1.0, 0.84, 0.56)
-                 : vec3(1.85, 0.58, 0.14);
-        // Incandescent breach throat fading into sunlit vacuum mist
-        col += mix(vec3(0.95, 0.85, 0.72), vec3(1.6, 0.95, 0.45), step(2.5, vType)) * exp(-t * 15.0);
-        float a = body * edge * wisps * vStrength;
-        gl_FragColor = vec4(col * a * uIntensity, 1.0);
+        vec2 p = vField.xy;
+        vec3 n = texture2D(uNoise, vField.zw + p * 0.32).rgb;
+        p += (n.gb - 0.5) * 0.44;
+        float r2 = dot(p, p);
+        float mist = (1.0 - smoothstep(0.03, 0.92, r2)) *
+          smoothstep(0.18, 0.78, n.r * 0.74 + n.g * 0.43 - r2 * 0.16);
+        float a = min(1.0, vTint.a * mist);
+        gl_FragColor = vec4(vTint.rgb * a * (0.69 + 0.64 * n.b), a * 0.72);
       }`,
-    side: THREE.DoubleSide,
-    ...ADDITIVE
+    ...PREMULT
   });
 }
 
@@ -397,9 +492,9 @@ function smokeMaterial(uNow) {
           gl_FragColor = vec4(vec3(2.4, 0.95, 0.25) * g, 0.0);
           return;
         }
-        float a = texture2D(uPuff, vUv).a * vA;
-        vec3 col = vec3(0.3, 0.29, 0.28) * (0.7 + 0.5 * vSeed);
-        col += vec3(1.1, 0.4, 0.08) * exp(-vAge * 2.0);   // fire-lit at the source
+        float a = texture2D(uPuff, vUv).a * vA * 0.32;
+        vec3 col = vec3(0.15, 0.18, 0.21) * (0.7 + 0.5 * vSeed);
+        col += vec3(0.54, 0.22, 0.08) * exp(-vAge * 3.0);
         gl_FragColor = vec4(col * a, a * 0.75);
       }`,
     ...PREMULT
@@ -827,7 +922,7 @@ class ShipView {
     this.seed = sd.seed;
     this.resolved = 0;              // marks resolved so far (in time order)
     this.state = {};
-    this.ventMarks = sd.marks.filter(m => m.vent);
+    this.ventMarks = sd.marks.filter(m => ventLife(m) > 0);
     this._buildPartIndex();
 
     // Craters: single conformal hull-projected decal mesh per ship
@@ -848,26 +943,20 @@ class ShipView {
     this.craters.userData.damageFx = true;
     group.add(this.craters);
 
-    // Vents: instanced cones for every breach that vents
+    // Geometry and slot count are bounded even for long, dense battles.
     if (this.ventMarks.length) {
       const vcap = Math.min(VENT_CAP, this.ventMarks.length);
       this.ventCap = vcap;
-      const vg = new THREE.InstancedBufferGeometry();
-      const cone = fx.coneGeom;
-      vg.index = cone.index;
-      vg.setAttribute('position', cone.attributes.position);
-      vg.setAttribute('normal', cone.attributes.normal);
-      vg.setAttribute('uv', cone.attributes.uv);
-      const va = new Float32Array(vcap * 4);
-      for (let i = 0; i < vcap; i++) { va[i * 4] = 1e9; va[i * 4 + 2] = 1; }
-      this.ventAttr = new THREE.InstancedBufferAttribute(va, 4);
-      this.ventAttr2 = new THREE.InstancedBufferAttribute(new Float32Array(vcap * 4), 4);
-      vg.setAttribute('aVent', this.ventAttr);
-      vg.setAttribute('aVent2', this.ventAttr2);
+      this.ventSlots = [];
+      this.ventDrawn = new Array(vcap);
+      const vg = ventGeometry(vcap, fx.sm?.gfx?.mobile);
+      this.ventAttr = vg.attributes.aVent;
+      this.flowAttr = vg.attributes.aFlow;
       this.vents = new THREE.InstancedMesh(vg, fx.ventMat, vcap);
       this.vents.frustumCulled = false;
       this.vents.renderOrder = 22;
       this.vents.count = 0;
+      this.vents.visible = false;
       this.vents.userData.damageFx = true;
       group.add(this.vents);
     }
@@ -910,8 +999,12 @@ class ShipView {
     const cands = fx._cands;
     cands.length = 0;
     for (let i = 0; i < this.parts.length; i++) {
-      const hit = ray.intersectBox(this.parts[i].geom.boundingBox, _v2);
-      if (hit) cands.push(i, _v2.distanceTo(o));
+      const box = this.parts[i].geom.boundingBox;
+      // A ray starting inside a part's bounds can meet its surface at
+      // once. intersectBox alone returns the far exit in that case, which
+      // would let an intervening beam hide the nearest candidate.
+      if (box.containsPoint(o)) cands.push(i, 0);
+      else if (ray.intersectBox(box, _v2)) cands.push(i, _v2.distanceTo(o));
     }
     // insertion sort by distance (pairs)
     for (let i = 2; i < cands.length; i += 2) {
@@ -1102,20 +1195,18 @@ class ShipView {
   /** Resolve (and write instance data for) every mark up to time t. */
   resolveUpTo(t) {
     const marks = this.sd.marks;
-    let wroteCrater = false, wroteVent = false;
+    let wroteCrater = false;
     while (this.resolved < marks.length && marks[this.resolved].t <= t) {
       const m = marks[this.resolved++];
       const res = this.resolve(m);
       this._writeCrater(m, res);
       wroteCrater = true;
-      if (m.vent && this.vents) wroteVent = this._writeVent(m, res) || wroteVent;
+      if (m.vent && this.vents) {
+        const i = this.ventMarks.indexOf(m);
+        if (i >= 0) this.ventSlots[i % this.ventCap] = { mark: m, res, end: m.t + ventLife(m) };
+      }
     }
     if (wroteCrater) this._rebuildCraterGeometry();
-    if (wroteVent) {
-      this.vents.instanceMatrix.needsUpdate = true;
-      this.ventAttr.needsUpdate = true;
-      this.ventAttr2.needsUpdate = true;
-    }
   }
 
   _writeCrater(m, res) {
@@ -1123,7 +1214,7 @@ class ShipView {
     const W = this.W;
     // ~1.6x the first-pass size so wounds still read once the ship is a few
     // dozen pixels long; a torpedo strike gouges wider than a slug
-    const radius = W * (m.kind === 'pop' ? 0.16 : m.kind === 'torpedo' ? 0.15 : m.kind === 'scorch' ? 0.2 :
+    const radius = W * (m.kind === 'torpedo' ? 0.15 : m.kind === 'scorch' ? 0.2 :
       m.kind === 'cookoff' ? 0.19 : 0.095) * (0.7 + 0.9 * m.severity);
     let decal = m._decal && m._decalGroup === this.group ? m._decal : null;
     if (!decal) {
@@ -1189,10 +1280,7 @@ class ShipView {
     cg.setDrawRange(0, total);
   }
 
-  _writeVent(m, res) {
-    const vi = this.ventMarks.indexOf(m);
-    if (vi < 0) return false;
-    const slot = vi % this.ventCap;
+  _writeVent(slot, m, res) {
     const W = this.W;
     // jet axis: when the recording carries the physical breach thrust normal
     // (m.ventDir), align the escaping gas plume with the real thrust vector
@@ -1202,7 +1290,10 @@ class ShipView {
       _v2.set(m.ventDir[0], m.ventDir[1], m.ventDir[2]);
       if (_v2.lengthSq() > 1e-6) {
         _v2.normalize();
-        if (_v2.dot(res.n) < 0.15) _v2.lerp(res.n, 0.45).normalize();
+        // Preserve the tangential component, even if the recorded panel
+        // normal points into a sloping facet of the detailed render mesh.
+        const dot = _v2.dot(res.n);
+        if (dot < 0.2) _v2.addScaledVector(res.n, 0.21 - dot).normalize();
       } else {
         _v2.copy(res.n);
       }
@@ -1211,20 +1302,123 @@ class ShipView {
       _v2.copy(res.n).add(_v).normalize();
     }
     _q.setFromUnitVectors(_Y, _v2);
-    const len = W * (0.5 + 0.8 * m.ventSize) * (m.vent === 'fire' ? 0.6 : 1);
-    const wid = len * (m.vent === 'fire' ? 0.22 : 0.17);
-    _v.copy(res.p).addScaledVector(res.n, W * 0.01);
-    _s.set(wid, len, wid);
-    _m.compose(_v, _q, _s);
+    const peak = Math.min(1, m.ventSize) * (m.ventPressure ?? 1);
+    const len = W * (0.52 + 0.76 * Math.min(1, m.ventSize)) * (m.vent === 'fire' ? 0.58 : 1);
+    _v.copy(res.p).addScaledVector(res.n, W * 0.006);
+    _m.compose(_v, _q, _s.setScalar(len));
     this.vents.setMatrixAt(slot, _m);
-    const a = this.ventAttr.array;
-    a[slot * 4] = m.t;
-    a[slot * 4 + 1] = m.ventSize;
-    a[slot * 4 + 2] = ventTau(m);
-    a[slot * 4 + 3] = VENT_TYPE[m.vent] ?? 0;
-    this.ventAttr2.array[slot * 4] = hash01(m.seed, 24);
-    this.vents.count = Math.max(this.vents.count, slot + 1);
-    return true;
+    this.ventAttr.setXYZ(slot, hash01(m.seed, 24), peak, VENT_TYPE[m.vent] ?? 0);
+  }
+
+  _beamPixels() {
+    return (this.fx.sm?.fxCtx?.pixelsPerKm?.(this.group.position) ?? Infinity)
+      * (this.group.userData.k ?? 1) * this.W;
+  }
+
+  _buildReactorVents() {
+    const geom = ventGeometry(REACTOR_PORTS.length, this.fx.sm?.gfx?.mobile);
+    const mesh = new THREE.InstancedMesh(geom, this.fx.ventMat, REACTOR_PORTS.length);
+    mesh.name = 'reactor_vents';
+    mesh.userData.damageFx = true;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 23;
+    const start = [];
+    const coreZ = this.wear.uniforms.uReactorZ.value;
+    for (let i = 0; i < REACTOR_PORTS.length; i++) {
+      const [offset, az, threshold] = REACTOR_PORTS[i];
+      const seed = hash01(this.seed, 6840, i);
+      // Cast on the exact slice the float32 instance matrix will use. A
+      // rounding difference at a thin panel edge can hide an entire port.
+      const z = Math.fround(coreZ + this.L * (offset + 0.008 * (seed - 0.5)));
+      // The short hulls have open trusses and gaps between engine bells.
+      // Try a neighbouring angle at the same station, never vent from air.
+      for (const turn of [0, 0.37, -0.48]) {
+        const a = az + turn + 0.48 * (seed - 0.5);
+        const radial = new THREE.Vector3(Math.cos(a), Math.sin(a), 0);
+        const o = radial.clone().multiplyScalar(2 * this.W).setZ(z);
+        const hit = this._cast(o, radial.clone().negate());
+        if (!hit || hit.n.dot(radial) < 0.14 ||
+            hit.p.dot(radial) < 0 || hit.p.dot(radial) > this.W * 0.71) continue;
+        // Bias toward the surface normal, with a different escape angle
+        // down each opened seam.
+        const axis = hit.n.clone().lerp(radial, 0.43);
+        axis.z += 0.84 * (hash01(this.seed, 6841, i) - 0.5);
+        axis.normalize();
+        // A truss or neighbouring bell can block an oblique stream.
+        // Try the radial escape path, then move to the next opening.
+        const outlet = hit.p.addScaledVector(radial, 0.002 * this.W);
+        const block = this._cast(outlet, axis);
+        if (block && block.p.distanceTo(outlet) < this.W) {
+          if (this._cast(outlet, radial)) continue;
+          axis.copy(radial);
+        }
+        _q.setFromUnitVectors(_Y, axis);
+        const len = this.W * (0.42 + 0.48 * seed);
+        _m.compose(outlet, _q, _s.setScalar(len));
+        mesh.setMatrixAt(start.length, _m);
+        geom.attributes.aVent.setXYZ(start.length, seed, 1, VENT_TYPE.reactor);
+        start.push(threshold);
+        break;
+      }
+    }
+    this.reactorStarts = start;
+    this.reactorVents = mesh;
+    this.group.add(mesh);
+  }
+
+  _updateReactorVents(w) {
+    const px = w.heat ? this._beamPixels() : 0;
+    if (px < 2) {
+      if (this.reactorVents) this.reactorVents.visible = false;
+      return;
+    }
+    if (!this.reactorVents) this._buildReactorVents();
+    const mesh = this.reactorVents, g = mesh.geometry;
+    const flow = g.attributes.aFlow;
+    mesh.count = 0;
+    for (const start of this.reactorStarts) {
+      if (w.progress <= start) break;
+      const open = Math.min(1, (w.progress - start) / 0.10);
+      flow.setXY(mesh.count++, w.age, open * w.heat);
+    }
+    mesh.visible = mesh.count > 0;
+    flow.needsUpdate = true;
+    g.setDrawRange(0, px < 14 ? g.userData.streamCount :
+      px < 42 || w.heat <= 0.38 ? g.userData.mistCount : g.index.count);
+  }
+
+  _updateVents(now) {
+    // Age is relative to the impact, avoiding float32 cancellation on
+    // long replays. Only the two live scalars per opening change each frame.
+    const mesh = this.vents, g = mesh.geometry;
+    mesh.visible = false;
+    mesh.count = 0;
+    const px = this._beamPixels();
+    if (px < 2) return;
+    let youngest = Infinity, changed = false;
+    for (const { mark, end, res } of this.ventSlots) {
+      if (now <= mark.t || now >= end) continue;
+      const slot = mesh.count++;
+      if (this.ventDrawn[slot] !== mark) {
+        this._writeVent(slot, mark, res);
+        this.ventDrawn[slot] = mark;
+        changed = true;
+      }
+      const age = now - mark.t;
+      youngest = Math.min(youngest, age);
+      this.flowAttr.setXY(slot, age, ventStrength(mark, age));
+    }
+    if (!mesh.count) return;
+    // Drop the fast flecks and expanding front as each phase ends or
+    // becomes too small to see. Stale ring slots cost no vertex work.
+    const { streamCount, mistCount } = g.userData;
+    g.setDrawRange(0, youngest > 1.75 ? streamCount : youngest > 0.87 || px < 32 ? mistCount : g.index.count);
+    if (changed) {
+      mesh.instanceMatrix.needsUpdate = true;
+      this.ventAttr.needsUpdate = true;
+    }
+    this.flowAttr.needsUpdate = true;
+    mesh.visible = true;
   }
 
   // -- sparks & arcs ----------------------------------------------------------
@@ -1440,17 +1634,17 @@ class ShipView {
       const nx = B.x[0] * ln.x + B.y[0] * ln.y + B.z[0] * ln.z;
       const ny = B.x[1] * ln.x + B.y[1] * ln.y + B.z[1] * ln.z;
       const nz = B.x[2] * ln.x + B.y[2] * ln.y + B.z[2] * ln.z;
-      // left behind by the ship (a third of its velocity), puffed out of the wound
-      const lag = 0.7;
+      // Ejecta retain the ship's velocity as they spread away from the
+      // wound. A fixed drag fraction left a string of beads in vacuum.
       const Wd = this.W * hk;   // the beam as drawn (scene km)
       const out = Wd * (0.12 + 0.3 * hash01(this.seed, k, 34));
       const jx = (hash01(this.seed, k, 35) - 0.5) * Wd * 0.2;
       const jy = (hash01(this.seed, k, 36) - 0.5) * Wd * 0.2;
       const jz = (hash01(this.seed, k, 37) - 0.5) * Wd * 0.2;
       S0[o] = wx; S0[o + 1] = wy; S0[o + 2] = wz; S0[o + 3] = tk;
-      S1[o] = st.vel[0] * SC * lag + nx * out + jx;
-      S1[o + 1] = st.vel[1] * SC * lag + ny * out + jy;
-      S1[o + 2] = st.vel[2] * SC * lag + nz * out + jz;
+      S1[o] = st.vel[0] * SC + nx * out + jx;
+      S1[o + 1] = st.vel[1] * SC + ny * out + jy;
+      S1[o + 2] = st.vel[2] * SC + nz * out + jz;
       S1[o + 3] = ember ? Wd * (0.05 + 0.05 * u) : Wd * (0.2 + 0.25 * u) * (0.6 + 0.4 * ds.smoke);
       S2[o] = hash01(this.seed, k, 38);
       S2[o + 1] = ember ? 1 : 0;
@@ -1694,7 +1888,7 @@ class ShipView {
    * Backward seek: crater (192) and vent (40) slots wrap independently, so
    * rewrite from the oldest mark whose slot a later mark may have taken -
    * the last `cap` marks of each kind up to t. Future marks left in the
-   * other slots are hidden by the shaders (t0 > now).
+   * other slots are hidden until their impact time.
    */
   _rewind(t) {
     this.resolved = rewindStart(this.sd.marks, this.ventMarks, t, this.resolved,
@@ -1709,8 +1903,12 @@ class ShipView {
     const st = damageStateAt(fx.timeline, this.id, now, this.state);
     const visible = this.group.visible;
     this._updateSmoke(now);
-    if (!visible) return;
+    if (!visible) {
+      if (this.reactorVents) this.reactorVents.visible = false;
+      return;
+    }
     this.craters.visible = this.craterVertCount > 0;
+    if (this.vents) this._updateVents(now);
 
     // sparks and arcs once the hull is failing
     if (st.sparks > 0.01) {
@@ -1728,17 +1926,21 @@ class ShipView {
     this._applyRadiators(st.radiator, now);
     this._applyWash(now);
 
-    // Cumulative wear: armour stripped per recorded section, soot as the
-    // hull fails, and a dying reactor's crack glow pulsing toward detonation
-    const w = hullWearAt(fx.timeline, this.id, now, st, this.wearIn);
-    this.wear.update(w.armor, w.soot, w.glow, w.spread);
+    const w = hullWearAt(fx.timeline, this.id, now, st, this.wearIn, fx.sm?.deathInfo?.[this.id]);
+    this.wear.update(w.armor, w.soot, w.heat, w.reach);
+    this._updateReactorVents(w);
   }
 
   dispose() {
     if (this.washGroup) { this.group.remove(this.washGroup); this.washMat.dispose(); this.washGroup = null; }
     this.group.remove(this.craters);
     this.craters.geometry.dispose();
-    if (this.vents) { this.group.remove(this.vents); this.vents.geometry.dispose(); this.vents.dispose(); }
+    for (const mesh of [this.vents, this.reactorVents]) {
+      if (!mesh) continue;
+      this.group.remove(mesh);
+      mesh.geometry.dispose();
+      mesh.dispose();
+    }
     if (this.sparks) {
       this.group.remove(this.sparks);
       this.sparks.geometry.dispose();
@@ -1799,15 +2001,13 @@ export class DamageFX {
     this._keptWear = new Map();   // ship id -> HullWear kept across setRecording
     this.shipIds = [];
     this.uNow = { value: 0 };
-    this.uTime = { value: 0 };
     this.lastNow = -Infinity;
 
     this.planeGeom = new THREE.PlaneGeometry(1, 1);
-    this.coneGeom = new THREE.CylinderGeometry(1, 0.16, 1, 24, 10, true).translate(0, 0.5, 0);
     this.chunkGeom = chunkGeometry();
     this.craterMat = craterMaterial(this.uNow, { instanced: true });
     this.craterDecalMat = craterMaterial(this.uNow, { instanced: false });
-    this.ventMat = ventMaterial(this.uNow, this.uTime);
+    this.ventMat = ventMaterial();
     this.sparkMat = sparkMaterial(this.uNow);
     this.smokeMat = smokeMaterial(this.uNow);
     this.debrisMat = debrisMaterial(this.uNow);
@@ -1849,11 +2049,7 @@ export class DamageFX {
     cdg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2));
     cdg.setAttribute('aCrater', new THREE.BufferAttribute(new Float32Array(12), 4));
     warm.add(new THREE.Mesh(cdg, this.craterDecalMat));
-    const vg = new THREE.InstancedBufferGeometry();
-    vg.index = this.coneGeom.index;
-    for (const k of ['position', 'normal', 'uv']) vg.setAttribute(k, this.coneGeom.attributes[k]);
-    vg.setAttribute('aVent', new THREE.InstancedBufferAttribute(new Float32Array(4), 4));
-    vg.setAttribute('aVent2', new THREE.InstancedBufferAttribute(new Float32Array(4), 4));
+    const vg = ventGeometry(1);
     warm.add(new THREE.InstancedMesh(vg, this.ventMat, 1));
     const sg = new THREE.BufferGeometry();
     sg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
@@ -1863,6 +2059,7 @@ export class DamageFX {
     warm.add(new THREE.Mesh(billboardGeometry(1, ['aS0', 'aS1', 'aS2']), this.smokeMat));
     warm.add(new THREE.Mesh(this.planeGeom, this.edgeMat));
     this._warmWear = createWearMaterial(new HullWear(warm).uniforms);
+    this.planeGeom.setAttribute('aConduct', new THREE.BufferAttribute(new Uint8Array(this.planeGeom.attributes.position.count), 1, true));
     warm.add(new THREE.Mesh(this.planeGeom, this._warmWear));
     const ag = new THREE.BufferGeometry();
     ag.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
@@ -1885,7 +2082,7 @@ export class DamageFX {
       for (const m of this.timeline.marks) if (m._res) cache.set(this._markKey(m), { res: m._res, group: m._resGroup });
     }
     const impactTime = (e) => visualImpactTime(loader, e);
-    const rec = { events: loader.events || [], sim_trace: loader.simTrace || [] };
+    const rec = { events: loader.events || [], sim_trace: loader.simTrace || [], ships: loader.ships };
     this.timeline = buildDamageTimeline(rec, { impactTime });
     for (const m of this.timeline.marks) {
       const c = cache.get(this._markKey(m));
@@ -1985,7 +2182,7 @@ export class DamageFX {
     const axis = new THREE.Vector3();
     const count = Math.min(SPALL_BLOCK, m.debris);
     const spread = m.kind === 'torpedo' ? 0.9 : 0.7;
-    const speedK = W * (m.kind === 'torpedo' ? 1.3 : m.kind === 'secondary' ? 1.1 : 0.8) * (0.7 + 0.35 * m.severity);
+    const speedK = W * (m.kind === 'torpedo' ? 1.3 : 0.8) * (0.7 + 0.35 * m.severity);
     for (let i = 0; i < SPALL_BLOCK; i++) {
       const idx = b * SPALL_BLOCK + i;
       if (i >= count) { this.spall.hide(idx); continue; }
@@ -2031,8 +2228,8 @@ export class DamageFX {
 
   /**
    * Blasts anchored to their recorded times: weapon strikes (on the hull
-   * at the mark's crater, carried with the struck ship), death-spiral
-   * secondaries and mount cook-offs. A backward seek clears them and they
+   * at the mark's crater, carried with the struck ship) and recorded
+   * cook-offs. A backward seek clears them and they
    * respawn mid-life from the same times.
    */
   _updateBlasts(now) {
@@ -2061,7 +2258,7 @@ export class DamageFX {
         P.addScaledVector(N, v.W * 0.05);
         this.sm._spawnBlast({
           position: P, anchor, shipId: m.shipId, dir: N, kind: m.blast, category: 'damage', spawnTime: m.t,
-          scale: v.W * (m.blast === 'secondary' ? 0.45 : m.blast === 'cookoff' ? 0.62 : 0.7), baseVel
+          scale: v.W * 0.62, baseVel
         });
         continue;
       }
@@ -2147,7 +2344,7 @@ export class DamageFX {
     const sd = this.timeline?.ships.get(shipId);
     const g = this.sm.ships.get(shipId);
     if (!sd || !g) return null;
-    const w = hullWearAt(this.timeline, shipId, t);
+    const w = hullWearAt(this.timeline, shipId, t, null, {}, this.sm.deathInfo?.[shipId]);
     const v = this.views.get(shipId);
     w.skin = v && v.group === g && v.wear ? v.wear : new HullWear(g, sd.seed);
     return w;
@@ -2198,7 +2395,6 @@ export class DamageFX {
       this._warm = null;
     }
     this.uNow.value = now;
-    this.uTime.value = this.sm.elapsed || 0;
     if (!this.timeline) return;
     if (now < this.lastNow - 1e-4) {
       // scrubbed backward: blasts respawn from their recorded times
@@ -2233,7 +2429,7 @@ export class DamageFX {
     this.spall.dispose();
     if (this._warm) { this.scene.remove(this._warm); this._warm = null; }
     for (const m of [this.craterMat, this.craterDecalMat, this.ventMat, this.sparkMat, this.smokeMat, this.debrisMat, this.edgeMat, this.probe.material, this._warmWear]) m.dispose();
-    for (const g of [this.planeGeom, this.coneGeom, this.chunkGeom]) g.dispose();
+    for (const g of [this.planeGeom, this.chunkGeom]) g.dispose();
     if (this.scene.userData.damageFX === this) delete this.scene.userData.damageFX;
     this.timeline = null;
   }
@@ -2261,7 +2457,7 @@ export class DamageFX {
  * cuts: the reactor end is shredded into small chunks (buildDebrisChunks),
  * the rest breaks into one or two large sections that keep their shape.
  * `wear` (DamageFX.wearAt at the detonation) carries the hulk's stripped
- * armour, soot and reactor cracks onto each section (HullWear.sectionSkin),
+ * armour, soot and reactor heat onto each section (HullWear.sectionSkin),
  * so a beaten hull does not snap back to clean livery when it breaks up.
  * @returns {null | {sections: [{mesh, center, cutLo, cutHi, overlay, wear}], shards: [{mesh, center, size}]}}
  */

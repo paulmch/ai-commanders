@@ -474,7 +474,9 @@ export class HeatFX {
 
     // Hull: shimmer above ~90 %, warning pulse above 100 %
     const h = tl?.hasHeat ? heatAt(tl, t) : (typeof state.heat === 'number' ? state.heat : NaN);
-    const look = hullHeatLook(h, t, this.melt, this._look);
+    // During a failure the wear skin resolves the hot plates right over
+    // the core. Keep the radiator telemetry, retire the broad warning wash.
+    const look = hullHeatLook(state.dying ? 0 : h, t, this.melt, this._look);
     let ov = this.overlays.get(ship);
     if (look.level > 0.004 && !ov) ov = this._overlay(ship);
     if (ov) {

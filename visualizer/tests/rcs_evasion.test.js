@@ -111,8 +111,18 @@ function cells(p, a, b) {
     const trims = [];
     for (let k = 0; k < p.jetCount; k++) {
       if (pl.on[k] <= 0) continue;
-      if (p.roles[k] === ROLE_RADIAL && pl.level[k] >= JINK.kickLevel && pl.on[k] >= JINK.kick) kick = true;
-      if (p.roles[k] === ROLE_SIDE) trims.push(k);
+      if (p.roles[k] === ROLE_RADIAL && pl.on[k] >= JINK.kick) {
+        // Measure the impulse along this line, including the share the
+        // two parallel side valves take on an attitude command.
+        const [,, z] = p.mounts[k].pos, [x, y] = p.mounts[k].dir;
+        let level = pl.level[k];
+        if (!pl.trim) for (const i of pl.active) {
+          const m = p.mounts[i];
+          if (p.roles[i] === ROLE_SIDE && m.pos[2] === z && m.dir[0] === x && m.dir[1] === y) level += pl.level[i];
+        }
+        if (level >= JINK.kickLevel) kick = true;
+      }
+      if (p.roles[k] === ROLE_SIDE && pl.trim) trims.push(k);
     }
     out.push({ t: p.cellStart(c), kick, trims, plan: pl });
   }

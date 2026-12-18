@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
   buildDamageTimeline, impactPreset, impactScale, craterHeat, buildWrecks, wrecksAt, armorStateAt,
-  detonationTime, reactorPulse, reactorPulseRate, lastHitAt, GRAZE_DEG, crackSpread, hullWearAt
+  detonationTime, reactorFailureAt, reactorPulseRate, lastHitAt, GRAZE_DEG, hullWearAt
 } from '../src/DamageTimeline.js';
 import { strikeSpallDir, DamageFX, breakHull } from '../src/render/DamageFX.js';
 import { shipStateAt, localBasis } from '../src/DamageTimeline.js';
@@ -17,7 +17,9 @@ import { selectEngagements, ENGAGE_HOT_S, SHOT_MEMORY_S } from '../src/render/Ta
 import { factionSeed } from '../src/render/WeaponBatches.js';
 import { threatLabel, detonationLabel, hitFlash, THREAT_IMMINENT_S } from '../src/ContactOverlay.js';
 import { torchCough } from '../src/render/Torch.js';
-import { wearSectionWeights, HullWear, sectionCrackGlow } from '../src/render/HullWear.js';
+import { HULL_CLASSES, assembleHull, hullSize } from '../src/render/Hulls.js';
+import { SceneManager } from '../src/SceneManager.js';
+import { wearSectionWeights, HullWear } from '../src/render/HullWear.js';
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 
@@ -196,19 +198,41 @@ test('armour fractions per section, countdown and last hit are pure functions of
   assert.ok(lastHitAt(sd, 12) >= 9);
 });
 
-test('the reactor pulse quickens toward detonation and is scrub-exact', () => {
+test('the warning indicator quickens toward detonation', () => {
   assert.ok(reactorPulseRate(0) > reactorPulseRate(5));
   assert.ok(reactorPulseRate(5) > reactorPulseRate(25));
-  assert.equal(reactorPulse(-1), 0);
-  assert.equal(reactorPulse(Infinity), 0);
-  for (const t of [0, 0.3, 4, 19.7]) {
-    const v = reactorPulse(t);
-    assert.ok(v >= 0 && v <= 1, `${v}`);
-    assert.equal(reactorPulse(t), v);
+});
+
+test('thermal front widens right up to detonation for short, long, live and drift fuses', () => {
+  for (const [sd, death, end] of [
+    [{ dyingStart: 10, deathTime: 10.7 }, null, 10.7],
+    [{ dyingStart: 10, deathTime: 90 }, null, 90],
+    [{ dyingStart: 10, deathTime: null, dyingEvent: { t: 9, fuse: 12 } }, null, 21],
+    [{ dyingStart: null, deathTime: 10 }, { time: 10 }, 15]
+  ]) {
+    const sample = t => reactorFailureAt(sd, t, death);
+    const cold = sample(9.99);
+    assert.deepEqual(cold, { age: 0, progress: 0, reach: 0, heat: 0 });
+    let last = cold;
+    for (let i = 0; i < 100; i++) {
+      const now = 10 + (end - 10) * i / 100;
+      const w = sample(now);
+      near(w.progress, i / 100);
+      assert.ok(w.reach > last.reach && w.reach < 0.151);
+      assert.ok(w.heat > last.heat && w.heat <= 1);
+      last = w;
+    }
+    assert.ok(last.heat > 0.95 && last.reach > 0.14);
+    assert.deepEqual(sample(end), cold);
+    assert.deepEqual(sample(10 + (end - 10) * 99 / 100), last);
   }
-  // brighter on average near the end
-  const mean = (a, b) => { let s = 0; for (let i = 0; i < 400; i++) s += reactorPulse(a + (b - a) * i / 400); return s / 400; };
-  assert.ok(mean(0, 2) > mean(20, 22));
+  assert.equal(reactorFailureAt({}, 9, { time: 10, reactorCause: true }).heat, 0);
+  assert.equal(reactorFailureAt({}, 10, { time: 10, reactorCause: true }).heat, 0);
+  for (const t of [NaN, Infinity, -Infinity, 0, 37, 100000]) {
+    const w = reactorFailureAt({ dyingStart: 3, deathTime: null }, t);
+    assert.ok(Object.values(w).every(Number.isFinite));
+    assert.ok(w.heat < 1 && w.reach < 0.15);
+  }
 });
 
 // DamageFX without a renderer: just enough state to resolve marks on a hull
@@ -226,7 +250,7 @@ function stubFx(rec, groups) {
   const fx = Object.create(DamageFX.prototype);
   Object.assign(fx, {
     sm, scene, SCALE: 0.001, views: new Map(), shipIds: [], blastSpawned: new Set(),
-    planeGeom: new THREE.PlaneGeometry(1, 1), coneGeom: new THREE.CylinderGeometry(1, 0.16, 1, 8, 1, true),
+    planeGeom: new THREE.PlaneGeometry(1, 1),
     craterMat: new THREE.MeshBasicMaterial(), ventMat: new THREE.MeshBasicMaterial(),
     raycaster: new THREE.Raycaster(), probe: new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })),
     _cands: [], _hits: [], _st: { pos: [0, 0, 0], vel: [0, 0, 0], fwd: [0, 0, 1], hull: 1, dying: false, destroyed: false },
@@ -236,6 +260,107 @@ function stubFx(rec, groups) {
   fx.probe.updateMatrixWorld();
   return { fx, blasts };
 }
+
+test('all hull classes open their coolant ports on the heated skin, in order, and rewind cleanly', () => {
+  for (const type of HULL_CLASSES) {
+    const size = hullSize(type);
+    const kit = assembleHull(type, size, SceneManager.prototype.getEngineConfig.call(null, type, size), 1234);
+    const g = new THREE.Group();
+    g.userData = { size, parts: kit.parts, reactorPos: kit.reactorPos };
+    const { fx } = stubFx(fleetRecording(), new Map([['beta_1', g]]));
+    const view = fx.view('beta_1');
+    const rz = kit.reactorPos.z;
+    let px = 1;
+    fx.sm.fxCtx = { pixelsPerKm: () => px / size.width };
+    const phase = t => reactorFailureAt(view.sd, t);
+    view._updateReactorVents(phase(32));
+    assert.equal(view.reactorVents, undefined, 'no allocation for a tiny contact');
+    px = 110;
+    const counts = [];
+    for (const t of [25.65, 27.8, 30, 32.95]) {
+      const w = phase(t);
+      view._updateReactorVents(w);
+      const mesh = view.reactorVents;
+      assert.ok(mesh.visible && mesh.parent === g, type);
+      counts.push(mesh.count);
+      for (let k = 0; k < mesh.count; k++) {
+        const m = new THREE.Matrix4();
+        mesh.getMatrixAt(k, m);
+        const point = new THREE.Vector3().setFromMatrixPosition(m);
+        const dir = new THREE.Vector3().setFromMatrixColumn(m, 1).normalize();
+        const radial = point.clone().setZ(0).normalize();
+        assert.ok(Math.abs(point.z - rz) < w.reach * size.length, type + ' within the hot band');
+        assert.ok(dir.dot(radial) > 0, type + ' outwards');
+        const block = view._cast(point, dir);
+        assert.ok(!block || block.p.distanceTo(point) > size.width * 0.99, type + ' clear path');
+        // Compare with a fresh cast from outside the hull at this station.
+        const hit = view._cast(point.clone().addScaledVector(radial, 0.02 * size.width), radial.negate());
+        assert.ok(hit && point.distanceTo(hit.p) < size.width * 0.01, type + ' on the surface');
+        const flow = mesh.geometry.attributes.aFlow.getY(k);
+        assert.ok(flow > 0 && flow <= w.heat + 1e-6);
+      }
+    }
+    assert.ok(counts[0] === 1 && counts.slice(1).every((n, i) => n > counts[i]), type + ' ' + counts);
+    const mesh = view.reactorVents, flow = mesh.geometry.attributes.aFlow;
+    const full = flow.array.slice();
+    view._updateReactorVents(phase(33));
+    assert.equal(mesh.visible, false);
+    view._updateReactorVents(phase(25.65));
+    assert.equal(mesh.count, 1);
+    view._updateReactorVents(phase(32.95));
+    assert.deepEqual(flow.array, full);
+    view._updateReactorVents(phase(24));
+    assert.equal(mesh.visible, false);
+    view.dispose();
+    assert.equal(mesh.parent, null);
+  }
+});
+
+test('vent batches shrink with distance and age, skip sealed slots and rebuild on rewind', () => {
+  const events = Array.from({ length: 60 }, (_, i) => ({
+    timestamp: i + 1, ship_id: 'beta_1', event_type: 'hit',
+    data: { projectile_id: 'p' + i, hit_location: 'nose', penetrated: true, vent_kind: 'fuel',
+      vent_size: 0.6, vent_tau_s: 0.7, vent_local_dir: [0, 0, -1] }
+  }));
+  const { fx } = stubFx({ events }, new Map([['beta_1', boxShip(8, 2)]]));
+  let pixels = 40;
+  fx.sm.fxCtx = { pixelsPerKm: () => pixels };
+  fx.sm.gfx = { mobile: true };
+  const view = fx.view('beta_1');
+  const mesh = view.vents;
+  function draw(t) {
+    view._rewind(t);
+    view.resolveUpTo(t);
+    view._updateVents(t);
+    return {
+      count: mesh.count, visible: mesh.visible, indices: mesh.geometry.drawRange.count,
+      matrix: mesh.instanceMatrix.array.slice(0, mesh.count * 16),
+      props: view.ventAttr.array.slice(0, mesh.count * 3),
+      flow: view.flowAttr.array.slice(0, mesh.count * 2)
+    };
+  }
+  assert.equal(draw(0.9).visible, false);
+  const first = draw(1.2);
+  assert.equal(first.count, 1);
+  assert.ok(first.flow[1] > 0);
+  const normal = view.ventSlots[0].res.n;
+  const axis = new THREE.Vector3().fromArray(first.matrix, 4).normalize();
+  assert.ok(axis.dot(normal) >= 0.19, 'a backward telemetry vector cannot vent inside the hull');
+  assert.equal(draw(2.2).count, 2);
+  assert.equal(draw(49.2).count, 2);
+  assert.equal(draw(60.2).count, 2);
+  const mist = draw(60.93).indices;
+  assert.equal(draw(61.8).count, 1);
+  assert.ok(mesh.geometry.drawRange.count < mist && mist < first.indices);
+  assert.equal(draw(63).visible, false);
+  assert.deepEqual(draw(1.2), first);
+  pixels = 8;
+  assert.equal(draw(1.2).indices, mist);
+  pixels = 0.1;
+  assert.equal(draw(1.2).visible, false);
+  pixels = 40;
+  assert.deepEqual(draw(1.2), first);
+});
 
 test('strike blasts sit on the drawn hull at the crater and ride with the struck ship', () => {
   const L = 8, W = 2;
@@ -520,37 +645,33 @@ function wornShip(L, W) {
 }
 const seedNoise = (w) => { w.uniforms.uWearNoise.value ||= new THREE.Texture(); return w; };
 
-test('crack spread is finite with no fuse; the wear inputs follow the timeline', () => {
-  assert.equal(crackSpread(Infinity), 0.25);
-  assert.equal(crackSpread(NaN), 0.25);
-  near(crackSpread(0), 1.85);
-  near(crackSpread(5), 1.05);
-  assert.ok(crackSpread(1) > crackSpread(10));
+test('a dying hull carries the recorded armour and local heat until breakup', () => {
   const tl = buildDamageTimeline(fleetRecording());
-  const hurt = hullWearAt(tl, 'beta_1', 15);          // armour stripped, not dying
+  const hurt = hullWearAt(tl, 'beta_1', 15);
   near(hurt.armor.lateral, 0.25);
-  assert.equal(hurt.glow, 0);
-  assert.equal(hurt.spread, 0.25);
-  const dying = hullWearAt(tl, 'beta_1', 30);         // death spiral, detonates at 33
-  assert.equal(dying.soot, 0.85);
-  near(dying.spread, crackSpread(3));
-  assert.ok(dying.glow > 0 && dying.glow <= 1);
+  assert.equal(hurt.heat, 0);
+  assert.equal(hurt.reach, 0);
+  const dying = hullWearAt(tl, 'beta_1', 30);
+  near(dying.progress, 5 / 8);
+  assert.ok(dying.reach > 0.08 && dying.reach < 0.15);
+  assert.ok(dying.heat > 0 && dying.heat <= 1);
   for (const w of [hurt, dying, hullWearAt(tl, 'alpha_1', 30)]) {
-    for (const v of [w.soot, w.glow, w.spread, w.armor.nose, w.armor.lateral, w.armor.tail]) assert.ok(Number.isFinite(v));
+    for (const v of [w.soot, w.heat, w.reach, w.armor.nose, w.armor.lateral, w.armor.tail]) assert.ok(Number.isFinite(v));
   }
 });
 
 test('HullWear uniforms stay finite for damaged, dying and garbage inputs', () => {
   const w = seedNoise(new HullWear(wornShip(8, 2), 11));
-  assert.equal(w.update({ nose: 1, lateral: 0.25, tail: 1 }, 0.2, 0, crackSpread(Infinity)), true);
+  assert.equal(w.update({ nose: 1, lateral: 0.25, tail: 1 }, 0.2, 0, 0), true);
   finiteUniforms(w);
   near(w.uniforms.uLoss.value.y, 0.75);
-  w.update({ nose: 0.5, lateral: 0.1, tail: 0.9 }, 0.85, reactorPulse(2), crackSpread(2));
+  w.update({ nose: 0.5, lateral: 0.1, tail: 0.9 }, 0.85, 0.7, 0.125);
   finiteUniforms(w);
-  // the pre-fix call: 0.25 + 1.6 * (1 - Infinity / Infinity) is NaN
-  w.update({ nose: NaN, lateral: undefined, tail: Infinity }, NaN, Infinity, 0.25 + 1.6 * (1 - Infinity / Infinity));
+  near(w.uniforms.uReach.value, 1);
+  near(w.uniforms.uHeat.value, 0.7);
+  w.update({ nose: NaN, lateral: undefined, tail: Infinity }, NaN, Infinity, NaN);
   finiteUniforms(w);
-  assert.equal(w.uniforms.uSpread.value, 0.3);
+  assert.equal(w.uniforms.uReach.value, 0);
   // nothing to show: hidden, still finite
   assert.equal(w.update({ nose: 1, lateral: 1, tail: 1 }, 0, 0, 0.25), false);
   assert.equal(w.mesh.visible, false);
@@ -587,7 +708,7 @@ test('torn sections carry the hulk\'s wear instead of clean livery', () => {
   const { fx } = stubFx(rec, new Map([['beta_1', g]]));
   seedNoise(fx.view('beta_1').wear);
   const wear = fx.wearAt('beta_1', 32.95);
-  assert.equal(wear.soot, 0.85);
+  assert.ok(wear.soot > 0);
   near(wear.armor.lateral, 0.25);
   assert.equal(wear.skin, fx.view('beta_1').wear);
   const partsBefore = g.userData.parts.map(p => p.geom.attributes.position.array.slice());
@@ -601,10 +722,11 @@ test('torn sections carry the hulk\'s wear instead of clean livery', () => {
     const u = sec.wear.userData.uniforms;
     near(u.uOrigin.value.distanceTo(sec.center), 0);
     near(u.uLoss.value.y, 0.75);
-    assert.equal(u.uSoot.value, 0.85);
-    assert.equal(u.uGlow.value, 0, 'the reactor has gone: no pulsing glow');
-    assert.ok(u.uSeam.value > 0, 'cracks stay as dark seams');
-    near(u.uSpread.value, wear.spread);
+    near(u.uSoot.value, wear.soot);
+    near(u.uHeat.value, wear.heat);
+    near(u.uReach.value, wear.reach * 8);
+    near(u.uReactorZ.value, -2.4);
+    near(sec.wear.userData.heat, wear.heat);
     assert.equal(u.uWearNoise.value, wear.skin.uniforms.uWearNoise.value, 'shared noise, not a re-uploaded clone');
     assert.notEqual(u.uLoss.value, wear.skin.uniforms.uLoss.value);
     // noise stays in ship-local coordinates: the skin is offset by the section centroid
@@ -614,10 +736,6 @@ test('torn sections carry the hulk\'s wear instead of clean livery', () => {
   }
   // the hull kit's own geometry is untouched
   g.userData.parts.forEach((p, i) => assert.deepEqual(p.geom.attributes.position.array, partsBefore[i]));
-  // the cracks glow with the section's heat and cool to seams
-  assert.equal(sectionCrackGlow(2.5), 1);
-  assert.ok(sectionCrackGlow(0.3) < 0.2 && sectionCrackGlow(0.3) > 0);
-  assert.equal(sectionCrackGlow(NaN), 0);
   // a pristine hulk carries nothing over
   const clean = breakHull(g, rnd, null, { armor: { nose: 1, lateral: 1, tail: 1 }, soot: 0, skin: fx.view('beta_1').wear });
   for (const sec of clean.sections) assert.equal(sec.wear, null);

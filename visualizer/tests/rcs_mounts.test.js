@@ -5,7 +5,8 @@ import { assembleHull, HULL_CLASSES, RCS_S, fitScale } from '../src/render/Hulls
 import { SceneManager } from '../src/SceneManager.js';
 import {
   jetDims, jetFrames, jetInstanceMatrix, jetClearance, jetRoles, jetTorqueAxes, jetTrimTable,
-  jetDemands, jetTrims, JET_ROOT, ROLE_RADIAL, ROLE_SIDE, ROLE_BLOCKED
+  jetDemands, jetTrims, JET_ROOT, ROLE_RADIAL, ROLE_SIDE, ROLE_AXIAL, ROLE_BLOCKED,
+  MODE_RCS, RCS_TIMING, RcsPlanner, buildShipKinematics
 } from '../src/render/Rcs.js';
 
 // Displayed hull sizes (SceneManager.createShip baseSizes x 8)
@@ -80,9 +81,8 @@ for (const type of Object.keys(BASE)) {
   test(`${type}: every nozzle that fires has a clear run for its whole plume`, () => {
     const { kit, dims, free, roles } = hullOf(type);
     const mounts = kit.rcsMounts;
-    const firing = (i) => roles[i] === ROLE_RADIAL || roles[i] === ROLE_SIDE;
     mounts.forEach((m, i) => {
-      if (firing(i)) assert.ok(free[i] >= dims.len, `${type} nozzle ${i} hits the hull at ${free[i]}`);
+      if (roles[i] !== ROLE_BLOCKED) assert.ok(free[i] >= dims.len, `${type} nozzle ${i} hits the hull at ${free[i]}`);
       if (roles[i] === ROLE_BLOCKED) assert.ok(free[i] < dims.len);
     });
     // the attitude couples are never blocked: four radial nozzles per station
@@ -138,3 +138,103 @@ for (const type of Object.keys(BASE)) {
     assert.ok(Math.abs(Q.y) < 0.05 * P.x * Math.abs(mounts[0].pos.z) + 1e-6, `yaw torque ${Q.toArray()}`);
   });
 }
+
+function impulse(mounts, levels, on) {
+  const force = new THREE.Vector3(), torque = new THREE.Vector3();
+  for (const [i, { pos, dir }] of mounts.entries()) {
+    const f = dir.clone().multiplyScalar(-levels[i] * (on ? on[i] : 1));
+    force.add(f);
+    torque.add(pos.clone().cross(f));
+  }
+  return { force, torque };
+}
+
+for (const shipType of HULL_CLASSES) {
+  test(`${shipType}: clear pods share pitch and yaw across mouths and reverse together`, () => {
+    const { kit: { rcsMounts: mounts }, roles } = hullOf(shipType);
+    for (const axis of [0, 1]) {
+      const source = { sample(t, out) {
+        out.alive = true;
+        out.mode = MODE_RCS;
+        out.demand[axis] = t < 10 ? 1 : -1;
+        return out;
+      } };
+      const opts = { shipId: 's', shipType, mounts, source, roles };
+      const p = new RcsPlanner(opts);
+      const solo = new RcsPlanner({ ...opts, roles: roles.map(r => r === ROLE_RADIAL ? r : ROLE_BLOCKED) });
+      const plan = p.plan(8), reference = solo.plan(8);
+      const { force, torque } = impulse(mounts, plan.level, plan.on);
+      const original = impulse(mounts, reference.level, reference.on);
+      close(force.distanceTo(original.force), 0, 1e-6, 'extra translation');
+      assert.ok(torque.getComponent(axis) >= original.torque.getComponent(axis) - 1e-6);
+      assert.ok(torque.getComponent(axis) > 0);
+      assert.ok(plan.active.some(i => roles[i] === ROLE_SIDE));
+      assert.ok(plan.active.some(i => i % 5 === 0 && (plan.on[i + 1] || plan.on[i + 2])));
+      const t0 = p.cellStart(20);
+      for (let j = -20; j <= 20; j++) {
+        const levels = p.sampleJets(t0 + j / 60);
+        for (let i = 0; i < mounts.length; i++) {
+          if (roles[i] === ROLE_BLOCKED) assert.equal(levels[i], 0);
+          if (i % 5) continue;
+          assert.ok(!levels[i + 1] || !levels[i + 2], 'opposing side jets');
+          assert.ok(!levels[i + 3] || !levels[i + 4], 'opposing axial jets');
+        }
+      }
+    }
+  });
+}
+
+const traceFor = state => Array.from({ length: 19 }, (_, t) => ({
+  t, ships: { s: { fwd: [0, 0, 1], turn: null, ...state(t) } }
+}));
+
+test('a roll with a steady nose fires a pure couple in the recorded sense', () => {
+  const { kit: { rcsMounts: mounts }, roles } = hullOf('destroyer');
+  for (const sign of [-1, 1]) {
+    const trace = traceFor(t => {
+      const a = sign * 0.0007 * t * t;
+      return { up: [-Math.sin(a), Math.cos(a), 0] };
+    });
+    const p = new RcsPlanner({ shipId: 's', shipType: 'destroyer', mounts, roles, trace });
+    const plan = p.plan(14);
+    assert.ok(plan.active.length >= 4 && plan.active.every(i => roles[i] === ROLE_SIDE));
+    assert.ok(plan.active.every(i => plan.on[i] < RCS_TIMING.cell - 2 * RCS_TIMING.decay));
+    const { force, torque } = impulse(mounts, plan.level, plan.on);
+    close(force.length(), 0, 1e-6);
+    close(Math.hypot(torque.x, torque.y), 0, 1e-6);
+    assert.ok(sign * torque.z > 0);
+  }
+});
+
+test('constant roll rate coasts without any roll torque', () => {
+  const trace = traceFor(t => ({ up: [-Math.sin(t * 0.04), Math.cos(t * 0.04), 0] }));
+  const { roll } = buildShipKinematics(trace, 's', 'destroyer');
+  assert.ok(roll.every(r => !r));
+});
+
+test('pitching through the pole or missing a dorsal vector never fakes a roll', () => {
+  const trace = traceFor(t => {
+    const a = 1.12 + 0.01 * t * t;
+    return { fwd: [0, Math.sin(a), Math.cos(a)], up: t === 10 ? null : [0, Math.cos(a), -Math.sin(a)] };
+  });
+  assert.ok(buildShipKinematics(trace, 's', 'destroyer').roll.every(r => !r));
+});
+
+test('axial jets pulse at the recorded drive edges, stop on death and rewind exactly', () => {
+  const { kit: { rcsMounts: mounts }, roles } = hullOf('destroyer');
+  const trace = traceFor(t => ({ thrust: t >= 3 && t < 9 || t === 14 ? 1 : 0, dying: t > 14 }));
+  trace[15].t = 14.15;
+  const p = new RcsPlanner({ shipId: 's', shipType: 'destroyer', mounts, roles, trace });
+  const axial = t => p.sampleJets(t).map((v, i) => roles[i] === ROLE_AXIAL ? v : 0);
+  for (const t of [3, 9, 14]) {
+    assert.ok(!axial(t - 0.01).some(Boolean));
+    const levels = axial(t + 0.08);
+    const { force, torque } = impulse(mounts, levels);
+    close(torque.length(), 0, 1e-6);
+    assert.ok((t === 9 ? -1 : 1) * force.z > 0);
+    assert.ok(!axial(t + 0.85).some(v => v > 0.001));
+    for (let i = 0; i < 60; i++) p.plan(100 + i);
+    assert.deepEqual(axial(t + 0.08), levels);
+  }
+  assert.ok(!p.sampleJets(14.16).some(Boolean));
+});
