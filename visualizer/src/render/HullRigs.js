@@ -6,6 +6,7 @@ import { arcsFor, clampToArc, slewDir, slewProgress, mountAngles, mountDir, turA
 import { GUN_DEPRESSION_DEG, PD_DEPRESSION_DEG } from './MountLimits.js';
 import HULL_MOUNTS from './hullMountsData.js';
 import { TUBE_MAGAZINE } from '../FittingsIndex.js';
+import { contactTimes } from '../DamageTimeline.js';
 
 /**
  * Per-frame hull animation driven by the recording, all on BATTLE time so
@@ -53,6 +54,7 @@ export function shipEventIndex(events) {
   const losses = new Map();
   const push = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
   const barrels = assignBarrels(events);
+  const contact = contactTimes(events);
   for (const e of events || []) {
     if (e.event_type === 'shot_fired') {
       push(shots, e.ship_id, { t: e.timestamp, target: e.data?.target_id, slot: e.data?.weapon_slot, barrel: barrels.get(e) ?? 0 });
@@ -61,14 +63,15 @@ export function shipEventIndex(events) {
         mount: e.data?.mount ?? null, round: Number.isInteger(e.data?.round) ? e.data.round : null });
     } else if (e.event_type === 'mount_damaged' && e.data?.kind === 'launcher' && e.data.destroyed && e.data.torpedoes_lost > 0) {
       // a wrecked tube loses the rounds still on it (the HUD count drops with it)
-      push(losses, e.ship_id, { t: e.timestamp, mount: e.data.slot ?? null, count: e.data.torpedoes_lost, all: true });
+      push(losses, e.ship_id, { t: contact(e), mount: e.data.slot ?? null, count: e.data.torpedoes_lost, all: true });
     } else if (e.event_type === 'magazine_cookoff' && e.data?.torpedoes_lost > 0) {
+      const t = contact(e);
       let count = e.data.torpedoes_lost;
       for (const [mount, rounds] of Object.entries(e.data.lost_rounds_by_mount || {})) {
-        push(losses, e.ship_id, { t: e.timestamp, mount, rounds });
+        push(losses, e.ship_id, { t, mount, rounds });
         count -= rounds.length;
       }
-      if (count > 0) push(losses, e.ship_id, { t: e.timestamp, mount: null, count, all: false });
+      if (count > 0) push(losses, e.ship_id, { t, mount: null, count, all: false });
     }
   }
   for (const m of [shots, launches, losses]) for (const a of m.values()) a.sort((x, y) => x.t - y.t);

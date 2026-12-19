@@ -117,9 +117,11 @@ Each of the nine hull classes has its own design, drawn to scale in faction live
 
 [Watch all four coilgun classes fire up close](docs/images/readme/coilgun-charge.mp4). A blue pulse travels down the barrel and lights the inside of the bore just before the slug leaves. On twin turrets you can tell which barrel will recoil. To see the sequence in the viewer, follow TIS Broadside in **Coilgun duel** and slow playback as you approach T+41 s.
 
+[Compare the engine bells and two impacts in Opus vs. Sol](docs/images/readme/first-contact.mp4). The exhaust starts at each open rim. Watch which side of the rolling ship lights up as the torpedoes arrive from above. In a [slow-motion bow strike](docs/images/readme/torpedo-strike.mp4), a torpedo hits at 14.98 km/s and two magazines ignite a quarter of a second later.
+
 [Watch the RCS jets switch and the bow vent twice](docs/images/readme/rcs-and-breaches.mp4). A pod can fire up to three of its five nozzles together. Side jets handle roll and share turns with the outward jets. Fore and aft jets pulse during hard turns and when the main drive starts or stops. Nozzles facing an obstruction stay dark.
 
-Follow OCS Falchion in **Mixed fleet battle**. The [first bow hit at T+88 s](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_2&t=86) throws a cloud of cold vapor ahead of the ship. The stream narrows as bulkheads close. The [next hit at T+155 s](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_2&t=153) opens the same damaged section and releases very little air. The viewer estimates the remaining air separately for the bow, middle and stern. The recorded motion and battle outcome stay unchanged.
+Follow OCS Falchion in **Mixed fleet battle**. The [first bow hit at T+88 s](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_2&t=86) sends a fan of cold vapor and ice ahead of the ship. The vapor fades as it spreads, and less air escapes as the bulkheads close. The [next hit at T+155 s](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_2&t=153) opens the same damaged section and releases very little air. The viewer estimates the remaining air separately for the bow, middle and stern. The recorded motion and battle outcome stay unchanged.
 
 ![Nine hull classes in two facing columns, blue-grey alpha ships on the left and rust-orange beta ships on the right, from siege dreadnought down to corvette](docs/images/readme/hull-lineup.png)
 
@@ -227,9 +229,9 @@ Select any ship in the viewer to inspect its live **interactive 3D Armor & Inter
 
 *Tactical slow-motion (0.40×): three hypervelocity magnetic slugs streak past `OCS Bastion` under active burn before a heavy battery hit and a 4.3 GJ spinal round slam into its sunlit `port_aft` flank ([MP4](docs/images/readme/clip-coilgun-barrage.mp4)).*
 
-![Two jets of vapor burst through the underside of a battleship, then narrow as the ship turns](docs/images/readme/clip-impact-breach.gif)
+![A pale fan of vapor disperses beneath a battleship while a narrow blue jet continues to stream from the hull](docs/images/readme/clip-impact-breach.gif)
 
-*The first burst from OCS Sovereign’s ventral breaches quickly tapers off. The reactor is just starting to heat the stern ([MP4](docs/images/readme/clip-impact-breach.mp4)).*
+*Air and fuel escape through two breaches under OCS Sovereign. The air disperses first. The blue fuel spray continues as the stern begins to heat up ([MP4](docs/images/readme/clip-impact-breach.mp4)).*
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/readme/reactor-breach.jpg">

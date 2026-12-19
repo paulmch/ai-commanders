@@ -104,18 +104,18 @@ export const SHIP_SILHOUETTES = {
     engineGlow: { x: 13, y: 40, width: 9, height: 12 }
   },
 
-  // Battleship - broad armoured slab, wide flat chisel, heavy batteries
+  // Battleship - the midship heavy battery fires over the forward one
   battleship: {
-    body: "M105,37.8 L105,42.2 L92,49 L84,49 L84,50.5 L34,50.5 L34,49 L26,49 L26,48 L14,48 L14,32 L26,32 L26,31 L34,31 L34,29.5 L84,29.5 L84,31 L92,31 Z",
+    body: "M105,37.8 L105,42.2 L92,49 L84,49 L84,50.5 L73,50.5 L71,54 L64,54 L62,50.5 L34,50.5 L34,49 L26,49 L26,48 L14,48 L14,32 L26,32 L26,31 L34,31 L34,29.5 L41,29.5 L53,25.5 L54,23 L64,23 L67,29.5 L84,29.5 L84,31 L92,31 Z",
     nose: "M105,37.8 L105,42.2 L92,49 L92,31 Z",
-    lateral: "M92,31 L84,31 L84,29.5 L34,29.5 L34,31 L26,31 L26,49 L34,49 L34,50.5 L84,50.5 L84,49 L92,49 Z",
+    lateral: "M92,31 L84,31 L84,29.5 L67,29.5 L64,23 L54,23 L53,25.5 L41,29.5 L34,29.5 L34,31 L26,31 L26,49 L34,49 L34,50.5 L62,50.5 L64,54 L71,54 L73,50.5 L84,50.5 L84,49 L92,49 Z",
     tail: "M26,32 L14,32 L14,48 L26,48 Z",
     hardpoints: [
       { x: 80, y: 51.6, w: 42, h: 2, kind: 'spinal' },     // keel spinal
       { x: 78, y: 27.5, size: 5.5, kind: 'heavy' },        // heavy dorsal fwd
       { x: 78, y: 54.5, size: 5.5, kind: 'heavy' },        // heavy ventral fwd
-      { x: 59, y: 27.5, size: 5.5, kind: 'heavy' },        // heavy mid dorsal
-      { x: 59, y: 54, size: 4.5, kind: 'battery' },        // mid ventral battery
+      { x: 59, y: 20.5, size: 5.5, kind: 'heavy' },        // raised heavy mid dorsal
+      { x: 67.5, y: 56, size: 4.5, kind: 'battery', far: true }, // starboard ventral
       { x: 85, y: 31.5, size: 2.6, kind: 'pd', far: true }, // starboard dorsal shoulder PD
       { x: 83.5, y: 33, size: 3, kind: 'pd' },             // port dorsal shoulder PD
       { x: 37, y: 52.5, size: 3, kind: 'pd' },             // ventral PD aft, raised

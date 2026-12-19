@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildDamageTimeline, ventLife, ventStrength } from '../src/DamageTimeline.js';
+import { FLOW_STEP_S, ventGeometry, writeVentFlow } from '../src/render/VentPlume.js';
 
 const hole = (t, id, fields = {}, ship_id = 's') => ({
   timestamp: t, event_type: 'hit', ship_id,
@@ -32,6 +33,26 @@ test('air snaps open, falls rapidly, seals smoothly and stays sealed', () => {
   assert.equal(s(100), 0);
   assert.equal(m.ventTau, 18.5);
   assert.equal(m.ventSize, 0.75);
+});
+
+test('a wisp keeps the supply it had at launch, even on a direct seek into a fading leak', () => {
+  const air = history([hole(2, 'a')])('a');
+  const tank = history([hole(2, 'b', { vent_kind: 'fuel' })])('b');
+  const geometry = ventGeometry(2, true);
+  const { aFlow } = geometry.attributes;
+  for (const mark of [air, tank]) {
+    writeVentFlow(aFlow, 0, mark, 1);
+    const now = aFlow.getY(0), earlier = aFlow.getZ(0), oldest = aFlow.getW(0);
+    assert.ok(0 < now && now < earlier && earlier < oldest);
+    writeVentFlow(aFlow, 1, mark, 1 - FLOW_STEP_S);
+    assert.equal(aFlow.getY(1), earlier);
+    assert.equal(aFlow.getZ(1), oldest);
+    writeVentFlow(aFlow, 0, mark, 0.1);
+    assert.equal(aFlow.getZ(0), aFlow.getW(0), 'the opening caps pre-impact samples');
+    writeVentFlow(aFlow, 0, mark, 1);
+    assert.equal(aFlow.getW(0), oldest);
+  }
+  geometry.dispose();
 });
 
 test('new holes tap only the air left in the struck section, even from another flank', () => {

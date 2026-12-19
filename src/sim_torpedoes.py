@@ -581,20 +581,12 @@ class _SimTorpedoMixin:
                 torp.position = torp.position + torp.velocity * dt
                 torp.time_since_launch += dt
 
-                # A seeker-killed torpedo is still a multi-tonne mass at km/s.
-                # It cannot steer, so it only strikes when the geometry
-                # happens to work out: the swept-segment closest approach
-                # must pass inside a ship's physical cross-section. This is a
-                # deterministic collision test - no guidance-error Gaussian,
-                # because there is no guidance left to err. Checked against
-                # EVERY ship (not just the original target): a ballistic mass
-                # does not discriminate. Arming is not required for the
-                # collision itself - a dead-electronics penetrator needs no
-                # fuse - but in practice PD disables happen far beyond the
-                # 500 m arming distance, so armed is essentially always True.
+                # No guidance error after a seeker kill. Sweep the entire
+                # coast against each moving hull, retaining the FIRST entry.
+                # A closest pass to the centre can skip a long bow, hit
+                # empty space above the flank or prefer a more distant ship.
                 struck_ship = None
-                struck_cpa_m = float('inf')
-                struck_offset: Optional[Vector3D] = None
+                first_entry = float('inf')
                 # A round still in its launch sequence sits beside its own
                 # rack: it never strikes the hull that launched it.
                 own_id = (torp_flight.source_ship_id if torp.in_launch_sequence
@@ -602,52 +594,12 @@ class _SimTorpedoMixin:
                 for candidate in self.ships.values():
                     if candidate.is_destroyed or candidate.ship_id == own_id:
                         continue
-                    # The ship-update loop already moved candidates to their
-                    # end-of-step positions; roll back for the swept CPA.
-                    cand_vel = self._sweep_velocity(candidate)
-                    cand_pos_t0 = candidate.position - cand_vel * dt
-                    tca_s, cpa_dist = self._calculate_time_to_closest_approach(
-                        disabled_prev_pos, torp.velocity,
-                        cand_pos_t0, cand_vel
-                    )
-                    if tca_s < 0 or tca_s > dt:
-                        continue  # CPA not inside this step's swept segment
-
-                    # Effective radius from the aspect-dependent cross-section
-                    # (same construction as the guided terminal encounter).
-                    cand_geometry = candidate.geometry
-                    if cand_geometry is None:
-                        cand_geometry = ShipGeometry(
-                            length_m=100.0, radius_m=12.5,
-                            nose_cone_length_m=20.0,
-                            engine_section_length_m=20.0,
-                        )
-                    # Aspect from the approach direction in the candidate's
-                    # frame (the bearing the round comes FROM), not from the
-                    # end-of-step position: on the step that holds the CPA
-                    # the round is already past the hull, so that bearing
-                    # made the aspect depend on where in dt the CPA fell.
-                    approach_dir = cand_vel - torp.velocity
-                    if approach_dir.magnitude > 1e-6:
-                        angle_to_forward = math.degrees(
-                            candidate.forward.angle_to(approach_dir.normalized()))
-                    else:
-                        angle_to_forward = 90.0
-                    if angle_to_forward < NOSE_HIT_ANGLE_THRESHOLD:
-                        cross_section = cand_geometry.nose_cross_section_m2
-                    elif angle_to_forward > TAIL_HIT_ANGLE_THRESHOLD:
-                        cross_section = cand_geometry.tail_cross_section_m2
-                    else:
-                        cross_section = cand_geometry.lateral_cross_section_m2
-                    radius_m = math.sqrt(cross_section / math.pi)
-
-                    if cpa_dist <= radius_m and cpa_dist < struck_cpa_m:
+                    cand_pos_t0 = candidate.position - self._sweep_velocity(candidate) * dt
+                    entry = self._moving_cylinder_fraction(
+                        disabled_prev_pos, torp.position, candidate, cand_pos_t0, candidate.position)
+                    if entry is not None and entry < first_entry:
                         struck_ship = candidate
-                        struck_cpa_m = cpa_dist
-                        struck_offset = (
-                            (disabled_prev_pos + torp.velocity * tca_s)
-                            - (cand_pos_t0 + cand_vel * tca_s)
-                        )
+                        first_entry = entry
 
                 # Track closest approach to the original target for metrics.
                 # An orphaned round may have no target object at all (the ship
@@ -674,10 +626,7 @@ class _SimTorpedoMixin:
                     )
 
                 if struck_ship is not None:
-                    # Chance collision: same impact-energy path as a guided hit
-                    self._resolve_torpedo_hit(
-                        torp_flight, struck_ship, rel_offset_world=struck_offset
-                    )
+                    self._torpedo_contact(torp_flight, struck_ship, disabled_prev_pos, dt, first_entry)
                     torpedoes_to_remove.append(torp_flight)
                     continue
 
@@ -804,13 +753,10 @@ class _SimTorpedoMixin:
                 })
 
             # ================================================================
-            # HIT DETECTION - analytic within-step closest approach.
-            # Sampling distance only at tick boundaries understated the true
-            # closest approach by up to closing_speed*dt/2, so fast torpedoes
-            # (>~100 km/s closing) tunneled straight through the target with
-            # no hit roll at all. Compute the analytic CPA over this step's
-            # swept segment exactly like _update_projectiles does.
-            # ================================================================
+            # First hull entry sets the instant of contact. The analytic
+            # closest pass still drives the terminal guidance-error model.
+            # Both use the same relative motion, including a fast pass
+            # whose two endpoints lie completely outside the cylinder.
             current_dist = torp.position.distance_to(target.position)
 
             # The ship-update loop has already moved the target to its
@@ -820,8 +766,9 @@ class _SimTorpedoMixin:
             tca_s, cpa_dist = self._calculate_time_to_closest_approach(
                 prev_pos, torp.velocity, target_pos_t0, sweep_vel
             )
-            # CPA occurs during (or before) this step when tca_s <= dt.
-            cpa_in_step = tca_s <= dt
+            # Once opening, only an actual hull crossing can cause contact.
+            # A past closest pass must never pull a round back into a ship.
+            cpa_in_step = 0 <= tca_s <= dt
             if cpa_in_step and cpa_dist < torp_flight.min_distance_to_target:
                 torp_flight.min_distance_to_target = cpa_dist
 
@@ -829,14 +776,11 @@ class _SimTorpedoMixin:
             if current_dist < torp_flight.min_distance_to_target:
                 torp_flight.min_distance_to_target = current_dist
 
-            # Resolve the terminal encounter on the step in which the closest
-            # approach actually occurs (and we got within the envelope).
-            at_closest_approach = (
-                cpa_in_step and
-                torp_flight.min_distance_to_target < 5_000  # terminal envelope (5 km)
-            )
-
-            if at_closest_approach and torp.armed and torp_flight not in torpedoes_to_remove:
+            # A long ship can be struck a tick before the closest pass.
+            entry = self._moving_cylinder_fraction(
+                prev_pos, torp.position, target, target_pos_t0, target.position)
+            in_envelope = cpa_in_step and torp_flight.min_distance_to_target < 5_000
+            if (entry is not None or in_envelope) and torp.armed:
                 # Calculate hit probability at closest approach
                 closest_dist_m = torp_flight.min_distance_to_target
 
@@ -862,21 +806,15 @@ class _SimTorpedoMixin:
                 else:
                     angle_to_forward = 90.0
 
-                if angle_to_forward < 30:
+                if angle_to_forward < NOSE_HIT_ANGLE_THRESHOLD:
                     cross_section = geometry.nose_cross_section_m2
-                elif angle_to_forward > 150:
+                elif angle_to_forward > TAIL_HIT_ANGLE_THRESHOLD:
                     cross_section = geometry.tail_cross_section_m2
                 else:
                     cross_section = geometry.lateral_cross_section_m2
 
                 # Effective target radius from cross-section
                 target_radius_m = math.sqrt(cross_section / math.pi)
-
-                # Hit probability based on angular size
-                if closest_dist_m > 0:
-                    angular_size = target_radius_m / closest_dist_m
-                else:
-                    angular_size = 1.0
 
                 # Guidance-error model.
                 #
@@ -898,7 +836,8 @@ class _SimTorpedoMixin:
                 # round MORE forgiving (84% vs 13% hit at a 400 m CPA).
                 guidance_sigma_m = 150.0
 
-                miss_distance_m = max(0.0, closest_dist_m - target_radius_m)
+                miss_distance_m = (0.0 if entry is not None
+                                   else max(0.0, closest_dist_m - target_radius_m))
                 if miss_distance_m <= 0.0:
                     hit_probability = 0.98
                 else:
@@ -927,15 +866,11 @@ class _SimTorpedoMixin:
                 hit = roll < hit_probability
 
                 if hit:
-                    # Hit! Resolve damage with exact CPA offset for 3D hit geometry
-                    t_cpa = max(0.0, min(dt, tca_s))
-                    cpa_offset = (
-                        (prev_pos + torp.velocity * t_cpa)
-                        - (target_pos_t0 + sweep_vel * t_cpa)
-                    )
-                    self._resolve_torpedo_hit(
-                        torp_flight, target, rel_offset_world=cpa_offset
-                    )
+                    # A near miss converted by guidance has no geometric
+                    # intersection. Anchor it to the pass, then let the same
+                    # damage ray project it onto the hull.
+                    fraction = entry if entry is not None else max(0.0, tca_s / dt)
+                    self._torpedo_contact(torp_flight, target, prev_pos, dt, fraction)
                     torpedoes_to_remove.append(torp_flight)
                 else:
                     # Miss - log with probability info
@@ -1025,7 +960,6 @@ class _SimTorpedoMixin:
             'reason': 'left_battle',
         })
 
-    @impact_evidence
     def _resolve_radiator_hit(
         self,
         target: ShipCombatState,
@@ -1070,11 +1004,26 @@ class _SimTorpedoMixin:
             self._echo(f"  !!! [{target.ship_id}] RADIATOR HIT: {rad_result.radiator_position} "
                   f"({'DESTROYED' if rad_result.radiator_destroyed else 'damaged'})")
 
+    def _torpedo_contact(
+        self, flight: TorpedoInFlight, target: ShipCombatState,
+        start: Vector3D, dt: float, fraction: float,
+    ) -> None:
+        """Advance the penetrator and struck hull to the same sub-tick instant."""
+        torp = flight.torpedo
+        torp.position = start + (torp.position - start) * fraction
+        center = target.position - self._sweep_velocity(target) * (dt * (1.0 - fraction))
+        self._resolve_torpedo_hit(
+            flight, target, rel_offset_world=torp.position - center,
+            impact_time_s=self.current_time + fraction * dt,
+        )
+
+    @impact_evidence
     def _resolve_torpedo_hit(
         self,
         torp_flight: TorpedoInFlight,
         target: ShipCombatState,
         rel_offset_world: Optional[Vector3D] = None,
+        impact_time_s: Optional[float] = None,
     ) -> None:
         """
         Resolve a torpedo hit on a ship.
@@ -1140,6 +1089,10 @@ class _SimTorpedoMixin:
         )
         hit_location = hit_geom.hit_location
         hit_vis_fields = hit_geom.visualizer_fields()
+        if impact_time_s is not None and rel_offset_world is not None:
+            center = torp.position - rel_offset_world
+            torp.position = center + impact_physics.body_to_world(target, hit_geom.local_pos)
+            hit_vis_fields.update(impact_time_s=impact_time_s, impact_position=list(torp.position.to_tuple()))
         panel_key = (
             target.armor.resolve_panel_key(
                 hit_location, flank=hit_geom.lateral_face, axial_frac=hit_geom.axial_frac

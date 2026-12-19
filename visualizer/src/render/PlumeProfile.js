@@ -36,6 +36,13 @@
  * three scale modes.
  */
 
+// Bell geometry in fractions of the ship's length. The lathed liner and
+// both exhaust layers must meet at the very same exit plane.
+export const BELL_THROAT_AFT = 0.4825;
+export const BELL_LENGTH = 0.065;
+export const NOZZLE_AFT = BELL_THROAT_AFT + BELL_LENGTH;
+export const BELL_BORE = 0.93; // inner lip radius / bell radius
+
 /** Half-angle of the engine's Gaussian core and of its wash edge (src/drive_plume.py). */
 export const JET_CORE_DEG = 3.0;
 export const JET_MAX_DEG = 7.5;
@@ -227,3 +234,48 @@ export function driveRadius(positions, nozzleR) {
   for (const p of positions) r = Math.max(r, Math.hypot(p.x, p.y));
   return JET_ROOT * (r + nozzleR);
 }
+
+/**
+ * Finite cone intersection shared by the bell and fleet shaders. Local -Z
+ * points aft. Use the entry of the emitting gas for the depth test, even
+ * with the camera inside the larger proxy mesh. A metal lip in front of
+ * that point must occlude the column.
+ */
+export const PLUME_RAY_GLSL = /* glsl */`
+  void plumeChord(vec3 ro, vec3 rd, float R0, float TB, float reach, out float tIn, out float tOut) {
+    tIn = 0.0; tOut = 1e9;
+    if (abs(rd.z) > 1e-9) {
+      float ta = -ro.z / rd.z, tb = (-reach - ro.z) / rd.z;
+      tIn = max(tIn, min(ta, tb));
+      tOut = min(tOut, max(ta, tb));
+    } else if (ro.z > 0.0 || ro.z < -reach) discard;
+    float A0 = R0 - TB * ro.z, kz = -TB * rd.z;
+    float qa = dot(rd.xy, rd.xy) - kz * kz;
+    float qb = dot(ro.xy, rd.xy) - A0 * kz;
+    float qc = dot(ro.xy, ro.xy) - A0 * A0;
+    float disc = qb * qb - qa * qc;
+    if (abs(qa) < 1e-9) {
+      if (abs(qb) > 1e-12) { float t = -qc / (2.0 * qb); if (qb > 0.0) tOut = min(tOut, t); else tIn = max(tIn, t); }
+      else if (qc > 0.0) discard;
+    } else if (disc <= 0.0) {
+      if (qa > 0.0) discard;
+    } else {
+      float sq = sqrt(max(disc, 0.0));
+      float r1 = (-qb - sq) / qa, r2 = (-qb + sq) / qa;
+      if (qa > 0.0) {
+        tIn = max(tIn, r1); tOut = min(tOut, r2);
+      } else {
+        float lo = min(r1, r2), hi = max(r1, r2);
+        if (min(tOut, lo) > tIn) tOut = min(tOut, lo); else tIn = max(tIn, hi);
+      }
+    }
+    tIn = max(tIn, 0.0);
+    if (!(tOut > tIn)) discard;
+  }
+  void plumeDepth(float entry, float proxyDistance) {
+    #if defined( USE_LOGDEPTHBUF ) && defined( USE_LOGDEPTHBUF_EXT )
+      float depth = (vFragDepth - 1.0) * entry / max(proxyDistance, 1e-9);
+      gl_FragDepthEXT = log2(max(1.0 + depth, 1.0)) * logDepthBufFC * 0.5;
+    #endif
+  }
+`;

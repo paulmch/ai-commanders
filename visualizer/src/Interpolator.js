@@ -26,15 +26,12 @@ export class Interpolator {
    * in seconds): C1-continuous across 1 Hz frames, so evasion jinks read as
    * smooth arcs instead of 1 s polyline kinks
    */
-  static hermiteVec3(p0, v0, p1, v1, h, t) {
+  static hermiteVec3(p0, v0, p1, v1, h, t, out = []) {
     const t2 = t * t, t3 = t2 * t;
     const a = 2 * t3 - 3 * t2 + 1, b = (t3 - 2 * t2 + t) * h;
     const c = 3 * t2 - 2 * t3, d = (t3 - t2) * h;
-    return [
-      a * p0[0] + b * v0[0] + c * p1[0] + d * v1[0],
-      a * p0[1] + b * v0[1] + c * p1[1] + d * v1[1],
-      a * p0[2] + b * v0[2] + c * p1[2] + d * v1[2]
-    ];
+    for (let k = 0; k < 3; k++) out[k] = a * p0[k] + b * v0[k] + c * p1[k] + d * v1[k];
+    return out;
   }
 
   /**

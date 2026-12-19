@@ -18,8 +18,26 @@
  * trace has it, else the viewer's lookAt roll with world-up +Y).
  */
 
-import { hullBasis, lerpUp, validUp } from './HullFrame.js';
+import { hullBasis, interpAttitude, validUp } from './HullFrame.js';
+import { Interpolator } from './Interpolator.js';
 import { getModules3DForShipType } from './shipModules.js';
+
+/**
+ * Resolve both a hit and its effects to the same instant without changing
+ * the recording's tick order. Several rounds can land in a tick, and the
+ * simulator processes a salvo in launch order, not necessarily arrival order.
+ */
+export function contactTimes(events) {
+  const hits = new Map();
+  for (const e of events || []) {
+    const data = e?.data;
+    if (!Number.isFinite(data?.impact_time_s)) continue;
+    const id = data.projectile_id ?? data.torpedo_id;
+    if (id != null) hits.set(id, data.impact_time_s);
+  }
+  return e => Number.isFinite(e.data?.impact_time_s) ? e.data.impact_time_s
+    : hits.get(e.data?.ordnance_id) ?? e.timestamp;
+}
 
 // ---------------------------------------------------------------------------
 // Deterministic hashing
@@ -63,7 +81,7 @@ export function frameBracket(trace, t) {
 }
 
 /**
- * Ship pose at battle time t from the recorded trace (lerped). Returns
+ * Ship pose at battle time t, interpolated as for the drawn hull. Returns
  * null when the ship is absent. Writes into `out` when given.
  * {pos, vel, fwd (unit), up (unit, or null on recordings without it),
  * hull (0..1), dying, destroyed}
@@ -83,9 +101,20 @@ export function shipStateAt(trace, shipId, t, out = null) {
     const f0 = s0.fwd?.[k] ?? (k === 2 ? 1 : 0), f1 = s1.fwd?.[k] ?? f0;
     o.fwd[k] = f0 + (f1 - f0) * a;
   }
-  const fl = Math.hypot(o.fwd[0], o.fwd[1], o.fwd[2]) || 1;
-  o.fwd[0] /= fl; o.fwd[1] /= fl; o.fwd[2] /= fl;
-  o.up = s0.up || s1.up ? lerpUp(s0.up, s1.up, a, o._up || (o._up = [0, 1, 0])) : null;
+  const span = trace[b.i1].t - trace[b.i0].t;
+  if (span > 0 && s0.vel && s1.vel && s1.pos) {
+    Interpolator.hermiteVec3(s0.pos, s0.vel, s1.pos, s1.vel, span, a, o.pos);
+  }
+  const up0 = validUp(s0.up), up1 = validUp(s1.up);
+  if ((up0 || up1) && s0.fwd && s1.fwd) {
+    o.up = o._up || (o._up = [0, 1, 0]);
+    interpAttitude(s0.fwd, up0 || up1, s1.fwd, up1 || up0, a, o.fwd, o.up);
+  } else {
+    const f = s0.fwd && s1.fwd ? Interpolator.slerpVec3(s0.fwd, s1.fwd, a) : o.fwd;
+    const fl = Math.hypot(...f) || 1;
+    for (let k = 0; k < 3; k++) o.fwd[k] = f[k] / fl;
+    o.up = null;
+  }
   const h0 = s0.hull ?? 100, h1 = s1.hull ?? h0;
   o.hull = Math.max(0, Math.min(1, (h0 + (h1 - h0) * a) / 100));
   // discrete flags switch at their frame, like the Interpolator
@@ -167,12 +196,14 @@ export function ventLife(mark) {
   return scale * (5.7 - 1.6 * Math.min(1, mark.ventSize)) * (0.25 + 0.75 * Math.sqrt(pressure));
 }
 
+export const VENT_OPEN_S = 0.045;
+
 /** Instantaneous outflow at the breach, sampled in battle seconds. */
 export function ventStrength(mark, age) {
   if (!mark.vent || age <= 0) return 0;
   const life = ventLife(mark);
   if (age >= life) return 0;
-  const opening = Math.min(1, age / 0.045);
+  const opening = Math.min(1, age / VENT_OPEN_S);
   if (mark.vent !== 'atmo') {
     // Tanks and burning magazines have their own supply after isolation.
     const surge = 1 + 0.35 * Math.exp(-age / 0.38);
@@ -374,7 +405,8 @@ function normSection(s) {
 export function buildDamageTimeline(rec, opts = {}) {
   const events = rec.events || [];
   const trace = rec.sim_trace || rec.simTrace || [];
-  const impactTime = opts.impactTime || (e => e.timestamp);
+  const contact = contactTimes(events);
+  const impactTime = opts.impactTime || contact;
   const ships = new Map();
   const ensure = (id) => {
     if (!ships.has(id)) {
@@ -398,10 +430,12 @@ export function buildDamageTimeline(rec, opts = {}) {
     }
   }
 
-  // Torpedo approach: last recorded position of each round
-  const torpLast = new Map();
+  // A last known velocity survives even when both ends of a step miss
+  // the hull. The relative velocity supplies the actual incoming ray.
+  const roundLast = new Map();
   for (const frame of trace) {
-    for (const tp of frame.torpedoes || []) torpLast.set(tp.id, tp.pos);
+    for (const tp of frame.torpedoes || []) roundLast.set(tp.id, tp);
+    for (const p of frame.projectiles || []) roundLast.set(p.id, p);
   }
 
   // Same-tick bookkeeping: kinetic armour breaches and module hits. A
@@ -504,7 +538,7 @@ export function buildDamageTimeline(rec, opts = {}) {
     if (type === 'mount_damaged') {
       if (d.kind === 'engine') {
         ensure(e.ship_id).engine.push({
-          t: e.timestamp, health: d.health_pct ?? (d.destroyed ? 0 : 50),
+          t: contact(e), health: d.health_pct ?? (d.destroyed ? 0 : 50),
           thrust: d.thrust_fraction ?? (d.destroyed ? 0 : 1), destroyed: !!d.destroyed
         });
       } else wreckEvents.push(e);
@@ -574,6 +608,8 @@ export function buildDamageTimeline(rec, opts = {}) {
       const hit = blastEvents.find(x => x.ship_id === e.ship_id && Math.abs(x.timestamp - e.timestamp) < 1e-6 &&
         x.data?.source_ship_id === d.source_ship_id);
       wreckEvents[i] = { ...e, timestamp: washTime(d.source_ship_id, e.timestamp, hit?.data?.distance_km) };
+    } else if (contact(e) !== e.timestamp) {
+      wreckEvents[i] = { ...e, timestamp: contact(e) };
     }
   }
   for (const [id, list] of buildWrecks(wreckEvents, gunShots)) ensure(id).wrecks = list;
@@ -585,7 +621,24 @@ export function buildDamageTimeline(rec, opts = {}) {
     const sd = ensure(shipId);
     const st = shipStateAt(trace, shipId, m.t, tmp);
     let approach = [0, 0, 1];
-    if (st && fromWorld) {
+    const vel = roundLast.get(m.ordnanceId)?.vel;
+    const rel = st && vel ? vel.map((v, k) => v - st.vel[k]) : null;
+    const speed = rel && Math.hypot(...rel);
+    if (speed > 1e-3) {
+      m.incoming = worldToLocalDir(st.fwd, rel.map(v => v / speed), st.up);
+      approach = m.incoming.map(v => -v);
+      // Older hits used navigation up even when the displayed hull had
+      // rolled. Recover that roll from the two transverse bearings. Keep
+      // the recorded axial station, eccentricity and vent direction together.
+      const old = m.physHit?.dir, d = m.incoming;
+      if (m.legacyFrame && old && Math.hypot(old[0], old[1]) > 0.02 && Math.hypot(d[0], d[1]) > 0.02) {
+        const roll = Math.atan2(d[1], d[0]) - Math.atan2(old[1], old[0]);
+        const c = Math.cos(roll), s = Math.sin(roll);
+        const rotate = ([x, y, z]) => [x * c - y * s, x * s + y * c, z];
+        if (m.physHit.pos) m.physHit.pos = rotate(m.physHit.pos);
+        if (m.physVent?.dir) m.physVent = { ...m.physVent, dir: rotate(m.physVent.dir) };
+      }
+    } else if (st && fromWorld) {
       const d = [fromWorld[0] - st.pos[0], fromWorld[1] - st.pos[1], fromWorld[2] - st.pos[2]];
       const l = Math.hypot(d[0], d[1], d[2]);
       if (l > 1e-3) approach = worldToLocalDir(st.fwd, [d[0] / l, d[1] / l, d[2] / l], st.up);
@@ -621,7 +674,7 @@ export function buildDamageTimeline(rec, opts = {}) {
       flank: base?.flank || pen?.flank || null,
       through: pen?.through !== undefined ? pen.through : base?.through,
     } : null;
-    return { physVent, physHit };
+    return { physVent, physHit, legacyFrame: !Number.isFinite(d.impact_time_s) };
   };
 
   for (const e of events) {
@@ -651,14 +704,14 @@ export function buildDamageTimeline(rec, opts = {}) {
       // warhead is an explosive one, everything else a kinetic penetrator
       const explosive = d.explosive_damage_gj ?? ((warheads.get(d.torpedo_id) || 0) > 0 ? dmg : 0);
       addMark(target, {
-        t: e.timestamp, eventT: e.timestamp, kind: 'torpedo',
+        t: contact(e), eventT: e.timestamp, kind: 'torpedo',
         section: normSection(d.hit_location),
         energy: dmg, penetrated: !!pen, critical: false, explosive,
         // A kinetic armour event only describes part of a mixed hit.
         absorbed: explosive > 0 ? undefined : absorbed.get(armorKey(target, e.timestamp, d.torpedo_id)),
         speed: d.impact_speed_kps || 0, ordnanceId: d.torpedo_id || null,
         ...impactSpecs(target, e.timestamp, d.torpedo_id, pen, d),
-      }, torpLast.get(d.torpedo_id) || null);
+      }, roundLast.get(d.torpedo_id)?.pos || null);
     }
   }
 
@@ -687,9 +740,10 @@ export function buildDamageTimeline(rec, opts = {}) {
   for (const e of cookoffEvents) {
     const d = e.data || {};
     const gj = d.secondary_gj ?? 1.5;
-    ensure(e.ship_id).cookoffs.push({ t: e.timestamp, gj, torpedoes: d.torpedoes_lost || 0, name: d.module_name || 'magazine' });
+    const t = contact(e);
+    ensure(e.ship_id).cookoffs.push({ t, gj, torpedoes: d.torpedoes_lost || 0, name: d.module_name || 'magazine' });
     addMark(e.ship_id, {
-      t: e.timestamp + COOKOFF_DELAY_S, eventT: e.timestamp, kind: 'cookoff', section: 'lateral',
+      t: t + COOKOFF_DELAY_S, eventT: e.timestamp, kind: 'cookoff', section: 'lateral',
       energy: 8 + 4 * gj, penetrated: true, critical: false, forceVent: 'fire',
       physVent: extractVentSpec(d),
     }, null);
@@ -717,16 +771,16 @@ export function buildDamageTimeline(rec, opts = {}) {
   // A fitting struck by a round is hit when that round is seen to land (a
   // slug's visual impact can differ from its hit event's tick)
   for (const sd of ships.values()) {
-    let moved = false;
+    sd.cookoffs.sort((a, b) => a.t - b.t);
     for (const w of sd.wrecks) {
       const m = w.ordnanceId ? byOrdnance.get(w.ordnanceId) : null;
       if (!m || m.shipId !== sd.id) continue;
       // the round struck this fitting: its flash, crater and spall sit on
       // the mount, not on a seeded patch of plating
       m.fitting = w.kind;
-      if (m.t !== w.t) { w.t = m.t; moved = true; }
+      w.t = m.t;
     }
-    if (moved) sd.wrecks.sort((a, b) => a.t - b.t);
+    sd.wrecks.sort((a, b) => a.t - b.t);
   }
   return { trace, ships, marks: all, byOrdnance, blasts };
 }
@@ -1082,7 +1136,6 @@ function finishMark(m, sd) {
         m.aim.axial = Math.max(-0.44, Math.min(0.44, hz * 0.5));
       }
     }
-    if (m.physHit.dir) m.hitDir = m.physHit.dir;
     if (m.section === 'lateral' && Number.isFinite(m.physHit.axial)) {
       m.aim.axial = Math.max(-0.44, Math.min(0.44, m.physHit.axial));
     }
@@ -1090,6 +1143,7 @@ function finishMark(m, sd) {
       m.throughPenetration = m.physHit.through;
     }
   }
+  m.hitDir = m.incoming || m.physHit?.dir;
 
   // What comes out of the hole: physical vent metadata from the sim takes
   // precedence for the type, direction, size and time constant. Older

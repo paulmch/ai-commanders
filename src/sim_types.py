@@ -1481,6 +1481,7 @@ class ProjectileInFlight:
     launch_miss_margin_m: float = 0.0
     weapon: Optional[Weapon] = None
     conversion_probability: Optional[float] = None
+    impact_time_s: Optional[float] = None  # sub-tick contact in battle seconds
 
 
 @dataclass

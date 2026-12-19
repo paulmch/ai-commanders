@@ -250,10 +250,13 @@ class TestTorpedoAspectFromApproachDirection:
         assert not self._blinded_pass(start_x, 20.0, Vector3D(1, 0, 0))
 
     @pytest.mark.parametrize("start_x", [1200.0, 6000.0, 11990.0])
-    def test_broadside_pass_inside_lateral_radius_hits_regardless_of_step_phase(self, start_x):
-        # Same trajectory, target turned beam-on: 20 m is inside the
-        # broadside effective radius, so it is a hit at any step phase.
-        assert self._blinded_pass(start_x, 20.0, Vector3D(0, 0, 1))
+    def test_broadside_pass_respects_length_and_beam_regardless_of_step_phase(self, start_x):
+        # A blind penetrator has no terminal guidance error. At 20 m off
+        # centre along the length it strikes steel, but 20 m off the axis
+        # across the beam clears this 15.625 m radius cylinder.
+        assert self._blinded_pass(start_x, 20.0, Vector3D(0, 1, 0))
+        assert not self._blinded_pass(start_x, 20.0, Vector3D(0, 0, 1))
+        assert self._blinded_pass(start_x, 15.0, Vector3D(0, 0, 1))
 
 
 # ---------------------------------------------------------------------------

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { getNoiseTexture } from './Textures.js';
 import { getGraphicsSettings } from './Quality.js';
 import { Ribbon } from './Trails.js';
+import { PLUME_RAY_GLSL } from './PlumeProfile.js';
 
 /**
  * Fusion torch exhaust as a real volume. Each plume is ONE draw: a convex
@@ -11,7 +12,7 @@ import { Ribbon } from './Trails.js';
  *
  * The field is three nested Gaussian tubes - a white-hot core that pinches
  * into shock diamonds, a blue sheath that fans out as the exhaust expands
- * into vacuum, a wide violet halo - plus a hot ball at the throat. A ray
+ * into vacuum and a wide violet halo. All three are clipped to the opening. A ray
  * through a Gaussian tube has a closed-form line integral (erf), so there
  * is no ray-march and no banding: the ray's chord through the plume is cut
  * into a few sub-chords only so the axial profile (decay, diamonds,
@@ -56,23 +57,22 @@ const vertexShader = /* glsl */`
   float boundR(float t) { return uW * uR0 * mix(3.8, 11.0, t); }
 
   void main() {
-    // Unit cone (z 0 .. -1, radius 1) shaped here: a short collar forward of
-    // the nozzle plane for the throat glow, then out to the plume tip
+    // The front cap coincides with the engine lip. The emissive liner
+    // inside the bell is opaque geometry and shades itself.
     float t = clamp(-position.z, 0.0, 1.0);
-    float fwd = uR0 * 2.6;
     // Three supplies the inverse transpose of the linear model-view
     // transform. A row vector undoes rotation and scale in one multiply.
     vCam = -modelViewMatrix[3].xyz * normalMatrix;
     // Room for the pixel floor of the core and sheath at fleet range
-    float z = mix(fwd, -uLen, t);
+    float z = -uLen * t;
     float pad = 3.2 * uPixelWorld * length(vCam - vec3(0.0, 0.0, z));
     vec3 lp = vec3(position.xy * (boundR(t) + pad), z);
     vPos = lp;
     // Camera inside the cone: the front faces are behind it, so the back
     // faces carry the plume instead (see the fragment shader)
-    float tc = clamp((fwd - vCam.z) / (fwd + uLen), 0.0, 1.0);
+    float tc = clamp(-vCam.z / uLen, 0.0, 1.0);
     float margin = 0.6 + 0.3 * uR0;
-    vInside = (vCam.z < fwd + margin && vCam.z > -uLen - margin
+    vInside = (vCam.z < margin && vCam.z > -uLen - margin
       && length(vCam.xy) < boundR(tc) * 1.02 + margin) ? 1.0 : 0.0;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(lp, 1.0);
     #include <logdepthbuf_vertex>
@@ -98,6 +98,7 @@ const fragmentShader = /* glsl */`
   uniform float uThrust;
   uniform float uDiamonds;
   uniform float uFlare;
+  uniform float uMouth;
   uniform float uSeed;
   uniform float uPhase;  // per-bell shock cell phase 0..1
   uniform float uPixelWorld;
@@ -110,6 +111,7 @@ const fragmentShader = /* glsl */`
   varying float vInside;
   #include <common>
   #include <logdepthbuf_pars_fragment>
+  ${PLUME_RAY_GLSL}
 
   // Abramowitz-Stegun 7.1.27, |error| < 5e-4, no exp
   float erfa(float x) {
@@ -134,33 +136,21 @@ const fragmentShader = /* glsl */`
     // back faces once the camera is inside the plume
     if (gl_FrontFacing == (vInside > 0.5)) discard;
     #include <logdepthbuf_fragment>
-    #if defined( USE_LOGDEPTHBUF ) && defined( USE_LOGDEPTHBUF_EXT )
-      // Inside the plume the gas starts at the lens: nothing can occlude it
-      if (vInside > 0.5) gl_FragDepthEXT = 0.0;
-    #endif
 
     vec3 ro = vCam;
-    vec3 rd = normalize(vPos - vCam);
+    vec3 toFrag = vPos - ro;
+    float reach = max(length(toFrag), 1e-9);
+    vec3 rd = toFrag / reach;
     vec3 col = vec3(0.0);
 
-    // Throat: a white-hot ball sitting in the nozzle exit. Its skirt falls
-    // on the bells around it, which is the heat glow on the engine block.
-    float sf = uR0 * (0.4 + 0.16 * uThrust);
-    vec3 fc = ro - vec3(0.0, 0.0, -0.25 * uR0);
-    float fcd = dot(fc, rd);                     // a product: pow(<0, 2.0) is NaN on some GPUs
-    float fd2 = dot(fc, fc) - fcd * fcd;
-    col += mix(uCore, uSheath, 0.22) * uFlare * (exp(-fd2 / (sf * sf)) + 0.12 * exp(-fd2 / (sf * sf * 7.0)));
-
-    // Chord of the ray through the slab 0 <= s <= uLen (s = distance aft)
+    // Begin at the liner's open bore and let the plasma fan out aft.
+    // The pixel floor matters only when the bell itself is unresolved.
     float sA = -ro.z, sD = -rd.z;
-    float t0 = 0.0, t1 = -1.0;
-    if (abs(sD) > 1e-5) {
-      float ta = -sA / sD, tb = (uLen - sA) / sD;
-      t0 = max(min(ta, tb), 0.0);
-      t1 = max(ta, tb);
-    } else if (sA > 0.0 && sA < uLen) {
-      t1 = 40.0 * uLen;
-    }
+    float t0, t1;
+    float mouth = max(uMouth, 3.2 * uPixelWorld * length(ro));
+    const float spread = 0.48;
+    plumeChord(ro, rd, mouth, spread, uLen, t0, t1);
+    plumeDepth(t0, reach);
     if (t1 > t0) {
       float dd = max(dot(rd.xy, rd.xy), 1e-6);
       float sinT = sqrt(dd);
@@ -209,9 +199,12 @@ const fragmentShader = /* glsl */`
         // would shimmer or vanish; keep it (and the sheath) a readable
         // streak that still tells who is burning and which way
         float px = uPixelWorld * max(te, 0.01);
-        float sc = max(uW * uR0 * (0.28 + 0.64 * t) * pinch, 0.8 * px);
-        float ss = max(uW * uR0 * (0.85 + 2.9 * pow(t, 0.7)), 1.5 * px);
-        float sh = uW * uR0 * (1.7 + 6.2 * pow(t, 0.8));
+        float sc = max(uW * mix(uMouth * 0.54, uR0 * (0.28 + 0.64 * t) * pinch, rise), 0.8 * px);
+        // Let the sheath grow out of the bore. It should have faded
+        // before the edge of the integration cone becomes visible.
+        float width = mouth + spread * s;
+        float ss = max(min(uW * uR0 * (0.85 + 2.9 * pow(t, 0.7)), 0.46 * width), 1.5 * px);
+        float sh = min(uW * uR0 * (1.7 + 6.2 * pow(t, 0.8)), 0.62 * width);
         float ga = a - tcs, gb = b - tcs;
 
         // White-hot at the throat and inside each standing Mach shock diamond;
@@ -220,7 +213,10 @@ const fragmentShader = /* glsl */`
         float heat = clamp(exp(-t * 10.5) * (0.26 + 0.34 * knot) + 0.55 * smoothstep(1.35, 2.45, knot), 0.0, 1.0);
         vec3 cc = mix(uSheath * 1.15, uCore, heat);
         vec3 cs = mix(uSheath, uEdge, smoothstep(0.04, 0.58, t));
-        col += cc * (uI.x * exp(-t * 5.5) * knot * coreTurb * env * column(sc, d2, sinT, ga, gb));
+        // The ignition surge travels in the core. Its visible length is
+        // bounded by the same gas chord as the standing shock diamonds.
+        float core = uFlare * (1.0 - rise) + uI.x * exp(-t * 5.5) * knot * coreTurb * env;
+        col += mix(uCore, cc, rise) * (core * column(sc, d2, sinT, ga, gb));
         col += cs * (uI.y * wide * exp(-t * 3.4) * sheathTurb * env * column(ss, d2, sinT, ga, gb));
         col += uEdge * (uI.z * wide * exp(-t * 2.4) * haloTurb * env * column(sh, d2, sinT, ga, gb));
       }
@@ -280,25 +276,23 @@ export const TORCH_CAP = 5.0;
 /**
  * Side-on centreline radiance (max channel, scene HDR, after the ceiling)
  * of ONE bell `s` kit units aft of its nozzle plane, without the streaks:
- * the JS twin of the fragment shader's axial profile (throat ball, core
+ * the JS twin of the fragment shader's axial profile (nozzle, core
  * with its standing shock knots, sheath, halo). `p` is a torch's current
  * profile (torch.profile()). Used by tests/plume.test.js to check that
  * torch + spear is one continuous, non-increasing field.
  */
 export function torchCentreline(s, p) {
   const { len, r0, I, flare, thrust, diamonds, phase } = p;
-  if (!(len > 0)) return 0;
+  if (!(len > 0) || s < 0 || s > len) return 0;
   const t = Math.max(0, Math.min(1, s / len));
   const lam = r0 * (4 + 3 * thrust) * (0.86 + 0.28 * phase);
   const ph = 2 * Math.PI * s / lam - 2 - 2 * Math.PI * phase;
   const cell = Math.exp(-Math.max(0, s) / (lam * 1.25)) * diamonds * (1 - smooth01((s - 2 * lam) / ((TORCH_CORE_CELLS - 2) * lam)));
   const knot = 1 + 2.4 * Math.pow(0.5 + 0.5 * Math.cos(ph), 1.3 + 1.7 * cell) * cell;
-  const env = (s > 0 ? smooth01(s / (r0 * 0.7)) : 0) * (1 - smooth01((t - 0.35) / 0.65));
-  const sf = r0 * (0.4 + 0.16 * thrust), fd = s + 0.25 * r0, fd2 = fd * fd;
-  let lum = flare * (Math.exp(-fd2 / (sf * sf)) + 0.1 * Math.exp(-fd2 / (sf * sf * 7)));
-  if (s >= 0 && s <= len) {
-    lum += I[0] * Math.exp(-t * 5.5) * knot * env + I[1] * Math.exp(-t * 3.4) * env + I[2] * Math.exp(-t * 2.4) * env;
-  }
+  const rise = smooth01(s / (r0 * 0.7));
+  const env = rise * (1 - smooth01((t - 0.35) / 0.65));
+  const lum = flare * (1 - rise) + env * (I[0] * Math.exp(-t * 5.5) * knot +
+    I[1] * Math.exp(-t * 3.4) + I[2] * Math.exp(-t * 2.4));
   return TORCH_CAP * (1 - Math.exp(-lum / TORCH_CAP));
 }
 
@@ -309,7 +303,7 @@ export function torchCoreEnd(p) {
 }
 
 /**
- * Side-on centreline radiance of the three layers and the throat ball at
+ * Side-on centreline radiance of the three layers and the nozzle core at
  * full throttle for ONE nozzle (scene HDR units; bloom threshold ~1.35).
  * Only the throat, the diamonds and the first stretch of core cross the
  * bloom threshold - the body of the plume stays a visible blue gradient.
@@ -406,14 +400,15 @@ const _flow = [0, 0];
 
 /**
  * @param {Object} opts
- *   radius    - nozzle radius (scene units)
+ *   radius    - characteristic plasma radius (kit units)
+ *   mouth     - clear radius inside the bell lip (kit units)
  *   length    - nominal plume length at 100% thrust
  *   light     - optional THREE.PointLight (budgeted by the caller)
  *   tint      - 'fusion' (white/blue) | 'chemical' (white/orange, vents)
  *   intensity - overall level scale
  *   cluster   - number of bells in the drive this nozzle belongs to
  */
-export function createTorch({ radius, length, light = null, tint = 'fusion', intensity = 1, cluster = 1, phase: cellPhase = null, driveR = null, lightOffset = null }) {
+export function createTorch({ radius, mouth = radius * 0.75, length, light = null, tint = 'fusion', intensity = 1, cluster = 1, phase: cellPhase = null, driveR = null, lightOffset = null }) {
   const group = new THREE.Group();
   const fusion = tint === 'fusion';
   const I = intensity;
@@ -442,6 +437,7 @@ export function createTorch({ radius, length, light = null, tint = 'fusion', int
       uSeg: shared.uSeg,
       uLen: { value: reach },
       uR0: { value: radius },
+      uMouth: { value: mouth },
       uW: { value: 1 },
       uThrust: { value: 0 },
       uDiamonds: { value: fusion ? 1.0 : 0.35 },
@@ -492,7 +488,7 @@ export function createTorch({ radius, length, light = null, tint = 'fusion', int
     /** Distance to the ship origin in the same kit units as the nozzle. */
     fitBounds(shipDistance) {
       if (!group.visible) return;
-      const extent = Math.max(2.6 * radius, u.uLen.value);
+      const extent = u.uLen.value;
       // Triangle inequality bounds length(vCam - (0,0,z)) even with the
       // ship offscreen, the camera in the plume or the pixel floor dominant.
       const pad = 3.2 * u.uPixelWorld.value * (shipDistance + group.position.length() + extent);

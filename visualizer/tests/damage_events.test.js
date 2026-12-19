@@ -11,6 +11,8 @@ import { blastKinds } from '../src/render/Explosion.js';
 import { WeaponTimeline } from '../src/render/WeaponTimeline.js';
 import { BattleLoader } from '../src/BattleLoader.js';
 import { formatLogEvent } from '../src/HudIndex.js';
+import { buildHighlights, buildShakeSources, shakeAt } from '../src/Director.js';
+import { shipEventIndex } from '../src/render/HullRigs.js';
 
 // Pass-5 damage events (docs/pass-5-recording-additions.md), field for field
 const ship = (pos, extra = {}) => ({ pos, vel: [0, 0, 0], fwd: [1, 0, 0], hull: 100, thrust: 1, ...extra });
@@ -127,6 +129,30 @@ test('magazine_cookoff: a secondary explosion venting fire from the flank', () =
   const K = blastKinds().cookoff;
   assert.ok(K && K.fireR > 0 && K.shellR === 0 && K.cone > 0 && K.duration <= 6);
   assert.ok(K.streakW <= 0.024, 'streaks, not bars');
+});
+
+test('a same-tick salvo shakes the camera, wrecks fittings and fires the magazine in contact order', () => {
+  const rec = recording(false);
+  const add = (event_type, ship_id, data) => rec.events.push({ timestamp: 4, event_type, ship_id, data });
+  add('torpedo_impact', 'a', { target_id: 'b', torpedo_id: 'late', impact_time_s: 4.75 });
+  add('mount_damaged', 'b', { kind: 'launcher', slot: 'weapon_0', destroyed: true, torpedoes_lost: 3, ordnance_id: 'late' });
+  add('magazine_cookoff', 'b', { ordnance_id: 'late', secondary_gj: 4, torpedoes_lost: 2 });
+  add('torpedo_impact', 'a', { target_id: 'b', torpedo_id: 'early', impact_time_s: 4.25 });
+  add('mount_damaged', 'b', { kind: 'engine', health_pct: 25, ordnance_id: 'early' });
+  const sd = buildDamageTimeline(rec).ships.get('b');
+  assert.deepEqual(sd.marks.map(m => m.t), [4.25, 4.75, 5]);
+  assert.equal(engineStateAt(sd, 4.24), null);
+  assert.equal(engineStateAt(sd, 4.25).health, 25);
+  assert.equal(wrecksAt(sd, 4.74).length, 0);
+  assert.equal(wrecksAt(sd, 4.75).length, 1);
+  assert.deepEqual(shipEventIndex(rec.events).losses.get('b').map(w => w.t), [4.75, 4.75]);
+  const strikes = buildHighlights(rec.events).find(h => h.kind === 'strike');
+  assert.deepEqual(strikes.impacts, [4.25, 4.75]);
+  assert.deepEqual(strikes.torpedoes, ['early', 'late']);
+  const shakes = buildShakeSources(rec.events);
+  assert.deepEqual(shakes.map(s => s.t), [4.25, 4.75, 5]);
+  assert.equal(shakeAt(shakes, 4.24, () => 1).amp, 0);
+  assert.ok(rec.events.every(e => e.timestamp === 4));
 });
 
 test('blast shell reaches exactly the recorded radius and is pure in time', () => {

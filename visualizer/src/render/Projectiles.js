@@ -11,7 +11,7 @@ import {
 import {
   SLUG_LOOK, MUZZLE_LOOK, MUZZLE_CHARGE_MAX, COIL_AFTERGLOW, muzzlePop, muzzleCharge, coilCharge, plasmaDriftFactor, POP_LIGHTS
 } from './GunLooks.js';
-import { washAt } from '../DamageTimeline.js';
+import { washAt, worldToLocalDir } from '../DamageTimeline.js';
 import {
   RCS_LAYOUT, ENGINE, PULSE, JET_COUNT, attitudeAt, jetLevels, makePulses, pulsesAt, tickAt
 } from './TorpedoRcs.js';
@@ -19,7 +19,7 @@ import { hullQuat, validUp } from '../HullFrame.js';
 import { arcsFor, isBlocked, pdPlan, hullExit, shownPdMount } from './TurretArcs.js';
 import { GUN_DEPRESSION_DEG } from './MountLimits.js';
 import { launchWeight, unitScale, shipHermite, stretchFromShip, NEAR_KM } from './LaunchSequence.js';
-import { trueK } from './Scale.js';
+import { FREE_TRUE_K, trueK } from './Scale.js';
 const _shipM = [0, 0, 0], _pM = [0, 0, 0];
 const _fwdArr = [0, 0, 1], _quatArr = [0, 0, 0, 1];
 
@@ -31,6 +31,8 @@ const SCALE = 0.001;
 const MUZZLE_LIFE = 0.3;
 /** A seeker-dead torpedo's end-over-end tumble rate (rad/s, eased in). */
 const TUMBLE_RATE = 1.3;
+const ROLL_RATE = 1.1;
+const SPIN_RATE = Math.hypot(TUMBLE_RATE, ROLL_RATE);
 /** The terminal surge lasts this long. */
 const TERMINAL_KICK_S = 0.55;
 // Keep a small marker at fleet range. Once the opening resolves, the
@@ -157,32 +159,69 @@ export class Projectiles {
     this.ribbons.end(); this.plumes.end(); this.flashes.end(); this.markers.end(); this.bodies.end();
   }
 
-  /**
-   * A hit round flies into its crater on the displayed hull, not into the
-   * recorded impact point (physical hull, ~1/8 the drawn size) or the ship
-   * centre: swap tr.impact for the DamageFX mark surface. Lazy - one hull
-   * raycast per hit, the first time the round nears its end - and the same
-   * on every path that samples the final sub-second (deterministic).
-   */
-  surfaceImpact(tr) {
-    if (!tr.impact) return;
+  /** The torpedo's actual last attitude, independent of the sampled flight path. */
+  impactRotation(id) {
+    const tr = this.timeline?.torpedoes.get(id);
+    if (!tr || !sampleTrack(tr, tr.end, this.probe)) return null;
+    this.noseAt(tr, tr.end, this.probe, this.s3);
+    return this.bodyRotation(tr, tr.end, this.s3);
+  }
+
+  /** Resolve the entry once, then carry it with the drawn scale of the target. */
+  surfaceImpact(tr, time = tr.end) {
+    if (!tr.impact || !this.manager.damageFX?.surfaceFor) return;
+    // On the cinematic scale a slow round can take several seconds to
+    // cross the drawn hull. Finish aligning its path before reaching it.
+    const id = tr.surfShip || tr.hitShip;
+    const shape = this.manager.ships.get(id)?.userData;
+    const k = this.manager.kOf?.(id) ?? 1;
+    if (tr.closingSpeed === undefined) {
+      const target = this.timeline.ships.get(id), v = tr.samples.at(-1).state.vel;
+      if (v && target && sampleTrack(target, tr.end, this.shipSample)) {
+        const back = this.s1.fromArray(this.shipSample.vel).sub(this.s2.fromArray(v));
+        tr.closingSpeed = back.length();
+        if (tr.thrusters && tr.disabledAt < tr.end) tr.back = back.clone().normalize();
+      } else tr.closingSpeed = 0;
+    }
+    if (tr.bendK !== k && shape?.size) {
+      const crossing = tr.closingSpeed ? shape.size.length * k / (tr.closingSpeed * SCALE) : 0;
+      tr.bendS = Math.min(tr.end - tr.start, Math.max(TERMINAL_BEND_S, 2 * crossing));
+      tr.straightS = Math.min(0.5 * crossing, 0.3 * tr.bendS);
+      tr.bendK = k;
+    }
+    if (time < tr.end - (tr.bendS ?? TERMINAL_BEND_S) - 0.5) return;
     // The crater sits on the hull as it is DRAWN this frame (render/Scale.js:
     // its draw scale follows the camera in the auto mode), so the point is
     // re-read whenever that scale changes, never baked
-    const k = tr.surfShip ? this.manager.kOf?.(tr.surfShip) ?? 1 : 1;
-    if (tr.surfaced && (!tr.surfShip || k === tr.surfK)) return;
-    tr.surfaced = true;
-    const m = this.manager.damageFX?.surfaceFor?.(tr.id, this.s1, this.s2);
+    if (tr.surfaced && k === tr.surfK) return;
+    const offset = tr.thrusters ? (tr.bodyOffset ??= new THREE.Vector3()) : null;
+    const m = this.manager.damageFX.surfaceFor(tr.id, this.s1, this.s2, offset);
     if (!m) return;
+    if (!tr.surfaced) tr.impact = [0, 0, 0]; // never write into the recording
+    tr.surfaced = true;
     tr.surfShip = m.shipId;
     tr.surfK = this.manager.kOf?.(m.shipId) ?? 1;
-    tr.impact = [this.s1.x / SCALE, this.s1.y / SCALE, this.s1.z / SCALE];
+    this.s1.multiplyScalar(1 / SCALE).toArray(tr.impact);
+    if (!tr.entry && m.hitDir && m.shipPos && tr.closingSpeed) {
+      const offsetM = tr.impact.map((p, i) => (p - m.shipPos[i]) / tr.surfK);
+      tr.entry = {
+        point: worldToLocalDir(m.shipFwd, offsetM, m.shipUp),
+        velocity: m.hitDir.map(v => v * tr.closingSpeed)
+      };
+    }
+    if (offset) tr.impactK = tr.surfK * FREE_TRUE_K / trueK(shape?.shipType);
+  }
+
+  /** Weight of the final, hull-relative pose of a torpedo. */
+  contactWeight(tr, t) {
+    if (!tr.surfaced) return 0;
+    return THREE.MathUtils.smoothstep(t, Math.max(tr.start, tr.end - (tr.bendS ?? TERMINAL_BEND_S)),
+      tr.end - (tr.straightS ?? 0));
   }
 
   /**
    * A missing round is drawn clear of its target's hull AS DRAWN: tell its
-   * pass how many times real size that hull is this frame (auto scale,
-   * magnified regime; WeaponTimeline.passPush caps what it does with it).
+   * pass how many times real size that hull is this frame.
    */
   passScale(tr) {
     const ps = tr.pass;
@@ -259,12 +298,15 @@ export class Projectiles {
   slug(tr, time) {
     tr.visible = time >= tr.start && time < tr.end;
     if (time < tr.start || time > tr.end + ION_LIFE) return;
-    if (tr.impact && time >= tr.end - TERMINAL_BEND_S - 0.5) this.surfaceImpact(tr);
+    if (tr.impact) this.surfaceImpact(tr, time);
     else if (tr.pass) this.passScale(tr);
     const sampleTime = Math.min(time, tr.end);
     this.timeline.sample(tr, sampleTime, this.sample);
     this.point(this.a, this.sample);
-    this.muzzleLift(tr, sampleTime, this.a);
+    if (!this.muzzleLift(tr, sampleTime, this.a)) {
+      tr.visible = false;
+      return;
+    }
     tr.position.copy(this.a);
     this.slugRefVelocity(tr, sampleTime, this.refVel);
     this.vel.fromArray(this.sample.vel).sub(this.refVel).multiplyScalar(SCALE);
@@ -306,6 +348,21 @@ export class Projectiles {
    * with a magnified hull); older rounds are lifted out of the hull (lift).
    */
   torpPoint(tr, t, p, sample) {
+    if (tr.surfaced && tr.bodyOffset) {
+      const w = this.contactWeight(tr, t);
+      p.addScaledVector(tr.bodyOffset, w * tr.surfK);
+      // On a very distant map a tumbling round can rotate a shoulder
+      // through plating before its leading edge arrives. Allow half a
+      // radian per displayed body length on the last stretch, with the
+      // correction limited to the immediate vicinity of the target.
+      if (w && tr.back && t >= tr.disabledAt && t < tr.end) {
+        const extra = 4 * SPIN_RATE * tr.impactK - tr.closingSpeed * SCALE;
+        if (extra > 0) {
+          const limit = 3 * tr.impactK;
+          p.addScaledVector(tr.back, w * limit * Math.tanh(extra * (tr.end - t) / limit));
+        }
+      }
+    }
     const L = tr.launch;
     if (!L?.state) return tr.lift ? this.lift(tr, t, p) : p;
     const ship = this.manager.ships.get(L.ship);
@@ -331,7 +388,10 @@ export class Projectiles {
    * after (LaunchSequence.unitScale / launchWeight).
    */
   torpK(tr, t, p) {
-    const free = this.freeK(p);
+    // A round in contact has the same magnification as the hull, so
+    // changing the camera scale cannot move its leading edge off the scar.
+    let free = this.freeK(p);
+    if (tr.impactK) free += (tr.impactK - free) * this.contactWeight(tr, t);
     const L = tr.launch;
     if (!L?.state) return free;
     const w = launchWeight(t, L.t, tr.ignitionAt);
@@ -341,8 +401,8 @@ export class Projectiles {
   }
 
   /**
-   * Viewer hulls are drawn ~8x oversize, so a fresh torpedo spends its first
-   * seconds inside its own launcher's mesh. Push it out along its bearing
+   * A magnified launcher can hide a fresh torpedo for its first seconds.
+   * Push it out along its bearing
    * from the launcher by the displayed hull radius, fading the push to zero
    * by twice that range (monotonic, so the round never appears to stall).
    */
@@ -365,8 +425,8 @@ export class Projectiles {
   }
 
   /**
-   * Slugs are recorded leaving the (physical) ship centre, which sits deep
-   * inside the ~8x oversize viewer hull. Offset a fresh round so it leaves
+   * Slugs are recorded leaving the physical ship centre, inside the
+   * displayed hull. Offset a fresh round so it leaves
    * the firing gun's muzzle, blending the offset out by four displayed hull
    * half-lengths of flight. Pure function of battle time.
    */
@@ -378,6 +438,33 @@ export class Projectiles {
     if (!size || !track || !sampleTrack(track, t, this.liftSample, true)) return p;
     const mz = tr.muzzle || (tr.muzzle = this.slugMuzzle(tr, ship, track));
     if (!mz) return p;
+    // The barrel points along the firing bearing even if the ship has
+    // since turned. Its offset is in kit units at the current draw scale.
+    if (!mz.launchOffset) {
+      sampleTrack(track, tr.start, this.shipSample);
+      this.hullQuaternion(this.shipSample.fwd, this.q2, this.shipSample.up);
+      mz.launchOffset = mz.pos.clone().applyQuaternion(this.q2);
+      const id = tr.hitShip || tr.pass?.target;
+      const target = id && this.timeline.ships.get(id);
+      if (target && sampleTrack(target, tr.start, this.probe)) {
+        mz.target = id;
+        mz.axis = new THREE.Vector3().fromArray(this.probe.fwd).normalize();
+        mz.relative = new THREE.Vector3().fromArray(this.shipSample.pos)
+          .sub(this.s1.fromArray(this.probe.pos)).multiplyScalar(SCALE);
+      }
+    }
+    // With overlapping fleet icons a barrel can start inside the target.
+    // Keep both flashes and the crater but do not draw a tracer or wake
+    // flying backwards out of the other ship. Recheck on every zoom.
+    if (mz.relative) {
+      const u = this.manager.ships.get(mz.target)?.userData;
+      if (u?.drawn && u.k > trueK(u.shipType) && mz.relative.lengthSq() < (size.length + u.drawn.length) ** 2) {
+        const half = u.drawn.length / 2;
+        const r = this.s1.copy(mz.relative).addScaledVector(mz.launchOffset, this.shipK(ship));
+        r.addScaledVector(mz.axis, -THREE.MathUtils.clamp(r.dot(mz.axis), -half, half));
+        if (r.lengthSq() < (0.8 * u.drawn.width) ** 2) return null;
+      }
+    }
     this.e.fromArray(this.liftSample.pos).multiplyScalar(SCALE);
     // Keep the slug strictly on the muzzle-tip ray through the close-up zone
     // (4 hull lengths) before easing the muzzle offset out over 4..20 hull
@@ -387,19 +474,13 @@ export class Projectiles {
     const reach = Math.max(hold + 0.1, size.length * 2, Math.min(size.length * 16, 12.0));
     if (distSq >= reach * reach) return p;
     let w = 1 - THREE.MathUtils.smoothstep(Math.sqrt(distSq), hold, reach);
-    if (tr.end < Infinity) {
-      const fadeSpan = Math.min(TERMINAL_BEND_S, Math.max(0.05, (tr.end - tr.start) * 0.5));
-      w *= THREE.MathUtils.smoothstep(tr.end - t, 0, fadeSpan);
-    }
+    // At fleet scale the two enlarged hulls can be less than a length
+    // apart. The muzzle offset must be gone for the final approach.
+    const arrive = tr.pass?.straight ?? (tr.end - (tr.straightS ?? 0));
+    if (t >= arrive) return p;
+    if (Number.isFinite(arrive)) w *= THREE.MathUtils.smoothstep(arrive - t, 0,
+      Math.min(tr.bendS ?? TERMINAL_BEND_S, arrive - tr.start));
     if (w <= 0) return p;
-    // Lock the muzzle offset to the ship's orientation at launch (tr.start) so
-    // a ship that turns right after firing never sweeps the slug sideways.
-    if (!mz.launchOffset) {
-      sampleTrack(track, tr.start, this.shipSample);
-      this.hullQuaternion(this.shipSample.fwd, this.q2, this.shipSample.up);
-      mz.launchOffset = mz.pos.clone().applyQuaternion(this.q2);
-    }
-    // (the muzzle is a hull-kit point: at the hull's draw scale)
     return p.addScaledVector(mz.launchOffset, w * this.shipK(ship));
   }
 
@@ -522,8 +603,8 @@ export class Projectiles {
 
   // Use the identical roll and tumble for a mesh and for the local
   // coordinates of a cooling mark left by an earlier beam.
-  bodyRotation(tr, time, nose, disabled) {
-    const roll = disabled ? (time - Math.min(time, tr.disabledAt)) * 1.1 + tr.seed * 6.28 : tr.seed * 6.28;
+  bodyRotation(tr, time, nose) {
+    const roll = tr.seed * 6.28 + (time >= tr.disabledAt ? (time - tr.disabledAt) * ROLL_RATE : 0);
     this.bodyQ.setFromUnitVectors(Z, nose).multiply(this.rollQ.setFromAxisAngle(Z, roll));
     if (time >= tr.disabledAt) {
       const dead = time - tr.disabledAt;
@@ -536,7 +617,7 @@ export class Projectiles {
   torpedo(tr, time) {
     tr.visible = time >= tr.start && time < tr.end;
     if (!tr.visible) return;
-    if (tr.impact && time >= tr.end - TERMINAL_BEND_S - 0.5) this.surfaceImpact(tr);
+    if (tr.impact) this.surfaceImpact(tr, time);
     else if (tr.pass) this.passScale(tr);
     const st = Math.min(time, tr.end);
     this.timeline.sample(tr, st, this.sample);
@@ -551,7 +632,7 @@ export class Projectiles {
     const th = tr.thrusters;
     const power = this.burnPower(tr, st, this.sample);
     tr.power = power;
-    this.bodyRotation(tr, time, this.dir, disabled);
+    this.bodyRotation(tr, time, this.dir);
     if (time >= tr.disabledAt) this.dir.copy(Z).applyQuaternion(this.bodyQ);
     this.ex.copy(X).applyQuaternion(this.bodyQ);
     this.ey.copy(Y).applyQuaternion(this.bodyQ);
@@ -693,13 +774,13 @@ export class Projectiles {
   burnPose(id, time, position, axis, rotation) {
     const tr = this.timeline?.torpedoes.get(id);
     if (!tr || time < tr.start || time >= tr.end) return false;
-    if (tr.impact && time >= tr.end - TERMINAL_BEND_S - 0.5) this.surfaceImpact(tr);
+    if (tr.impact) this.surfaceImpact(tr, time);
     else if (tr.pass) this.passScale(tr);
     this.timeline.sample(tr, time, this.probe);
     this.point(position, this.probe);
     this.torpPoint(tr, time, position, this.probe);
     this.noseAt(tr, time, this.probe, axis);
-    if (rotation) rotation.copy(this.bodyRotation(tr, time, axis, this.probe.state.disabled));
+    if (rotation) rotation.copy(this.bodyRotation(tr, time, axis));
     return true;
   }
 
@@ -755,7 +836,7 @@ export class Projectiles {
     if (!this.timeline || (type !== 'torpedo' && type !== 'slug' && type !== 'projectile')) return undefined;
     const tr = type === 'torpedo' ? this.timeline.torpedoes.get(id) : this.timeline.slugs.get(id);
     if (!tr || time < tr.start || time >= tr.end) return null;
-    if (tr.impact && time >= tr.end - TERMINAL_BEND_S - 0.5) this.surfaceImpact(tr);
+    if (tr.impact) this.surfaceImpact(tr, time);
     else if (tr.pass) this.passScale(tr);
     this.timeline.sample(tr, time, this.probe);
     this.point(out, this.probe);
@@ -774,7 +855,7 @@ export class Projectiles {
     const at = Math.min(time, seg.end + 1);
     this.timeline.sample(tr, at, this.history);
     this.noseAt(tr, at, this.history, this.axis);
-    const q = this.bodyRotation(tr, at, this.axis, this.history.state.disabled);
+    const q = this.bodyRotation(tr, at, this.axis);
     if (time >= seg.end + 1) {
       const source = this.timeline.ships.get(seg.shipId);
       if (!source || !sampleTrack(source, at, this.shipSample)) return false;
@@ -1425,10 +1506,9 @@ export class Projectiles {
   }
 
   /**
-   * Dud: a torpedo that failed its hit roll on a pass inside the drawn
-   * hull. On the 8x hull it would vanish inside the plating; instead it
-   * skips off the surface nearest its track in a spark streak along its
-   * relative travel. Misses that cleared the drawn hull show nothing here.
+   * A torpedo that failed its hit roll inside the drawn hull leaves a
+   * spark streak where it skimmed the plating. Misses that cleared the
+   * drawn hull show nothing here.
    */
   dud(m, age) {
     const target = this.manager.ships.get(m.target);

@@ -12,6 +12,9 @@ from src import impact_physics
 from src.combat import HitLocation
 from src.modules import Module, ModuleType, ModulePosition
 from src.physics import Vector3D
+from src.projectile import KineticProjectile
+from src.sim_types import ProjectileInFlight, TorpedoInFlight
+from src.torpedo import GuidanceMode, Torpedo, TorpedoSpecs
 from src.simulation import (
     CombatSimulation,
     SimulationEventType,
@@ -483,9 +486,6 @@ def test_cylinder_initial_overlap_tangent_and_moving_sphere_fallback():
 
 
 def test_two_coincident_arrivals_see_the_same_hull_despite_first_impulse(monkeypatch):
-    from src.projectile import KineticProjectile
-    from src.sim_types import ProjectileInFlight
-
     sim = CombatSimulation(time_step=1.0, decision_interval=30.0, seed=7)
     ship = _make_ship("test", vel=Vector3D(20, 0, 0))
     sim.add_ship(ship)
@@ -506,3 +506,120 @@ def test_two_coincident_arrivals_see_the_same_hull_despite_first_impulse(monkeyp
     assert len(contacts) == 2
     assert contacts[0] == contacts[1]
     assert ship.velocity.y > 0
+
+
+def _incoming(sim, kind, start, velocity):
+    if kind == "slug":
+        projectile = KineticProjectile(position=start, velocity=velocity, mass_kg=10)
+        sim.projectiles.append(ProjectileInFlight("slug", projectile, "source", "target"))
+        return projectile, sim._update_projectiles
+    torp = Torpedo(specs=TorpedoSpecs(), position=start, velocity=velocity, target_id="target")
+    torp.armed = torp.fuel_exhausted = True
+    torp.guidance_mode = GuidanceMode.COAST
+    sim.torpedoes.append(TorpedoInFlight("torp", torp, "source", is_disabled=kind == "blind"))
+    return torp, sim._update_torpedoes
+
+
+def _contacts(sim):
+    return [e for e in sim.events if e.event_type in (
+        SimulationEventType.TORPEDO_IMPACT, SimulationEventType.PROJECTILE_IMPACT)]
+
+
+@pytest.mark.parametrize("kind", ["slug", "torpedo", "blind"])
+@pytest.mark.parametrize("dt", [1.0, 6.0])
+def test_sweep_enters_moving_rolled_hull_between_samples(kind, dt):
+    sim = CombatSimulation(time_step=dt, seed=7)
+    sim.current_time = 74
+    drift = Vector3D(4000, -250, 500)
+    # The ship has already advanced to the end of the tick. Both ends of
+    # even the 1 ms slug step straddle the entire width of this destroyer.
+    ship = _make_ship("target", pos=drift * dt, vel=drift)
+    sim.add_ship(ship)
+    sim._arcs_for(ship).roll = math.pi
+    r = ship.geometry.radius_m
+    p, advance = _incoming(sim, kind, Vector3D(0, -60060, 0), drift + Vector3D(0, 120000, 0))
+    advance(dt)
+    event, = _contacts(sim)
+    t = (60060 - r) / 120000
+    expected = drift * t + Vector3D(0, -r, 0)
+    assert event.timestamp == 74
+    assert event.data["impact_time_s"] == pytest.approx(74 + t)
+    assert event.data["impact_position"] == pytest.approx(expected.to_tuple())
+    assert p.position.distance_to(expected) < 1e-6
+    assert event.data["hit_flank"] == "port"
+    assert event.data["hit_local_pos"] == pytest.approx([1, 0, 0])
+    assert event.data["hit_local_dir"] == pytest.approx([-1, 0, 0])
+    # Damage can be displayed at the correct instant even if a salvo
+    # resolves in a different order within this tick.
+    damage = [e for e in sim.events if e.event_type == SimulationEventType.MODULE_DAMAGED]
+    round_id = "slug" if kind == "slug" else "torp"
+    assert damage and all(e.data["ordnance_id"] == round_id for e in damage)
+    assert sim.evidence.object_context is None
+    assert ship.up.to_tuple() == (0, 0, 1)
+
+
+@pytest.mark.parametrize("kind", ["slug", "torpedo", "blind"])
+def test_receding_shot_never_claims_an_entry_behind_its_start(kind):
+    sim = CombatSimulation(time_step=1.0, seed=7)
+    sim.add_ship(_make_ship("target"))
+    p, advance = _incoming(sim, kind, Vector3D(0, 20, 0), Vector3D(0, 120000, 0))
+    advance(1.0)
+    assert not _contacts(sim)
+    assert p.position.y >= 20
+
+
+@pytest.mark.parametrize("kind", ["slug", "torpedo", "blind"])
+def test_sweep_still_checks_the_side_when_moving_away_from_the_center(kind):
+    sim = CombatSimulation(time_step=1.0, seed=7)
+    ship = _make_ship("target")
+    sim.add_ship(ship)
+    # Range is growing, but this angled path enters the forward flank.
+    _, advance = _incoming(sim, kind, Vector3D(30, 20, 0), Vector3D(500, -500, 0))
+    advance(1.0)
+    event, = _contacts(sim)
+    r = ship.geometry.radius_m
+    assert event.data["impact_time_s"] == pytest.approx((20 - r) / 500)
+    assert event.data["impact_position"] == pytest.approx([50 - r, r, 0])
+
+
+@pytest.mark.parametrize("kind", ["slug", "torpedo", "blind"])
+def test_bow_contact_before_tick_of_closest_pass(kind):
+    sim = CombatSimulation(time_step=1.0, seed=7)
+    ship = _make_ship("target")
+    sim.add_ship(ship)
+    p, advance = _incoming(sim, kind, Vector3D(1010, 0, 0), Vector3D(-1000, 0, 0))
+    advance(1.0)
+    event, = _contacts(sim)
+    bow = ship.geometry.length_m / 2
+    assert event.data["impact_time_s"] == pytest.approx((1010 - bow) / 1000)
+    assert p.position.x == pytest.approx(bow)
+    assert event.data["hit_local_pos"] == [0, 0, 1]
+
+
+def test_blinded_round_strikes_first_bow_and_clears_empty_space_above_beam():
+    sim = CombatSimulation(seed=7)
+    # The central pass is later. The first ship is struck at its bow,
+    # outside the area-equivalent radius of the old broadside check.
+    sim.add_ship(_make_ship("target", pos=Vector3D(0, 800, 0)))
+    sim.add_ship(_make_ship("first", pos=Vector3D(-55, 0, 0)))
+    sim.add_ship(_make_ship("clear", pos=Vector3D(0, -800, 20)))
+    p, advance = _incoming(sim, "blind", Vector3D(0, -1500, 0), Vector3D(0, 3000, 0))
+    advance(1.0)
+    event, = _contacts(sim)
+    assert event.target_id == "first"
+    assert p.position.y == pytest.approx(-sim.get_ship("first").geometry.radius_m)
+
+
+def test_entering_the_dispersion_gate_does_not_stop_a_slug_a_tick_early():
+    sim = CombatSimulation(seed=7)
+    ship = _make_ship("target")
+    sim.add_ship(ship)
+    p, advance = _incoming(sim, "slug", Vector3D(0, -1100, 0), Vector3D(0, 1000, 0))
+    advance(1.0)
+    assert not _contacts(sim)
+    assert p.position.y == pytest.approx(-100)
+    sim.current_time += 1
+    advance(1.0)
+    event, = _contacts(sim)
+    assert event.data["impact_time_s"] == pytest.approx((1100 - ship.geometry.radius_m) / 1000)
+    assert p.position.y == pytest.approx(-ship.geometry.radius_m)

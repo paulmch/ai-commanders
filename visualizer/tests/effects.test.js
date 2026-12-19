@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import * as THREE from 'three';
 import {
   buildDamageTimeline, impactPreset, impactScale, craterHeat, buildWrecks, wrecksAt, armorStateAt,
@@ -12,7 +14,10 @@ import {
   WeaponTimeline, DUD_REACH_KM, DUD_P, dudSkims, SPINAL_MUZZLE, spinalMuzzleInto
 } from '../src/render/WeaponTimeline.js';
 import { Projectiles } from '../src/render/Projectiles.js';
+import { torpedoEntry } from '../src/render/TorpedoContact.js';
 import { BattleLoader } from '../src/BattleLoader.js';
+import { hullQuat } from '../src/HullFrame.js';
+import { trueK } from '../src/render/Scale.js';
 import { selectEngagements, ENGAGE_HOT_S, SHOT_MEMORY_S } from '../src/render/TargetingLines.js';
 import { factionSeed } from '../src/render/WeaponBatches.js';
 import { threatLabel, detonationLabel, hitFlash, THREAT_IMMINENT_S } from '../src/ContactOverlay.js';
@@ -261,6 +266,130 @@ function stubFx(rec, groups) {
   return { fx, blasts };
 }
 
+test('slug and torpedo flight, craters and flashes share the recorded sub-step contact', () => {
+  const rec = fleetRecording();
+  rec.sim_trace[5].projectiles = [
+    { id: 'p', pos: [90000, 0, 0], vel: [20000, 0, 0], target: 'beta_1', source: 'alpha_1' }
+  ];
+  const contact = { impact_position: [97000, 0, 0], impact_time_s: 5.3125, hit_location: 'nose' };
+  rec.events = [
+    { timestamp: 5, ship_id: 'beta_1', event_type: 'hit', data: { projectile_id: 'p', ...contact } },
+    { timestamp: 5, ship_id: 'alpha_1', event_type: 'torpedo_impact',
+      data: { torpedo_id: 'torp_a', target_id: 'beta_1', ...contact } }
+  ];
+  const loader = new BattleLoader().parse(rec), timeline = new WeaponTimeline(loader);
+  const { fx } = stubFx(rec, new Map());
+  fx.setRecording(loader);
+  assert.deepEqual(loader.getVisualImpacts(5, 5.3), []);
+  assert.equal(loader.getVisualImpacts(5.3, 5.32).length, 1);
+  assert.deepEqual(loader.getTorpedoMomentsInRange(5.3, 5.32)[0].position, contact.impact_position);
+  assert.deepEqual(loader.getExtrapolatedTorpedoes(contact.impact_time_s)[0].position, contact.impact_position);
+  for (const tr of [timeline.slugs.get('p'), timeline.torpedoes.get('torp_a')]) {
+    assert.equal(tr.end, contact.impact_time_s);
+    assert.deepEqual(tr.impact, contact.impact_position);
+    assert.equal(fx.timeline.byOrdnance.get(tr.id).t, tr.end);
+    assert.equal(timeline.moments.find(m => m.kind === 'hit' && m.track === tr).time, tr.end);
+  }
+});
+
+test('a sweeping torpedo stops on its leading surface, including a sideways contact on a narrow fitting', () => {
+  const { bodies } = new Projectiles({ scene: new THREE.Scene() });
+  const plate = new THREE.BoxGeometry(8, 8, 1).translate(0, 0, -0.5);
+  plate.computeBoundingBox();
+  const entry = { p: new THREE.Vector3(), n: new THREE.Vector3(0, 0, 1) };
+  const travel = new THREE.Vector3(0, 0, -1), turn = new THREE.Quaternion();
+  const scale = 1.15;
+  for (const pitch of [0, Math.PI * 0.5, 2.8, Math.PI]) {
+    turn.setFromAxisAngle(new THREE.Vector3(0, 1, 0), pitch);
+    const hit = torpedoEntry([{ geom: plate }], bodies, entry, travel, turn, scale);
+    const centre = hit.p.clone().add(hit.bodyOffset);
+    assert.ok(Math.abs(hit.p.z) < 1e-6 && hit.n.z > 0.999);
+    // Independent check against every vertex, including the gimbal's local offset.
+    let nearest = Infinity;
+    const v = new THREE.Vector3();
+    for (const [g, pivot] of [[bodies.geometry, 0], [bodies.bellGeometry, bodies.pivot.z]]) {
+      const positions = g.getAttribute('position');
+      for (let i = 0; i < positions.count; i++) {
+        v.fromBufferAttribute(positions, i);
+        v.z += pivot;
+        nearest = Math.min(nearest, centre.z + v.applyQuaternion(turn).z * scale);
+      }
+    }
+    assert.ok(Math.abs(nearest) < 0.0001, 'no gap or vertex through the plate');
+  }
+  // This strut lies between the seeker and the thruster rings. A handful
+  // of rays from the extremes of the body would miss it entirely.
+  const strut = new THREE.BoxGeometry(0.06, 0.4, 0.5).translate(0.21, 0, 0.25).toNonIndexed();
+  strut.computeBoundingBox();
+  turn.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+  const hit = torpedoEntry([{ geom: plate }, { geom: strut }], bodies, entry, travel, turn, 1);
+  assert.ok(Math.abs(hit.p.z - 0.5) < 1e-6);
+  assert.ok(hit.p.x >= 0.18 && hit.p.x <= 0.24);
+});
+
+test('a short shot reappears when the displayed muzzle clears the opposing hull', () => {
+  const groups = new Map([['a', boxShip(8, 1.76)], ['b', boxShip(8, 1.76)]]);
+  const weapons = new Projectiles({ scene: new THREE.Scene(), ships: groups });
+  const ship = z => ({ pos: [0, 0, z], vel: [0, 0, 0], fwd: [0, 0, 1], up: [0, 1, 0] });
+  const slug = { id: 'p', source: 'a', target: 'b', pos: [0, 0, 0], vel: [0, 0, 6000] };
+  weapons.prepare(new BattleLoader().parse({
+    sim_trace: [0, 1].map(t => ({ t, ships: { a: ship(0), b: ship(6000) }, projectiles: t ? [] : [slug] })),
+    events: [{ timestamp: 0, ship_id: 'a', event_type: 'shot_fired',
+      data: { projectile_id: 'p', weapon_name: 'spinal coilgun' } }]
+  }));
+  for (const k of [1, trueK('destroyer'), 1]) {
+    for (const g of groups.values()) Object.assign(g.userData, {
+      shipType: 'destroyer', k, trueLengthKm: 8 * trueK('destroyer'),
+      drawn: { length: 8 * k, width: 1.76 * k }
+    });
+    const point = weapons.positionAt('slug', 'p', 0.1, new THREE.Vector3());
+    if (k === 1) assert.equal(point, null);
+    else assert.ok(point.z > 0 && point.z < 1);
+  }
+});
+
+test('Opus vs. Sol strikes the exposed face of the rolled hull at true and cinematic scales', () => {
+  const url = new URL('../../data/recordings/opus_vs_sol_relay.json.gz', import.meta.url);
+  const loader = new BattleLoader().parse(JSON.parse(gunzipSync(readFileSync(url))));
+  const groups = new Map();
+  for (const id of ['alpha_1', 'alpha_5']) {
+    const type = loader.ships[id].type, size = hullSize(type);
+    let seed = 0;
+    for (const c of id) seed = (seed * 31 + c.charCodeAt(0)) | 0;
+    const kit = assembleHull(type, size, SceneManager.prototype.getEngineConfig.call(null, type, size), seed, 'alpha');
+    const g = new THREE.Group();
+    g.userData = { shipType: type, size, parts: kit.parts };
+    groups.set(id, g);
+  }
+  const { fx } = stubFx(loader.sourceData, groups);
+  fx.setRecording(loader);
+  const weapons = fx.sm.weapons = new Projectiles(fx.sm);
+  fx.sm.damageFX = fx;
+  weapons.prepare(loader);
+  for (const id of ['torp_beta_1_0045', 'torp_beta_1_0046', 'proj_beta_5_0406']) {
+    const m = fx.timeline.byOrdnance.get(id), view = fx.view(m.shipId);
+    const torp = m.kind === 'torpedo';
+    const tr = (torp ? weapons.timeline.torpedoes : weapons.timeline.slugs).get(id);
+    const frame = new THREE.Quaternion().fromArray(hullQuat(m.shipFwd, m.shipUp)).invert();
+    const { p, n, bodyOffset } = view.resolve(m);
+    const incoming = new THREE.Vector3(...m.hitDir);
+    assert.ok(n.dot(incoming) <= 0, id);
+    assert.ok((torp ? p.y : p.x) > 0, id + ' is on the incoming side');
+    const first = view._cast(p.clone().addScaledVector(incoming, -2 * view.L), incoming);
+    assert.ok(first.p.distanceTo(p) < 1e-5, id + ' has no intervening plating');
+    if (torp) assert.ok(bodyOffset.length() > 0.1, 'the casing touches before its centre');
+    for (const k of [1, trueK(view.group.userData.shipType), 1]) {
+      fx.sm.kOf = () => k;
+      const dt = 1e-8, point = new THREE.Vector3();
+      weapons.positionAt(torp ? 'torpedo' : 'slug', id, tr.end - dt, point);
+      point.sub(new THREE.Vector3(...m.shipPos).multiplyScalar(0.001)).divideScalar(k);
+      if (torp) point.sub(bodyOffset);
+      assert.ok(point.applyQuaternion(frame).distanceTo(p) < 0.0001, id + ' meets its scar');
+      assert.equal(weapons.positionAt(m.kind, id, tr.end, point), null);
+    }
+  }
+});
+
 test('all hull classes open their coolant ports on the heated skin, in order, and rewind cleanly', () => {
   for (const type of HULL_CLASSES) {
     const size = hullSize(type);
@@ -336,7 +465,7 @@ test('vent batches shrink with distance and age, skip sealed slots and rebuild o
       count: mesh.count, visible: mesh.visible, indices: mesh.geometry.drawRange.count,
       matrix: mesh.instanceMatrix.array.slice(0, mesh.count * 16),
       props: view.ventAttr.array.slice(0, mesh.count * 3),
-      flow: view.flowAttr.array.slice(0, mesh.count * 2)
+      flow: view.flowAttr.array.slice(0, mesh.count * view.flowAttr.itemSize)
     };
   }
   assert.equal(draw(0.9).visible, false);

@@ -7,6 +7,7 @@ import { buildHullLights } from './HullLights.js';
 import { buildMarkings, buildFloodlights, flankDetails, hullCode, LIVERY_FLOOD, GLASS_GLOW } from './HullMarkings.js';
 import { TWIN_BARREL_X, TURRET_MUZZLE_Z } from './WeaponTimeline.js';
 import { coilgunGeometry, coilgunMesh } from './Coilgun.js';
+import { BELL_THROAT_AFT, BELL_LENGTH, BELL_BORE } from './PlumeProfile.js';
 export { updateHullDetails } from './HullRigs.js';
 
 /**
@@ -52,6 +53,7 @@ const SOOTED_MATS = new Set(['dark', 'barrel']);
 /** Bell alloy tints on the 'barrel' gunmetal: heat-bronzed skin, dark lip. */
 const BELL_TINT = [1.75, 1.35, 1.05];
 const BELL_LIP_TINT = [0.8, 0.78, 0.8];
+const BELL_LIP = 0.06;  // rolled rim thickness in bell radii
 /** Hull codes (with their emblem) against the size each class's slot was laid out for. */
 const CODE_SCALE = 1.12;
 /** Opaque structure that casts and receives shadows (not lamps or glass). */
@@ -91,6 +93,24 @@ export function hullSize(shipType) {
   const base = HULL_BASE_SIZES[shipType] || HULL_BASE_SIZES.destroyer;
   return { length: base.length * HULL_SIZE_SCALE, width: base.width * HULL_SIZE_SCALE };
 }
+
+/** Leave 12% of the closest centre spacing clear between the outer rims.
+ * The tightest pair sizes the whole cluster, including its exhaust. */
+export function engineBellLayout(width, { count, positions }) {
+  let pitch = Infinity;
+  for (let i = 0; i < positions.length; i++) {
+    const a = positions[i];
+    for (let j = i + 1; j < positions.length; j++) {
+      const b = positions[j];
+      pitch = Math.min(pitch, Math.hypot(a.x - b.x, a.y - b.y));
+    }
+  }
+  const nominal = width * (count <= 2 ? 0.16 : count <= 4 ? 0.125 : 0.09);
+  const bellR = Math.min(nominal, pitch * 0.44 / (1 + BELL_LIP));
+  const plumeR = width * (count <= 2 ? 0.2 : count <= 4 ? 0.155 : 0.11) * (bellR / nominal);
+  return { pitch, bellR, plumeR };
+}
+
 /** Deck window height; spacing and count follow from it. */
 export const WINDOW_S = 0.038;
 /** RCS thruster block size. */
@@ -1424,10 +1444,9 @@ export class HullKit {
   driveSection(engineConfig) {
     const L = this.L, W = this.W;
     const d = this.drive || { shape: 'drum', r: W * 0.5 };
-    const n = engineConfig.count;
-    const bellR = W * (n <= 2 ? 0.16 : n <= 4 ? 0.125 : 0.09);
+    const { positions: seats, pitch, bellR } = engineConfig;
     let ex = 0, ey = 0;
-    for (const p of engineConfig.positions) {
+    for (const p of seats) {
       ex = Math.max(ex, Math.abs(p.x) + bellR);
       ey = Math.max(ey, Math.abs(p.y) + bellR);
     }
@@ -1492,18 +1511,18 @@ export class HullKit {
     // where SceneManager seats the plumes. The inner liners of all bells
     // are ONE mesh on the bellHeat material, whose emissive map runs from
     // a white-hot injector plate at the throat to a dull red lip.
-    const zT = -L * 0.4825, bl = L * 0.065;
+    const zT = -L * BELL_THROAT_AFT, bl = L * BELL_LENGTH;
     const flare = (u) => 0.34 + 0.66 * (1 - Math.pow(1 - u, 1.9));
-    const contour = (k, n = 9) => Array.from({ length: n }, (_, i) => {
-      const u = i / (n - 1);
-      return new THREE.Vector2(k * bellR * flare(u), u * bl);
-    });
+    // The first quarter is buried in the thrust plate. Spend the rings on
+    // the exposed curve and keep the same throat for detached wreckage.
+    const contour = [0, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1]
+      .map(u => new THREE.Vector2(bellR * flare(u), u * bl));
     const liners = [];
-    for (const p of engineConfig.positions) {
-      const bell = new THREE.LatheGeometry(contour(1), 20);
+    for (const p of seats) {
+      const bell = new THREE.LatheGeometry(contour, 20);
       bell.rotateX(-Math.PI / 2);
       this.add('barrel', bell, this.xf(p.x, p.y, zT), BELL_TINT);
-      this.add('barrel', new THREE.TorusGeometry(bellR, bellR * 0.06, 6, 20), this.xf(p.x, p.y, zT - bl), BELL_LIP_TINT);
+      this.add('barrel', new THREE.TorusGeometry(bellR, bellR * BELL_LIP, 6, 20), this.xf(p.x, p.y, zT - bl), BELL_LIP_TINT);
       for (const u of [0.3, 0.62]) {
         this.add('barrel', new THREE.TorusGeometry(bellR * flare(u) * 1.02, bellR * 0.035, 4, 20),
           this.xf(p.x, p.y, zT - bl * u), BELL_LIP_TINT);
@@ -1518,8 +1537,7 @@ export class HullKit {
           new THREE.Vector3(p.x + c * bellR * flare(0.3) * 1.04, p.y + sn * bellR * flare(0.3) * 1.04, zT - bl * 0.3));
       }
       if (d.shape === 'torch') {
-        // magnetic nozzle: coil rings hugging the bell (the pair of bells
-        // sits lip to lip, so a wider ring would cut into its neighbour)
+        // Keep the magnetic nozzle coils inside the rolled lip's radius.
         this.drum('trim', bellR * 1.05, L * 0.006, -L * 0.53, { x: p.x, y: p.y, sides: 18, open: true });
         this.drum('accent', bellR * 1.03, L * 0.003, -L * 0.536, { x: p.x, y: p.y, sides: 18, open: true });
       }
@@ -1535,7 +1553,8 @@ export class HullKit {
       const zI = -L * 0.5012, uI = (zT - zI) / bl;
       const lpts = Array.from({ length: 11 }, (_, i) => {
         const sl = i / 10;
-        return new THREE.Vector2(bellR * (0.2 + 0.73 * (1 - Math.pow(1 - sl, 1.6))), (uI + (1 - uI) * sl) * bl);
+        const r = 0.2 + (BELL_BORE - 0.2) * (1 - Math.pow(1 - sl, 1.6));
+        return new THREE.Vector2(bellR * r, (uI + (1 - uI) * sl) * bl);
       });
       const liner = new THREE.LatheGeometry(lpts, 20);
       liner.rotateX(-Math.PI / 2);
@@ -1554,23 +1573,18 @@ export class HullKit {
     // each bell, and - where the bells ring an empty centre - the reactor's
     // exhaust plug. What the chase camera looks at is machinery, not a
     // blank plate with cones on it.
-    const seats = engineConfig.positions;
-    let dMin = Infinity;
-    for (let i = 0; i < seats.length; i++) {
-      for (let j = i + 1; j < seats.length; j++) dMin = Math.min(dMin, Math.hypot(seats[i].x - seats[j].x, seats[i].y - seats[j].y));
-    }
     // (pipes stop at the bell's outer wall where their aft edge meets it -
     // any deeper and the pipe end shows through the liner)
     const zM = zT - bl * 0.36, wall = bellR * flare(0.36 + bellR * 0.11 / bl);
     for (let i = 0; i < seats.length; i++) {
       for (let j = i + 1; j < seats.length; j++) {
         const dx = seats[j].x - seats[i].x, dy = seats[j].y - seats[i].y, dist = Math.hypot(dx, dy);
-        if (dist > dMin * 1.25 || dist <= wall * 2.05) continue;
+        if (dist > pitch * 1.25 || dist <= wall * 2.05) continue;
         const ux = dx / dist, uy = dy / dist;
         this.rod('barrel', bellR * 0.11,
           new THREE.Vector3(seats[i].x + ux * wall, seats[i].y + uy * wall, zM),
           new THREE.Vector3(seats[j].x - ux * wall, seats[j].y - uy * wall, zM), { sides: 8, tint: BELL_LIP_TINT });
-        this.sphere('trim', bellR * 0.17, seats[i].x + dx / 2, seats[i].y + dy / 2, zM, { ws: 8, hs: 6 });
+        this.sphere('trim', bellR * 0.17, seats[i].x + dx / 2, seats[i].y + dy / 2, zM, { ws: 6, hs: 4 });
       }
     }
     let cx = 0, cy = 0;
@@ -2412,27 +2426,56 @@ function hullBattleship(k) {
   k.box('accent', W * 0.06, W * 0.04, L * 0.66, 0, -W * 0.335, L * 0.08, { bevel: 0 });
   k.box('trim', W * 0.14, W * 0.1, L * 0.68, 0, -W * 0.32, L * 0.06, { bevel: 0.3 });
   k.spinal(-W * 0.335, L * 0.5, L * 0.12, W * 0.08);
-  // Sensor farm between the batteries
-  k.sensorCluster(0.5 * k.k, -W * 0.28, top, -L * 0.1);
+  // Sensor farm aft of the raised battery
+  k.sensorCluster(0.5 * k.k, -W * 0.28, top, -L * 0.13);
   k.sensorCluster(0.4 * k.k, W * 0.28, top, -L * 0.13);
   k.mast(k.mastH * 1.2, -W * 0.3, top, -L * 0.2, 0.08);
   k.mast(k.mastH, W * 0.3, top, -L * 0.24, 0.5);
-  // weapon_1 heavy dorsal fwd, weapon_2 heavy ventral fwd, weapon_3 heavy
-  // mid dorsal, weapon_4 (standard) mid ventral - ventral mounts beside the rail
-  k.turret('heavy', 0, top, L * 0.17);
-  k.turret('heavy', W * 0.25, -top, L * 0.17, Math.PI);
-  k.turret('heavy', 0, top, -L * 0.02);
-  k.turret('coilgun', -W * 0.25, -top, -L * 0.02, Math.PI);
-  // PD: dorsal aft pd_0, ventral aft pd_1, port midships pd_2
+  // Superfiring pair. The stepped armour carries the rear trunnions high
+  // enough to clear the forward housing even with the guns depressed.
+  const fore = L * 0.17, mid = -L * 0.02, rise = W * 0.24;
+  const deck = k.xf(0, top, mid, -Math.PI / 2);
+  // The armoured trunk slopes back down between the two sensor pods.
+  k.taper('hull', W * 0.24, W * 0.055, W * 0.34, W * 0.21, L * 0.13,
+    0, top, -L * 0.2, { dy: W * 0.08 });
+  k.taper('trim', W * 0.54, W * 0.59, W * 0.50, W * 0.55, W * 0.06, 0, 0, -W * 0.02, { parent: deck });
+  const wall = rise - W * 0.055;
+  k.taper('hull', W * 0.49, W * 0.54, W * 0.37, W * 0.41, wall, 0, 0, W * 0.04, { parent: deck });
+  k.section('trim', W * 0.39, W * 0.43, W * 0.025, 0, 0, rise - W * 0.01, { parent: deck });
+  // Armoured shutters follow the slope of each cheek.
+  for (const sx of [-1, 1]) {
+    const cheek = k.xf(sx * W * 0.215, top + W * 0.04 + wall / 2, mid, 0, 0, sx * Math.atan2(W * 0.06, wall));
+    k.box('trim', W * 0.024, W * 0.105, W * 0.23, 0, 0, 0, { parent: cheek });
+    k.box('dark', W * 0.008, W * 0.072, W * 0.2, sx * W * 0.013, 0, 0, { bevel: 0, parent: cheek });
+    for (let j = -2; j <= 2; j++) {
+      k.box('barrel', W * 0.012, W * 0.075, W * 0.009, sx * W * 0.018, 0, W * 0.036 * j, { bevel: 0, parent: cheek });
+    }
+  }
+  // Ventral gun platforms straddle the spinal rail. Carry the smaller
+  // battery outboard and down so it can also bear directly over the bow.
+  const port = W * 0.29, stbd = -W * 0.365, waist = L * 0.065;
+  const down = k.xf(0, 0, 0, Math.PI / 2);
+  k.taper('hull', W * 0.39, W * 0.43, W * 0.33, W * 0.35, W * 0.175,
+    port, fore, W * 0.16, { parent: down });
+  k.taper('hull', W * 0.30, W * 0.53, W * 0.245, W * 0.31, W * 0.27,
+    stbd, waist, W * 0.14, { parent: down });
+  k.taper('paint', W * 0.245, W * 0.31, W * 0.24, W * 0.29, W * 0.02,
+    stbd, waist, W * 0.41, { parent: down });
+  k.section('trim', W * 0.25, W * 0.30, W * 0.03, stbd, waist, W * 0.445, { parent: down });
+  // Keep the mount order in sync with weapon_1 through weapon_4.
+  k.turret('heavy', 0, top, fore);
+  k.turret('heavy', port, -top, fore, Math.PI);
+  k.turret('heavy', 0, top + rise, mid);
+  k.turret('coilgun', stbd, -W * 0.46, waist, Math.PI);
   // three turrets 120 degrees apart: both dorsal shoulders forward and the
   // keel aft, so no bearing is left to a single side (pd_0 port shoulder,
   // pd_1 ventral, pd_2 starboard shoulder)
   k.pd(W * 0.392, W * 0.2265, L * 0.2, -Math.PI / 3, { raise: 0.6 });
   k.pd(0, -W * 0.358, -L * 0.28, Math.PI, { raise: 0.6 });
   k.pd(-W * 0.392, W * 0.2265, L * 0.2, Math.PI / 3, { raise: 0.6 });
-  k.spineStripe(top, -L * 0.285, -L * 0.08, W * 0.3);
+  k.spineStripe(top, -L * 0.285, -L * 0.2, W * 0.3);
   for (const sx of [-1, 1]) k.catwalk(sx * W * 0.3, top, L * 0.0, L * 0.2, { side: sx });
-  k.dockingPort(-W * 0.24, -top, L * 0.13, '-y');
+  k.dockingPort(-W * 0.24, -top, L * 0.16, '-y');
   k.livery(L * 0.08, L * 0.05, (zc, t) => k.box('paint', W * 0.5, 0.012 * k.k, t, 0, top + 0.006 * k.k, zc, { bevel: 0.3, seg: 1 }));
   k.greebles('-y', -top, [-W * 0.34, -W * 0.12], [-L * 0.3, -L * 0.1], 6, W * 0.03, W * 0.06);
   k.greebles('-y', -top, [W * 0.12, W * 0.34], [-L * 0.3, -L * 0.27], 3, W * 0.03, W * 0.06);

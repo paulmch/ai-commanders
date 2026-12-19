@@ -695,7 +695,10 @@ def test_the_formation_throttle_is_what_the_ship_flies():
 # the unmodified f46003f event stream and the previous c48e538 pin.
 # Freezing the motion of the completed tick across impacts first changes
 # range at T+69. All 1,672 event types, ship IDs and times still match f46003f.
-LEGACY_GOLDEN_SHA256 = "b2377a012c36c8c8503ffdf1d70a69998d58967355a89d7a0ffc1ae6dbe0c83e"
+# Sub-tick contacts and rolled hull coordinates first add surface/time
+# data at T+68. Torpedo damage also carries its ordnance ID. All 1,672
+# event types, ship IDs and ticks match b2377a01.
+LEGACY_GOLDEN_SHA256 = "46243fbd5bfec26498ac7b8ca7a6384f88ab2fefa04055f4bcf538ad8d216eb7"
 
 
 def test_legacy_battle_event_stream_is_pinned(tmp_path):
@@ -785,16 +788,16 @@ def test_a_torpedo_boat_keeps_station_behind_its_gun_line():
 
 
 def test_gun_aspect_brings_more_batteries_to_bear_than_nose_on():
-    # Round 7 (weapon arcs): nose-on a battleship bears its spinal and 2 of 4
-    # batteries; the data-derived aspect keeps the target inside the nose
-    # armour arc and bears more.
+    # The battlecruiser gains a gun by angling within its nose armour arc.
+    # The battleship's stepped deck lets all five weapons fire nose-on.
     import math
     from src.weapon_arcs import cell_index, load_hull_mounts
     from src.geometry import NOSE_HIT_ANGLE_THRESHOLD
-    for hull in ("battleship", "cruiser", "destroyer"):
+    assert T.gun_aspect_deg("battleship") == 0.0
+    for hull in ("battlecruiser", "cruiser", "destroyer"):
         a = T.gun_aspect_deg(hull)
         assert 0.0 < a <= T.ASPECT_MAX_DEG < NOSE_HIT_ANGLE_THRESHOLD
-    hm = load_hull_mounts()["battleship"]
+    hm = load_hull_mounts()["battlecruiser"]
     guns = [m for m in hm.mounts if m.kind in ("gun", "spinal")]
 
     def bearing(th_deg):
@@ -802,7 +805,7 @@ def test_gun_aspect_brings_more_batteries_to_bear_than_nose_on():
         return max(sum(1 for m in guns if not m.mask[cell_index(
             math.cos(th), math.sin(th) * math.cos(math.radians(p)), math.sin(th) * math.sin(math.radians(p)))])
             for p in range(0, 360, 15))
-    assert bearing(T.gun_aspect_deg("battleship")) > bearing(0.0)
+    assert bearing(T.gun_aspect_deg("battlecruiser")) > bearing(0.0)
 
 
 def test_a_coasting_gun_ship_holds_its_aspect_not_nose_on():
@@ -817,13 +820,15 @@ def test_a_coasting_gun_ship_holds_its_aspect_not_nose_on():
     assert off == pytest.approx(T.gun_aspect_deg("cruiser"), abs=0.5)
 
 
-def test_capital_hulls_padlock_instead_of_holding_an_aspect():
+@pytest.mark.parametrize("hull", ["battleship", "dreadnought_siege"])
+def test_capital_hulls_padlock_instead_of_holding_an_aspect(hull):
     sim = CombatSimulation(seed=12, time_step=1.0)
-    _ship(sim, "me", "battleship", "alpha", (0, 0, 0), vel_kps=(1.0, 0, 0))
+    _ship(sim, "me", hull, "alpha", (0, 0, 0), vel_kps=(1.0, 0, 0))
     _ship(sim, "foe", "battleship", "beta", (120, 0, 0), fwd=(-1, 0, 0))
-    assert T.gun_aspect_deg("battleship") > 0.0          # the data has a gain...
-    m = _maneuver(_captain("battleship").decide("me", sim))
-    assert m.maneuver_type == ManeuverType.PADLOCK      # ...a slow hull cannot hold it
+    if hull == "dreadnought_siege":
+        assert T.gun_aspect_deg(hull) > 0.0  # Even with a gain, a slow hull cannot hold it.
+    m = _maneuver(_captain(hull).decide("me", sim))
+    assert m.maneuver_type == ManeuverType.PADLOCK
 
 
 def test_boats_with_no_enemy_guns_left_close_to_launch():

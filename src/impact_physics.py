@@ -148,9 +148,11 @@ class ImpactGeometry:
         return out
 
 
-def body_basis(ship: Any) -> Tuple[Vector3D, Vector3D, Vector3D]:
-    """Return orthonormal body basis (forward, right, up) in world coordinates."""
-    fwd = ship.forward
+def body_basis(
+    ship: Any, forward: Optional[Vector3D] = None
+) -> Tuple[Vector3D, Vector3D, Vector3D]:
+    """Hull axes (forward, starboard, dorsal), including roll to unmask."""
+    fwd = ship.forward if forward is None else forward
     if fwd.magnitude < 1e-9:
         fwd = Vector3D(1.0, 0.0, 0.0)
     else:
@@ -164,6 +166,13 @@ def body_basis(ship: Any) -> Tuple[Vector3D, Vector3D, Vector3D]:
         up_perp = fallback - fwd * fallback.dot(fwd)
     up = up_perp.normalized()
     right = fwd.cross(up).normalized()
+    # ship.up stays fixed under a roll so navigation can steer independently.
+    # Match ShipArcs.set_frame, including between updates of its cached frame.
+    # Here +y is starboard, the opposite of the port axis in ShipArcs.
+    roll = getattr(getattr(ship, "arcs", None), "roll", 0.0)
+    if roll:
+        c, s = math.cos(roll), math.sin(roll)
+        right, up = right * c - up * s, up * c + right * s
     return fwd, right, up
 
 
@@ -182,19 +191,7 @@ def lateral_face_from_world_dir(
     Determine which radial hull face ('port'|'starboard'|'dorsal'|'ventral')
     faces ``outward_dir_world`` (pointing from ship toward threat/source).
     """
-    if forward is None:
-        _, right, up = body_basis(ship)
-    else:
-        fwd = forward.normalized() if forward.magnitude > 1e-9 else Vector3D(1.0, 0.0, 0.0)
-        up_raw = getattr(ship, "up", None)
-        if up_raw is None or up_raw.magnitude < 1e-9:
-            up_raw = Vector3D(0.0, 0.0, 1.0)
-        up_perp = up_raw - fwd * up_raw.dot(fwd)
-        if up_perp.magnitude < 1e-6:
-            fallback = Vector3D(0.0, 0.0, 1.0) if abs(fwd.z) < 0.9 else Vector3D(0.0, 1.0, 0.0)
-            up_perp = fallback - fwd * fallback.dot(fwd)
-        up = up_perp.normalized()
-        right = fwd.cross(up).normalized()
+    _, right, up = body_basis(ship, forward)
     y = outward_dir_world.dot(right)
     z = outward_dir_world.dot(up)
     if abs(y) >= abs(z):
@@ -472,7 +469,8 @@ def resolve_impact_geometry(
     local_dir = Vector3D(v_unit.dot(fwd), v_unit.dot(right), v_unit.dot(up)).normalized()
 
     hit_cyl = None
-    if rel_offset_world is not None and rel_offset_world.magnitude > 1e-4:
+    # A zero miss distance is a known line through the centre of the hull.
+    if rel_offset_world is not None:
         o_body = Vector3D(
             rel_offset_world.dot(fwd),
             rel_offset_world.dot(right),

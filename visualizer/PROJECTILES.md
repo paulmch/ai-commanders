@@ -71,26 +71,25 @@ this module only.
   even on phones with bloom off. Seeking clears the previously lit barrels.
 - PD beams start at the lens of the firing ball (`userData.pdMounts` by
   turret name, else by index; seeded hull point on hulls without mounts).
-- Hit flashes sit on the crater `damageFX.surfaceFor(roundId)` resolves (the
-  same spot as the persistent blast, spall and scar). The engine gates a gun
-  hit at 500 m from the hull (dispersion envelope) and records where the
-  round entered that gate, so recorded impact points are up to ~1 km off the
-  hull and a rolled miss can run straight through it. The drawn path
-  therefore eases, over its last `TERMINAL_BEND_S` = 3 s, onto the crater
-  (`surfaceImpact` keeps `tr.impact` on the hull as drawn; `WeaponTimeline.sample`)
-  or, for a miss whose line crosses the real hull, aside to clear it
-  (`missClearance`): under 1.5 degrees of bend. Without DamageFX they fall
-  back to the face met in the target's frame (relative velocity), so fleet
-  drift cannot push a head-on hit to the flank. Hit flashes keep a ~4 px
-  floor so a hit still reads at fleet range.
-- Duds: the engine rolls a torpedo's P(hit) at closest approach, so a failed
-  roll at 100 m can still pass inside the hull as drawn. Every miss within
-  `DUD_REACH_KM` is a dud candidate; `dud()` shows the ones whose recorded
-  closest approach lies inside the displayed hull's radius toward the round
-  (`dudSkims`; P(hit) >= `DUD_P` when no closest approach is recorded) as a
-  spark skid off the plating, placed by `damageFX.hullSurface` (a ray cast in
-  from outside onto the hull kit; the hull ellipse sat inside the box-like
-  mesh and buried the flash). Misses that cleared the drawn hull show nothing.
+- Gun rounds and torpedoes share the sub-tick contact in
+  `impact_time_s` when available. Legacy gun hits use a travel estimate.
+  The simulator tests a moving cylinder. The viewer casts the incoming
+  ray against the hull kit, using velocity relative to the target and
+  correcting older navigation-frame hits for the ship's recorded roll.
+  Hits on a masked fitting leave the wreck there and stop on the first
+  intervening plate. A torpedo can lead with its seeker, casing, thruster
+  or engine bell. Its centre stays outside at contact.
+- `damageFX.surfaceFor(roundId)` supplies the point shared by the impact
+  flash, blast, spall and scar. `surfaceImpact` adjusts the drawn path as
+  the camera scale changes. Alignment starts at least `TERMINAL_BEND_S`
+  before impact if flight time permits. The last stretch follows the
+  approach in the rotating target's frame. A flash keeps a roughly
+  four-pixel minimum size at fleet range.
+- `missClearance` checks the entire pass against the drawn length and beam
+  at the current magnification. A miss eases sideways before reaching the
+  hull, then flies on parallel to its recorded path. A close failed
+  torpedo roll within `DUD_REACH_KM` can still show a harmless spark skid
+  on the plating (`dudSkims`, `damageFX.hullSurface`).
   The loader's torpedo `miss` flare (main.js) still pops at the round's last
   sample as well.
 - `positionAt(type, id, t)` gives a round's displayed position straight from

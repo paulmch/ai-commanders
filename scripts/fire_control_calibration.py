@@ -310,13 +310,9 @@ def harness_run(seed: int, cls: str, target_type: str, range_km: float, fleet: d
     spread over ``spread_deg`` of bearing, PADLOCKed on one target and
     firing FIRE_IMMEDIATE - returns one row per resolved round."""
     rng = random.Random(seed)
-    # A fire-control instrument: it measures what happens to a round that
-    # LEAVES, so it runs without weapon arcs (src/weapon_arcs.py), which only
-    # decide whether and when one leaves. With arcs no attitude lets its lone
-    # battleship fire all four batteries at one target (at most two bear), so
-    # the engagements would thin out below their statistical floor.
-    # (weapon_arcs=True flies the same engagement with arcs, for the test
-    # that the forecast still holds for the rounds that do leave.)
+    # Keep the default calibration sample independent of hull geometry and
+    # traverse times. The integration test enables weapon arcs to check the
+    # forecast on the subset of rounds that actually leave.
     sim = CombatSimulation(time_step=1.0, decision_interval=30.0, seed=seed,
                            weapon_arcs_enabled=weapon_arcs)
     target = create_ship_from_fleet_data(

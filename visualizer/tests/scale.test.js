@@ -19,7 +19,7 @@ import { reactorExposure } from '../src/render/PostFX.js';
 import { Blast, ShipDestruction, blastExtentOver } from '../src/render/Explosion.js';
 import {
   WeaponTimeline, makeSample, sampleTrack, closestPass, passClearance, missClearance,
-  TERMINAL_BEND_S, HULL_RADIUS_PER_LENGTH, MISS_CLEAR_RADII, MISS_CLEAR_M, MISS_CLEAR_MAX_M, passPush
+  TERMINAL_BEND_S, HULL_RADIUS_PER_LENGTH, MISS_CLEAR_RADII, MISS_CLEAR_M, clearanceRadii
 } from '../src/render/WeaponTimeline.js';
 import { buildShotList, PULLBACK_PRE_S, PULLBACK_POST_S } from '../src/Director.js';
 import { shotPose, fitDistance } from '../src/DirectorCamera.js';
@@ -193,7 +193,7 @@ function hullFrame(trace, shipId, t, p) {
 }
 const axisDistance = (l, L) => Math.hypot(l[0], l[1], Math.max(0, Math.abs(l[2]) - L / 2));
 
-test('recorded hit points are NOT on the hull (the engine gates at 500 m); the fixture says by how much', () => {
+test('legacy dispersion-gate hits can be far from the hull as measured in the fixture', () => {
   // the measurement over the whole recording the fixture was cut from
   const s = FIX.summary;
   assert.ok(s.hits > 200 && s.misses > 200);
@@ -205,11 +205,17 @@ test('recorded hit points are NOT on the hull (the engine gates at 500 m); the f
   const hits = FIX.rounds.filter(r => r.kind === 'hit');
   assert.equal(hits.length, 8);
   const visual = new Map(loader.getVisualImpacts(-Infinity, Infinity).map(h => [h.projectile_id, h]));
+  const timeline = new WeaponTimeline(loader), raw = makeSample();
   let worst = 0;
   for (const r of hits) {
     const h = visual.get(r.id);
     const L = REAL_LENGTH_M[FIX.ship_types[r.target]];
-    const d = axisDistance(hullFrame(loader.simTrace, r.target, h.timestamp, h.impact_position), L);
+    // The historical measurement used linear trace positions. Damage
+    // now follows the rendered Hermite position between those samples.
+    sampleTrack(timeline.ships.get(r.target), h.timestamp, raw);
+    const rel = new THREE.Vector3(...h.impact_position).sub(new THREE.Vector3(...raw.pos));
+    const axis = new THREE.Vector3(...raw.fwd).normalize();
+    const d = rel.addScaledVector(axis, -THREE.MathUtils.clamp(rel.dot(axis), -L / 2, L / 2)).length();
     assert.ok(Math.abs(d - r.recorded_axis_distance_m) < 1.5, `${r.id}: ${d} vs ${r.recorded_axis_distance_m}`);
     worst = Math.max(worst, d);
   }
@@ -295,27 +301,26 @@ test('a miss whose recorded line crosses the hull is drawn clear of it; wide mis
     const tr = timeline.slugs.get(r.id);
     assert.ok(tr && !tr.impact, r.id);
     const L = REAL_LENGTH_M[FIX.ship_types[r.target]];
-    const need = MISS_CLEAR_RADII * L * HULL_RADIUS_PER_LENGTH + MISS_CLEAR_M;
+    const radii = clearanceRadii(FIX.ship_types[r.target], MISS_CLEAR_RADII);
+    const need = radii * L * HULL_RADIUS_PER_LENGTH + MISS_CLEAR_M;
     const ship = timeline.ships.get(r.target);
     const pass = closestPass(tr, ship, tr.samples.at(-1).t - 2, tr.end);
     const recorded = passClearance(pass, L).separation;
     assert.ok(Math.abs(recorded - r.recorded_separation_m) < 1.5, `${r.id}: ${recorded} vs ${r.recorded_separation_m}`);
     if (recorded >= need) {
-      // already clear of the real hull: no push (a pass inside MISS_CLEAR_MAX_M
-      // is kept, with a zero push, for the auto scale's magnified hulls)
-      if (recorded >= MISS_CLEAR_MAX_M) assert.equal(tr.pass, null, `${r.id} is nowhere near the hull`);
-      else assert.deepEqual(tr.pass.d, [0, 0, 0]);
+      // Farther out, the scaled bow or stern can cross this very same line.
+      assert.deepEqual(tr.pass.d, [0, 0, 0]);
       timeline.sample(tr, pass.t, out); sampleTrack(tr, pass.t, raw);
       assert.deepEqual(out.pos, raw.pos);
-      if (tr.pass) {
-        // drawn three times life size (auto, at distance) the same round clears three times as far, capped
-        tr.pass.m = 3;
+      for (const m of [3, 80]) {
+        tr.pass.m = m;
         timeline.sample(tr, pass.t, out);
-        const d3 = axisDistance(hullFrame(loader.simTrace, r.target, pass.t, out.pos), L);
-        assert.ok(d3 >= Math.min(MISS_CLEAR_MAX_M, 3 * need) - 0.5 || d3 >= recorded - 0.5, `${r.id}: ${d3} m at 3x`);
-        assert.ok(d3 >= recorded - 1e-6, 'a push never brings the round closer');
-        tr.pass.m = 1;
+        const d = axisDistance(hullFrame(loader.simTrace, r.target, pass.t, out.pos), m * L);
+        assert.ok(d >= m * need - 0.5, r.id + ' clears the enlarged hull at ' + m + 'x');
       }
+      tr.pass.m = 1;
+      timeline.sample(tr, pass.t, out);
+      assert.deepEqual(out.pos, raw.pos);
       untouched++;
       continue;
     }
@@ -335,13 +340,18 @@ test('a miss whose recorded line crosses the hull is drawn clear of it; wide mis
     // held after the pass: the round flies on parallel to its recorded line
     timeline.sample(tr, pass.t + 2, out); sampleTrack(tr, pass.t + 2, raw);
     for (let k = 0; k < 3; k++) near(out.pos[k] - raw.pos[k], tr.pass.d[k], 1e-6);
-    // a hull drawn 4x (auto scale, at distance) is cleared by 4x as much; 80x (cinematic) hits the cap
-    assert.equal(passPush(tr.pass, 1), Math.hypot(...tr.pass.d));
-    near(passPush(tr.pass, 4), Math.min(MISS_CLEAR_MAX_M, 4 * need) - recorded, 1e-9);
-    near(passPush(tr.pass, 80), MISS_CLEAR_MAX_M - recorded, 1e-9);
-    tr.pass.m = 4;
-    timeline.sample(tr, pass.t, out);
-    assert.ok(axisDistance(hullFrame(loader.simTrace, r.target, pass.t, out.pos), L) >= Math.min(MISS_CLEAR_MAX_M, 4 * need) - 0.5);
+    // Magnification changes both the beam and length. Finish easing before
+    // reaching the bow, then fly straight through the entire pass.
+    for (const m of [4, 80]) {
+      tr.pass.m = m;
+      timeline.sample(tr, pass.t, out);
+      const drawn = axisDistance(hullFrame(loader.simTrace, r.target, pass.t, out.pos), L * m);
+      assert.ok(drawn >= m * need - 0.5, r.id + ' at ' + m + 'x');
+      assert.ok(tr.pass.straight < pass.t);
+      timeline.sample(tr, tr.pass.straight, out); sampleTrack(tr, tr.pass.straight, raw);
+      assert.deepEqual(out.vel, raw.vel);
+      for (let k = 0; k < 3; k++) near(out.pos[k] - raw.pos[k], tr.pass.d[k], 1e-6);
+    }
     tr.pass.m = 1;
   }
   assert.ok(pushed >= 3 && untouched >= 2, `${pushed} pushed, ${untouched} untouched`);

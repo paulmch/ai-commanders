@@ -105,14 +105,14 @@ MANEUVERS (tell captains which to use):
   come round first); RUN (full, vs a guided torpedo)
   leaves the line to burn away. Measured (seeded, 24 runs each): a destroyer burning
   across the line of fire of 3 gun ships 120-200 km off (nose already on its heading)
-  burned on its order 98% of the time under fire and took 12% of the rounds fired at it,
-  37% without the overlay; a dreadnought (a narrower, slower swing) 47% against 50%. A
-  destroyer burning straight away from 2 gun ships 150 km off took 36% of the rounds
+  burned on its order 97% of the time under fire and took 13% of the rounds fired at it,
+  36% without the overlay; a dreadnought (a narrower, slower swing) 47% against 50%. A
+  destroyer burning straight away from 2 gun ships 150 km off took 35% of the rounds
   (36% without), on the tail and flank; tail hits wreck the drive, and a damaged drive
-  dodges far less (13% of rounds hit while it was intact, 55% after): it was lost in 11
+  dodges far less (14% of rounds hit while it was intact, 55% after): it was lost in 9
   of 24 runs with the overlay, 24 of 24 without. A destroyer cancelling 2 km/s of
-  closure with its nose still on the enemy: closing at 1.67 km/s after 60 s with the
-  overlay, 1.75 without it (lost in 1 and 16 of 24 runs). On an order that does not
+  closure with its nose still on the enemy: closing at 1.64 km/s after 60 s with the
+  overlay, 1.75 without it (lost in 0 and 16 of 24 runs). On an order that does not
   burn (PADLOCK, MAINTAIN, throttle 0) the overlay flies the drive: jinks at full
   throttle, TANK (half throttle) or BRACE (drive off).
 - BRAKE: burn against the ship's own (world-frame) velocity

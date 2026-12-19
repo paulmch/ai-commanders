@@ -2,6 +2,7 @@
 // converts to kilometres. No clock, random generator, or frame history.
 import { buildTorpedoThrusters, tickAt } from './TorpedoRcs.js';
 import { interpAttitude, lerpUp } from '../HullFrame.js';
+import { localBasis, shipStateAt } from '../DamageTimeline.js';
 import { shipHermite } from './LaunchSequence.js';
 import { REAL_LENGTH_M } from '../TrackDisplay.js';
 
@@ -119,13 +120,10 @@ export function launchState(launch, ship, omega) {
   };
 }
 /**
- * Torpedo misses that skip off the drawn plating ("duds"). The viewer's
- * hulls are ~8x the sim's, so a round that missed the real hull by less
- * than the displayed hull's radius would vanish inside it: the engine
- * rolls P(hit) at closest approach, and a failed roll at 100 m is still
- * well inside a drawn corvette. The timeline keeps every miss within
- * DUD_REACH_KM (more than any drawn half-length) as a dud candidate;
- * the renderer shows the ones inside the hull it draws (dudSkims).
+ * Torpedo misses that skip off the drawn plating ("duds"). A failed
+ * roll at 100 m can be well inside a magnified corvette. Keep misses
+ * within DUD_REACH_KM as candidates and test against the current
+ * displayed hull size at render time (dudSkims).
  */
 export const DUD_REACH_KM = 12;
 /** Without a recorded closest approach, a failed roll at this P(hit) or more brushed the hull. */
@@ -144,7 +142,7 @@ export function dudSkims(m, radiusKm) {
 // ---------------------------------------------------------------------------
 // Drawn flight paths against the drawn hull
 //
-// The engine does not decide a gun hit on the hull's surface. A round that
+// Older recordings did not put a gun hit on the hull's surface. A round that
 // passes within HIT_TOLERANCE_M = 500 m of the hull (src/firecontrol.py:
 // the dispersion envelope) rolls against its conversion probability; a
 // success is a `hit` whose recorded impact_position is where the round
@@ -155,11 +153,10 @@ export function dudSkims(m, radiusKm) {
 // about 1.1 km) from the target's axis and 4 in 10 dispersion misses cross
 // the real hull. With hulls drawn at real size that would show rounds
 // stopping in empty space and passing through ships, so the DRAWN path
-// converges on what happened: over its last TERMINAL_BEND_S seconds a hit
-// eases onto its crater on the drawn hull, and a miss whose line would
-// cross the real hull eases aside to clear it. A slug covers 6-11 km a
-// second, so the bend is under a degree or two. Pure functions of the
-// recording (and, for hits, of the hull's current draw scale).
+// converges on the recorded outcome. Aim hits at the first exposed plating,
+// and take misses past the entire drawn hull. At high magnification a slow
+// round can spend several seconds crossing that hull, so complete both
+// adjustments before arrival and keep the final approach straight.
 // ---------------------------------------------------------------------------
 /** Seconds of flight over which a drawn path converges on its drawn end. */
 export const TERMINAL_BEND_S = 3;
@@ -167,17 +164,16 @@ export const TERMINAL_BEND_S = 3;
 export const HULL_RADIUS_PER_LENGTH = 1 / 8;
 /** A missing slug is drawn at least this many hull radii (+ MISS_CLEAR_M) from the axis. */
 export const MISS_CLEAR_RADII = 2.2;
-/** A missing torpedo skims the plating (its dud sparks sit there): radii from the axis. */
-export const SKIM_CLEAR_RADII = 1.15;
+// Allow for the width of the kit's outer plating and a torpedo's casing.
+export const SKIM_CLEAR_RADII = 1.8;
 export const MISS_CLEAR_M = 4;
-/**
- * In the auto scale mode a distant hull is drawn larger than life, and the
- * clearance grows with it (Projectiles sets `pass.m`, the hull's
- * magnification) - up to this many metres: beyond it the push would start
- * to show as a swerve, and the hull is an icon a few dozen pixels long.
- * (So on the cinematic scale, ~60x, misses still cross the oversize hulls.)
- */
-export const MISS_CLEAR_MAX_M = 600;
+
+/** Hull radii needed to include the frigate's transverse barrels and the
+ * siege gun. Both reach a third of a hull length from the axis segment. */
+export function clearanceRadii(type, base) {
+  return type === 'frigate' || type === 'dreadnought_siege'
+    ? Math.max(base, 1 / (3 * HULL_RADIUS_PER_LENGTH)) : base;
+}
 
 const smooth01 = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 
@@ -212,7 +208,7 @@ export function closestPass(tr, ship, t0, t1) {
       const dist = Math.hypot(r[0], r[1], r[2]);
       if (!best || dist < best.dist) {
         const dl = Math.sqrt(dd);
-        best = { t: ta + (tb - ta) * u, dist, rel: r, dir: dl > 0 ? [d[0] / dl, d[1] / dl, d[2] / dl] : [0, 0, 1] };
+        best = { t: ta + (tb - ta) * u, speed: dl / (tb - ta), dist, rel: r, dir: dl > 0 ? [d[0] / dl, d[1] / dl, d[2] / dl] : [0, 0, 1] };
       }
     }
     pa = pb;
@@ -253,40 +249,31 @@ export function passClearance(pass, lengthM, seed = 0) {
 }
 
 /**
- * The sideways ease that draws a missing round clear of its target's hull,
- * or null when its recorded line is nowhere near it: {t0, t1, separation,
- * need, normal, m, d: [3] metres}. The drawn position is the recorded one
- * + d * smoothstep((t - t0) / (t1 - t0)), held after t1 (the round flies
- * on parallel). `need` is the clearance from the axis for the real hull
- * and `d` the push for it (zero when the line already clears the real
- * hull); `m` (1) is the hull's magnification, set by the renderer - see
- * passPush.
- * @param {number} clearRadii - MISS_CLEAR_RADII (slug) or SKIM_CLEAR_RADII (torpedo)
+ * Keep the original pass for camera changes. A line well clear of a real
+ * hull can pass straight through its magnified bow or stern.
  */
 export function missClearance(tr, ship, lengthM, t0, t1, clearRadii = MISS_CLEAR_RADII) {
   const pass = closestPass(tr, ship, t0, t1);
   if (!pass) return null;
   const need = clearRadii * lengthM * HULL_RADIUS_PER_LENGTH + MISS_CLEAR_M;
-  // (nothing within reach of the largest clearance: skip the exact test)
-  if (pass.dist > MISS_CLEAR_MAX_M + lengthM / 2) return null;
-  const c = passClearance(pass, lengthM, tr.seed);
-  if (c.separation >= MISS_CLEAR_MAX_M) return null;
-  const push = Math.max(0, need - c.separation);
-  return {
-    t0: Math.max(tr.start, pass.t - TERMINAL_BEND_S), t1: pass.t, separation: c.separation,
-    need, normal: c.normal, m: 1,
-    d: [c.normal[0] * push, c.normal[1] * push, c.normal[2] * push]
-  };
+  return scalePass({ ...pass, seed: tr.seed, start: tr.start, t1: pass.t, lengthM, need, m: 1, d: [0, 0, 0] });
 }
 
-/**
- * Metres a missing round is pushed aside for a hull drawn `m` times its
- * real size: enough to clear need x m, capped at MISS_CLEAR_MAX_M (never
- * less than the real hull needs).
- */
-export function passPush(pass, m = 1) {
-  const need = Math.max(pass.need, Math.min(MISS_CLEAR_MAX_M, pass.need * (m > 1 ? m : 1)));
-  return Math.max(0, need - pass.separation);
+/** Recompute the lateral offset and approach only when the draw scale changes. */
+function scalePass(ps) {
+  const m = Math.max(1, ps.m);
+  if (ps.applied === m) return ps;
+  ps.applied = m;
+  const length = ps.lengthM * m, need = ps.need * m;
+  const crossing = ps.speed > 0 ? length / ps.speed : 0;
+  ps.t0 = Math.max(ps.start, ps.t1 - Math.max(TERMINAL_BEND_S, 2 * crossing));
+  ps.straight = ps.t1 - Math.min(crossing * 0.7, (ps.t1 - ps.t0) * 0.4);
+  ps.d.fill(0);
+  if (ps.dist > length / 2 + need) return ps;
+  const { separation, normal } = passClearance(ps, length, ps.seed);
+  const push = need - separation;
+  if (push > 0) for (let k = 0; k < 3; k++) ps.d[k] = normal[k] * push;
+  return ps;
 }
 
 export function seedFor(id) {
@@ -498,7 +485,7 @@ export class WeaponTimeline {
     // (engagement lines brighten on them, and fall back to them for ships
     // whose trace carries no fire-control target)
     this.fire = new Map();
-    const trace = loader.simTrace || [];
+    const trace = this.trace = loader.simTrace || [];
     const events = loader.events || [];
     this.end = trace.at(-1)?.t ?? 0;
     const add = (map, id, t, state) => {
@@ -625,6 +612,7 @@ export class WeaponTimeline {
       const tr = this.slugs.get(hit.projectile_id);
       if (!tr) continue;
       tr.end = hit.timestamp;
+      tr.hitShip = hit.target_id;
       tr.impact = hit.impact_position;
       this.moments.push({ time: tr.end, kind: 'hit', track: tr, target: hit.target_id, position: tr.impact, energy: hit.kinetic_energy_gj, seed: tr.seed });
     }
@@ -640,7 +628,8 @@ export class WeaponTimeline {
         tr.miss = { target: o.targetId, cpaKm: o.closestApproachKm };
       }
       if (o.type === 'impact') {
-        tr.impact = loader.getShipPositionAt(o.targetId, o.timestamp);
+        tr.hitShip = o.targetId;
+        tr.impact = o.impactPosition ?? loader.getShipPositionAt(o.targetId, o.timestamp);
         this.moments.push({ time: tr.end, kind: 'hit', track: tr, target: o.targetId, position: tr.impact, energy: o.damageGj, seed: tr.seed });
       }
     }
@@ -677,17 +666,18 @@ export class WeaponTimeline {
       tr.thrusters = buildTorpedoThrusters(tr.samples);
     }
     // Rounds that did not hit: draw the ones whose recorded line crosses
-    // their target's real hull clear of it (see missClearance)
+    // their target's drawn hull clear of it (see missClearance)
     const lengthOf = (id) => REAL_LENGTH_M[loader.ships?.[id]?.type] ?? REAL_LENGTH_M.destroyer;
     const clear = (tr, radii) => {
-      if (tr.impact || !(tr.end < Infinity)) return;
+      if (tr.impact || !Number.isFinite(tr.missAt) || !Number.isFinite(tr.end)) return;
       const last = tr.samples.at(-1);
       const target = last?.state?.target;
       const ship = target ? this.ships.get(target) : null;
       if (!ship) return;
       // (a round still chasing a target that has already blown up has no hull to clear)
       if (ship.samples[sampleIndex(ship.samples, last.t)]?.state?.destroyed) return;
-      tr.pass = missClearance(tr, ship, lengthOf(target), Math.max(tr.start, last.t - 2), tr.end, radii);
+      const clearance = clearanceRadii(loader.ships?.[target]?.type, radii);
+      tr.pass = missClearance(tr, ship, lengthOf(target), Math.max(tr.start, last.t - 2), tr.end, clearance);
       if (tr.pass) tr.pass.target = target;
     };
     for (const tr of this.slugs.values()) clear(tr, MISS_CLEAR_RADII);
@@ -881,14 +871,33 @@ export class WeaponTimeline {
         end = tr.ballEnd = b.pos.slice();
         sampleTrack(tr, time, out);
       }
-      this.ease(out, time, Math.max(tr.start, tr.end - TERMINAL_BEND_S), tr.end,
+      this.ease(out, time, Math.max(tr.start, tr.end - (tr.bendS ?? TERMINAL_BEND_S)), tr.end - (tr.straightS ?? 0),
         tr.impact[0] - end[0], tr.impact[1] - end[1], tr.impact[2] - end[2]);
+      const left = tr.end - time;
+      if (tr.entry && left > 0 && left < 2 * tr.straightS) this.approach(tr, time, left, out);
     } else if (tr.pass) {
-      const ps = tr.pass, push = ps.m > 1 ? passPush(ps, ps.m) : -1;
-      if (push < 0) this.ease(out, time, ps.t0, ps.t1, ps.d[0], ps.d[1], ps.d[2]);
-      else this.ease(out, time, ps.t0, ps.t1, ps.normal[0] * push, ps.normal[1] * push, ps.normal[2] * push);
+      const ps = scalePass(tr.pass);
+      this.ease(out, time, ps.t0, ps.straight, ps.d[0], ps.d[1], ps.d[2]);
     }
     return out;
+  }
+
+  /** Follow the entry ray in the moving hull's frame on final approach.
+   * At high magnification even a small turn can sweep a long gun or the
+   * ship's bow through a line that is clear at the instant of impact.
+   */
+  approach(tr, time, left, out) {
+    const ship = shipStateAt(this.trace, tr.surfShip, time, this._target ||= makeSample());
+    if (!ship) return;
+    const { x, y, z } = this._basis = localBasis(ship.fwd, this._basis, ship.up);
+    const { point, velocity } = tr.entry;
+    const w = smooth01(2 - left / tr.straightS);
+    for (let i = 0; i < 3; i++) {
+      const v = x[i] * velocity[0] + y[i] * velocity[1] + z[i] * velocity[2];
+      const p = x[i] * point[0] + y[i] * point[1] + z[i] * point[2];
+      out.pos[i] += w * (ship.pos[i] + p * tr.surfK - v * left - out.pos[i]);
+      out.vel[i] += w * (ship.vel[i] + v - out.vel[i]);
+    }
   }
 
   /** out.pos += d * smoothstep((time - t0) / (t1 - t0)), with the matching velocity. */

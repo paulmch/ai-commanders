@@ -3,6 +3,15 @@ import { buildHudIndex, appendHudIndex } from './HudIndex.js';
 import { getModulesForShipType } from './shipModules.js';
 import { fetchRecording } from './RecordingCodec.js';
 
+/** Absolute sub-step contact in new recordings, travel estimate for older slugs. */
+export function projectileImpactTime(hit, last) {
+  if (Number.isFinite(hit.impact_time_s)) return hit.impact_time_s;
+  const p = hit.impact_position;
+  const speed = last.vel && Math.hypot(...last.vel);
+  if (!p || !last.pos || !speed) return last.time + 1;
+  return last.time + Math.hypot(p[0] - last.pos[0], p[1] - last.pos[1], p[2] - last.pos[2]) / speed;
+}
+
 /** First index in a timestamp-sorted array whose timestamp is >= t (or > t when strict). */
 export function lowerBoundByTime(items, t, strict = false) {
   let lo = 0, hi = items.length;
@@ -432,6 +441,7 @@ export class BattleLoader {
         this.projectileHits.set(event.data.projectile_id, {
           timestamp: event.timestamp,
           impact_position: event.data.impact_position,
+          impact_time_s: event.data.impact_time_s,
           target_id: event.ship_id
         });
       }
@@ -472,26 +482,8 @@ export class BattleLoader {
       const lastState = this.lastProjectileState.get(projId);
       if (!lastState) continue;
 
-      // Calculate travel time based on distance and velocity
-      let travelTime = 1.0; // default fallback
-      if (hitInfo.impact_position && lastState.vel) {
-        const dx = hitInfo.impact_position[0] - lastState.pos[0];
-        const dy = hitInfo.impact_position[1] - lastState.pos[1];
-        const dz = hitInfo.impact_position[2] - lastState.pos[2];
-        const distance = Math.sqrt(dx*dx + dy*dy + dz*dz);
-
-        const vx = lastState.vel[0];
-        const vy = lastState.vel[1];
-        const vz = lastState.vel[2];
-        const speed = Math.sqrt(vx*vx + vy*vy + vz*vz);
-
-        if (speed > 0) {
-          travelTime = distance / speed;
-        }
-      }
-
-      // Effective hit time: last recorded time + time to travel to impact
-      const effectiveHitTime = lastState.time + travelTime;
+      const effectiveHitTime = projectileImpactTime(hitInfo, lastState);
+      const travelTime = effectiveHitTime - lastState.time;
 
       // Only extrapolate if:
       // 1. Current time is at or after projectile's last recorded time
@@ -771,7 +763,8 @@ export class BattleLoader {
         case 'torpedo_impact':
           ensure(d.torpedo_id).outcome = {
             type: 'impact',
-            timestamp: event.timestamp,
+            timestamp: d.impact_time_s ?? event.timestamp,
+            impactPosition: d.impact_position,
             targetId: d.target_id,
             damageGj: d.total_damage_gj || 0,
             impactSpeedKps: d.impact_speed_kps || 0,
@@ -851,8 +844,7 @@ export class BattleLoader {
 
       let pos;
       if (outcome.type === 'impact') {
-        // Steer visually into the target's position at impact time
-        const targetPos = this.getShipPositionAt(outcome.targetId, outcome.timestamp);
+        const targetPos = outcome.impactPosition ?? this.getShipPositionAt(outcome.targetId, outcome.timestamp);
         const t = (time - lastState.time) / span;
         if (targetPos) {
           pos = [
@@ -953,7 +945,7 @@ export class BattleLoader {
       if (outcome && outcome.timestamp > startTime && outcome.timestamp <= endTime) {
         let position = null;
         if (outcome.type === 'impact') {
-          position = this.getShipPositionAt(outcome.targetId, outcome.timestamp) || posAt(rec, outcome.timestamp);
+          position = outcome.impactPosition ?? this.getShipPositionAt(outcome.targetId, outcome.timestamp) ?? posAt(rec, outcome.timestamp);
         } else {
           position = posAt(rec, outcome.timestamp);
         }
@@ -1101,23 +1093,7 @@ export class BattleLoader {
       if (!lastState) continue;
       if (!hitInfo.impact_position) continue;
 
-      // Calculate effective hit time (same logic as getExtrapolatedProjectiles)
-      const dx = hitInfo.impact_position[0] - lastState.pos[0];
-      const dy = hitInfo.impact_position[1] - lastState.pos[1];
-      const dz = hitInfo.impact_position[2] - lastState.pos[2];
-      const distance = Math.sqrt(dx*dx + dy*dy + dz*dz);
-
-      const vx = lastState.vel[0];
-      const vy = lastState.vel[1];
-      const vz = lastState.vel[2];
-      const speed = Math.sqrt(vx*vx + vy*vy + vz*vz);
-
-      let travelTime = 1.0;
-      if (speed > 0) {
-        travelTime = distance / speed;
-      }
-
-      const effectiveHitTime = lastState.time + travelTime;
+      const effectiveHitTime = projectileImpactTime(hitInfo, lastState);
 
       // Check if impact crossed within this time window
       if (effectiveHitTime > startTime && effectiveHitTime <= endTime) {

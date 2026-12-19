@@ -11,6 +11,18 @@
 | [Coilgun duel](../../../data/recordings/showcase_gun_duel.json.gz) | `alpha` spinal coiler `weapon_0` | 41 s | 30 |
 | [Sonnet vs. Qwen](../../../data/recordings/sonnet_vs_qwen_relay.json.gz) | `beta_1` siege coiler `weapon_0` | 420 s | 30 |
 
+## Engine bells and first contact
+
+[First contact](first-contact.mp4) compares the old and new viewer at the same
+camera angles. After the four engine bells, the clip follows two torpedoes at
+T+611.000 s and a magnetic slug at T+804.028 s in
+[Opus vs. Sol](../../../data/recordings/opus_vs_sol_relay.json.gz).
+
+[Bow strike](torpedo-strike.mp4) follows the cruiser in a new `torpedo_strike`
+simulation at cinematic scale. The viewer sampled 144 frames per battle
+second for playback at 24 fps. The torpedo hits at T+126.566 s and the
+magazines flash at T+126.816 s.
+
 ## Reactor failure
 
 [OCS Sovereign’s reactor failure](reactor-failure.mp4) follows `beta_1` in

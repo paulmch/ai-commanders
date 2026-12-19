@@ -32,10 +32,24 @@ const PX720 = 2 * Math.tan(FOV / 2 * Math.PI / 180) / 720;
 function drive(type) {
   const size = hullSize(type);
   const cfg = SceneManager.prototype.getEngineConfig.call({}, type, size);
-  const plumeR = size.width * (cfg.count <= 2 ? 0.2 : cfg.count <= 4 ? 0.155 : 0.11);
+  const { plumeR } = cfg;
   const torch = createTorch({ radius: plumeR, length: size.length * cfg.plumeLength * 0.45, cluster: cfg.count, phase: 0.37 });
   return { size, cfg, plumeR, torch, driveR: driveRadius(cfg.positions, plumeR) };
 }
+
+test('a burning torch begins at the open lip and emits nothing through the liner', () => {
+  for (const type of HULL_CLASSES) {
+    const { torch, plumeR } = drive(type);
+    for (const throttle of [0.02, 0.5, 1]) {
+      torch.update(throttle, 1);
+      const p = torch.profile();
+      assert.equal(torchCentreline(-0.01 * plumeR, p), 0, type);
+      assert.ok(torchCentreline(0, p) > 0, type);
+      assert.ok(torchCentreline(0.1 * plumeR, p) > 0, type);
+    }
+    torch.dispose();
+  }
+});
 
 test('torch culling contains the complete flared cone including the pixel floor at fleet range', () => {
   const { torch, plumeR } = drive('dreadnought');
@@ -51,7 +65,7 @@ test('torch culling contains the complete flared cone including the pixel floor 
         torch.fitBounds(distance);
         assert.ok(mesh.frustumCulled);
         for (const t of [0, 0.5, 1]) {
-          const z = (1 - t) * 2.6 * plumeR - t * u.uLen.value;
+          const z = -t * u.uLen.value;
           const pad = 3.2 * PX720 * (distance + torch.group.position.length() + Math.abs(z));
           const r = u.uW.value * plumeR * (3.8 + 7.2 * t) + pad;
           assert.ok(mesh.boundingSphere.containsPoint(new THREE.Vector3(r, 0, z)));

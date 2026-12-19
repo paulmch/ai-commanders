@@ -6,10 +6,10 @@ import { getGraphicsSettings } from './render/Quality.js';
 import { RangeGrid } from './render/RangeGrid.js';
 import { FleetHulls } from './render/FleetHull.js';
 import { PostFX } from './render/PostFX.js';
-import { buildHull, buildShipMaterials, hullSize, ACCENT_GLOW } from './render/Hulls.js';
+import { buildHull, buildShipMaterials, engineBellLayout, hullSize, ACCENT_GLOW } from './render/Hulls.js';
 import { updateHullDetails } from './render/Hulls.js';
 import { createTorch, damagedNozzle, plumeIgnition } from './render/Torch.js';
-import { driveRadius } from './render/PlumeProfile.js';
+import { BELL_BORE, NOZZLE_AFT, driveRadius } from './render/PlumeProfile.js';
 
 const _nozzle = { level: 1, sputter: 0 };
 
@@ -508,14 +508,15 @@ export class SceneManager {
     // Fusion torches, one per bell; one budgeted stern bounce light per ship
     const torches = [];
     const plumeLength = size.length * engineConfig.plumeLength * 0.45;
-    const plumeR = size.width * (engineConfig.count <= 2 ? 0.2 : engineConfig.count <= 4 ? 0.155 : 0.11);
+    const { plumeR } = engineConfig;
     const shipDriveR = driveRadius(engineConfig.positions, plumeR);
     for (let e = 0; e < engineConfig.count; e++) {
       const p = engineConfig.positions[e];
       const light = e === 0 ? this.tryPointLight(0x5cb8ff, 0, size.length * 5) : null;
-      const torch = createTorch({ radius: plumeR, length: plumeLength, light, tint: 'fusion', cluster: engineConfig.count,
+      const torch = createTorch({ radius: plumeR, mouth: engineConfig.bellR * BELL_BORE,
+        length: plumeLength, light, tint: 'fusion', cluster: engineConfig.count,
         phase: (e * 0.6180339887) % 1, driveR: shipDriveR, lightOffset: light ? { x: -p.x, y: -p.y } : null });
-      torch.group.position.set(p.x, p.y, -size.length * 0.53);
+      torch.group.position.set(p.x, p.y, -size.length * NOZZLE_AFT);
       // Every plume runs exactly down its bell's axis (the ship's thrust
       // axis): a cluster is a bundle of parallel, collimated jets, rigid
       // with the hull (a 10,000 km/s exhaust shows no lag when it turns).
@@ -545,17 +546,18 @@ export class SceneManager {
       return { x: Math.cos(a) * r, y: Math.sin(a) * r };
     });
     const configs = {
-      corvette: { count: 2, positions: [{ x: -W * 0.16, y: 0 }, { x: W * 0.16, y: 0 }], plumeLength: 6 },
-      frigate: { count: 2, positions: [{ x: -W * 0.17, y: 0 }, { x: W * 0.17, y: 0 }], plumeLength: 7 },
-      destroyer: { count: 3, positions: [{ x: -W * 0.24, y: 0 }, { x: 0, y: 0 }, { x: W * 0.24, y: 0 }], plumeLength: 8 },
+      corvette: { count: 2, positions: [{ x: -W * 0.175, y: 0 }, { x: W * 0.175, y: 0 }], plumeLength: 6 },
+      frigate: { count: 2, positions: [{ x: -W * 0.18, y: 0 }, { x: W * 0.18, y: 0 }], plumeLength: 7 },
+      destroyer: { count: 3, positions: [{ x: -W * 0.255, y: 0 }, { x: 0, y: 0 }, { x: W * 0.255, y: 0 }], plumeLength: 8 },
       cruiser: { count: 4, positions: [{ x: -W * 0.18, y: W * 0.18 }, { x: W * 0.18, y: W * 0.18 }, { x: -W * 0.18, y: -W * 0.18 }, { x: W * 0.18, y: -W * 0.18 }], plumeLength: 8 },
       cruiser_torpedo: { count: 4, positions: [{ x: -W * 0.18, y: W * 0.18 }, { x: W * 0.18, y: W * 0.18 }, { x: -W * 0.18, y: -W * 0.18 }, { x: W * 0.18, y: -W * 0.18 }], plumeLength: 8 },
-      battlecruiser: { count: 4, positions: [{ x: -W * 0.3, y: 0 }, { x: -W * 0.1, y: 0 }, { x: W * 0.1, y: 0 }, { x: W * 0.3, y: 0 }], plumeLength: 10 },
+      battlecruiser: { count: 4, positions: [{ x: -W * 0.33, y: 0 }, { x: -W * 0.11, y: 0 }, { x: W * 0.11, y: 0 }, { x: W * 0.33, y: 0 }], plumeLength: 10 },
       battleship: { count: 6, positions: [{ x: -W * 0.28, y: W * 0.13 }, { x: 0, y: W * 0.13 }, { x: W * 0.28, y: W * 0.13 }, { x: -W * 0.28, y: -W * 0.13 }, { x: 0, y: -W * 0.13 }, { x: W * 0.28, y: -W * 0.13 }], plumeLength: 10 },
       dreadnought: { count: 8, positions: ring(8, W * 0.3, Math.PI / 8), plumeLength: 12 },
       dreadnought_siege: { count: 8, positions: ring(8, W * 0.3, Math.PI / 8), plumeLength: 12 }
     };
-    return configs[shipType] || configs.destroyer;
+    const cfg = configs[shipType] || configs.destroyer;
+    return { ...cfg, ...engineBellLayout(W, cfg) };
   }
 
   _extinguish(ship) {

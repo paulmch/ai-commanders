@@ -8,6 +8,7 @@ import {
 } from '../src/render/Hulls.js';
 import { SceneManager } from '../src/SceneManager.js';
 import { Projectiles } from '../src/render/Projectiles.js';
+import { NOZZLE_AFT } from '../src/render/PlumeProfile.js';
 import { barrelDetail } from '../src/render/Coilgun.js';
 import { magazineRoundState, updateMagazine, assignLaunches, hatchHinge, HATCH_OPEN, brownOut } from '../src/render/HullRigs.js';
 import { flankDetails, floodLevel, FLOOD_OPACITY, CODE_GLOW, LIVERY_FLOOD, GLASS_GLOW } from '../src/render/HullMarkings.js';
@@ -616,9 +617,9 @@ test('engine bells: a lathed bell on every plume seat, all liners one mesh, thro
     assert.equal(k.bellHeat.length, 1, `${type}: liners merged into one draw`);
     const liner = k.bellHeat[0].geometry;
     liner.computeBoundingBox();
-    // the plume is seated at -0.53 L (SceneManager): inside the bell, ahead of its mouth
+    // Both layers of plasma start exactly where the hot inner liner ends.
     const mouth = liner.boundingBox.min.z, throat = liner.boundingBox.max.z;
-    assert.ok(mouth < -0.53 * k.L && mouth > -0.56 * k.L, `${type}: bell mouth at ${(mouth / k.L).toFixed(3)} L`);
+    assert.ok(Math.abs(mouth + NOZZLE_AFT * k.L) < 1e-5, `${type}: plume must meet the lip`);
     // (the liner's throat is the injector plate, just proud of the thrust plate at -0.5 L)
     assert.ok(throat > -0.503 * k.L && throat < -0.5 * k.L, `${type}: throat at ${(throat / k.L).toFixed(3)} L`);
     const pos = liner.attributes.position, uv = liner.attributes.uv;
@@ -640,6 +641,34 @@ test('engine bells: a lathed bell on every plume seat, all liners one mesh, thro
       const bell = k.parts.find(p => p.mat === 'barrel' && Math.hypot(p.center.x - e.x, p.center.y - e.y) < 1e-3 * k.W
         && Math.abs(p.geom.boundingBox.min.z - mouth) < 0.004 * k.L && p.geom.boundingBox.max.z > -0.49 * k.L);
       assert.ok(bell, `${type}: no bell on the plume seat at ${e.x.toFixed(2)}, ${e.y.toFixed(2)}`);
+    }
+  }
+});
+
+test('engine clusters leave daylight between the rolled rims and scale each torch to its bell', () => {
+  for (const type of HULL_CLASSES) {
+    const k = kitFor(type);
+    const { positions, plumeR } = SceneManager.prototype.getEngineConfig(type, sizeOf(type));
+    const liner = k.bellHeat[0].geometry;
+    liner.computeBoundingBox();
+    const mouth = liner.boundingBox.min.z;
+    const radii = positions.map(({ x, y }) => {
+      // Measure the mesh itself, including the lip outside the lathed wall.
+      const rim = k.parts.find(p => p.mat === 'barrel' &&
+        Math.hypot(p.center.x - x, p.center.y - y, p.center.z - mouth) < k.W * 1e-4);
+      assert.ok(rim, `${type}: missing rim at ${x}, ${y}`);
+      const pos = rim.geom.attributes.position;
+      let r = 0;
+      for (let i = 0; i < pos.count; i++) r = Math.max(r, Math.hypot(pos.getX(i) - x, pos.getY(i) - y));
+      assert.ok(plumeR > r && plumeR < r * 1.2, `${type}: torch radius ${plumeR} for rim ${r}`);
+      return r;
+    });
+    for (let i = 0; i < positions.length; i++) {
+      for (let j = i + 1; j < positions.length; j++) {
+        const a = positions[i], b = positions[j];
+        const pitch = Math.hypot(a.x - b.x, a.y - b.y);
+        assert.ok(radii[i] + radii[j] <= 0.9 * pitch, `${type}: bells ${i} and ${j} too close`);
+      }
     }
   }
 });

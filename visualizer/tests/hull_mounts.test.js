@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import {
-  buildHullMounts, serialize, serializeModule, MOUNTS_PATH, VIEWER_MODULE_PATH, viewerToBody, bodyToViewer, coverage
+  buildHullMounts, buildOccluders, rayBlocked, serialize, serializeModule, MOUNTS_PATH, VIEWER_MODULE_PATH,
+  viewerToBody, bodyToViewer, coverage
 } from '../scripts/export_hull_mounts.mjs';
 import { cellIndex, packMask, unpackMask, AZ_CELLS, EL_CELLS } from '../src/render/MountLimits.js';
+import { assembleHull, hullSize, HULL_MATERIAL_KEYS } from '../src/render/Hulls.js';
+import { mountAngles, mountDir } from '../src/render/TurretArcs.js';
+import { SceneManager } from '../src/SceneManager.js';
 
 const FLEET = JSON.parse(readFileSync(new URL('../../data/fleet_ships.json', import.meta.url), 'utf8'));
 const COMMITTED = readFileSync(MOUNTS_PATH, 'utf8');
@@ -78,6 +82,34 @@ test('mounts cannot fire through their own ship', () => {
       assert.ok(m.open_fraction > 0.3 && m.open_fraction <= 0.59, `${type} ${m.slot}: open ${m.open_fraction}`);
     }
   }
+});
+
+test('battleship clears both barrels of every battery over the bow and on both beams', () => {
+  const type = 'battleship', size = hullSize(type);
+  const kit = assembleHull(type, size, SceneManager.prototype.getEngineConfig(type, size), 1234);
+  const occ = buildOccluders(kit);
+  const mats = Object.fromEntries(HULL_MATERIAL_KEYS.map(key => [key, new THREE.MeshBasicMaterial()]));
+  const [fore, , rear] = kit.turretRigs;
+  assert.ok(rear.z < fore.z && rear.y > fore.y, 'rear heavy turret stands above the forward turret');
+  kit.turretRigs.forEach((rig, i) => {
+    const m = mount(type, `weapon_${i + 1}`);
+    const { mount: base, yaw, pitch, barrels } = kit._buildTurretRig(rig, mats);
+    // Sample both sides of the grid seams through the bow. The masks start
+    // at a single pivot, so also trace each offset bore on the posed rig.
+    for (const az of [-90, -4.9, 0, 4.9, 90]) for (const el of [-4.9, 0, 4.9]) {
+      assert.ok(!blockedAt(m, az, el), `${m.slot} masked at ${az}, ${el}`);
+      const d = mountDir(0, THREE.MathUtils.degToRad(az), THREE.MathUtils.degToRad(el), new THREE.Vector3());
+      const angles = mountAngles(rig.angle, d, new THREE.Vector2());
+      yaw.rotation.y = angles.x;
+      pitch.rotation.x = -angles.y;
+      base.updateMatrixWorld(true);
+      for (const barrel of barrels) {
+        const p = barrel.getWorldPosition(new THREE.Vector3());
+        assert.ok(!rayBlocked(occ, p.x, p.y, p.z, d.x, d.y, d.z, `gun${i}`),
+          `${m.slot} barrel at x=${barrel.position.x} hits the ship at ${az}, ${el}`);
+      }
+    }
+  });
 });
 
 test('coverage numbers: one hemisphere mount covers half, two opposed cover all', () => {

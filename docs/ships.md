@@ -354,6 +354,10 @@ apply to it as well.
 - 1× Coilgun Battery Mk3 (1,800 rounds)
 - 3× PD Laser Turrets
 
+The raised dorsal turret fires over the forward turret. The two ventral batteries
+sit on opposite sides of the spinal rail, so all four batteries and the spinal
+coiler can fire straight ahead.
+
 **Module Layout (11 layers, nose to tail):**
 
 ```

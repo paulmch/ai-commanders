@@ -77,11 +77,14 @@ def _fly(sim, me, seconds):
     engine fraction)."""
     rows = []
     for _ in range(seconds):
+        # The drive burns first. An impact later in the tick can reduce
+        # the available thrust only for the following burn.
+        engine = me.get_effective_thrust_fraction()
         sim.step()
         if me.is_destroyed or me.is_dying:
             break
         rows.append((me.execution_mode, me.applied_throttle, me.forward.angle_to(LINE),
-                     me.evade_swing, me.get_effective_thrust_fraction()))
+                     me.evade_swing, engine))
     return rows
 
 

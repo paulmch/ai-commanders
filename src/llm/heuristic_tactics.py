@@ -371,10 +371,9 @@ def boat_station_km(simulation: Any, boat: Any, anchor: Any) -> float:
     return round(max(TORPEDO_STANDOFF_KM, min(line + BOAT_BEHIND_LINE_KM, BOAT_STATION_MAX_KM)), 1)
 
 
-# Weapon arcs (src/weapon_arcs.py, data/hull_mounts.json): flown exactly
-# nose-on a hull masks most of its own batteries (a battleship bears its
-# spinal and 2 of 4 batteries, a destroyer has both PD turrets blocked dead
-# ahead). gun_aspect_deg picks, per hull class, the angle off the target line
+# Weapon arcs (src/weapon_arcs.py, data/hull_mounts.json): a cruiser masks a
+# battery dead ahead, while a battleship can bring its whole battery to bear.
+# gun_aspect_deg picks, per hull class, the angle off the target line
 # up to ASPECT_MAX_DEG (inside the 30 deg nose-armour arc, with margin) that
 # brings more gun energy to bear (by ASPECT_MIN_GAIN) - over the engine's own
 # roll, which it flies to unmask - or as much and more PD turrets; else 0. Gun

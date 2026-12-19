@@ -186,6 +186,7 @@ class _SimBallisticsMixin:
             # This is critical for accurate hit detection with relative motion.
             sweep_vel = self._sweep_velocity(target_ship)
             target_pos_at_step_start = target_ship.position - sweep_vel * dt
+            step_start = proj.position
 
             # Calculate time to closest approach using positions at step start
             tca, closest_dist = self._calculate_time_to_closest_approach(
@@ -205,23 +206,22 @@ class _SimBallisticsMixin:
             # (which tests tca < 0) retires the projectile. Before TCA was
             # signed, past-CPA projectiles fell into the expensive micro-step
             # branch and the tca < 0 miss test was dead code.
-            if tca > TCA_THRESHOLD_S or tca < 0:
+            if tca > TCA_THRESHOLD_S or tca < 0 or dt > MAX_MICRO_STEPS * MICRO_DT:
                 # Far from target (or receding) - use normal timestep
-                prev_position = Vector3D(proj.position.x, proj.position.y, proj.position.z)
                 proj.update(dt)
 
-                # Sweep both objects over the same interval in the target frame.
-                hit, impact_point, target_at_impact = self._check_moving_cylinder_intersection(
-                    prev_position, proj.position, target_ship,
-                    target_pos_at_step_start, target_ship.position, HIT_TOLERANCE_M
+                # A receding shot can still clip the bow of a long ship.
+                # Only test the physical hull then. A dispersion roll for a
+                # pass behind the shot would pull it back across the target.
+                gate = self._moving_cylinder_fraction(
+                    step_start, proj.position, target_ship,
+                    target_pos_at_step_start, target_ship.position,
+                    0.0 if tca < 0 else HIT_TOLERANCE_M,
                 )
-                if hit:
-                    proj.position = impact_point
-                    self._resolve_projectile_hit_geometric(
-                        proj_flight, target_ship, impact_point,
-                        target_at_impact
-                    )
-                    projectiles_to_remove.append(proj_flight)
+                if gate is not None:
+                    if self._projectile_contact(proj_flight, target_ship, step_start,
+                                                target_pos_at_step_start, dt, tca):
+                        projectiles_to_remove.append(proj_flight)
                     continue
 
                 # Update distance tracking using end-of-step positions
@@ -282,20 +282,10 @@ class _SimBallisticsMixin:
                     # Calculate target position at END of this micro-step
                     target_pos_at_micro_end = target_pos_at_step_start + sweep_vel * time_elapsed
 
-                    hit, impact_point, target_at_impact = self._check_moving_cylinder_intersection(
+                    gate = self._moving_cylinder_fraction(
                         prev_position, proj.position, target_ship,
                         target_pos_at_micro_start, target_pos_at_micro_end, HIT_TOLERANCE_M
                     )
-
-                    if hit:
-                        proj.position = impact_point
-                        self._resolve_projectile_hit_geometric(
-                            proj_flight, target_ship, impact_point,
-                            target_at_impact
-                        )
-                        projectiles_to_remove.append(proj_flight)
-                        hit_detected = True
-                        break
 
                     # Calculate new distance at end of micro-step
                     new_dist = proj.distance_to(target_pos_at_micro_end)
@@ -307,24 +297,15 @@ class _SimBallisticsMixin:
                         target_pos_at_micro_start, sweep_vel
                     )
 
-                    # Safety check: if closest approach distance is within hit tolerance,
-                    # count as hit even if cylinder intersection didn't detect it
-                    # (handles edge cases from moving target geometry).
-                    # IMPORTANT: only accept this when the closest approach
-                    # actually occurs INSIDE this micro-step (micro_tca <=
-                    # micro_dt). The unclamped check resolved hits up to 4 s
-                    # before physical impact - as soon as the predicted future
-                    # pass came within tolerance - which nullified terminal
-                    # evasion and cut short the PD engagement window.
+                    # The gate includes dispersion. A close pass outside
+                    # the gate's flat caps is eligible only inside this step.
                     ship_radius = target_ship.geometry.radius_m if target_ship.geometry else 50.0
-                    if 0 <= micro_tca <= micro_dt and micro_closest <= ship_radius + HIT_TOLERANCE_M:
-                        # Hit by proximity! Resolve damage. The projectile is at
-                        # the end of this micro-step, so the target must be too.
-                        self._resolve_projectile_hit_geometric(
-                            proj_flight, target_ship, None,  # No specific impact point
-                            target_pos_at_micro_end
-                        )
-                        projectiles_to_remove.append(proj_flight)
+                    close_pass = (0 <= micro_tca <= micro_dt
+                                  and micro_closest <= ship_radius + HIT_TOLERANCE_M)
+                    if gate is not None or close_pass:
+                        if self._projectile_contact(proj_flight, target_ship, step_start,
+                                                    target_pos_at_step_start, dt, tca):
+                            projectiles_to_remove.append(proj_flight)
                         hit_detected = True
                         break
 
@@ -538,6 +519,32 @@ class _SimBallisticsMixin:
             proj.position = Vector3D(px, py, pz)
             proj_flight.min_distance_to_target = min_dist
         return time_remaining, time_elapsed, micro_steps, current_dist
+
+    def _projectile_contact(
+        self, flight: ProjectileInFlight, target: ShipCombatState,
+        start: Vector3D, target_start: Vector3D, dt: float, tca: float,
+    ) -> bool:
+        """Resolve a dispersion candidate at first hull entry, if due this step.
+
+        Search the whole tick: a fast round can traverse both sides between
+        two micro-steps. The wide fire-control gate is only a candidate. If
+        the nominal line misses the physical hull, roll at its closest pass
+        and project a successful conversion onto the skin in the damage ray.
+        """
+        proj = flight.projectile
+        end = start + proj.velocity * dt
+        entry = self._moving_cylinder_fraction(start, end, target, target_start, target.position)
+        if entry is None and tca > dt:
+            # Still approaching: allow PD and target motion on the next tick.
+            proj.position = end
+            flight.prev_distance_to_target = end.distance_to(target.position)
+            return False
+        elapsed = dt * entry if entry is not None else max(0.0, tca)
+        proj.position = start + proj.velocity * elapsed
+        center = target_start + self._sweep_velocity(target) * elapsed
+        flight.impact_time_s = self.current_time + elapsed
+        self._resolve_projectile_hit_geometric(flight, target, proj.position, center)
+        return True
 
     def _resolve_projectile_hit_geometric(
         self,
@@ -785,6 +792,18 @@ class _SimBallisticsMixin:
         target_start: Vector3D, target_end: Vector3D, tolerance: float,
     ) -> tuple[bool, Optional[Vector3D], Optional[Vector3D]]:
         """Sweep in the translating target frame, then restore world coordinates."""
+        fraction = self._moving_cylinder_fraction(
+            start, end, ship, target_start, target_end, tolerance)
+        if fraction is None:
+            return False, None, None
+        return (True, start + (end - start) * fraction,
+                target_start + (target_end - target_start) * fraction)
+
+    def _moving_cylinder_fraction(
+        self, start: Vector3D, end: Vector3D, ship: ShipCombatState,
+        target_start: Vector3D, target_end: Vector3D, tolerance: float = 0.0,
+    ) -> Optional[float]:
+        """First entry in [0, 1] along the relative sweep, including both caps."""
         # Cheap rejection before any vector is built: the hull cylinder lies
         # inside the sphere of radius sqrt(half_length^2 + radius^2) around
         # the target, and a segment that starts further out than that sphere
@@ -804,14 +823,11 @@ class _SimBallisticsMixin:
             reach_sq = ((geom.length_m / 2.0) ** 2 + (geom.radius_m + tolerance) ** 2
                         + (lx * lx + ly * ly + lz * lz))
             if sx * sx + sy * sy + sz * sz > 4.0 * reach_sq:
-                return False, None, None
+                return None
         displacement = target_end - target_start
-        hit, _, fraction = self._check_line_cylinder_intersection_at_pos(
+        _, _, fraction = self._check_line_cylinder_intersection_at_pos(
             start, end - displacement, ship, target_start, tolerance)
-        if not hit:
-            return False, None, None
-        return (True, start + (end - start) * fraction,
-                target_start + displacement * fraction)
+        return fraction
 
     def _check_line_cylinder_intersection(
         self,
@@ -1018,7 +1034,6 @@ class _SimBallisticsMixin:
 
         # Use impact point if provided, otherwise use target position
         target_pos_ref = target_position if target_position is not None else target.position
-        final_position = impact_point if impact_point else target_pos_ref
         rel_offset_world = (impact_point - target_pos_ref) if impact_point is not None else None
         source_ship = self.get_ship(proj_flight.source_ship_id)
 
@@ -1168,7 +1183,13 @@ class _SimBallisticsMixin:
             target, rel_impact_velocity, hit_location, remaining_mass, penetrated,
             geometry=hit_geom,
         )
+        # For a converted near miss the physical entry differs from the
+        # nominal trajectory. Record the very same point used for damage.
+        final_position = target_pos_ref + impact_physics.body_to_world(target, hit_geom.local_pos)
+        proj.position = final_position
         hit_vis_fields = hit_geom.visualizer_fields()
+        if proj_flight.impact_time_s is not None:
+            hit_vis_fields["impact_time_s"] = proj_flight.impact_time_s
 
         # Log projectile impact with all armor/penetration data
         # Include impact position for visualizer extrapolation

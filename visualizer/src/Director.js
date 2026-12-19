@@ -11,7 +11,7 @@
 // triggers it, and shots already on screen never change when more of the
 // battle arrives.
 
-import { frameBracket, shipDetonationTime } from './DamageTimeline.js';
+import { contactTimes, COOKOFF_DELAY_S, frameBracket, shipDetonationTime } from './DamageTimeline.js';
 
 /** No shot is shorter than this (battle seconds). */
 export const MIN_SHOT_S = 3.0;
@@ -63,6 +63,7 @@ export const SALVO_AFTER_LIGHTOFF_S = 2.5;
  */
 export function buildHighlights(events = [], deathInfo = {}, { simTrace = null, causal = false } = {}) {
   const out = [];
+  const contact = contactTimes(events);
   const deaths = new Map();      // id -> {t, killer, dyingAt, radiusKm, position, yieldGj}
   const death = id => {
     if (!deaths.has(id)) deaths.set(id, { id, t: null, killer: null, dyingAt: null, fuse: null, radiusKm: null, position: null, yieldGj: null });
@@ -114,11 +115,11 @@ export function buildHighlights(events = [], deathInfo = {}, { simTrace = null, 
         const target = d.target_id;
         if (!target) break;
         if (!impacts.has(target)) impacts.set(target, []);
-        impacts.get(target).push(e);
+        impacts.get(target).push({ timestamp: contact(e), ship_id: e.ship_id, data: d });
         break;
       }
       case 'magazine_cookoff':
-        out.push({ kind: 'cookoff', t, score: 60 + Math.min(20, num(d.secondary_gj)), subject: e.ship_id,
+        out.push({ kind: 'cookoff', t: contact(e) + COOKOFF_DELAY_S, score: 60 + Math.min(20, num(d.secondary_gj)), subject: e.ship_id,
           others: d.source_ship_id ? [d.source_ship_id] : [] });
         break;
       case 'mount_damaged': {
@@ -131,7 +132,7 @@ export function buildHighlights(events = [], deathInfo = {}, { simTrace = null, 
         // fittings that were hit, so this is "last known weapon lost")
         if (!m.done && m.slots.size >= 2 && [...m.slots.values()].every(Boolean)) {
           m.done = true;
-          out.push({ kind: 'disarmed', t, score: 48, subject: e.ship_id,
+          out.push({ kind: 'disarmed', t: contact(e), score: 48, subject: e.ship_id,
             others: d.source_ship_id ? [d.source_ship_id] : [] });
         }
         break;
@@ -219,6 +220,7 @@ export function buildHighlights(events = [], deathInfo = {}, { simTrace = null, 
 
   // Torpedo strikes: impacts on one ship within STRIKE_WINDOW_S
   for (const [target, list] of impacts) {
+    list.sort((a, b) => a.timestamp - b.timestamp);
     let i = 0;
     while (i < list.length) {
       let j = i;
@@ -623,6 +625,7 @@ export function stepHighlight(list, t, dir, preroll = 3) {
  */
 export function buildShakeSources(events = [], deathInfo = {}) {
   const sources = [];
+  const contact = contactTimes(events);
   const blasted = new Set();
   for (const e of events || []) {
     if (!Number.isFinite(e?.timestamp)) continue;
@@ -632,10 +635,10 @@ export function buildShakeSources(events = [], deathInfo = {}) {
         position: Array.isArray(e.data?.position) ? e.data.position : null, ship: e.ship_id,
         energyGj: num(e.data?.yield_gj, 400), reachKm: 1.5 * num(e.data?.radius_km, DEFAULT_BLAST_KM) });
     } else if (e.event_type === 'torpedo_impact' && e.data?.target_id) {
-      sources.push({ t: e.timestamp, position: null, ship: e.data.target_id,
+      sources.push({ t: contact(e), position: null, ship: e.data.target_id,
         energyGj: num(e.data?.total_damage_gj, 20), reachKm: 6 });
     } else if (e.event_type === 'magazine_cookoff') {
-      sources.push({ t: e.timestamp, position: null, ship: e.ship_id, energyGj: 40 + 10 * num(e.data?.secondary_gj), reachKm: 8 });
+      sources.push({ t: contact(e) + COOKOFF_DELAY_S, position: null, ship: e.ship_id, energyGj: 40 + 10 * num(e.data?.secondary_gj), reachKm: 8 });
     }
   }
   for (const [id, info] of Object.entries(deathInfo || {})) {

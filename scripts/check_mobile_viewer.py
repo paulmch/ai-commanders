@@ -79,6 +79,64 @@ id => {
 """
 
 
+# A normal screenshot combines vapor with a much brighter impact flash.
+# Render one continuing wisp on its own, side-on, with a steady supply.
+# +Y is the outward direction in the vent shader and in readPixels.
+CHECK_VENT_MOTION = """
+() => {
+  const s = visualizer.scene, r = s.renderer;
+  const source = s.damageFX.views.get('beta_2').vents;
+  const g = source.geometry.clone();
+  const { position, aFlow } = g.attributes;
+  // The middle wisp launches halfway through the first emission period.
+  const tag = i => position.getZ(g.index.getX(i));
+  let start = 0;
+  for (let i = 6; i < g.index.count; i += 6) {
+    if (Math.abs(tag(i) - 0.5) < Math.abs(tag(start) - 0.5)) start = i;
+  }
+  g.setDrawRange(start, 6);
+  const wisp = new source.constructor(g, source.material, 1);
+  wisp.frustumCulled = false;
+  const camera = new s.camera.constructor(9, 0.5, 0.1, 100);
+  camera.position.set(0, 0.72, 10);
+  const target = new s.postfx.sceneRT.constructor(128, 256);
+  const previous = r.getRenderTarget();
+  const p = new Uint8Array(128 * 256 * 4);
+  function frame(t) {
+    aFlow.setXYZW(0, t, 0.75, 0.75, 0.75);
+    aFlow.needsUpdate = true;
+    r.clear();
+    r.render(wisp, camera);
+    r.readRenderTargetPixels(target, 0, 0, 128, 256, p);
+    let sum = 0, x = 0, y = 0, peak = 0;
+    for (let i = 0; i < p.length; i += 4) {
+      const light = p[i + 2] - p[2];
+      x += light * (i / 4 % 128);
+      y += light * Math.floor(i / (128 * 4));
+      sum += light;
+      peak = Math.max(peak, light);
+    }
+    if (!sum) throw Error('Missing vent wisp at ' + t);
+    return { x: x / sum, y: y / sum, peak };
+  }
+  try {
+    r.setRenderTarget(target);
+    const [a, b, c] = [0.39, 0.47, 0.55].map(frame);
+    if (!(a.y < b.y && b.y < c.y)) throw Error('Vapor did not travel out');
+    if (!(a.peak > b.peak && b.peak > c.peak)) throw Error('Vapor did not thin out');
+    if (Math.hypot(a.x + c.x - 2 * b.x, a.y + c.y - 2 * b.y) > 5)
+      throw Error('Vapor changed course in flight');
+    if (JSON.stringify(frame(0.39)) !== JSON.stringify(a)) throw Error('Vapor changed on rewind');
+  } finally {
+    r.setRenderTarget(previous);
+    target.dispose();
+    g.dispose();
+    wisp.dispose();
+  }
+}
+"""
+
+
 def gestures(page):
     """Chromium exposes two-finger gestures via its debugging protocol."""
     session = page.context.new_cdp_session(page)
@@ -389,6 +447,7 @@ def check(page, base, out, chromium):
 
     opening = bow_flow()
     assert opening > 0.3
+    page.evaluate(CHECK_VENT_MOTION)
     shot("release")
     pause(90)
     assert 0 < bow_flow() < opening * 0.5

@@ -1258,14 +1258,23 @@ export class ShipCutaway3D {
       const d = imp.ventDir;
       const axis = d && Math.hypot(...d) > 0.001 ? normalize3(d[2], -d[0], d[1]) : imp.outNormal;
       const { u, v } = orthoBasis(axis);
-      const reach = 0.86 * Math.sqrt(imp.air);
       for (let k = 0; k < 8; k++) {
-        const a = showerHash01(imp.seed, k, 31) * Math.PI * 2;
-        const f = (showerHash01(imp.seed, k, 32) + imp.age * 1.8) % 1;
-        const offset = axis.map((c, i) => reach * (c + 0.24 * (u[i] * Math.cos(a) + v[i] * Math.sin(a))));
+        // The leak dims as the pressure drops. A stroke already in flight
+        // keeps the speed and direction it had when it left the hull.
+        const period = 0.36 + 0.21 * showerHash01(imp.seed, k, 31);
+        const phase = imp.age / period + (k + 0.5) / 8;
+        const cycle = Math.floor(phase);
+        if (!cycle) continue;
+        const f = phase - cycle;
+        const key = 32 + 3 * cycle;
+        const a = showerHash01(imp.seed, k, key) * Math.PI * 2;
+        const spread = 0.06 + 0.32 * showerHash01(imp.seed, k, key + 1);
+        const reach = 0.62 + 0.43 * showerHash01(imp.seed, k, key + 2);
+        const offset = axis.map((c, i) => reach * (c + spread * (u[i] * Math.cos(a) + v[i] * Math.sin(a))));
         const point = t => projectPoint3D(ix + t * offset[0], iy + t * offset[1], iz + t * offset[2],
           this.yaw, this.pitch, w, h);
-        airStreaks.push({ tail: point(Math.max(0, f - 0.48)), head: point(f), alpha: (1 - f * f) * imp.air });
+        const alpha = imp.air * (1 - f * f) / (1 + reach * f) ** 2;
+        airStreaks.push({ tail: point(Math.max(0, f - 0.34)), head: point(f), alpha });
       }
     }
 

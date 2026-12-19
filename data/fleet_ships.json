@@ -1734,7 +1734,7 @@
             "side": "ventral"
           },
           "facing": "forward",
-          "notes": "Forward ventral heavy turret, 180 degree arc"
+          "notes": "Forward ventral heavy turret on the port side of the spinal rail"
         },
         {
           "type": "heavy_coilgun_mk3",
@@ -1744,19 +1744,19 @@
             "x": 0.5,
             "side": "dorsal"
           },
-          "facing": "broadside",
-          "notes": "Mid dorsal heavy turret, 180 degree arc"
+          "facing": "forward",
+          "notes": "Raised midship heavy turret fires over the forward dorsal turret"
         },
         {
           "type": "coilgun_mk3",
           "name": "Coilgun Battery Mk3",
           "slot": "weapon_4",
           "mount_position": {
-            "x": 0.5,
+            "x": 0.435,
             "side": "ventral"
           },
-          "facing": "broadside",
-          "notes": "Mid ventral turret, 180 degree arc"
+          "facing": "forward",
+          "notes": "Ventral turret on the starboard side of the spinal rail"
         },
         {
           "type": "pd_laser",

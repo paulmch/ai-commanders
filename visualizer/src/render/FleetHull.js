@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { plumeShape } from './Torch.js';
+import { NOZZLE_AFT } from './PlumeProfile.js';
 import { barrelDetail } from './Coilgun.js';
 
 // Below a few dozen pixels projecting the individual lamp cells, hatch
@@ -85,7 +86,7 @@ function engineStrip(ud) {
   material.forceSinglePass = true;
   const strip = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
   strip.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, -ud.plumeLength / 2), ud.plumeLength);
-  strip.position.z = -ud.size.length * 0.53;
+  strip.position.z = -ud.size.length * NOZZLE_AFT;
   strip.renderOrder = 20;
   return strip;
 }

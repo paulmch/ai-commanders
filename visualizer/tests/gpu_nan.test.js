@@ -167,7 +167,6 @@ const NORMALIZE = new Map(Object.entries({
   'render/Rcs.js|mv.xyz': 'view vector (zero only at the camera)',
   'render/Rcs.js|vNormal': 'interpolated normal (zero only between opposite vertex normals)',
   'render/Rcs.js|vViewDir': 'view vector (zero only at the camera)',
-  'render/Torch.js|vPos - vCam': 'view ray (zero only at the camera)',
   'render/Tracks.js|aTangent': 'zero for coincident samples: NaN side vector falls back (length test)',
   'render/Tracks.js|cameraPosition - wp': 'view vector (zero only at the camera)',
   'render/Tracks.js|normalMatrix * normal': 'normal attribute',

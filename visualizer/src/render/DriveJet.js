@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { uploadPrefix } from './DynamicBuffer.js';
 import {
   JET_REACH_KM, JET_LEVEL, JET_NEAR_KM, JET_FALL, JET_CAP, JET_PIXEL_FLOOR, JET_SEGMENTS, JET_GAIN_SIN, JET_LENS_CLEAR,
-  TAN_CORE, BOUND_TAN, BOUND_R0
+  TAN_CORE, BOUND_TAN, BOUND_R0, NOZZLE_AFT, PLUME_RAY_GLSL
 } from './PlumeProfile.js';
 import { getGraphicsSettings } from './Quality.js';
 import { Ribbon } from './Trails.js';
@@ -80,6 +80,7 @@ const fragmentShader = /* glsl */`
   varying float vInside;
   #include <common>
   #include <logdepthbuf_pars_fragment>
+  ${PLUME_RAY_GLSL}
 
   float erfa(float x) {
     float a = abs(x);
@@ -107,44 +108,15 @@ const fragmentShader = /* glsl */`
     // back faces once the camera is inside the cone
     if (gl_FrontFacing == (vInside > 0.5)) discard;
     #include <logdepthbuf_fragment>
-    #if defined( USE_LOGDEPTHBUF ) && defined( USE_LOGDEPTHBUF_EXT )
-      // inside the jet the gas starts at the lens: nothing can occlude it
-      if (vInside > 0.5) gl_FragDepthEXT = 0.0;
-    #endif
     vec3 ro = vCam;
     vec3 toFrag = vPos - vCam;
     vec3 rd = toFrag / max(length(toFrag), 1e-9);   // (never normalize(0): NaN on real GPUs)
     // chord of the view ray inside the bounding cone |p.xy| <= R0 + TB z,
     // 0 <= z <= reach (z = -p.z), found analytically (PlumeProfile.jetChord)
     float R0 = vBound.x, TB = vBound.y, reach = vJet.z;
-    float tIn = 0.0, tOut = 1e9;
-    if (abs(rd.z) > 1e-9) {
-      float ta = -ro.z / rd.z, tb = (-reach - ro.z) / rd.z;
-      tIn = max(tIn, min(ta, tb));
-      tOut = min(tOut, max(ta, tb));
-    } else if (ro.z > 0.0 || ro.z < -reach) discard;
-    float A0 = R0 - TB * ro.z, kz = -TB * rd.z;
-    float qa = dot(rd.xy, rd.xy) - kz * kz;
-    float qb = dot(ro.xy, rd.xy) - A0 * kz;
-    float qc = dot(ro.xy, ro.xy) - A0 * A0;
-    float disc = qb * qb - qa * qc;
-    if (abs(qa) < 1e-9) {
-      if (abs(qb) > 1e-12) { float t = -qc / (2.0 * qb); if (qb > 0.0) tOut = min(tOut, t); else tIn = max(tIn, t); }
-      else if (qc > 0.0) discard;
-    } else if (disc <= 0.0) {
-      if (qa > 0.0) discard;
-    } else {
-      float sq = sqrt(max(disc, 0.0));
-      float r1 = (-qb - sq) / qa, r2 = (-qb + sq) / qa;
-      if (qa > 0.0) {
-        tIn = max(tIn, r1); tOut = min(tOut, r2);
-      } else {
-        float lo = min(r1, r2), hi = max(r1, r2);
-        if (min(tOut, lo) > tIn) tOut = min(tOut, lo); else tIn = max(tIn, hi);
-      }
-    }
-    tIn = max(tIn, 0.0);
-    if (!(tOut > tIn)) discard;
+    float tIn, tOut;
+    plumeChord(ro, rd, R0, TB, reach, tIn, tOut);
+    plumeDepth(tIn, length(toFrag));
 
     // closest approach of the view line to the axis
     float dd = dot(rd.xy, rd.xy);
@@ -215,8 +187,7 @@ const _f = new THREE.Vector3();
 const _one = new THREE.Vector3(1, 1, 1);
 const _m = new THREE.Matrix4();
 
-/** Nozzle plane of a hull, in its own length aft of the centre (SceneManager places the bells there). */
-export const NOZZLE_AFT = 0.53;
+export { NOZZLE_AFT };
 
 /**
  * The jet of one ship this frame, a pure function of the ship's drawn state:

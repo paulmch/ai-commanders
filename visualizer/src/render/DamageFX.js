@@ -1,13 +1,17 @@
 import * as THREE from 'three';
+import { projectileImpactTime } from '../BattleLoader.js';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  buildDamageTimeline, shipStateAt, marksUpTo, damageStateAt, ventLife, ventStrength, localBasis,
+  buildDamageTimeline, shipStateAt, marksUpTo, damageStateAt, ventLife, localBasis,
   hash01, SPALL_LIFE, impactScale, hullWearAt, washAt, worldToLocalDir
 } from '../DamageTimeline.js';
 import { getNoiseTexture, getPuffTexture, getGlowTexture, getStarTexture, mulberry32 } from './Textures.js';
+import { VENT_TYPE, ventGeometry, ventMaterial, writeVentFlow, setVentDrawRange } from './VentPlume.js';
 import { buildDebrisChunks } from './Hulls.js';
 import { HullWear, createWearMaterial } from './HullWear.js';
-import { bakeScale } from './Scale.js';
+import { bakeScale, FREE_TRUE_K, trueK } from './Scale.js';
+import { hullQuat } from '../HullFrame.js';
+import { torpedoEntry } from './TorpedoContact.js';
 import { spinalMuzzleInto } from './WeaponTimeline.js';
 import { BlastShells } from './BlastShell.js';
 import { engineStateAt } from '../DamageTimeline.js';
@@ -92,7 +96,6 @@ const HEAT_GLSL = /* glsl */`
   float dmgSq(float x) { return x * x; }
 `;
 
-const VENT_TYPE = { atmo: 0, fuel: 1, coolant: 2, fire: 3, reactor: 4 };
 // Axial offset (lengths from the core), azimuth, fraction of fuse elapsed.
 // The inner seals fail first. Leave dark gaps between the larger ruptures.
 const REACTOR_PORTS = [
@@ -206,171 +209,6 @@ function craterMaterial(uNow, { instanced = true } = {}) {
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
-    ...PREMULT
-  });
-}
-
-// One draw per venting hull. Each instance has a short stream, a detached
-// front of expanding vapour and a spray of faster condensate. Their centres
-// travel in three dimensions. Only the soft cross sections face the camera.
-function ventGeometry(capacity, mobile = false) {
-  const pos = [], uv = [], index = [];
-  const counts = mobile ? [10, 10, 8] : [14, 16, 16];
-  for (const [family, count] of counts.entries()) {
-    for (let i = 0; i < count; i++) {
-      const k = pos.length / 3;
-      const tag = family + (i + 0.5) / count;
-      pos.push(-1, -1, tag, 1, -1, tag, 1, 1, tag, -1, 1, tag);
-      const u = hash01(721, family, i), v = hash01(417, family, i);
-      uv.push(u, v, u, v, u, v, u, v);
-      index.push(k, k + 1, k + 2, k, k + 2, k + 3);
-    }
-  }
-  const g = new THREE.InstancedBufferGeometry();
-  g.userData.streamCount = counts[0] * 6;
-  g.userData.mistCount = (counts[0] + counts[1]) * 6;
-  g.setIndex(index);
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setAttribute('aFlow', new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2)
-    .setUsage(THREE.DynamicDrawUsage));
-  g.setAttribute('aVent', new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3));
-  return g;
-}
-
-function ventMaterial() {
-  return new THREE.ShaderMaterial({
-    uniforms: { uNoise: { value: getNoiseTexture() } },
-    vertexShader: /* glsl */`
-      attribute vec2 aFlow;  // age, flow at the mouth
-      attribute vec3 aVent;  // seed, opening pressure x area, contents
-      varying vec4 vField;
-      varying vec4 vTint;
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      void main() {
-        float age = aFlow.x;
-        float flow = aFlow.y;
-        float tag = position.z;
-        bool steam = aVent.z > 3.5;
-        if (age <= 0.0 || (!steam && ((tag >= 1.0 && age > 1.75) || (tag >= 2.0 && age > 0.87)))) {
-          gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
-          return;
-        }
-        float seed = aVent.x;
-        float peak = aVent.y;
-        float kind = aVent.z;
-        float f = fract(tag);
-        vec2 rnd = fract(uv + seed * vec2(1.0, 3.19));
-        float angle = 6.283185 * rnd.x;
-        vec2 radial = vec2(cos(angle), sin(angle));
-        vec3 col = kind < 0.5 ? vec3(0.63, 0.82, 1.0)
-                 : kind < 1.5 ? vec3(0.42, 0.91, 1.0)
-                 : kind < 2.5 ? vec3(1.0, 0.82, 0.51)
-                 : vec3(2.1, 0.48, 0.09);
-        float y, spread, radius, stretch, density;
-        if (steam) {
-          // Boiling coolant, replenished until breakup. Hot, narrow roots,
-          // then distinct translucent knots travelling out in a loose fan.
-          bool fleck = tag >= 2.0;
-          float vent = 0.76 + 0.16 * sin(age * (6.1 + seed) + 32.0 * seed)
-                            + 0.08 * sin(age * 15.3 + 9.0 * seed);
-          float strength = flow * vent;
-          float t = fract(f + age * (0.84 + seed * 0.31 + (fleck ? 1.4 : 0.0)));
-          float u = tag < 1.0 ? f * f * 0.6 : t;
-          y = u * (0.20 + 1.62 * flow) * (0.74 + 0.46 * rnd.x);
-          spread = y * (0.035 + (tag < 1.0 ? 0.12 : 0.30) * rnd.y);
-          radius = (0.015 + y * (0.16 + 0.16 * rnd.x)) * (0.62 + 0.57 * strength);
-          stretch = (0.028 + 0.10 * u) * (0.28 + strength);
-          float warmth = exp(-y * 5.2);
-          col = mix(vec3(0.52, 0.65, 0.79), vec3(2.4, 0.66, 0.12), warmth);
-          // As containment fails the gas right against the metal becomes
-          // incandescent. The expanding fringe stays cool and transparent.
-          float runaway = smoothstep(0.69, 0.98, flow);
-          col += mix(vec3(1.8, 1.55, 0.88), vec3(3.2, 3.8, 4.5), runaway)
-               * exp(-y * (19.0 - 11.0 * runaway)) * flow;
-          density = strength * (0.52 + 0.46 * rnd.y) * (1.0 - smoothstep(0.02, 0.90, u));
-          if (tag < 1.0) density *= 0.84 * (1.0 - smoothstep(0.08, 0.6, u));
-          else density *= 0.57 * smoothstep(0.01, 0.23, u);
-          if (fleck) {
-            radius = 0.003 + 0.006 * rnd.y;
-            stretch = 0.012 + 0.033 * rnd.x;
-            col = mix(vec3(5.2, 2.5, 0.78), vec3(1.3, 0.17, 0.018), t);
-            density *= 2.5 * smoothstep(0.38, 0.84, flow);
-          }
-        } else if (tag < 1.0) {
-          // A moving pressure front reaches the tip before the stream
-          // can span its full length. The throat then narrows as it seals.
-          float head = sqrt(max(0.0, flow));
-          float u = f * f;
-          y = u * (0.32 + 1.42 * head);
-          spread = y * (0.018 + 0.082 * rnd.y) * sin(11.0 * age - y * 8.0 + angle);
-          radius = (0.028 + 0.21 * y) * (0.52 + 0.64 * head);
-          stretch = 0.038 + 0.17 * f * head;
-          density = flow * (0.55 + 0.45 * rnd.y) * (1.0 - u) * smoothstep(0.0, 0.12, age * 5.0 - y);
-          col += vec3(0.88, 0.74, 0.56) * exp(-y * 9.0 - age * 0.48);
-          // A long-lived punctured tank settles into a faint, narrow spray.
-          if (kind > 0.5 && kind < 2.5) {
-            float jet = 0.38 + 0.62 * exp(-age * 0.65);
-            y *= jet;
-            spread *= jet;
-            radius *= jet;
-            stretch *= jet;
-            density *= jet;
-          }
-        } else {
-          // The first impulse runs ahead of the leak, thinning as the
-          // cloud expands. A spent compartment cannot launch a fresh fan.
-          bool ice = tag >= 2.0;
-          float flight = max(0.0, age - f * (ice ? 0.16 : 0.34));
-          float speed = (0.45 + 0.96 * rnd.y) * (ice ? 3.85 : 2.65);
-          y = flight * speed * (0.38 + 0.8 * peak) * (kind < 0.5 ? 1.0 : 0.62);
-          spread = y * (0.055 + f * (ice ? 0.42 : 0.3));
-          radius = ice ? 0.0045 + 0.005 * rnd.y : min(0.64, 0.034 + y * (0.16 + 0.15 * rnd.x));
-          stretch = ice ? 0.012 + 0.016 * rnd.y : radius * 0.35;
-          float fade = 1.0 - smoothstep(0.24, ice ? 0.71 : 1.41, flight);
-          density = peak * smoothstep(0.0, 0.09, flight) * fade * (ice ? 1.05 : 0.78) / (1.0 + y * y * (ice ? 0.29 : 0.91));
-          if (kind > 0.5) density *= kind > 2.5 ? 0.26 : 0.42;
-          if (ice) col += vec3(0.37, 0.45, 0.58);
-        }
-        mat4 m = modelViewMatrix * instanceMatrix;
-        vec4 mv = m * vec4(radial.x * spread, y, radial.y * spread, 1.0);
-        float scale = length(m[1].xyz);
-        vec2 axis = tag >= 1.0 ? mv.xy - m[3].xy : m[1].xy;
-        float projected = length(axis);
-        axis = projected > 0.00001 ? axis / projected : vec2(0.0, 1.0);
-        projected = length(m[1].xy);
-        vec2 halfSize = vec2(radius * scale);
-        halfSize.y += stretch * projected;
-        vec2 corner = position.xy * halfSize;
-        mv.xy += vec2(axis.y, -axis.x) * corner.x + axis * corner.y;
-        // End-on billows overlap more. Ease off before they blow out.
-        density *= 0.46 + 0.54 * projected / max(0.00001, scale);
-        // Never paint a wall of fog across a camera passing through gas.
-        float extent = max(projectionMatrix[0].x, projectionMatrix[1].y) * halfSize.x;
-        density *= smoothstep(0.76, 2.1, -mv.z / max(extent, 0.00001));
-        vField = vec4(position.xy, rnd + vec2(0.037 * age, -0.15 * age + 0.11 * y));
-        vTint = vec4(col, density);
-        gl_Position = projectionMatrix * mv;
-        if (age <= 0.0 || density < 0.001) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: /* glsl */`
-      uniform sampler2D uNoise;
-      varying vec4 vField;
-      varying vec4 vTint;
-      #include <logdepthbuf_pars_fragment>
-      void main() {
-        #include <logdepthbuf_fragment>
-        vec2 p = vField.xy;
-        vec3 n = texture2D(uNoise, vField.zw + p * 0.32).rgb;
-        p += (n.gb - 0.5) * 0.44;
-        float r2 = dot(p, p);
-        float mist = (1.0 - smoothstep(0.03, 0.92, r2)) *
-          smoothstep(0.18, 0.78, n.r * 0.74 + n.g * 0.43 - r2 * 0.16);
-        float a = min(1.0, vTint.a * mist);
-        gl_FragColor = vec4(vTint.rgb * a * (0.69 + 0.64 * n.b), a * 0.72);
-      }`,
     ...PREMULT
   });
 }
@@ -1048,39 +886,38 @@ class ShipView {
   /** Surface point + normal (ship-local) for a mark; cached on the mark. */
   resolve(m) {
     if (m._res && m._resGroup === this.group) return m._res;
+    let fitting = null;
     if (m.fitting && m.ordnanceId) {
-      // a hit that struck an external fitting lands on that mount
       if (!this.wrecks && this.sd.wrecks?.length) this._assignWrecks();
-      const e = this.wrecks?.find(x => x.ordnanceId === m.ordnanceId && x.local);
-      if (e) {
-        m._res = { p: e.local.clone(), n: e.normal.clone() };
-        m._resGroup = this.group;
-        return m._res;
-      }
+      fitting = this.wrecks?.find(x => x.ordnanceId === m.ordnanceId && x.local);
     }
     const bb = this.bbox;
     const ca = Math.cos(m.aim.azimuth), sa = Math.sin(m.aim.azimuth);
     const hx = Math.max(Math.abs(bb.min.x), bb.max.x), hy = Math.max(Math.abs(bb.min.y), bb.max.y);
     const o = new THREE.Vector3(), d = new THREE.Vector3();
     let hit = null;
-    // When the recording carries exact 3D body-frame impact geometry (hitPos +
-    // hitDir), cast along the actual incoming ray through that hull point so
-    // the crater, vent, and damage cone share one exact strike location.
-    if (Array.isArray(m.hitPos) && Array.isArray(m.hitDir)) {
-      const len = bb.max.z - bb.min.z;
-      const mid = (bb.max.z + bb.min.z) / 2;
-      d.set(m.hitDir[0], m.hitDir[1], m.hitDir[2]);
-      if (d.lengthSq() > 1e-6) {
-        d.normalize();
-        const standOff = len + hx + hy + 1;
-        for (const shrink of [1, 0.65, 0.3]) {
-          const tx = m.hitPos[0] * hx * shrink;
-          const ty = m.hitPos[1] * hy * shrink;
-          const tz = mid + m.hitPos[2] * (len * 0.5) * shrink;
-          o.set(tx - d.x * standOff, ty - d.y * standOff, tz - d.z * standOff);
-          hit = this._cast(o, d);
-          if (hit) break;
-        }
+    const len = bb.max.z - bb.min.z, mid = (bb.max.z + bb.min.z) / 2;
+    const aim = new THREE.Vector3();
+    const ray = m.hitDir && d.fromArray(m.hitDir).lengthSq() > 1e-6;
+    if (ray) d.normalize();
+    const incoming = () => this._cast(o.copy(aim).addScaledVector(d, -(len + hx + hy + 1)), d);
+    if (fitting) {
+      // A damaged mount can be on the far side of the hull. Keep its
+      // wreck there, but stop the incoming round on intervening plating.
+      aim.copy(fitting.local);
+      const skin = ray && incoming();
+      if (skin && o.subVectors(skin.p, aim).dot(d) < 0) hit = skin;
+      else if (!ray || fitting.normal.dot(d) <= 0) hit = { p: aim, n: fitting.normal.clone() };
+    }
+    if (!hit && ray) {
+      // Use the physical contact as a point on the incoming line. A
+      // cylindrical hit can miss a narrower prow, so slide the line
+      // toward the axis without ever reversing the direction of travel.
+      const [x, y, z] = m.hitPos || [ca * m.aim.radial, sa * m.aim.radial, 2 * m.aim.axial];
+      for (const shrink of [1, 0.65, 0.3, 0]) {
+        aim.set(x * hx * shrink, y * hy * shrink, mid + z * len * 0.5 * shrink);
+        hit = incoming();
+        if (hit) break;
       }
     }
     if (!hit && m.aim.end !== 0) {
@@ -1092,8 +929,6 @@ class ShipView {
         if (hit) break;
       }
     } else if (!hit) {
-      const len = bb.max.z - bb.min.z;
-      const mid = (bb.max.z + bb.min.z) / 2;
       for (const shrink of [1, 0.7, 0.4, 0]) {
         const z = mid + m.aim.axial * len * shrink;
         o.set(ca * (hx + 1), sa * (hy + 1), z);
@@ -1112,6 +947,19 @@ class ShipView {
       // fall back to the bounding box skin
       hit = { p: new THREE.Vector3(ca * hx * 0.9, sa * hy * 0.9, (bb.max.z + bb.min.z) / 2 + m.aim.axial * (bb.max.z - bb.min.z)),
         n: new THREE.Vector3(ca, sa, 0) };
+    }
+    if (m.kind === 'torpedo' && ray && this.parts.length) {
+      // The tumbling model can lead with the tank or bell. Leave the
+      // damage on the plate and place the body centre behind that point.
+      const weapons = this.fx.sm.weapons;
+      const pose = weapons?.impactRotation?.(m.ordnanceId);
+      if (pose && weapons.bodies) {
+        const hull = new THREE.Quaternion().fromArray(hullQuat(m.shipFwd, m.shipUp));
+        const local = hull.clone().invert().multiply(pose);
+        const ratio = FREE_TRUE_K / trueK(this.group.userData.shipType);
+        hit = torpedoEntry(this.parts, weapons.bodies, hit, d.fromArray(m.hitDir).normalize(), local, ratio);
+        hit.bodyOffset?.applyQuaternion(hull);
+      }
     }
     m._res = hit;
     m._resGroup = this.group;
@@ -1379,7 +1227,9 @@ class ShipView {
     for (const start of this.reactorStarts) {
       if (w.progress <= start) break;
       const open = Math.min(1, (w.progress - start) / 0.10);
-      flow.setXY(mesh.count++, w.age, open * w.heat);
+      // Each newly failed seal starts its own spray at the metal.
+      const age = w.age * (w.progress - start) / w.progress;
+      flow.setXYZW(mesh.count++, age, open * w.heat, 0, 0);
     }
     mesh.visible = mesh.count > 0;
     flow.needsUpdate = true;
@@ -1389,7 +1239,7 @@ class ShipView {
 
   _updateVents(now) {
     // Age is relative to the impact, avoiding float32 cancellation on
-    // long replays. Only the two live scalars per opening change each frame.
+    // long replays. Only the flow samples per opening change each frame.
     const mesh = this.vents, g = mesh.geometry;
     mesh.visible = false;
     mesh.count = 0;
@@ -1406,13 +1256,12 @@ class ShipView {
       }
       const age = now - mark.t;
       youngest = Math.min(youngest, age);
-      this.flowAttr.setXY(slot, age, ventStrength(mark, age));
+      writeVentFlow(this.flowAttr, slot, mark, age);
     }
     if (!mesh.count) return;
     // Drop the fast flecks and expanding front as each phase ends or
     // becomes too small to see. Stale ring slots cost no vertex work.
-    const { streamCount, mistCount } = g.userData;
-    g.setDrawRange(0, youngest > 1.75 ? streamCount : youngest > 0.87 || px < 32 ? mistCount : g.index.count);
+    setVentDrawRange(g, youngest, px);
     if (changed) {
       mesh.instanceMatrix.needsUpdate = true;
       this.ventAttr.needsUpdate = true;
@@ -2359,12 +2208,17 @@ export class DamageFX {
    * units at the impact time, with the outward surface normal. Returns the
    * mark, or null when the round left no mark (or no ship is drawn).
    */
-  surfaceFor(ordnanceId, outP, outN) {
+  surfaceFor(ordnanceId, outP, outN, bodyOffset = null) {
     const m = ordnanceId ? this.timeline?.byOrdnance?.get(ordnanceId) : null;
     if (!m) return null;
     const v = this.view(m.shipId);
     if (!v) return null;
-    this.markWorld(m, v.resolve(m), outP, outN);
+    const res = v.resolve(m);
+    this.markWorld(m, res, outP, outN);
+    if (bodyOffset) {
+      if (res.bodyOffset) bodyOffset.copy(res.bodyOffset);
+      else bodyOffset.set(0, 0, 0);
+    }
     return m;
   }
 
@@ -2551,14 +2405,8 @@ export function breakHull(shipGroup, rnd, fx, wear = null) {
 /** Travel-adjusted time a coilgun hit lands (as BattleLoader.getVisualImpacts). */
 export function visualImpactTime(loader, e) {
   const pid = e.data?.projectile_id;
-  if (!pid || !loader.projectileHits || !loader.lastProjectileState) return e.timestamp;
-  const hit = loader.projectileHits.get(pid);
-  const last = loader.lastProjectileState.get(pid);
-  if (!hit?.impact_position || !last?.vel || !last.pos) return e.timestamp;
-  const dx = hit.impact_position[0] - last.pos[0];
-  const dy = hit.impact_position[1] - last.pos[1];
-  const dz = hit.impact_position[2] - last.pos[2];
-  const speed = Math.hypot(last.vel[0], last.vel[1], last.vel[2]);
-  const travel = speed > 0 ? Math.hypot(dx, dy, dz) / speed : 1.0;
-  return last.time + travel;
+  if (Number.isFinite(e.data?.impact_time_s)) return e.data.impact_time_s;
+  const hit = loader.projectileHits?.get(pid);
+  const last = loader.lastProjectileState?.get(pid);
+  return hit?.impact_position && last?.vel && last.pos ? projectileImpactTime(hit, last) : e.timestamp;
 }

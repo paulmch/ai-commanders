@@ -1,10 +1,9 @@
 """
 Weapon arcs and turret traverse (src/weapon_arcs.py, CombatSimulation._arcs_*).
 
-Scenario geometry comes from a small mount table built here (a destroyer with a
-dorsal-hemisphere battery, a port-half and a starboard-half PD turret), never
-from the real data/hull_mounts.json, whose placement may change: the real file
-is only checked for completeness and loaded as-is.
+The isolated tests use a small destroyer fixture with a dorsal battery and
+opposed PD turrets. The slot inventory, battleship salvo and fire-control
+calibration tests exercise the exported geometry in data/hull_mounts.json.
 """
 
 import json
@@ -190,6 +189,16 @@ class TestTraverse:
 # =============================================================================
 
 class TestGunGating:
+
+    def test_battleship_fires_all_five_weapons_dead_ahead(self):
+        """The raised rear battery clears the forward gun and both keel guns clear the spinal."""
+        sim = _sim()
+        shooter = _ship(sim, "a", "alpha", Vector3D(0, 0, 0), hull="battleship")
+        _ship(sim, "b", "beta", Vector3D(120_000, 0, 0), forward=Vector3D(-1, 0, 0), hull="battleship")
+        slots = [f"weapon_{i}" for i in range(5)]
+        _fire_at(shooter, "b", slots)
+        sim.step()
+        assert sorted(e.data["weapon_slot"] for e in _launches(sim, "a")) == slots
 
     def _duel(self, target_z_km, roll=False, table=None, arcs=True):
         sim = _sim(_table() if table is None else table, arcs=arcs, roll=roll)
@@ -568,9 +577,8 @@ class TestTraceFields:
 # =============================================================================
 
 def test_rounds_that_leave_under_arcs_still_deliver_the_forecast():
-    """The fire-control calibration harness runs without arcs (it measures
-    rounds that leave; a lone battleship can never fire all four batteries
-    at one target). This flies its four-cruiser engagement WITH arcs and
+    """The fire-control calibration harness runs without arcs to isolate the
+    hit forecast. This flies its four-cruiser engagement WITH arcs and
     holds it to the same assertions as tests/test_fire_control_calibration.py:
     the hits are what the recorded per-round P(hit) forecast, far from the
     conversion number alone. Like that test it pools seeds 31-34: one

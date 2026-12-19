@@ -166,6 +166,18 @@ test('the cutaway projects escaping air outward and removes the strokes after se
   const open = view._projectImpactShower(imp, 330, 210);
   assert.ok(open.airStreaks.length > 0);
   assert.ok(open.airStreaks.every(s => s.head.sx > s.tail.sx));
+  const project = (age, air) => view._projectImpactShower({ ...imp, age, air }, 330, 210).airStreaks;
+  assert.deepEqual(project(0, 1), [], 'no pre-existing spray at the instant of impact');
+  const dim = project(imp.age, imp.air / 4);
+  for (const [k, stroke] of open.airStreaks.entries()) {
+    assert.deepEqual(dim[k].head, stroke.head);
+    assert.deepEqual(dim[k].tail, stroke.tail);
+    assert.equal(dim[k].alpha, stroke.alpha / 4);
+  }
+  const first = project(0.04, 1), next = project(0.06, 1);
+  assert.equal(first.length, 1);
+  assert.equal(next.length, 1);
+  assert.ok(next[0].head.sx > first[0].head.sx && next[0].alpha < first[0].alpha);
   assert.deepEqual(view._projectImpactShower({ ...imp, air: 0 }, 330, 210).airStreaks, []);
   assert.deepEqual(view._projectImpactShower(imp, 330, 210).airStreaks, open.airStreaks);
 });

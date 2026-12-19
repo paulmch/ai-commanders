@@ -18,6 +18,31 @@ General rules that apply to every event below:
 - All events are emitted on the tick they happen (1 s ticks); several can share
   one `timestamp`. Within one timestamp, `sequence` gives the engine order.
 
+## First contact for gun rounds and torpedoes
+
+New `hit` and `torpedo_impact` events can carry two fields in `data`.
+
+| Field | Meaning |
+|---|---|
+| `impact_time_s` | Absolute battle time in seconds, including the fraction of the tick before contact. The event's `timestamp` still identifies the simulation tick. |
+| `impact_position` | World position in metres on the struck hull at that instant. The local entry, direction and armour panel include the ship's roll. |
+
+The simulator sweeps the relative path through a finite cylinder, including
+its end caps. A crossing uses the first entry even if both endpoints lie
+outside. A near miss converted by the existing dispersion or guidance roll
+uses the closest approach time and a point projected onto the hull. A blinded
+torpedo coasts until its first physical intersection with a live hull.
+
+The same tick can contain several impacts. Match each damaged fitting,
+module or magazine to its hit using `ordnance_id` and the corresponding
+`projectile_id` or `torpedo_id` before using that hit's contact time.
+
+Older gun recordings can place `impact_position` at the dispersion boundary.
+When `impact_time_s` is absent, the viewer estimates a gun round's travel time
+from its last sample and uses the event time for a torpedo. The viewer keeps
+the recorded outcome and places each impact on the first visible surface
+along the incoming ray.
+
 ## Damage lane (`src/battle_damage.py`)
 
 Demo recording containing every event type below:
@@ -200,6 +225,7 @@ with `cause: "magazine_cookoff"`) come between the two.
 | field | type | meaning |
 |---|---|---|
 | `module_name` | string | the magazine module |
+| `ordnance_id` | string, optional | Identifies the shot that destroyed the magazine. The secondary flash follows that round's `impact_time_s` by 0.25 seconds in the viewer. |
 | `torpedoes_lost` | int | torpedoes burned: half (rounded up) of each tube's remaining rounds |
 | `lost_rounds_by_mount` | object, optional | Launcher slots mapped to the rack or cell indices lost in this cook-off. Uses the same indices as `torpedo_launched.round`. Older recordings carry only the total. |
 | `torpedoes_remaining` | int | rounds left on the ship |
