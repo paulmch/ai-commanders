@@ -30,7 +30,7 @@ import { flankDetails } from './HullMarkings.js';
 
 const EPS = 1e-4;
 /** Dressing as a share of the class's own triangles (full build, low tier). */
-const SHARE = 0.24, LOW_SHARE = 0.08;
+const SHARE = 0.28, LOW_SHARE = 0.03;
 const _v = new THREE.Vector3(), _w = new THREE.Vector3();
 
 /** Large flat quads of the armour: { o, n, u, x, flip, a0, a1, b0, b1, part }. */
@@ -214,7 +214,7 @@ class Dresser {
     this.box(P, 'trim', w, 0.026 * k, len, 0, 0.013 * k, 0, { bevel: 0.5 });
     this.box(P, 'dark', w * 0.84, 0.003 * k, len * 0.88, 0, 0.0275 * k, 0, { tint: [0.16, 0.16, 0.18] });
     for (let i = 0; i < n; i++) {
-      this.box(P, 'hull', w * 0.82, 0.005 * k, 0.03 * k, 0, 0.036 * k, ((i + 0.5) / n - 0.5) * len * 0.86, { rot: [0.62, 0, 0], tint: [0.5, 0.5, 0.52] });
+      this.box(P, 'hull', w * 0.82, 0.005 * k, 0.03 * k, 0, 0.036 * k, ((i + 0.5) / n - 0.5) * len * 0.86, { rot: [0.62, 0, 0], tint: [0.7, 0.7, 0.72] });
     }
     for (const x of [-1, 1]) for (const z of [-1, 1]) this.bar(P, 0.012 * k, 0.006 * k, 0.012 * k, x * w * 0.455, 0.028 * k, z * len * 0.465);
   }
@@ -222,12 +222,12 @@ class Dresser {
   /** Flush sensor array: a canted face of dark tiles in a light frame. */
   array(P, len, w) {
     const k = this.k;
-    this.box(P, 'hull', w, 0.03 * k, len, 0, 0.015 * k, 0, { bevel: 0.7 });
+    this.box(P, 'trim', w, 0.03 * k, len, 0, 0.015 * k, 0, { bevel: 0.7, tint: [1.5, 1.5, 1.5] });
     const nx = w > 0.2 * k ? 3 : 2, nz = Math.max(2, Math.round(len / w * nx));
     for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
-      const t = 0.75 + 0.5 * this.rnd();
+      const t = 0.8 + 0.35 * this.rnd();
       this.box(P, 'dark', w * 0.8 / nx - 0.006 * k, 0.006 * k, len * 0.84 / nz - 0.006 * k,
-        ((i + 0.5) / nx - 0.5) * w * 0.8, 0.032 * k, ((j + 0.5) / nz - 0.5) * len * 0.84, { tint: [1.5 * t, 1.55 * t, 1.65 * t] });
+        ((i + 0.5) / nx - 0.5) * w * 0.8, 0.032 * k, ((j + 0.5) / nz - 0.5) * len * 0.84, { tint: [2 * t, 2.1 * t, 2.2 * t] });
     }
     this.box(P, 'accent', w * 0.5, 0.004 * k, 0.007 * k, 0, 0.031 * k, len * 0.462);
     this.bar(P, 0.004 * k, 0.16 * k, 0.004 * k, w * 0.44, 0.1 * k, -len * 0.42);
@@ -315,7 +315,7 @@ export function dressHull(kit) {
   regions.sort((p, q) => area(q) - area(p) || p.index - q.index);
   // the kit's own streams must not feel the dressing (turret and debris seeds)
   const streams = [kit.rnd, kit.tintRnd];
-  let galleries = 0, seen = first, spent = 0, last = null;
+  let galleries = 0, seen = first, seenFine = kit.fineKit.parts.length, spent = 0, last = null;
   const tris = (list, from = 0) => { let t = 0; for (let i = from; i < list.length; i++) t += list[i].geom.attributes.position.count / 3; return t; };
   const budget = tris(kit.parts) * (kit.detail === 0 ? LOW_SHARE : SHARE);
   for (const r of regions) {
@@ -369,8 +369,10 @@ export function dressHull(kit) {
       const l = Math.min(0.55 * k, len * 0.35);
       if ((P = claim(kit, r, l, 0.05 * k, [low, 1 - low], true))) d.light(P, l);
     }
-    spent += tris(kit.parts, seen);
+    // the close-up layer counts too: it is drawn when the ship fills the frame
+    spent += tris(kit.parts, seen) + tris(kit.fineKit.parts, seenFine);
     seen = kit.parts.length;
+    seenFine = kit.fineKit.parts.length;
   }
   [kit.rnd, kit.tintRnd] = streams;
   for (let i = first; i < kit.parts.length; i++) kit.parts[i].seeded = true;

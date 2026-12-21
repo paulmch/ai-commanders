@@ -388,7 +388,7 @@ class Yard {
   /** Mechanical strip between two courses: a run of covers, with the pipes bare in a few stretches. */
   strip(y, h, cover = this.p.mid, open = 0.25) {
     const { t, p } = this;
-    t.rect(0, y, 1024, h, this.c(p.dark, 0.7), this.s(0.8, 0.35), FLOOR + 0.1);
+    t.rect(0, y, 1024, h, this.c(cover, 0.42), this.s(0.8, 0.35), FLOOR + 0.1);
     const d = (h - 8) / 3;
     for (let i = 0; i < 3; i++) {
       t.pipe(0, y + 4 + i * d, 1024, d - 1, this.c(i === 1 ? p.mid : p.dark, 1.1), this.s(0.36, 0.7), FLOOR + 0.1, 0.12);

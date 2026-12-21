@@ -483,66 +483,81 @@ export function taperBoxGeometry(w0, h0, w1, h1, len, rnd = Math.random, texel =
 export function chamferBoxGeometry(w, h, d, t, rnd = Math.random, texel = TEXEL) {
   const H = [w / 2, h / 2, d / 2];
   t = Math.min(t, H[0] * 0.98, H[1] * 0.98, H[2] * 0.98);
-  const pos = [], uv = [];
   const offs = [];
   for (let i = 0; i < 12; i++) offs.push(rnd());
+  // Only lengths differ from box to box, so topology, winding and normals
+  // are worked out once (a big hull has a thousand of these).
+  const T = (_chamferTemplate ||= chamferTemplate());
+  const n = t > 0 ? T.length : 36;
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = new Float32Array(n * 2);
+  const inner = [H[0] - t, H[1] - t, H[2] - t];
+  for (let i = 0; i < n; i++) {
+    const v = T[i];
+    for (let a = 0; a < 3; a++) {
+      pos[i * 3 + a] = v.sign[a] * (v.full[a] ? H[a] : inner[a]);
+      nor[i * 3 + a] = v.normal[a];
+    }
+    const uw = v.u < 0 ? 0 : 2 * inner[v.u], uh = v.v < 0 ? 0 : v.v > 2 ? t * Math.SQRT2 : 2 * inner[v.v];
+    uv[i * 2] = v.cu * uw * texel + offs[v.ox];
+    uv[i * 2 + 1] = v.cv * uh * texel + offs[v.oy];
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  return g;
+}
+
+let _chamferTemplate = null;
+/**
+ * The 132 vertices of a chamfered box: per axis a sign and whether it lies
+ * on the outer face or a chamfer width inside it, the facet normal, and
+ * which edge lengths its uv runs along (u, v: axis, 3 = across the chamfer,
+ * -1 = none). Faces first (36), then edge facets (72), then corners (24).
+ */
+function chamferTemplate() {
+  const out = [];
   const a = new THREE.Vector3(), b = new THREE.Vector3(), n = new THREE.Vector3();
-  const pt = (c) => new THREE.Vector3(c[0], c[1], c[2]);
-  // quad p0..p3 (any winding), turned to face `out`; u runs p0->p1, v p1->p2
-  const quad = (p0, p1, p2, p3, out, ox, oy) => {
-    a.subVectors(p1, p0); b.subVectors(p2, p0); n.crossVectors(a, b);
-    const uw = p0.distanceTo(p1) * texel, uh = p1.distanceTo(p2) * texel;
-    let P = [p0, p1, p2, p3], U = [[0, 0], [uw, 0], [uw, uh], [0, uh]];
-    if (n.dot(out) < 0) { P = [p0, p3, p2, p1]; U = [U[0], U[3], U[2], U[1]]; }
-    for (const i of [0, 1, 2, 0, 2, 3]) { pos.push(P[i].x, P[i].y, P[i].z); uv.push(U[i][0] + ox, U[i][1] + oy); }
+  // any box will do to find the winding
+  const at = (c) => new THREE.Vector3(...c.sign.map((s, i) => s * (c.full[i] ? 1 : 0.8)));
+  const facet = (corners, order, dir) => {
+    const P = corners.map(at);
+    n.crossVectors(a.subVectors(P[1], P[0]), b.subVectors(P[2], P[0]));
+    const flip = n.dot(new THREE.Vector3(...dir)) < 0;
+    const len = Math.hypot(...dir), normal = dir.map(x => x / len);
+    for (const i of order) out.push({ ...corners[flip ? (corners.length - i) % corners.length : i], normal });
   };
-  const tri = (p0, p1, p2, out) => {
-    a.subVectors(p1, p0); b.subVectors(p2, p0); n.crossVectors(a, b);
-    const P = n.dot(out) < 0 ? [p0, p2, p1] : [p0, p1, p2];
-    for (const p of P) { pos.push(p.x, p.y, p.z); uv.push(offs[0], offs[1]); }
-  };
-  const out = new THREE.Vector3();
-  // faces
+  const QUAD = [0, 1, 2, 0, 2, 3], CORNERS = [[0, 0], [1, 0], [1, 1], [0, 1]];
   for (let i = 0; i < 3; i++) {
     const j = (i + 1) % 3, k = (i + 2) % 3;
     for (const s of [1, -1]) {
-      const c = (sj, sk) => { const v = [0, 0, 0]; v[i] = s * H[i]; v[j] = sj * (H[j] - t); v[k] = sk * (H[k] - t); return pt(v); };
       const f = i * 2 + (s > 0 ? 0 : 1);
-      // u along the longer in-plane axis keeps streaks consistent per face
-      out.set(0, 0, 0).setComponent(i, s);
-      quad(c(-1, -1), c(1, -1), c(1, 1), c(-1, 1), out, offs[f * 2], offs[f * 2 + 1]);
+      facet(CORNERS.map(([cu, cv]) => {
+        const sign = [0, 0, 0], full = [false, false, false];
+        sign[i] = s; full[i] = true; sign[j] = cu * 2 - 1; sign[k] = cv * 2 - 1;
+        return { sign, full, cu, cv, u: j, v: k, ox: f * 2, oy: f * 2 + 1 };
+      }), QUAD, [0, 1, 2].map(x => (x === i ? s : 0)));
     }
   }
-  if (t > 0) {
-    // edge facets: along axis i, between the faces of axes j and k
-    let e = 0;
-    for (let i = 0; i < 3; i++) {
-      const j = (i + 1) % 3, k = (i + 2) % 3;
-      for (const sj of [1, -1]) for (const sk of [1, -1]) {
-        const c = (si, onJ) => {
-          const v = [0, 0, 0];
-          v[i] = si * (H[i] - t);
-          v[j] = sj * (onJ ? H[j] : H[j] - t);
-          v[k] = sk * (onJ ? H[k] - t : H[k]);
-          return pt(v);
-        };
-        out.set(0, 0, 0).setComponent(j, sj).setComponent(k, sk);
-        quad(c(-1, true), c(1, true), c(1, false), c(-1, false), out, offs[e % 12], offs[(e + 5) % 12]);
-        e++;
-      }
-    }
-    for (const sx of [1, -1]) for (const sy of [1, -1]) for (const sz of [1, -1]) {
-      out.set(sx, sy, sz);
-      tri(new THREE.Vector3(sx * H[0], sy * (H[1] - t), sz * (H[2] - t)),
-        new THREE.Vector3(sx * (H[0] - t), sy * H[1], sz * (H[2] - t)),
-        new THREE.Vector3(sx * (H[0] - t), sy * (H[1] - t), sz * H[2]), out);
+  let e = 0;
+  for (let i = 0; i < 3; i++) {
+    const j = (i + 1) % 3, k = (i + 2) % 3;
+    for (const sj of [1, -1]) for (const sk of [1, -1]) {
+      const ox = e % 12, oy = (e + 5) % 12;
+      e++;
+      facet(CORNERS.map(([cu, cv]) => {
+        const sign = [0, 0, 0], full = [false, false, false];
+        sign[i] = cu * 2 - 1; sign[j] = sj; sign[k] = sk; full[cv ? k : j] = true;
+        return { sign, full, cu, cv, u: i, v: 3, ox, oy };
+      }), QUAD, [0, 1, 2].map(x => (x === j ? sj : x === k ? sk : 0)));
     }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.computeVertexNormals();
-  return g;
+  for (const sx of [1, -1]) for (const sy of [1, -1]) for (const sz of [1, -1]) {
+    facet([0, 1, 2].map(x => ({
+      sign: [sx, sy, sz], full: [x === 0, x === 1, x === 2], cu: 0, cv: 0, u: -1, v: -1, ox: 0, oy: 1
+    })), [0, 1, 2], [sx, sy, sz]);
+  }
+  return out;
 }
 
 /**
@@ -751,7 +766,7 @@ export class HullKit {
    * of half the smallest side). `seg` is kept for callers; chamfers have
    * no segments.
    */
-  box(mat, w, h, d, x, y, z, { rot = null, bevel = 0.35, seg = 2, parent = null, tint = null } = {}) {
+  box(mat, w, h, d, x, y, z, { rot = null, bevel = 0.35, seg = 2, parent = null, tint = null, buried = null } = {}) {
     let g;
     if (bevel > 0) g = chamferBoxGeometry(w, h, d, Math.min(w, h, d) * 0.5 * bevel * CHAMFER, this.rnd, this.texel);
     else {
@@ -761,6 +776,13 @@ export class HullKit {
         // window so switching a light doesn't rearrange the fittings.
         for (let i = 0; i < 12; i++) this.rnd();
       } else fitBoxUVs(g, w, h, d, this.rnd, this.texel);
+      // A bar whose two ends sit inside other parts ('y' or 'z': the axis it
+      // runs along) needs four faces, not six. BoxGeometry: x, y, z pairs.
+      if (buried) {
+        const from = buried === 'y' ? 12 : 24, ix = Array.from(g.index.array);
+        ix.splice(from, 12);
+        g.setIndex(ix);
+      }
     }
     const m = this.xf(x, y, z, ...(rot || [0, 0, 0]), parent);
     return this.add(mat, g, m, tint);
@@ -1523,17 +1545,17 @@ export class HullKit {
       for (const side of [-1, 1]) {
         for (const dz of [-0.3, 0, 0.3]) {
           wing.box('barrel', t * 0.65, span * 0.91, t * 0.65,
-            side * t * 0.65, span * 0.51, bz + dz * bayLen, { bevel: 0 });
+            side * t * 0.65, span * 0.51, bz + dz * bayLen, { bevel: 0, buried: 'y' });
         }
       }
       // (all structure in 'barrel': two draws per wing, panel + frame)
       for (let j = 1; j < 12; j++) {
-        wing.box('barrel', t * 1.5, span * 0.008, bayLen * 0.9,
-          0, span * (0.06 + j * 0.075), bz, { bevel: 0 });
+        wing.box('barrel', t * 1.5, span * 0.008, bayLen,
+          0, span * (0.06 + j * 0.075), bz, { bevel: 0, buried: 'z' });
       }
     }
     for (let b = 0; b <= bays; b++) {
-      wing.box('barrel', rail, span, rail, 0, span / 2, -len / 2 + b * bayLen, { bevel: 0 });
+      wing.box('barrel', rail, span, rail, 0, span / 2, -len / 2 + b * bayLen, { bevel: 0, buried: 'y' });
     }
     for (const sy of [0.035, 0.98]) {
       wing.drum('barrel', rail, len * 1.02, 0, { y: span * sy, sides: 8 });
@@ -1820,7 +1842,7 @@ export class HullKit {
     for (const x of [-1, 1]) {
       yk.taperBox('hull', ...S(cheek, h, cheek * 0.62, h * 0.5, heavy ? 0.42 : 0.38, x * (slot + cheek / 2), y, zs));
       // applique plate standing off each flank, and a status light on it
-      yk.box('hull', ...S(0.035, h * 0.62, 0.36, x * (w / 2 + 0.005), y - 0.02, -0.17), { bevel: 0.8 });
+      yk.box('hull', ...S(0.035, h * 0.62, 0.36, x * (w / 2 + 0.005), y - 0.02, -0.17), { bevel: this.detail ? 0.8 : 0 });
       yk.box('accent', ...S(0.008, 0.018, 0.2, x * (w / 2 + 0.024), y + 0.05, -0.17), { bevel: 0 });
     }
     // slot floor
@@ -1846,10 +1868,11 @@ export class HullKit {
   _cradle(pk, s, heavy) {
     const S = (...v) => v.map(x => x * s);
     const r = heavy ? 0.17 : 0.15;
-    pk.drum('dark', s * r, s * 0.6, 0, { sides: 12, rot: [0, Math.PI / 2, 0] });
+    const sides = this.detail ? 12 : 8;
+    pk.drum('dark', s * r, s * 0.6, 0, { sides, rot: [0, Math.PI / 2, 0] });
     for (const x of TWIN_BARREL_X) {
       pk.box('trim', ...S(0.235, r * 1.75, 0.26, x, 0, 0.17), { bevel: 0.6 });
-      pk.drum('dark', s * (heavy ? 0.135 : 0.122), s * 0.07, s * 0.33, { sides: 12, x: x * s });
+      pk.drum('dark', s * (heavy ? 0.135 : 0.122), s * 0.07, s * 0.33, { sides, x: x * s });
     }
     pk.box('hull', ...S(0.13, 0.1, 0.3, 0, r * 0.75, 0.13), { bevel: 0.6 });
   }
@@ -1863,16 +1886,18 @@ export class HullKit {
     const bk = new HullKit({ length: this.L, width: this.W }, this.rnd() * 1e6);
     bk.soot = false;
     const graphite = [0.105, 0.13, 0.17];
-    bk.sphere('hull', s * 0.3, 0, 0, 0, { ws: 18, hs: 12, tint: [0.3, 0.33, 0.38] });
+    // (low: the same ball with two thirds of the segments)
+    const seg = (n) => (this.detail ? n : Math.round(n * 2 / 3));
+    bk.sphere('hull', s * 0.3, 0, 0, 0, { ws: seg(18), hs: seg(12), tint: [0.3, 0.33, 0.38] });
     // Armoured hood over the back of the ball: facets, with a turned rim
     const arc = [0, 24, 48, 70, 84].map(a => [Math.sin(a * Math.PI / 180) * s * 0.335, Math.cos(a * Math.PI / 180) * s * 0.335, [1, 1, 1]]);
     arc.push([s * 0.296, s * 0.035, [0.3, 0.32, 0.36]]);
-    bk.add('hull', revolve(arc, 12), bk.xf(0, 0, 0, -Math.PI * 0.86, 0, 0));
+    bk.add('hull', revolve(arc, seg(12)), bk.xf(0, 0, 0, -Math.PI * 0.86, 0, 0));
     // The seams and pivot caps turn with the ball, in the same draw.
-    bk.drum('hull', s * 0.301, s * 0.036, 0, { sides: 20, open: true, tint: graphite });
+    bk.drum('hull', s * 0.301, s * 0.036, 0, { sides: seg(20), open: true, tint: graphite });
     for (const sign of [-1, 1]) {
-      bk.drum('hull', s * 0.134, s * 0.046, 0, { sides: 12, x: sign * s * 0.279, rot: [0, Math.PI / 2, 0], tint: graphite });
-      bk.drum('hull', s * 0.084, s * 0.02, 0, { sides: 12, x: sign * s * 0.3, rot: [0, Math.PI / 2, 0] });
+      bk.drum('hull', s * 0.134, s * 0.046, 0, { sides: seg(12), x: sign * s * 0.279, rot: [0, Math.PI / 2, 0], tint: graphite });
+      bk.drum('hull', s * 0.084, s * 0.02, 0, { sides: seg(12), x: sign * s * 0.3, rot: [0, Math.PI / 2, 0] });
     }
     bk.box('hull', s * 0.2, s * 0.2, s * 0.32, 0, 0, s * 0.24, { bevel: 0.55, tint: graphite });
     bk.drum('hull', s * 0.05, s * 0.34, s * 0.49, { sides: 8, open: true, tint: [0.36, 0.42, 0.51] });
@@ -1880,9 +1905,9 @@ export class HullKit {
     // highlight inside the recorded beam origin at 0.72 s.
     const bezel = [[0.048, 0.645], [0.08, 0.659], [0.08, 0.7], [0.073, 0.71],
       [0.059, 0.71], [0.052, 0.701], [0.052, 0.666]].map(([r, z]) => new THREE.Vector2(s * r, s * z));
-    bk.add('hull', new THREE.LatheGeometry(bezel, 12).rotateX(Math.PI / 2), bk.xf(0, 0, 0), graphite);
+    bk.add('hull', new THREE.LatheGeometry(bezel, seg(12)).rotateX(Math.PI / 2), bk.xf(0, 0, 0), graphite);
     const lensBase = s * 0.668, lensDepth = s * 0.018;
-    const glass = new THREE.SphereGeometry(1, 12, 3, 0, Math.PI * 2, 0, Math.PI / 2)
+    const glass = new THREE.SphereGeometry(1, seg(12), 3, 0, Math.PI * 2, 0, Math.PI / 2)
       .scale(s * 0.053, lensDepth, s * 0.053).rotateX(Math.PI / 2);
     const { position, color } = bk.add('hull', glass, bk.xf(0, 0, lensBase), graphite).attributes;
     for (let i = 0; i < position.count; i++) {

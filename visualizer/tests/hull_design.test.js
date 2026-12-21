@@ -689,18 +689,20 @@ test('armour belts are laid as separate plates with open joints, stepped across 
   for (const p of plates) assert.ok(Math.abs(p.geom.boundingBox.max.x - 0.55) < 1e-6);
 });
 
-test('hull triangle budget: the full build stays within 1.5x of the pass-5 kit, the low build near it', () => {
-  const tris = (kit) => kit.parts.reduce((s, p) => s + p.geom.attributes.position.count / 3, 0);
-  // pass-5 kit, before the magnetic nozzles and the dressing
-  const before = { corvette: 8198, frigate: 9306, destroyer: 10232, cruiser: 12248, cruiser_torpedo: 16754,
-    battlecruiser: 12480, battleship: 16974, dreadnought: 25308 };
+test('hull triangle budget: at most 1.5x the pass-5 kit on the full build, no more than it on the low one', () => {
+  const count = (kit) => kit.parts.reduce((s, p) => s + p.geom.attributes.position.count / 3, 0);
+  const tris = (kit) => count(kit) + kit.radiators.reduce((s, r) => s + count(r.kit), 0);
+  // hull and radiator wings of the pass-5 kit (before the magnetic nozzles
+  // and the dressing)
+  const before = { corvette: 9718, frigate: 11282, destroyer: 12208, cruiser: 16200, cruiser_torpedo: 20706,
+    battlecruiser: 14456, battleship: 20926, dreadnought: 29260, dreadnought_siege: 29558 };
   for (const [type, was] of Object.entries(before)) {
-    const full = tris(kitFor(type));
-    assert.ok(full < was * 1.56, `${type}: ${full} triangles, was ${was}`);
-    // phones: the same ship with fewer facets, and no close-up layer
     const cfg = SceneManager.prototype.getEngineConfig.call(null, type, sizeOf(type));
-    const low = assembleHull(type, sizeOf(type), cfg, 1234, 'alpha', { detail: 0 });
-    assert.ok(tris(low) < was * 1.13, `${type}: low build ${tris(low)} triangles, was ${was}`);
+    const at = (detail) => assembleHull(type, sizeOf(type), cfg, 1234, 'alpha', { detail });
+    const full = at(2), low = at(0);
+    assert.ok(tris(full) <= was * 1.5, `${type}: ${tris(full)} triangles, was ${was}`);
+    // phones pay nothing for the new look, and get no close-up layer
+    assert.ok(tris(low) <= was, `${type}: low build ${tris(low)} triangles, was ${was}`);
     assert.equal(low.fineKit.parts.length, 0, `${type}: rails and bolts on the low build`);
   }
 });
