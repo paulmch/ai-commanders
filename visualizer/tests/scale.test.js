@@ -410,27 +410,38 @@ test('a reactor saturates the close camera briefly, then reveals the breakup on 
   const measure = (age, reduced = false, blasts = [blast]) =>
     reactorExposure(camera, blasts, 50 + age, reduced, new THREE.Vector4());
   blast.group.position.set(0, 0, -4);
-  const peak = measure(0);
+  // it opens from a pinpoint, peaks at 50 ms and is all but gone at 0.3 s
+  const peak = measure(0.05);
   near(peak.x, 0.5);
   near(peak.y, 0.5);
   near(peak.z, 1);
-  assert.ok(peak.w > 0.8);
-  assert.deepEqual(measure(0.10), peak);
-  assert.deepEqual(measure(0.04, false, [blast, { ...blast, kind: 'meltdown' }]), peak);
+  assert.ok(peak.w > 0.8 && measure(0).w < 0.5 * peak.w);
+  // clipped white (PostFX composite: 1.45 z exp(-13 d^2) >= 1, d in units of
+  // w screen heights) stays far under a third of any screen, for under 0.2 s
+  const white = (m, aspect) => Math.PI * m.w * m.w * Math.max(0, Math.log(1.45 * m.z)) / 13 / aspect;
+  for (const aspect of [16 / 9, 390 / 844]) {
+    const c = new THREE.PerspectiveCamera(55, aspect, 0.001, 1000);
+    c.updateMatrixWorld();
+    for (let t = 0; t < 0.5; t += 0.01) {
+      const share = white(reactorExposure(c, [blast], 50 + t, false, new THREE.Vector4()), aspect);
+      assert.ok(share < 0.08 && (t < 0.15 || share === 0), `${share} white at ${t}`);
+    }
+  }
+  assert.deepEqual(measure(0.05, false, [blast, { ...blast, kind: 'meltdown' }]), peak);
   const second = { ...blast, group: new THREE.Group() };
   second.group.position.set(6, 0, -18);
-  assert.equal(measure(0, false, [second]).z, peak.z);
+  assert.equal(measure(0.05, false, [second]).z, peak.z);
   for (const reduced of [true, false]) {
     assert.deepEqual(measure(0, reduced, [second, blast]), measure(0, reduced));
     assert.deepEqual(measure(0, reduced, [blast, second]), measure(0, reduced));
   }
-  assert.ok(measure(0.10, true).w < peak.w / 3);
-  assert.ok(measure(0.22).z > 0.5);
-  assert.ok(measure(0.30).z < 0.4 && measure(0.30).z > 0.1);
-  assert.ok(measure(0.42).z < 0.08);
+  assert.ok(measure(0.05, true).w < peak.w / 3);
+  assert.ok(measure(0.10).z > 0.7);
+  assert.ok(measure(0.20).z < 0.25 && measure(0.20).z > 0.05);
+  assert.ok(measure(0.32).z < 0.01);
   for (const t of [-1, -0.01, 0.57, Infinity, NaN]) assert.equal(reactorFlash(t), 0);
   assert.equal(measure(1).z, 0);
-  assert.deepEqual(measure(0.1), peak);
+  assert.deepEqual(measure(0.05), peak);
   assert.equal(measure(0, false, [{ ...blast, kind: 'impact' }]).z, 0);
   blast.group.position.set(1, -1, -4);
   assert.ok(measure(0).x > 0.5 && measure(0).y < 0.5);
