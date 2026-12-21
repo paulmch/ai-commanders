@@ -1,5 +1,17 @@
-// The mesh bounds the exhaust. Only its far faces are drawn, so each ray
-// contributes once, including when the camera orbits INTO the plume.
+/**
+ * Small fusion torch of a launched unit: the big drives' look at toy size
+ * (render/Torch.js), a blue-white needle pinched into standing shock cells
+ * inside a violet sheath.
+ *
+ * The mesh bounds the exhaust. Only its far faces are drawn, so each ray
+ * contributes once, including when the camera orbits INTO the plume. `uSteps`
+ * (WeaponBatches.MotorPlumes.setDetail) spends fewer samples on a phone; the
+ * field is smooth enough that the picture stays the same.
+ */
+/** Standing shock cells along the core: spacing (plume lengths) and where they have faded out. */
+export const SHOCK = { cell: 0.082, reach: 0.42 };
+/** Samples along a ray at plumeDetail 0 / 1 / 2. */
+export const PLUME_STEPS = [7, 11, 16];
 export const plumeVertex = /* glsl */`
   attribute vec3 aFrom;
   attribute vec3 aAxis;
@@ -29,6 +41,7 @@ export const plumeVertex = /* glsl */`
 `;
 
 export const plumeFragment = /* glsl */`
+  uniform float uSteps;
   varying vec3 vEye, vExit;
   varying vec4 vProfile;
   #include <common>
@@ -58,15 +71,18 @@ export const plumeFragment = /* glsl */`
   vec3 emission(vec3 p) {
     float x = clamp(p.z, 0.0, 1.0);
     float spread = vProfile.y * x;
-    vec3 w = vProfile.x + spread * vec3(0.17, 0.43, 1.0);
+    // Shock cells: the core necks down and flares up again a few times
+    // before the exhaust is too thin to hold a shape. They stand still.
+    float cell = cos(6.28318 * x / ${SHOCK.cell}) * (1.0 - smoothstep(0.05, ${SHOCK.reach}, x));
+    vec3 w = vProfile.x * vec3(0.92 + 0.26*cell, 1.0, 1.0) + spread * vec3(0.13, 0.40, 1.0);
     vec3 rr = dot(p.xy,p.xy) / (w*w);
-    // Normalise each Gaussian by its width. Integrating across it keeps
-    // the side-on brightness of the white core, blue mist and amber skirt.
+    // Normalise each Gaussian by its width. Integrating across it keeps the
+    // side-on brightness of the white core, blue mist and violet skirt.
     vec3 density = vec3(0.837, 0.91, 1.07) / w
-      * exp(-vec3(2.2, 2.6, 3.6)*rr - vec3(8.5, 5.2, 4.1)*x);
-    vec3 hot = mix(vec3(2.3,2.6,3.2), vec3(0.36,1.2,2.9), smoothstep(0.0,0.27,x));
-    vec3 vapor = mix(vec3(0.92,0.32,0.09), vec3(0.34,0.26,0.85), exp(-6.8*rr.z));
-    vec3 light = hot*density.x*vProfile.w + vec3(0.16,0.49,0.95)*density.y + 0.66*vapor*density.z;
+      * exp(-vec3(2.2, 2.6, 3.6)*rr - vec3(6.6, 5.0, 4.1)*x);
+    vec3 hot = mix(vec3(2.4,3.0,3.7), vec3(0.34,1.1,3.1), smoothstep(0.0,0.30,x));
+    vec3 light = hot*density.x*vProfile.w*(1.0 - 0.52*cell)
+      + vec3(0.16,0.42,1.25)*density.y + vec3(0.25,0.09,0.72)*density.z;
     return light * (1.0 - smoothstep(0.40, 1.0, x)) * (1.0 - smoothstep(0.46, 1.0, rr.z));
   }
 
@@ -86,10 +102,10 @@ export const plumeFragment = /* glsl */`
     // frame with the light immediately in front of the lens.
     float eyeDist = max(length(vEye), 1e-5);
     float inside = (1.0 - smoothstep(0.0, 0.94, eyeDist)) * smoothstep(0.70, 0.97, vEye.z / eyeDist);
-    const int STEPS = 16;
     vec3 sum = vec3(0.0);
-    for (int i = 0; i < STEPS; i++) {
-      float u = (float(i) + 0.5) / float(STEPS);
+    for (int i = 0; i < ${PLUME_STEPS[2]}; i++) {
+      if (float(i) >= uSteps) break;
+      float u = (float(i) + 0.5) / uSteps;
       float s = u + bias*u*(u-1.0);
       float toEye = reach - bounds.x - s * span;
       float weight = mix(1.0, 0.35*smoothstep(0.06, 0.75, toEye/eyeDist), inside);
@@ -97,7 +113,7 @@ export const plumeFragment = /* glsl */`
     }
     // Compress the longer optical path when looking directly into the jet.
     float gain = inversesqrt(1.0 + 9.0*ray.z*ray.z*ray.z*ray.z);
-    gl_FragColor = vec4(sum * (vProfile.z * span * gain / float(STEPS)), 1.0);
+    gl_FragColor = vec4(sum * (vProfile.z * span * gain / uSteps), 1.0);
     #if defined(USE_LOGDEPTHBUF) && defined(USE_LOGDEPTHBUF_EXT)
       // Depth-test at the near side of the gas rather than the back cap.
       float depth = (vFragDepth-1.0) * max(0.0, 1.0 - bounds.y/reach);

@@ -134,7 +134,7 @@ const REVIEWED = new Map(Object.entries({
   'render/PostFX.js|sqrt|vv': 'vv = dot(v, v)',
   'render/Torch.js|sqrt|dd': 'dd = max(dot(rd.xy, rd.xy), 1e-6)',
   'render/Tracks.js|log2|uDashPx * fw / uDashBase': 'fw = max(fwidth(...), 1e-6); only under uDashBase > 0',
-  'render/WeaponBatches.js|sqrt|u': 'u = mix(u0, u1, uv.x), clip parameters in 0..1'
+  'render/WeaponShaders.js|sqrt|x': 'x = clamp(vUv.x, 0.0, 1.0)'
 }));
 
 // normalize(): zero only in the listed degenerate case (flagged, not fixed)
@@ -174,10 +174,8 @@ const NORMALIZE = new Map(Object.entries({
   'render/Tracks.js|vV': 'view vector (zero only at the camera)',
   'render/Trails.js|aTangent': 'zero for coincident samples: NaN side vector falls back (length test)',
   'render/Trails.js|cameraPosition - wp': 'view vector (zero only at the camera)',
-  'render/WeaponBatches.js|aAxis': 'flash axis: a normalised firing direction',
-  'render/WeaponBatches.js|d': 'ribbon: only when length(d) > 1e-7 (ternary)',
-  'render/WeaponBatches.js|ax.xy': 'torpedo marker: only when length(ax.xy) > 1e-6 (ternary)',
-  'render/WeaponBatches.js|cross(n, abs(n.y) < 0.9 ? vec3(0.0,1.0,0.0) : vec3(1.0,0.0,0.0))': 'unit n crossed with an axis it is not parallel to'
+  'render/WeaponShaders.js|d': 'ribbon: only when length(d) > 1e-7 (ternary)',
+  'render/WeaponShaders.js|ax.xy': 'torpedo marker: only when length(ax.xy) > 1e-6 (ternary)'
 }));
 
 const SRC = new URL('../src/', import.meta.url);

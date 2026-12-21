@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import * as THREE from 'three';
+import { FLASH } from '../src/render/WeaponShaders.js';
 
 // Hull materials bake small canvas textures: a canvas that accepts every 2D call is enough
 const ctx2d = new Proxy({}, {
@@ -339,11 +340,16 @@ test('fleet showcase launches from the displayed cells and pulls away at fleet m
     fx.positionAt('torpedo', ignition.track.id, time, p);
     assert.ok(p.distanceTo(ignition.track.position) < 1e-9, 'position query agrees with the body');
     const flashes = [];
-    fx.flashes.add = pos => flashes.push(pos.clone());
+    fx.flashes.add = (pos, axis, size, power, kind) => { flashes.push(pos.clone()); kinds.push(kind); };
+    const kinds = [];
     const bodyScale = fx.torpK(ignition.track, time, p);
     fx.pixelAt = () => bodyScale * 0.01;
     fx.moment(ignition, time);
-    assert.equal(flashes.length, 0, 'a visible bell emits light on the mesh without a round billboard');
+    // Close by: a star in the bell and rings blown down the exhaust, no
+    // round fireball (the bell and plume carry the light themselves)
+    assert.ok(kinds.length > 0 && kinds.every(k => k === FLASH.GLINT || (k >= FLASH.RING && k < 0.5)));
+    for (const at of flashes) assert.ok(at.distanceTo(p) < 3.5 * bodyScale, 'light-off stays at the bell');
+    flashes.length = 0;
     fx.pixelAt = () => bodyScale;
     fx.moment(ignition, time);
     assert.equal(flashes.length, 1, 'a distant ignition keeps its marker');

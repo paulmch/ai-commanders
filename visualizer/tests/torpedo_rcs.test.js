@@ -382,11 +382,11 @@ test('antipodal attitude keys keep a unit nose at the midpoint of the turn', () 
   near(mid.length(), 1);
 });
 
-test('the vacuum fan opens from the same aperture as it grows and holds its shape at steady power', () => {
+test('the plume snaps out past its length, settles, and always opens at the same angle from the bell', () => {
   const fx = renderer(6), loader = recording();
   const angles = [];
   try {
-    const lengths = [0.02, 0.07, 0.3, 0.7, 4.5, 5.2].map(t => {
+    const lengths = [0.02, 0.11, 0.3, 0.7, 4.5, 5.2].map(t => {
       fx.update(loader, t);
       assert.equal(fx.plumes.count, 1);
       const { aSize } = fx.plumes.geometry.attributes;
@@ -399,7 +399,8 @@ test('the vacuum fan opens from the same aperture as it grows and holds its shap
       return length;
     });
     for (const angle of angles) near(angle, angles[0], 1e-4);
-    assert.ok(lengths[0] < lengths[1] && lengths[1] < lengths[2]);
+    assert.ok(lengths[0] < lengths[2], 'it starts short');
+    assert.ok(lengths[1] > 1.1 * lengths[2] && lengths[1] < 1.4 * lengths[2], 'and overshoots once');
     near(lengths[2], lengths[3], 1e-5);
     assert.ok(lengths[4] < lengths[5]);
   } finally { fx.dispose(); }

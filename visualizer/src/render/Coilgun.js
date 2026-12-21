@@ -102,22 +102,29 @@ export function barrelDetail(geometry, pixelsPerUnit) {
  */
 export function coilgunMesh(geometry, shadeHull) {
   const drive = new THREE.Vector4(0, 0, 0, 0);
+  // x: heat left in the metal by the last shot, y: recoil stroke (kit units)
+  const after = new THREE.Vector2(0, 0);
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.41, metalness: 0.88, envMapIntensity: 1.14
   });
   material.onBeforeCompile = shader => {
     shadeHull(shader);
     shader.uniforms.uCoils = { value: drive };
+    shader.uniforms.uAfter = { value: after };
     shader.vertexShader = /* glsl */`
       uniform vec4 uCoils;
+      uniform vec2 uAfter;
       varying vec4 vCoil;
     ` + shader.vertexShader.replace('#include <begin_vertex>', /* glsl */`
       #include <begin_vertex>
       vec4 band = max(vec4(0.), 1. - abs(uv.x - vec4(1., 2., 3., 4.)));
       vCoil = vec4(dot(band, uCoils), uv.x, uv.y, normal.y);
+      transformed.z -= uAfter.y;
     `);
-    shader.fragmentShader = 'varying vec4 vCoil;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', /* glsl */`
+    shader.fragmentShader = 'varying vec4 vCoil;\nuniform vec2 uAfter;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', /* glsl */`
       float glow = vCoil.x, finishId = floor(vCoil.y + 0.5), u = vCoil.z;
+      // The windings hold the shot's heat, the crown a little of it
+      float hot = uAfter.x * (finishId > 0.0 ? 1.0 : finishId == -1.0 || finishId == -3.0 ? 0.55 : 0.0);
       // Fade the small machined features out before they are subpixel.
       float detail = 1.0 - smoothstep(0.09, 0.32, fwidth(u));
       outgoingLight += 0.13 * diffuseColor.rgb;
@@ -137,16 +144,19 @@ export function coilgunMesh(geometry, shadeHull) {
         float gasket = smoothstep(0.30, 0.42, abs(u - 0.5)) * detail;
         outgoingLight *= (1.0 - 0.87 * gasket) * (1.0 - 0.75 * glow);
         glow *= 1.0 - 0.94 * gasket;
+        hot *= 1.0 - 0.8 * gasket;
       }
-      outgoingLight += vec3(0.006, 0.64, 2.45) * glow
-                     + vec3(0.14, 0.5, 0.65) * glow * glow * glow;
+      // Violet as the field builds, blue, then blue-white at the surge
+      vec3 field = mix(vec3(0.62, 0.10, 2.2), vec3(0.03, 0.70, 2.6), smoothstep(0.10, 0.55, glow));
+      outgoingLight += field * glow + vec3(0.45, 0.75, 0.75) * glow * glow * glow;
+      outgoingLight += mix(vec3(0.75, 0.05, 0.01), vec3(2.3, 0.72, 0.12), hot) * hot * hot;
       #include <opaque_fragment>
     `);
   };
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'hull_barrel';
   mesh.userData.kitSurface = true;
-  mesh.userData.coils = { ...geometry.userData.coils, drive };
+  mesh.userData.coils = { ...geometry.userData.coils, drive, after };
   mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
 }

@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { BattleLoader } from '../src/BattleLoader.js';
 import { Projectiles } from '../src/render/Projectiles.js';
 import { ribbonClip, RIBBON_NEAR_K, WeaponRibbons } from '../src/render/WeaponBatches.js';
+import { RIBBON, FLASH } from '../src/render/WeaponShaders.js';
+import { muzzleEnd } from '../src/render/GunLooks.js';
 import {
   WeaponTimeline, makeSample, sampleTrack, tracerLength, missOpacity,
   beamPulse, seedFor, torpedoPower, MISS_LIFE, TERMINAL_BEND_S, shotSpinal
@@ -385,37 +387,58 @@ test('distant exhaust samples stay inside the ribbon at partially covered pixels
   } finally { ribbons.dispose(); }
 });
 
-test('coilgun muzzle emits pre-fire coil charge and lingering magnetic plasma exhaust clouds deterministically', () => {
+test('a coil gun charges, spits a needle, rings and bolts, leaves a thread and no cloud, and seeks exactly', () => {
   const loader = recording();
-  // Shift the spinal shot to t = 2.0 so pre-fire charge window is cleanly testable
+  // Shift the spinal shot to t = 2.0 so the charge window is cleanly testable
   loader.events[0] = { timestamp: 2.0, event_type: 'shot_fired', ship_id: 'alpha',
     data: { target_id: 'beta', weapon_slot: 'weapon_0', weapon_name: 'Spinal Coiler Mk3', projectile_id: 'slug' } };
-  loader.events.sort((a, b) => a.timestamp - b.timestamp);
+  // (the point-defence kill has a ring of its own)
+  loader.events = loader.events.filter(e => e.event_type !== 'pd_slug_destroyed').sort((a, b) => a.timestamp - b.timestamp);
   const fx = renderer();
-  const cloudCount = () => {
-    const sty = fx.flashes.geometry.attributes.aStyle;
-    let n = 0;
-    for (let i = 0; i < fx.flashes.count; i++) if (sty.getZ(i) >= 7) n++;
-    return n;
+  const styles = (batch) => {
+    const a = batch.geometry.attributes.aStyle;
+    return Array.from({ length: batch.count }, (_, i) => [a.getZ(i), a.getX(i), a.getY(i)]);
   };
+  const ribbons = kind => styles(fx.ribbons).filter(([k]) => Math.round(k) === kind).length;
+  const rings = () => styles(fx.flashes).filter(([k]) => k >= 0 && k < 0.5).length;
+  const clouds = () => styles(fx.flashes).filter(([k]) => k > 6.5).length;
   try {
-    fx.update(loader, 1.70); // coils are winding up, before the final 0.18 s tip glint
-    assert.equal(cloudCount(), 0);
-    fx.update(loader, 1.94); // inside pre-fire charge window (-0.06s)
-    assert.ok(fx.flashes.count > 0, 'pre-fire magnetic charge draws glow nodes');
-    assert.ok(cloudCount() >= 1, 'pre-ionization wisp appears near muzzle tip');
-    fx.update(loader, 2.05); // 50 ms post-fire: flash + forward & quad-vent plasma clouds
-    const cEarly = cloudCount();
-    assert.ok(cEarly >= 20, `expected forward + quad-vent plasma puffs, got ${cEarly}`);
-    const snapEarly = snapshot(fx);
-    fx.update(loader, 2.60); // 600 ms post-fire: well past MUZZLE_LIFE (0.3s), plasma cloud still billows
-    assert.ok(cloudCount() >= 10, 'magnetic plasma cloud lingers past the initial muzzle flash');
-    fx.update(loader, 4.00); // past cloudLife (1.45s): cloud completely dissipated
-    assert.equal(cloudCount(), 0);
-    // Seek backward to 2.05s: exact deterministic match
-    fx.update(loader, 2.05);
-    assert.deepEqual(snapshot(fx), snapEarly);
+    fx.update(loader, 1.70); // coils are winding up
+    assert.equal(ribbons(RIBBON.LANCE) + ribbons(RIBBON.SHEATH) + rings(), 0);
+    fx.update(loader, 1.94); // light gathers in the bore
+    assert.ok(styles(fx.flashes).some(([k]) => k === FLASH.GLINT));
+    assert.equal(ribbons(RIBBON.LANCE), 0, 'nothing leaves the barrel early');
+    fx.update(loader, 2.05); // the discharge
+    const early = snapshot(fx);
+    assert.equal(ribbons(RIBBON.LANCE), 1);
+    assert.ok(ribbons(RIBBON.ARC) > 0 && rings() > 0 && ribbons(RIBBON.SHEATH) > 0);
+    assert.equal(clouds(), 0, 'no smoke: there is no powder');
+    fx.update(loader, 2.20);
+    assert.equal(ribbons(RIBBON.LANCE), 0, 'the needle is gone within a few frames');
+    assert.ok(rings() > 0, 'the rings are still rolling away');
+    fx.update(loader, 2.90);
+    assert.equal(rings() + ribbons(RIBBON.ARC), 0);
+    assert.ok(ribbons(RIBBON.SHEATH) > 0, 'a thin channel is all that is left');
+    fx.update(loader, 2 + muzzleEnd[2] + 0.01);
+    assert.equal(ribbons(RIBBON.SHEATH) + rings() + clouds(), 0);
+    fx.update(loader, 2.05); // seek back: the same bolts on the same paths
+    assert.deepEqual(snapshot(fx), early);
   } finally { fx.dispose(); }
+});
+
+test('a low tier draws a subset of the same shot, never another one', () => {
+  const loader = recording(), high = renderer(), low = renderer();
+  low.applyTier({ fxScale: 0.45, plumeDetail: 0, hullDetail: 0 });
+  const key = (b, i) => ['aFrom', 'aTo'].map(n => [0, 1, 2].map(k => b.geometry.attributes[n].array[3 * i + k].toFixed(5)).join()).join('|')
+    + b.geometry.attributes.aStyle.getZ(i);
+  const set = fx => new Set(Array.from({ length: fx.ribbons.count }, (_, i) => key(fx.ribbons, i)));
+  try {
+    const t = loader.events.find(e => e.event_type === 'shot_fired').timestamp + 0.05;
+    high.update(loader, t); low.update(loader, t);
+    const all = set(high), some = set(low);
+    assert.ok(some.size < all.size && some.size > 0);
+    for (const k of some) assert.ok(all.has(k));
+  } finally { high.dispose(); low.dispose(); }
 });
 
 test('siege coilers count as spinal mounts and slugs from fast lateral ships align with the barrel, not world velocity', () => {

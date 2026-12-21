@@ -8,9 +8,13 @@ import {
   missOpacity, beamPulse, torpedoPower, ION_LIFE, IMPACT_LIFE, OWNED_MOMENTS, TWIN_BARREL_X, TURRET_MUZZLE_Z,
   spinalMuzzleInto, dudSkims, TERMINAL_BEND_S, torpedoMissOpacity
 } from './WeaponTimeline.js';
+import { SLUG_LOOK, MUZZLE_LOOK, MUZZLE_CHARGE_MAX, muzzleEnd, POP_LIGHTS } from './GunLooks.js';
+import { RIBBON, FLASH, GLINT_TINT } from './WeaponShaders.js';
+import { drawCharge, drawDischarge, random } from './Discharge.js';
 import {
-  SLUG_LOOK, MUZZLE_LOOK, MUZZLE_CHARGE_MAX, COIL_AFTERGLOW, muzzlePop, muzzleCharge, coilCharge, plasmaDriftFactor, POP_LIGHTS
-} from './GunLooks.js';
+  CELL_LEAD_S, FROST_S, SPARK_LEAD_S, runningLight, drawCell, drawRelease, drawSunGlint, drawLamps,
+  drawCrackle, drawIgnition, drawTrail
+} from './LaunchFX.js';
 import { washAt, worldToLocalDir } from '../DamageTimeline.js';
 import {
   RCS_LAYOUT, ENGINE, PULSE, JET_COUNT, attitudeAt, jetLevels, makePulses, pulsesAt, tickAt
@@ -43,7 +47,19 @@ const DWELL_GLOW_S = 1.5;
 const SCORCH_FADE_S = 3;
 // Longest on-screen wake (px); only bites in close-ups (see trail())
 const TRAIL_CAP_PX = 140;
-const random = (seed, n) => { const x = Math.sin(seed * 127.1 + n * 311.7) * 43758.5453; return x - Math.floor(x); };
+/** How far ahead of `time` a recorded moment can already show (coils charging, a cell lighting up). */
+const LEAD_S = Math.max(MUZZLE_CHARGE_MAX, CELL_LEAD_S);
+/**
+ * RIBBON.THRUSTER phase of a nozzle `age` s into a valve opening `span` s
+ * long: snap out, stand. A long burn is a train of hard shots.
+ */
+const pulsePhase = (age, span) => {
+  const shot = PULSE.shot, local = span > 1.5 * shot ? age % shot : age;
+  if (span > 1.5 * shot && local > 0.68 * shot) return 1 + (local - 0.68 * shot) / (0.5 * shot);
+  return 0.25 + 0.75 * Math.min(1, local / PULSE.snap);
+};
+/** Body length (px) from which the full model is worth its triangles, by Quality.hullDetail. */
+const MODEL_PX = [40, 26, 18];
 
 /**
  * In-flight weapons and the first 460 ms of an impact. All state is evaluated
@@ -62,6 +78,10 @@ export class Projectiles {
     this.markers = new WeaponMarkers(manager.scene);
     this.bodies = new TorpedoBodies(manager.scene);
     this.engagements = new TargetingLines(this);
+    // Quality tier: fxScale thins the bolts, sparks and flakes (always the
+    // first n of the same seeded list), so every tier fires the same guns.
+    this.applyTier(manager.gfx?.preset);
+    this.offTier = manager.gfx?.onChange?.((level, preset) => this.applyTier(preset));
     this.travel = new THREE.Vector3(); this.skid = new THREE.Vector3();
     this.a = new THREE.Vector3(); this.b = new THREE.Vector3();
     this.c = new THREE.Vector3(); this.d = new THREE.Vector3();
@@ -80,12 +100,19 @@ export class Projectiles {
     this.jetP = new THREE.Vector3(); this.jetD = new THREE.Vector3(); this.jetQ = new THREE.Vector3();
     this.pulses = makePulses(); this.gimbal = { x: 0, y: 0, z: 0, angle: 0 };
     this.jetLv = new Float32Array(JET_COUNT);
+    this.jetSum = new Float32Array(JET_COUNT); this.jetNet = new Float32Array(JET_COUNT);
     this.timeline = null;
     this.time = 0;
     this.charged = [];
     // Muzzle light pops: the strongest flashes of the frame borrow a pool
     // light each (picked from battle time alone, released when none fire)
     this.pops = Array.from({ length: POP_LIGHTS }, () => ({ w: 0, pos: new THREE.Vector3(), reach: 0, light: null }));
+  }
+
+  applyTier(preset) {
+    this.fxScale = preset?.fxScale ?? 1;
+    this.modelPx = MODEL_PX[preset?.hullDetail ?? 2] ?? MODEL_PX[2];
+    this.plumes.setDetail(preset?.plumeDetail ?? 2);
   }
 
   prepare(loader) {
@@ -112,6 +139,15 @@ export class Projectiles {
       tr.recordedPhase = tr.samples.some(s => s.state.term !== undefined);
       tr.faction = factionOf(src);
       tr.fseed = factionSeed(tr.seed, tr.faction);
+      tr.side = tr.faction === 'beta' ? 2 : 1;
+    }
+    // Rounds of one salvo blink one after the other
+    const salvos = new Map();
+    for (const tr of this.torpedoes) {
+      if (!tr.launch) continue;
+      const key = `${tr.launch.ship}|${tr.launch.t}`;
+      tr.salvoIndex = salvos.get(key) ?? 0;
+      salvos.set(key, tr.salvoIndex + 1);
     }
     this.beams = (loader.pdBeamSegments || []).map(beam => ({ ...beam,
       visualSeed: seedFor(beam.key), mountSeed: seedFor(`${beam.shipId}|${beam.turret}`)
@@ -152,7 +188,7 @@ export class Projectiles {
       if (moments[mid].time < time - 4) lo = mid + 1; else hi = mid;
     }
     for (let i = 0; i < this.pops.length; i++) this.pops[i].w = 0;
-    for (let i = lo; i < moments.length && moments[i].time <= time + MUZZLE_CHARGE_MAX; i++) this.moment(moments[i], time);
+    for (let i = lo; i < moments.length && moments[i].time <= time + LEAD_S; i++) this.moment(moments[i], time);
     this.popLights();
     this.plumeWash(time);
     if (!this.manager.cleanView) this.engagements.draw(time);
@@ -327,8 +363,14 @@ export class Projectiles {
       const fk = this.freeK(this.a);   // the glow's size is kit units; its length is the real shutter streak
       const len = Math.min(speed * Math.max(0, time - tr.start), tracerLength(speed, px, time - tr.start) * look.length);
       this.b.copy(this.a).addScaledVector(this.dir, -len);
-      this.ribbons.add(this.a, this.b, look.width * fk, fade * look.gain, 0, tr.fseed ?? tr.seed, cls, cls);
-      this.flashes.add(this.a, this.dir, Math.max(look.head * fk, px * look.headPx), 0.7 * fade * look.gain);
+      this.ribbons.add(this.a, this.b, look.width * fk, fade * look.gain, RIBBON.TRACER, tr.fseed ?? tr.seed, cls, cls);
+      // The star on the head shrinks away once the streak is all there is:
+      // at fleet range a dot on every line reads as a string of beads.
+      const seen = THREE.MathUtils.smoothstep(look.width * fk / px, 0.12, 0.7);
+      if (seen > 0) {
+        this.flashes.add(this.a, this.dir, Math.max(look.head * 2.2 * fk, px * look.headPx), 0.75 * seen * fade * look.gain,
+          FLASH.GLINT, tr.faction === 'beta' ? GLINT_TINT.beta : tr.faction === 'alpha' ? GLINT_TINT.alpha : GLINT_TINT.plasma);
+      }
     }
     this.trail(tr, time, sampleTime, fade, this.a, this.sample.vel, this.refVel);
   }
@@ -594,7 +636,7 @@ export class Projectiles {
       this.point(this.d, this.history);
       this.muzzleLift(tr, t, this.d);
       this.d.addScaledVector(driftVel, (newest - t) * SCALE);
-      this.ribbons.add(this.c, this.d, 0.03 * tk, intensity * 0.45, 1,
+      this.ribbons.add(this.c, this.d, 0.024 * tk, intensity * 0.42, RIBBON.WAKE,
         tr.fseed ?? tr.seed, (time - prev) / life, (time - t) / life);
       this.c.copy(this.d);
       prev = t;
@@ -652,20 +694,34 @@ export class Projectiles {
     const thr = th.tele && tick >= 0 ? th.thr[tick] : 1;
     tr.bodyIndex = -1;
     tr.drawScale = tk;
-    tr.detail = THREE.MathUtils.smoothstep(bodyPx, 12, 38);
+    // Below modelPx the unit is the far mesh, which carries no contact marks
+    tr.detail = THREE.MathUtils.smoothstep(bodyPx, this.modelPx, this.modelPx + 24);
+    const lamp = disabled ? 0 : runningLight(st, tr);
     // The full marker already represents tiny rounds. Keep the actual
     // model during separation, in clean shots and as the marker fades.
     const separating = tr.launch && time < tr.ignitionAt + 1;
+    const near = vis * mf;
+    let glow = 0;
+    if (power > 0) {
+      const lit = time - (tr.ignitionAt ?? -Infinity);
+      glow = (0.35 + 0.65 * thr) * (1 + 1.6 * Math.exp(-Math.max(0, lit) * 7));
+    }
     if (mf > 0.3 && (bodyPx > 8 || separating || this.manager.cleanView)) {
-      const heat = bodyPx > 4 ? bellHeatAt(tr, st, tick) : 0;
-      tr.bodyIndex = this.bodies.add(this.a, this.bodyQ, gx, gy, tk, heat, power > 0 ? 0.5 + 0.5 * thr : 0);
+      if (bodyPx > this.modelPx) {
+        const heat = bellHeatAt(tr, st, tick);
+        tr.bodyIndex = this.bodies.add(this.a, this.bodyQ, gx, gy, tk, heat, power > 0 ? 0.5 + 0.5 * thr : 0, tr.side, lamp, glow);
+      } else {
+        this.bodies.addFar(this.a, this.bodyQ, tk, tr.side, glow);
+      }
     }
     if (power > 0) {
       const terminal = power > 0.9;
       // A short ignition transient is keyed to the start of the recorded
       // tick. Jumping straight to a re-light gives the same growing fan.
       const rising = th.tele && tick >= 0 && (tick === 0 || !th.thr[tick - 1]);
-      const ramp = rising ? THREE.MathUtils.smoothstep(st - th.start[tick], 0, 0.12) : 1;
+      // It snaps out past its length and settles.
+      const since = rising ? st - th.start[tick] : Infinity;
+      const ramp = THREE.MathUtils.smoothstep(since, 0, 0.09) + 0.3 * THREE.MathUtils.smoothstep(since, 0.03, 0.11) * (1 - THREE.MathUtils.smoothstep(since, 0.11, 0.28));
       // Shorten the fan on a trim burn.
       const size = 0.25 + 0.75 * Math.pow(Math.min(1, thr), 0.7);
       // Plume out of the (gimballed) bell exit, along the bell axis.
@@ -682,10 +738,10 @@ export class Projectiles {
       if (terminal && tr.terminalAt === undefined) this.indexBurns(tr);
       const kick = terminal ? time - tr.terminalAt : Infinity;
       const surge = kick >= 0 ? 1 - THREE.MathUtils.smoothstep(kick, 0, TERMINAL_KICK_S) : 0;
-      const length = (terminal ? 9.5 : 4.3) * size * (1 + 0.17 * surge) * (0.12 + 0.88 * ramp);
-      // The soft skirt spreads far beyond the bright centre. Keep the
-      // opening angle steady even while the fan is growing at ignition.
-      const radius = ENGINE.exitRadius + length * 0.36;
+      const length = (terminal ? 11 : 5.4) * size * (1 + 0.17 * surge) * (0.12 + 0.88 * ramp);
+      // The soft sheath spreads far beyond the bright centre. Keep the
+      // opening angle steady even while the plume is growing at ignition.
+      const radius = ENGINE.exitRadius + length * 0.24;
       const pixel = this.pixelAt(this.b);
       const gain = (terminal ? 1.34 : 1) * (0.5 + 0.5 * size) * mf * (1 + 0.2 * surge);
       // Resolve the volume even if the projected axis is a single point.
@@ -695,24 +751,30 @@ export class Projectiles {
       if (volume < 1) {
         this.c.copy(this.b).addScaledVector(this.bellAxis, length * tk);
         const neck = ENGINE.exitRadius / radius;
-        this.ribbons.add(this.b, this.c, radius * tk, gain * (1 - volume), 3, tr.seed, neck, neck);
+        this.ribbons.add(this.b, this.c, radius * tk, gain * (1 - volume), RIBBON.PLUME, tr.seed, neck, neck);
       }
       const marker = bellMarker(tk, pixel) * Math.max(size, 0.6) * mf;
-      this.flashes.add(this.b, this.bellAxis, pixel * (terminal ? 3.6 : 2.6), (terminal ? 1.25 : 0.95) * marker, 5);
+      this.flashes.add(this.b, this.bellAxis, pixel * (terminal ? 3.6 : 2.6), (terminal ? 1.25 : 0.95) * marker, FLASH.GLOW);
     }
-    // In its launch sequence the round's cold-gas push is the show: the
-    // puffs read bigger (slow gas, like the hull RCS), and next to a hull
-    // big on screen the unit needs no fleet-range arrow to be found
-    let seqW = 0, nearHull = 0;
+    if (near > 0.01) {
+      this.rcsJets(tr, time, near, tk);
+      drawSunGlint(this, tr, this.a, this.dir, tk, near);
+      drawLamps(this, tr, this.a, this.ey, this.dir, tk, lamp, near);
+    }
+    // Next to a hull big on screen the unit needs no arrow to be found
+    let nearHull = 0;
     if (tr.launch?.state) {
-      seqW = time < (tr.ignitionAt ?? Infinity) ? 1 : 0;
       const ls = this.manager.ships.get(tr.launch.ship);
       if (ls?.visible) nearHull = THREE.MathUtils.smoothstep((ls.userData.drawn?.length ?? 0) / this.pixelAt(ls.position), 40, 120);
+      this.nozzle(tk);
+      const lead = tr.ignitionAt - time;
+      if (lead > 0 && lead < SPARK_LEAD_S && !disabled) drawCrackle(this, tr, this.b, this.axis, tk, lead, near);
+      if (lead <= 0) drawTrail(this, tr, time, power > 0 ? tr.nozzle : this.b, tk, mf * (disabled ? 0.5 : 1));
     }
-    if (vis * mf > 0.01) this.rcsJets(tr, time, vis * mf, tk, 1 + 2.2 * seqW);
     // Small seeker glint keeps an unpowered body readable at mid range.
     this.b.copy(this.a).addScaledVector(this.dir, 1.02 * tk);
-    this.flashes.add(this.b, this.dir, 0.045 * tk, (disabled ? 0.06 : 0.18) * mf * (1 - tr.detail), 1);
+    this.flashes.add(this.b, this.dir, 0.07 * tk, (disabled ? 0.1 : 0.4) * mf * (1 - tr.detail), FLASH.GLINT,
+      tr.faction === 'beta' ? GLINT_TINT.beta : GLINT_TINT.alpha);
     // Faction arrowhead at fleet range pointing along the round's travel
     // (not the Tracks checkpoint diamond), gone once the body resolves.
     const mark = (1 - THREE.MathUtils.smoothstep(bodyPx, 8, 24)) * (disabled ? 0.4 : 0.9)
@@ -784,42 +846,60 @@ export class Projectiles {
     return true;
   }
 
+  /** Centre of the (undeflected) bell exit of the unit posed by this.a / this.dir into this.b, exhaust axis into this.axis. */
+  nozzle(tk) {
+    this.axis.copy(this.dir).negate();
+    this.b.copy(this.a).addScaledVector(this.dir, (ENGINE.pivot - ENGINE.bell) * tk);
+  }
+
   /**
-   * RCS quads of the torpedo posed by this.a/dir/ex/ey: every pulse from
-   * pulsesAt (translation trims and attitude couples) picks its quads with
-   * jetLevels; a firing quad draws a short white-blue jet plus a nozzle
-   * glow, and each pulse leaves an expanding puff that drifts off along
-   * the nozzle axis for PULSE.puffLife after it closes.
+   * Share 0..1 of each nozzle's push left at time t once the open pulses are
+   * added up, into jetNet. A side burn and a turn can ask for opposite
+   * nozzles of one ring at once; that would only cancel out, so the weaker
+   * side stays shut and the couple reads.
    */
-  rcsJets(tr, time, vis, tk = 1, puff = 1) {
+  netJets(t) {
+    const list = this.pulses, lv = this.jetLv, sum = this.jetSum, net = this.jetNet;
+    sum.fill(0);
+    for (let p = 0; p < list.count; p++) {
+      const pulse = list[p];
+      if (pulse.start > t || pulse.end <= t) continue;
+      jetLevels(this.ex, this.ey, pulse.thrust, pulse.push, lv);
+      for (let k = 0; k < JET_COUNT; k++) sum[k] += lv[k] * pulse.level;
+    }
+    for (let k = 0; k < JET_COUNT; k++) net[k] = sum[k] > 0 ? Math.max(0, 1 - sum[k ^ 2] / sum[k]) : 1;
+  }
+
+  /**
+   * Thruster quads of the torpedo posed by this.a/dir/ex/ey: every pulse from
+   * pulsesAt (translation trims and attitude couples) picks its quads with
+   * jetLevels. A pulse is a plasma lance that snaps out of the nozzle in
+   * PULSE.snap, stands while the valve is open and collapses outward in
+   * PULSE.collapse, with a hard glint in the nozzle's mouth. Nothing drifts
+   * away: these are the ships' attitude jets at toy size, not gas puffs.
+   */
+  rcsJets(tr, time, vis, tk = 1) {
     const list = this.pulses, lv = this.jetLv;
     for (let p = 0; p < list.count; p++) {
       const pulse = list[p];
       if (pulse.start > time) continue;
+      const over = time - pulse.end;
+      if (over >= PULSE.collapse) continue;
+      this.netJets(Math.min(time, pulse.end - 1e-4));
       jetLevels(this.ex, this.ey, pulse.thrust, pulse.push, lv);
-      const age = time - pulse.start;
-      const firing = time < pulse.end;
-      const fade = firing ? 1 : Math.pow(Math.max(0, 1 - (time - pulse.end) / PULSE.puffLife), 1.5);
-      if (fade <= 0) continue;
-      const open = Math.min(1, age / 0.015);
+      const phase = over > 0 ? 1 + over / PULSE.collapse : pulsePhase(time - pulse.start, pulse.end - pulse.start);
       for (let k = 0; k < JET_COUNT; k++) {
-        const level = lv[k] * pulse.level;
+        const level = lv[k] * pulse.level * this.jetNet[k];
         if (level < 0.05) continue;
         const phi = RCS_LAYOUT.phase + (k & 3) * Math.PI / 2;
         this.jetD.copy(this.ex).multiplyScalar(Math.cos(phi)).addScaledVector(this.ey, Math.sin(phi));
         this.jetP.copy(this.a).addScaledVector(this.dir, RCS_LAYOUT.rings[k >> 2] * tk).addScaledVector(this.jetD, RCS_LAYOUT.radius * tk);
         const seed = tr.seed + k * 0.013;
-        if (firing) {
-          const flicker = 0.88 + 0.12 * Math.sin(time * 97 + k * 1.7 + tr.seed * 13);
-          this.jetQ.copy(this.jetP).addScaledVector(this.jetD, (0.13 + 0.15 * level) * tk);
-          this.ribbons.add(this.jetP, this.jetQ, 0.034 * tk, 1.6 * level * vis * open * flicker, 7, seed);
-          this.flashes.add(this.jetP, this.jetD, (0.035 + 0.02 * level) * tk, 1.0 * level * vis * open, 5, seed);
-        }
-        // Exhaust puff: gas coasting off the nozzle, spreading thin.
-        const travel = (0.06 + 0.75 * (1 - Math.exp(-4 * age)) / 4) * tk * puff;
-        this.jetQ.copy(this.jetP).addScaledVector(this.jetD, travel);
-        const radius = (0.03 + 0.075 * (1 - Math.exp(-6 * age))) * tk * puff;
-        this.flashes.add(this.jetQ, this.jetD, radius, 0.3 * level * vis * fade * Math.min(1, age / 0.03) * (puff > 1 ? 1.4 : 1), 5, seed);
+        const len = 0.28 + 0.46 * level;
+        this.jetQ.copy(this.jetP).addScaledVector(this.jetD, len * tk);
+        this.ribbons.add(this.jetP, this.jetQ, 0.27 * len * tk, 1.25 * (0.45 + 0.55 * level) * vis, RIBBON.THRUSTER, seed, phase, phase);
+        const lit = Math.max(0, 1 - Math.max(0, phase - 1) * 2.6);
+        this.flashes.add(this.jetP, this.jetD, (0.13 + 0.09 * level) * tk, 1.15 * lit * level * vis, FLASH.GLINT, GLINT_TINT.plasma);
       }
     }
   }
@@ -928,12 +1008,19 @@ export class Projectiles {
     this.d.multiplyScalar(rk);
     this.b.copy(target).add(this.d);
     this.beamRibbon(this.a, this.b, 0.85 * intensity, seed, hk);
-    // Only the lens keeps a green glint on a resolved torpedo shot.
-    this.flashes.add(this.a, this.dir, 0.2 * hk, 0.7 * intensity, 6, seed);
+    // A pin of light in the lens. It never outgrows a few pixels' radius
+    // at range, so a ship under attack isn't hung with green lanterns.
+    const lensPx = this.pixelAt(this.a);
+    this.flashes.add(this.a, this.dir, Math.min(0.30 * hk, lensPx * 26), 0.85 * intensity, FLASH.LENS, seed);
+    // Where it bites: a white-hot pit, the longer the dwell the hotter,
+    // boiling off a thin plume straight back up the beam.
     const marker = marked ? 1 - tr.detail : 1;
     const dwell = THREE.MathUtils.clamp((time - seg.start) / Math.max(DWELL_GLOW_S, seg.end - seg.start), 0, 1);
-    this.flashes.add(this.b, this.dir, 0.2 * (1 + 0.9 * dwell) * rk, 0.75 * intensity * (0.55 + 0.95 * dwell) * marker, 2, seed);
-    this.flashes.add(this.b, this.dir, 0.3 * (1 + 0.5 * dwell) * rk, 0.6 * intensity * marker, 6, seed);
+    this.flashes.add(this.b, this.dir, 0.15 * (1 + 0.8 * dwell) * rk, 0.8 * intensity * (0.5 + 0.9 * dwell) * marker, FLASH.HIT, seed);
+    if (marked) {
+      this.c.copy(this.b).addScaledVector(this.dir, -(0.16 + 0.22 * dwell) * rk);
+      this.ribbons.add(this.b, this.c, 0.075 * rk, 0.9 * intensity * (0.4 + 0.6 * dwell) * tr.detail, RIBBON.GAS, (seed + Math.floor(time * 24) * 0.137) % 1, 0.1, 0.1);
+    }
     // Fixed birth cadence, sampled analytically; direct seeks retain spray.
     const cadence = 0.09, tick = Math.floor((time - seg.start) / cadence);
     this.dir.negate();
@@ -962,7 +1049,7 @@ export class Projectiles {
   beamRibbon(a, b, intensity, seed, k = 1) {
     intensity *= focusFade(a.distanceTo(this.focus), this.viewDist);
     if (intensity < 0.01) return;
-    this.ribbons.add(a, b, 0.075 * k, intensity, 2, seed);
+    this.ribbons.add(a, b, 0.055 * k, intensity, RIBBON.BEAM, seed);
   }
 
   /**
@@ -1010,33 +1097,20 @@ export class Projectiles {
   // Reset only the barrels we actually lit. A seek past the entire shot,
   // including when the ship disappears, must leave no residual emission.
   clearCharges() {
-    for (const drive of this.charged) drive.setScalar(0);
+    for (const coils of this.charged) {
+      coils.drive.setScalar(0);
+      coils.after?.set(0, 0);
+    }
     this.charged.length = 0;
   }
 
-  charge(coils, age, duration, k, seed) {
-    const { drive, radius, offsets } = coils;
-    coilCharge(age, duration, drive);
-    this.charged.push(drive);
-    if (age >= 0) return;
-    // Soft spill in the existing flash batch, even with mobile bloom off.
-    // Cap the pixel floor in barrel radii so distant salvos fade away.
-    const r = radius * k;
-    const pixel = this.pixelAt(this.a);
-    const halo = Math.min(9 * r, Math.max(2.35 * r, pixel * 6));
-    const gain = 0.38 + 1.18 * Math.min(1, pixel * 3 / r);
-    for (let i = 0; i < offsets.length; i++) {
-      const power = drive.getComponent(i);
-      if (power < 0.02) continue;
-      this.b.copy(this.a).addScaledVector(this.dir, offsets[i] * k);
-      this.flashes.add(this.b, this.dir, halo, gain * power, 4, seed);
-    }
-    if (drive.w > 0) this.flashes.add(this.a, this.dir, halo, 0.8 * gain * drive.w, 4, seed);
-  }
-
+  /**
+   * One recorded shot, from the first coil lighting up to the last thread
+   * of ionised gas: finds the bore, then Discharge.js draws it.
+   */
   muzzle(m, age) {
     const cls = m.cls ?? (m.spinal ? 2 : 0), look = MUZZLE_LOOK[cls] || MUZZLE_LOOK[0];
-    if (age < -look.charge || age > look.cloudLife) return;
+    if (age < -look.charge || age > muzzleEnd[cls]) return;
     const ship = this.manager.ships.get(m.ship);
     if (!ship?.visible || (age < 0 && (ship.userData.dyingNow || this.manager.destroyedShips?.has(m.ship)))) return;
     const hk = this.shipK(ship);
@@ -1045,6 +1119,7 @@ export class Projectiles {
     // or the spinal mount, at the same muzzle the round is lifted from.
     const mounts = ship.userData.weaponMounts;
     const mount = mounts?.[m.data.weapon_slot];
+    let bore = 0;
     if (mount?.getWorldPosition) {
       mount.getWorldPosition(this.a); mount.getWorldQuaternion(this.q);
       this.dir.copy(Z).applyQuaternion(this.q);
@@ -1059,161 +1134,23 @@ export class Projectiles {
         rig.yawAngle = mz.yaw; rig.pitchAngle = mz.pitch;
         rig.yaw.rotation.y = mz.yaw; rig.pitch.rotation.x = -mz.pitch;
       }
-      if (age < COIL_AFTERGLOW) {
-        const barrel = rig?.barrels?.[m.barrel];
-        const coils = rig ? barrel?.userData.coils : ship.userData.spinalCoils;
-        if (coils) {
-          if (age < 0) {
-            // Follow the displayed metal, including a previous round's
-            // recoil. The flash and slug still use the recorded launch ray.
-            if (barrel) {
-              barrel.localToWorld(this.a.set(0, 0, TURRET_MUZZLE_Z * rig.s));
-              this.dir.copy(Z).transformDirection(barrel.matrixWorld);
-            } else this.dir.copy(Z).applyQuaternion(ship.quaternion);
-          }
-          this.charge(coils, age, look.charge, hk, m.seed);
+      const barrel = rig?.barrels?.[m.barrel];
+      const coils = rig ? barrel?.userData.coils : ship.userData.spinalCoils;
+      // The next shot's charge owns a barrel that is still warm from the last.
+      if (coils && !(age >= 0 && this.charged.includes(coils) && coils.drive.lengthSq() > 0)) {
+        bore = coils.radius;
+        if (age < 0) {
+          // Follow the displayed metal, including a previous round's
+          // recoil. The flash and slug still use the recorded launch ray.
+          if (barrel) {
+            barrel.localToWorld(this.a.set(0, 0, TURRET_MUZZLE_Z * rig.s));
+            this.dir.copy(Z).transformDirection(barrel.matrixWorld);
+          } else this.dir.copy(Z).applyQuaternion(ship.quaternion);
         }
+        drawCharge(this, coils, this.a, this.dir, age, cls, hk, m.seed);
       }
     }
-    if (age < -look.ionize) return;
-    // Coil discharge sized to the hull: the plume that fits a dreadnought
-    // turret would swallow a frigate's whole beam.
-    const hullK = THREE.MathUtils.clamp((ship.userData.size?.width || 5.6) / 5.6, 0.4, 1);
-    // A broad plume reads at fleet distance. At macro range keep the
-    // discharge tight enough to see the other barrel and the recoil.
-    const size = look.size * hullK * hk;
-    const camera = this.manager.camera;
-    const heightShare = 0.5 * size * camera.projectionMatrix.elements[5] / Math.max(camera.near, camera.position.distanceTo(this.a));
-    const macro = THREE.MathUtils.smoothstep(heightShare, 0.085, 0.32);
-    const k = size * (1 - macro * (cls >= 2 ? 0.49 : 0.32));
-
-    // Phase 1: the charge reaches the crown just before release.
-    if (age < 0) {
-      const u = muzzleCharge(age, look.ionize);
-      if (u <= 0) return;
-      this.flashes.add(this.a, this.dir, k * (0.42 - 0.19 * u), 0.55 * u, 0, m.seed);
-      this.flashes.add(this.a, this.dir, k * (0.24 + 0.31 * u), 0.3 * u * u, 7.06, m.seed);
-      this.offerPop(this.a, 0.04 * u * look.light, look.reach * 0.75 * hullK, hk);
-      return;
-    }
-
-    // Phase 2: crisp ignition flash, expanding flux rings, bore jet & sparks
-    if (age <= MUZZLE_LIFE) {
-      const f = 1 - age / MUZZLE_LIFE;
-      this.flashes.add(this.a, this.dir, k * (0.28 + age * 1.2), 2.2 * f * f * f, 1, m.seed);
-      this.flashes.add(this.a, this.dir, k * (0.18 + age * 2.6), 1.3 * f * f, 0, m.seed);
-      // Coil discharge glow: a cold blue-white bloom round the muzzle, so gun
-      // fire never reads as a (warm) hit on the firing ship's own hull
-      this.flashes.add(this.a, this.dir, k * (0.36 + age * 1.6), 0.95 * f * f * f, 5, m.seed);
-      // Forward jet: the plasma the slug drags out of the bore (class in aAge)
-      this.b.copy(this.a).addScaledVector(this.dir, k * look.jet * (0.6 + age * 5));
-      this.ribbons.add(this.a, this.b, k * 0.1, 1.4 * f * f, 0, m.seed, cls, cls);
-      // Sabot / coil-plasma spray thrown forward in a cone; rides the muzzle
-      this.axis.set(0, 0, 0);
-      this.sparks(this.a, this.dir, this.axis, age, MUZZLE_LIFE, k * look.spray, m.seed + 0.31, look.sparks, 0.85, 3.4);
-      if (look.rings > 1) {
-        // Big guns: a second discharge ring blown down the line of fire
-        this.b.copy(this.a).addScaledVector(this.dir, k * (0.5 + age * 7));
-        this.flashes.add(this.b, this.dir, k * (0.12 + age * 3.4), 0.9 * f * f, 0, m.seed + 0.17);
-      }
-      if (look.rings > 2) {
-        this.b.copy(this.a).addScaledVector(this.dir, k * (1.0 + age * 12));
-        this.flashes.add(this.b, this.dir, k * (0.08 + age * 2.4), 0.7 * f * f, 0, m.seed + 0.43);
-      }
-      this.offerPop(this.a, muzzlePop(age, MUZZLE_LIFE) * look.light * (1 - 0.82 * macro), look.reach * hullK, hk);
-    }
-
-    // Phase 3: Expanse-style magnetic plasma exhaust cloud billowing forward
-    // from the bore and sideways out of the barrel's magnetic cooling vents.
-    this.u.copy(Y).applyQuaternion(ship.quaternion);
-    if (Math.abs(this.dir.dot(this.u)) > 0.92) this.u.copy(X).applyQuaternion(ship.quaternion);
-    this.t1.crossVectors(this.dir, this.u).normalize(); // port/starboard of barrel
-    this.t2.crossVectors(this.t1, this.dir).normalize(); // dorsal/ventral of barrel
-
-    // Ballistic drift: cloud starts dead-on the muzzle at age=0 and coasts on
-    // the firing ship's velocity at shot time, so a burning ship sweeps past it.
-    this.s1.copy(this.a);
-    const shipTrack = this.timeline.ships.get(m.ship);
-    if (shipTrack && sampleTrack(shipTrack, m.time, this.shipSample) && sampleTrack(shipTrack, this.time, this.history)) {
-      const sp = this.shipSample.pos, sv = this.shipSample.vel, hp = this.history.pos;
-      this.s1.x += (sp[0] + sv[0] * age - hp[0]) * SCALE;
-      this.s1.y += (sp[1] + sv[1] * age - hp[1]) * SCALE;
-      this.s1.z += (sp[2] + sv[2] * age - hp[2]) * SCALE;
-    }
-
-    // At arm's length the additive exhaust puffs can stack into a white
-    // disc. Keep their drift, but narrow the cone and let the tracer lead.
-    const cloudK = k * look.cloudSize;
-    const puffK = cloudK * (1 - 0.26 * macro);
-    const birth = THREE.MathUtils.smoothstep(age, 0, 0.035) * (1 - 0.69 * macro);
-    // 3a. Forward bore plasma exhaust cone (plus soft cohesive core halo)
-    const coreU = age / look.cloudLife;
-    const drift = plasmaDriftFactor(age, 2.5);
-    const coreDist = cloudK * 3.1 * drift;
-    this.b.copy(this.s1).addScaledVector(this.dir, coreDist + cloudK * 0.18);
-    this.flashes.add(this.b, this.dir, puffK * (0.28 + 0.95 * Math.pow(coreU, 0.52)),
-      0.34 * birth * Math.pow(1 - coreU, 1.45), 7 + Math.min(0.98, Math.pow(coreU, 0.62)), (m.seed + 0.77) % 1);
-    for (let i = 0; i < look.puffs; i++) {
-      const r0 = random(m.seed + 1.13, i * 3 + 1);
-      const r1 = random(m.seed + 2.27, i * 3 + 2);
-      const r2 = random(m.seed + 3.41, i * 3 + 3);
-      const pLife = look.cloudLife * (0.68 + 0.32 * r0);
-      if (age >= pLife) continue;
-      const u = age / pLife;
-      const speed = cloudK * (2.1 + 4.5 * r1);
-      const dist = speed * drift;
-      const ang = r2 * Math.PI * 2;
-      const lat = dist * (0.07 + 0.19 * (1 - r1 * 0.45)) + cloudK * 0.06;
-      this.b.copy(this.s1)
-        .addScaledVector(this.dir, dist + cloudK * 0.14)
-        .addScaledVector(this.t1, Math.cos(ang) * lat)
-        .addScaledVector(this.t2, Math.sin(ang) * lat);
-      const rad = puffK * (0.16 + 0.58 * Math.pow(u, 0.55)) * (0.78 + 0.52 * r0);
-      const fade = birth * Math.pow(1 - u, 1.55);
-      const cool = Math.min(0.98, Math.pow(u, 0.68) * (0.84 + 0.24 * r2));
-      this.flashes.add(this.b, this.dir, rad, 0.42 * fade * (0.8 + 0.35 * (1 - r1)), 7 + cool, (m.seed + i * 0.137) % 1);
-    }
-
-    // 3b. Lateral magnetic muzzle-brake / coil-vent blowback plumes
-    const ventLife = look.cloudLife * 0.85;
-    if (age < ventLife && look.vents > 0) {
-      this.s2.copy(this.s1).addScaledVector(this.dir, -k * 0.22);
-      const ventJetLife = 0.18;
-      const ventDrift = plasmaDriftFactor(age, 3.1);
-      for (let v = 0; v < look.vents; v++) {
-        const sign = (v & 1) === 0 ? 1 : -1;
-        this.s3.copy(v < 2 ? this.t1 : this.t2).multiplyScalar(sign * 0.90)
-          .addScaledVector(this.dir, 0.43).normalize();
-        if (age < ventJetLife) {
-          const jf = 1 - age / ventJetLife;
-          this.b.copy(this.s2).addScaledVector(this.s3, cloudK * (0.30 + age * 4.2));
-          this.ribbons.add(this.s2, this.b, k * 0.072, 0.95 * jf * jf, 0, (m.seed + v * 0.23) % 1, cls, cls);
-        }
-        const ventPuffs = cls >= 2 ? 4 : 3;
-        for (let j = 0; j < ventPuffs; j++) {
-          const idx = v * 4 + j;
-          const r0 = random(m.seed + 5.17, idx * 3 + 1);
-          const r1 = random(m.seed + 6.31, idx * 3 + 2);
-          const r2 = random(m.seed + 7.47, idx * 3 + 3);
-          const pLife = ventLife * (0.68 + 0.32 * r0);
-          if (age >= pLife) continue;
-          const u = age / pLife;
-          const dist = cloudK * (2.0 + 3.4 * r1) * ventDrift;
-          const spread = dist * 0.24 + cloudK * 0.05;
-          const ang = r2 * Math.PI * 2;
-          // Perpendicular jitter in the plane orthogonal to s3
-          const perpA = v < 2 ? this.t2 : this.t1;
-          this.b.copy(this.s2)
-            .addScaledVector(this.s3, dist + cloudK * 0.08)
-            .addScaledVector(perpA, Math.cos(ang) * spread)
-            .addScaledVector(this.dir, Math.sin(ang) * spread * 0.65);
-          const rad = puffK * (0.11 + 0.40 * Math.pow(u, 0.55)) * (0.75 + 0.45 * r0);
-          const fade = birth * Math.pow(1 - u, 1.6);
-          const cool = Math.min(0.98, Math.pow(u, 0.65) * (0.86 + 0.22 * r2));
-          this.flashes.add(this.b, this.s3, rad, 0.38 * fade, 7 + cool, (m.seed + 0.5 + idx * 0.113) % 1);
-        }
-      }
-    }
+    if (age >= -look.ionize) drawDischarge(this, m, ship, this.a, this.dir, age, cls, hk, bore);
   }
 
   /**
@@ -1245,7 +1182,7 @@ export class Projectiles {
       const seed = seedFor(id);
       const flick = 0.88 + 0.12 * Math.sin(time * 23 + seed * 40);
       // stagnation glow: hot gas piling up against the plating
-      this.flashes.add(this.a, this.t1, size.width * (0.55 + 0.4 * k), 0.75 * k * w.heat * flick, 5, seed);
+      this.flashes.add(this.a, this.t1, size.width * (0.55 + 0.4 * k), 0.75 * k * w.heat * flick, FLASH.GLOW, seed);
       this.flashes.add(this.a, this.t1, size.width * 0.3, 1.1 * k * w.heat * flick, 1, seed);
       // ablated plating carried on down the jet, past the hull
       this.t2.copy(this.t1).negate();
@@ -1325,6 +1262,10 @@ export class Projectiles {
   moment(m, time) {
     const age = time - m.time;
     if (m.kind === 'muzzle') { this.muzzle(m, age); return; }
+    if (m.kind === 'ignition' && m.track.launch?.state && age > -CELL_LEAD_S && age < FROST_S) {
+      this.dir.copy(Z);
+      drawCell(this, m, age);
+    } else if (age >= IMPACT_LIFE && m.kind !== 'retarget') return;
     if (age < 0) return;
     if (m.kind === 'retarget') {
       const target = this.manager.ships.get(m.target);
@@ -1334,7 +1275,6 @@ export class Projectiles {
       }
       return;
     }
-    if (age >= IMPACT_LIFE) return;
     if (m.kind === 'hit' && m.track.impact) this.surfaceImpact(m.track);
     // The ignition flash stays on the moving bell during its brief life.
     // Its displayed velocity can be much larger than its recorded velocity
@@ -1444,42 +1384,25 @@ export class Projectiles {
   }
 
   /**
-   * Launch of a sequence round (cold): the clamps let go - a glint at the
-   * rail / cell and a puff of push-off gas blown out along the eject
-   * direction, at the rack round's scale. Seen from fleet range, where the
-   * hull is a few pixels, it stays the old launch flash (the salvo cue).
+   * Launch of a sequence round: gas and frost out of its cell or rail
+   * (LaunchFX.drawRelease). Seen from fleet range, where the hull is a few
+   * pixels, it is one short glint (the salvo cue).
    * this.a / this.dir: the round at the launch moment.
    */
   release(m, age) {
-    const tr = m.track, L = tr.launch;
-    const ship = this.manager.ships.get(L.ship);
-    const uk = this.torpK(tr, m.time, this.a);
-    const life = 1 - age / IMPACT_LIFE;
-    const drawn = ship?.userData.drawn?.length ?? 0;
-    const hullPx = ship ? drawn / this.pixelAt(ship.position) : 0;
+    const ship = this.manager.ships.get(m.track.launch.ship);
+    const hullPx = ship ? (ship.userData.drawn?.length ?? 0) / this.pixelAt(ship.position) : 0;
     const near = THREE.MathUtils.smoothstep(hullPx, 30, 90);
-    const fk = this.freeK(this.a);
-    if (near < 1) {
-      this.flashes.add(this.a, this.dir, (0.5 + age * 2) * fk, 1.6 * Math.exp(-age * 6) * life * (1 - near), 1, m.seed);
-      this.flashes.add(this.a, this.dir, (0.3 + age * 3) * fk, 0.9 * life * life * (1 - near), 0, m.seed);
+    if (near < 1 && age < IMPACT_LIFE) {
+      const f = 1 - age / IMPACT_LIFE;
+      this.flashes.add(this.a, this.dir, (0.7 + age * 2) * this.freeK(this.a), 1.5 * f * f * (1 - near), FLASH.GLINT, GLINT_TINT.plasma);
     }
-    if (near <= 0) return;
-    // The clamp glints on the moving hull. The port's recorded body axes
-    // are forward, port, dorsal; the kit uses port, dorsal, forward.
-    const [forward, port, dorsal] = L.ejectPos;
-    this.a.set(port, dorsal, forward).multiplyScalar(SCALE * this.hullMag(ship))
-      .applyQuaternion(ship.quaternion).add(ship.position);
-    this.ej.copy(this.dir);
-    if (L.ejectDir) this.ej.set(L.ejectDir[1], L.ejectDir[2], L.ejectDir[0]).applyQuaternion(ship.quaternion).normalize();
-    // clamp-release glint on the rail, then grey push-off gas spreading out
-    this.flashes.add(this.a, this.ej, 0.35 * uk, 2.2 * Math.exp(-age * 26) * near, 1, m.seed);
-    this.b.copy(this.a).addScaledVector(this.ej, (0.15 + 1.6 * (1 - Math.exp(-5 * age))) * uk);
-    this.flashes.add(this.b, this.ej, (0.35 + 2.2 * age) * uk, 0.45 * life * life * near * Math.min(1, age / 0.04), 5, m.seed);
+    if (near > 0) drawRelease(this, m, age, this.dir);
   }
 
   /**
-   * A distant blink at light-off. Nearby racks catch the light via one
-   * of the pooled lights when the camera is back on the launcher.
+   * Light-off. Close by, LaunchFX.drawIgnition; far off, a blink. Nearby
+   * racks catch the light through one of the pooled lights.
    */
   lightoff(m, age) {
     const tr = m.track;
@@ -1494,14 +1417,14 @@ export class Projectiles {
     }
     const px = this.pixelAt(this.b);
     const marker = bellMarker(tk, px);
-    if (!marker) return;
-    this.flashes.add(this.b, this.t1, px * 3, 2.3 * Math.exp(-age * 11) * life * marker, 1, m.seed);
+    if (marker > 0) this.flashes.add(this.b, this.t1, px * 5, 2.0 * Math.exp(-age * 9) * life * marker, FLASH.GLINT, GLINT_TINT.plasma);
+    drawIgnition(this, tr, this.b, this.t1, tk, age, THREE.MathUtils.smoothstep(1.8 * tk / px, 5, 16) * life);
     const gap = tr.ignition?.gapM;
     const ship = this.manager.ships.get(tr.launch?.ship);
     if (ship?.visible && Number.isFinite(gap)) {
       const near = Math.max(0, Math.min(1, (260 - gap) / 200));
       const kt = trueK(ship.userData.shipType), ks = this.shipK(ship);
-      if (near > 0 && kt > 0) this.offerPop(this.b, 46 * near * Math.exp(-age * 7) * marker, 3 * Math.max(gap, 40) / 1000 / kt, ks);
+      if (near > 0 && kt > 0) this.offerPop(this.b, 46 * near * Math.exp(-age * 7), 3 * Math.max(gap, 40) / 1000 / kt, ks);
     }
   }
 
@@ -1548,7 +1471,7 @@ export class Projectiles {
     this.sparks(this.a, this.skid, this.axis, age, IMPACT_LIFE, W * 0.3, m.seed, 22, 0.9, 3.0);
   }
 
-  sparks(origin, normal, velocity, age, life, scale, seed, count, intensity, bias = 1.1) {
+  sparks(origin, normal, velocity, age, life, scale, seed, count, intensity, bias = 1.1, kind = RIBBON.SPARK) {
     for (let i = 0; i < count; i++) {
       const lifetime = life * (0.55 + random(seed, i * 5) * 0.45);
       if (age >= lifetime) continue;
@@ -1559,8 +1482,8 @@ export class Projectiles {
       this.spark.multiplyScalar(speed);
       const travel = (1 - Math.exp(-age * 2)) * 0.5;
       this.sparkEnd.copy(origin).addScaledVector(velocity, age).addScaledVector(this.spark, travel);
-      this.spark.multiplyScalar(-Math.min(age, 0.035) * Math.exp(-age * 2)).add(this.sparkEnd);
-      this.ribbons.add(this.sparkEnd, this.spark, 0.02 * scale, Math.pow(1 - age / lifetime, 1.5) * intensity, 4, seed, age / lifetime, age / lifetime);
+      this.spark.multiplyScalar(-Math.min(age, kind === RIBBON.FROST ? 0.05 : 0.035) * Math.exp(-age * 2)).add(this.sparkEnd);
+      this.ribbons.add(this.sparkEnd, this.spark, (kind === RIBBON.FROST ? 0.007 : 0.02) * scale, Math.pow(1 - age / lifetime, 1.5) * intensity, kind, seed, age / lifetime, age / lifetime);
     }
   }
 
@@ -1574,5 +1497,5 @@ export class Projectiles {
     this.flashes.begin(0); this.flashes.end(); this.markers.begin(0); this.markers.end();
     this.bodies.begin(); this.bodies.end();
   }
-  dispose() { this.clear(); this.ribbons.dispose(); this.plumes.dispose(); this.flashes.dispose(); this.markers.dispose(); this.bodies.dispose(); }
+  dispose() { this.offTier?.(); this.clear(); this.ribbons.dispose(); this.plumes.dispose(); this.flashes.dispose(); this.markers.dispose(); this.bodies.dispose(); }
 }
