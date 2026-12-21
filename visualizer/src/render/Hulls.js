@@ -1728,7 +1728,7 @@ export class HullKit {
       const g = new THREE.Group();
       g.name = 'turret_barrel';
       g.position.x = bx * s;
-      const mesh = coilgunMesh(barrel, shadeHull);
+      const mesh = coilgunMesh(barrel, shadeHull, mats);
       g.userData.coils = mesh.userData.coils;
       g.add(mesh);
       pitch.add(g);
