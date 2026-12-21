@@ -14,11 +14,11 @@ function fakeCanvas() { return { width: 4, height: 4, style: {}, getContext: () 
 globalThis.document ??= { createElement: () => fakeCanvas() };
 
 const {
-  JET_CORE_DEG, JET_MAX_DEG, JET_REACH_KM, JET_LEVEL, JET_FALL, JET_NEAR_KM, JET_LENS_CLEAR, JET_CAP, JET_SEGMENTS, JET_GAIN_SIN, TAN_CORE,
+  JET_CORE_DEG, JET_MAX_DEG, JET_REACH_KM, JET_LEVEL, JET_FALL, JET_NEAR_KM, JET_LENS_CLEAR, JET_CAP, JET_SEGMENTS, JET_GAIN_SIN, JET_SPEAR_DEG, JET_WAIST, JET_FAR_KM, JET_FAR_SHARE, TAN_SPEAR,
   jetAxial, jetWidth, jetColumn, jetCap, driveRadius
 } = await import('../src/render/PlumeProfile.js');
 const { DriveJets, jetPose, NOZZLE_AFT } = await import('../src/render/DriveJet.js');
-const { createTorch, torchCentreline, torchCoreEnd, plumeIgnition } = await import('../src/render/Torch.js');
+const { createTorch, torchCentreline, torchBodyCentreline, torchCoreEnd, plumeIgnition } = await import('../src/render/Torch.js');
 const { SceneManager } = await import('../src/SceneManager.js');
 const { hullSize, HULL_CLASSES } = await import('../src/render/Hulls.js');
 const { shipScale, trueK, trueLengthM } = await import('../src/render/Scale.js');
@@ -52,9 +52,9 @@ test('a burning torch begins at the open lip and emits nothing through the liner
 });
 
 test('torch culling contains the complete flared cone including the pixel floor at fleet range', () => {
-  const { torch, plumeR } = drive('dreadnought');
+  const { torch } = drive('dreadnought');
   torch.group.position.set(1, 2, -8);
-  const mesh = torch.group.children[0];
+  const mesh = torch.draw.mesh;
   const u = mesh.material.uniforms;
   const previous = u.uPixelWorld.value;
   try {
@@ -64,11 +64,16 @@ test('torch culling contains the complete flared cone including the pixel floor 
         torch.update(throttle, 1);
         torch.fitBounds(distance);
         assert.ok(mesh.frustumCulled);
-        for (const t of [0, 0.5, 1]) {
-          const z = -t * u.uLen.value;
-          const pad = 3.2 * PX720 * (distance + torch.group.position.length() + Math.abs(z));
-          const r = u.uW.value * plumeR * (3.8 + 7.2 * t) + pad;
-          assert.ok(mesh.boundingSphere.containsPoint(new THREE.Vector3(r, 0, z)));
+        // every column the draw holds (the bells and the merged body), as
+        // its vertex shader shapes it: R0 + slope * s, widened by the floor
+        const p = torch.profile();
+        for (const c of [p, p.body]) {
+          for (const t of [0, 0.5, 1]) {
+            const z = -t * c.len;
+            const pad = 2 * PX720 * (distance + torch.group.position.length() + Math.abs(z));
+            const r = (c.R0 + c.slope * t * c.len) + pad;
+            assert.ok(mesh.boundingSphere.containsPoint(new THREE.Vector3(r, 0, z)));
+          }
         }
       }
     }
@@ -80,16 +85,16 @@ test('torch culling contains the complete flared cone including the pixel floor 
 
 /**
  * Side-on centreline radiance of the whole plume z km aft of the nozzle
- * plane: every bell's flame (drawn at scale k) plus the spear (on unless
- * cinematic, as SceneManager.syncCamera draws it).
+ * plane: every bell's flame and the merged body (drawn at scale k) plus the
+ * spear (on unless cinematic, as SceneManager.syncCamera draws it).
  */
 function plumeAt(z, d, p, k, jets, thr) {
-  return d.cfg.count * torchCentreline(z / k, p) + (jets ? jetAxial(z, thr) : 0);
+  return d.cfg.count * torchCentreline(z / k, p) + torchBodyCentreline(z / k, p) + (jets ? jetAxial(z, thr) : 0);
 }
 
 // ------------------------------------------------------------- the jet itself
 
-test('the spear has the engine\'s geometry, starts at the nozzle and only fades', () => {
+test('the spear lies inside the engine\'s wash, starts at the nozzle and only fades', () => {
   const py = readFileSync(new URL('../../src/drive_plume.py', import.meta.url), 'utf8');
   const constant = (name) => Number(new RegExp(`^${name} = ([0-9.]+)`, 'm').exec(py)[1]);
   assert.equal(JET_CORE_DEG, constant('PLUME_CORE_HALF_ANGLE_DEG'));
@@ -105,15 +110,27 @@ test('the spear has the engine\'s geometry, starts at the nozzle and only fades'
     prev = v;
   }
   assert.equal(jetAxial(JET_REACH_KM), 0);
-  // far field: about 1/z (the density of a 3 degree cone falls with the
-  // square of the distance), a touch steeper so a hairline still fades
+  // about 1/z (the density of an opening cone falls with the square of the
+  // distance), a touch steeper so a hairline still fades; a small share of
+  // it dies away over JET_FAR_KM and carries the line at fleet range
   assert.ok(JET_FALL >= 1 && JET_FALL < 1.3);
-  assert.ok(Math.abs(jetAxial(20) / jetAxial(10) - Math.pow(10.5 / 20.5, JET_FALL)) < 1e-12);
+  const near = (z) => Math.pow(1 + z / JET_NEAR_KM, -JET_FALL), far = (z) => Math.exp(-z / JET_FAR_KM);
+  for (const z of [1, 10, 20]) {
+    assert.ok(Math.abs(jetAxial(z) / JET_LEVEL - (1 - JET_FAR_SHARE) * near(z) - JET_FAR_SHARE * far(z)) < 1e-12);
+  }
+  assert.ok(JET_FAR_SHARE < 0.25, 'the bright root is the picture');
   // and the line-of-sight gain is capped (a crossing at 20-35 degrees), the rule that keeps it off the vanishing point
   assert.ok(JET_GAIN_SIN > Math.sin(20 * Math.PI / 180) && JET_GAIN_SIN < Math.sin(35 * Math.PI / 180));
-  // throttle scales it, the wash cone sets its width (3 degrees from the drive's drawn radius)
+  // throttle scales it
   assert.equal(jetAxial(3, 0.5), 0.5 * jetAxial(3, 1));
-  assert.ok(Math.abs(jetWidth(10, 0.01) - (0.01 + 10 * Math.tan(3 * Math.PI / 180))) < 1e-12);
+  // as wide as the drive at the nozzle, necking to a waist, then opening
+  // slowly: a slim line that never leaves the wash core it stands for
+  assert.ok(JET_SPEAR_DEG < JET_CORE_DEG / 3);
+  for (const w0 of [0.002, 0.01, 0.4]) {
+    assert.ok(Math.abs(jetWidth(0, w0) - w0) < 1e-12);
+    assert.ok(Math.abs(jetWidth(50, w0) - (JET_WAIST * w0 + 50 * TAN_SPEAR)) < 1e-4 + 0.62 * w0 * Math.exp(-50 / (14 * w0)));
+    for (let z = 0; z <= JET_REACH_KM; z += 0.1) assert.ok(jetWidth(z, w0) <= w0 + z * Math.tan(JET_CORE_DEG * Math.PI / 180), `inside the wash at ${z} km`);
+  }
   // the engine's wash still has a visible spear where it heats a ship hard
   // (above 4 GJ/s out to ~20 km at full burn): readable side on at 6 km
   assert.ok(jetAxial(6) > 0.01);
@@ -281,9 +298,9 @@ test('torch + spear: continuous from the bell, only fading past the shock diamon
       for (const [mode, k] of scales) {
         const jets = mode !== 'cinematic';
         const tag = `${type} ${mode} k=${k.toFixed(4)} throttle ${thr}`;
-        const zCore = torchCoreEnd(p) * k, zEnd = jets ? 0.9 * JET_REACH_KM : p.len * k;
+        const zCore = torchCoreEnd(p) * k, zEnd = jets ? 0.9 * JET_REACH_KM : p.reach * k;
         // fine over the flame (4000 samples), then on to the spear's fade
-        const zFlame = Math.min(zEnd, 1.2 * p.len * k);
+        const zFlame = Math.min(zEnd, 1.2 * p.reach * k);
         const zs = [];
         for (let i = 1; i <= 4000; i++) zs.push(zFlame * i / 4000);
         for (let i = 1; i <= 2000 && zFlame < zEnd; i++) zs.push(zFlame + (zEnd - zFlame) * i / 2000);
@@ -300,9 +317,9 @@ test('torch + spear: continuous from the bell, only fading past the shock diamon
         }
         // continuous: no step anywhere at this resolution
         assert.ok(maxJump < 0.06 * peak, `${tag}: step of ${maxJump.toFixed(3)} (peak ${peak.toFixed(2)})`);
-        // at full burn the shock-diamond zone (three cells) is the start of the flame,
+        // at full burn the shock train (TORCH_CORE_CELLS cells) is the start of the plume,
         // not all of it (an idling torch is a short flicker of diamonds)
-        if (thr === 1) assert.ok(zCore < 0.65 * p.len * k, `${tag}: diamonds cover ${(zCore / (p.len * k)).toFixed(2)} of the flame`);
+        if (thr === 1) assert.ok(zCore < 0.65 * p.reach * k, `${tag}: diamonds cover ${(zCore / (p.reach * k)).toFixed(2)} of the flame`);
       }
     }
     d.torch.dispose();
@@ -341,6 +358,13 @@ test('the spear leaves the drawn nozzle plane straight down the hull axis: a pur
       assert.ok(Math.abs(pose.w0 - g.userData.driveRadius * k) < 1e-12, 'drawn drive radius');
     }
   }
+  // a failing drive's spear is tinted with its torch (render/Torch.js), a sound one's is not
+  const { torch } = drive('frigate');
+  torch.update(0.6, 0, 0, 5);
+  assert.equal(jetPose(shipGroup('frigate', 1, { torches: [torch] }), pose).sick, 0);
+  torch.update(0.6, 0, 0.6, 5);
+  assert.ok(jetPose(shipGroup('frigate', 1, { torches: [torch] }), pose).sick > 0.5);
+  torch.dispose();
   // no jet for a hidden, idle or dying ship
   assert.equal(jetPose(Object.assign(shipGroup('frigate', 1), { visible: false }), pose), null);
   assert.equal(jetPose(shipGroup('frigate', 1, { plumeThrottle: 0.01 }), pose), null);
@@ -368,7 +392,7 @@ test('the spear leaves the drawn nozzle plane straight down the hull axis: a pur
   }
   assert.ok(!/uTime|uFlow|currentTime/.test(src), 'no clock: a steady lance');
   // shader constants are the JS model's
-  assert.ok(src.includes('TAN_CORE') && Math.abs(TAN_CORE - Math.tan(3 * Math.PI / 180)) < 1e-15);
+  assert.ok(src.includes('TAN_SPEAR') && Math.abs(TAN_SPEAR - Math.tan(JET_SPEAR_DEG * Math.PI / 180)) < 1e-15);
 });
 
 test('ignition and cutoff are instant along the whole plume, and a scrub shows the same plume', () => {
