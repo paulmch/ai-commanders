@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { uploadPrefix } from './DynamicBuffer.js';
 import {
-  JET_REACH_KM, JET_LEVEL, JET_NEAR_KM, JET_FALL, JET_CAP, JET_PIXEL_FLOOR, JET_SEGMENTS, JET_GAIN_SIN, JET_LENS_CLEAR,
+  JET_REACH_KM, JET_LEVEL, JET_NEAR_KM, JET_FALL, JET_FAR_KM, JET_FAR_SHARE, JET_CAP, JET_PIXEL_FLOOR, JET_SEGMENTS, JET_GAIN_SIN, JET_LENS_CLEAR,
   JET_WAIST, JET_NECK, TAN_SPEAR, BOUND_TAN, BOUND_R0, NOZZLE_AFT, PLUME_RAY_GLSL
 } from './PlumeProfile.js';
 import { getGraphicsSettings } from './Quality.js';
@@ -25,8 +25,7 @@ export { JET_CORE_DEG, JET_MAX_DEG, JET_REACH_KM, jetAxial } from './PlumeProfil
  * in scene km; the fragment shader integrates the beam along its view ray
  * in closed form (erf over a few sub-chords spaced in log z: the metres-wide
  * root and the kilometres-wide far field are both resolved), with a pixel
- * floor that keeps the energy (a far spear is a faint hairline, not a fat
- * line). No noise and no clock: the same frame at the same battle time,
+ * floor (a far spear is a fine hairline, not a fat line). No noise and no clock: the same frame at the same battle time,
  * always - a steady lance. JS twin: PlumeProfile.jetColumn (tests).
  * ?jets=0 hides it (SceneManager).
  */
@@ -96,7 +95,8 @@ const fragmentShader = /* glsl */`
   }
   // side-on centreline radiance z km aft (PlumeProfile.jetAxial)
   float axial(float z) {
-    float fall = pow(max(1.0 + z / ${f(JET_NEAR_KM, 4)}, 1.0), -${f(JET_FALL, 4)});
+    float fall = ${f(1 - JET_FAR_SHARE, 4)} * pow(max(1.0 + z / ${f(JET_NEAR_KM, 4)}, 1.0), -${f(JET_FALL, 4)})
+      + ${f(JET_FAR_SHARE, 4)} * exp(-z / ${f(JET_FAR_KM, 4)});
     float x = clamp((z - 0.6 * vJet.z) / (0.4 * vJet.z), 0.0, 1.0);
     return ${f(JET_LEVEL, 4)} * vJet.x * fall * (1.0 - x * x * (3.0 - 2.0 * x));
   }
@@ -148,7 +148,7 @@ const fragmentShader = /* glsl */`
       float z = max(-(ro.z + rd.z * te), 0.0);
       float w = w0 * (${f(JET_WAIST, 4)} + ${f(1 - JET_WAIST, 4)} * exp(-z / max(${f(JET_NECK, 3)} * w0, 1e-9))) + z * ${f(TAN_SPEAR)};
       float wf = max(w, px * te);
-      float S = axial(z) * (w / wf);
+      float S = axial(z) * sqrt(max(w / wf, 0.0));
       float d2, G;
       if (par) {
         vec2 q = ro.xy + rd.xy * te;

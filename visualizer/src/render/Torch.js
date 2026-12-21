@@ -204,7 +204,7 @@ const fragmentShader = /* glsl */`
 
     // (the merged body starts where the bells' own light has cooled)
     float glow = vLight.w;
-    float cool = 1.0 - (glow > 0.0 ? 0.85 : 0.18) * exp(-1.2 * xm);
+    float cool = 1.0 - (glow > 0.0 ? 0.8 : 0.12) * exp(-1.5 * xm);
     vec3 col = mix(uCore, uSheath * 1.2, cool) * (I.x * mix(1.0, 0.55 + 0.75 * fil, rough));
     col += mix(uSheath, uEdge, 0.6 * smoothstep(0.4, 5.0, xm)) * (I.y * mix(1.0, 0.22 + 1.35 * fil, 0.9 * rough));
     col += uEdge * (I.z * mix(1.0, 0.3 + 1.4 * n2, rough));
@@ -374,7 +374,7 @@ export function torchCoreEnd(p) { return TORCH_CORE_CELLS * p.lam; }
  */
 export const TORCH_LEVELS = { core: 1.35, sheath: 0.5, halo: 0.12, flare: 2.8, shocks: 2.8 };
 /** The merged body of a cluster, whatever its size. */
-export const BODY_LEVELS = { core: 0.32, sheath: 0.44, halo: 0.12 };
+export const BODY_LEVELS = { core: 0.46, sheath: 0.54, halo: 0.13 };
 
 /**
  * Per-nozzle level scale for a drive of `cluster` bells: along a typical
@@ -451,9 +451,8 @@ export function damagedNozzle(health, i, n, seed, out = { level: 1, sputter: 0 }
   return out;
 }
 
-/** Afterglow in the bell when the drive is cut: e-folding time (battle s), and its level in units of the flare. */
+/** Afterglow in the bell when the drive is cut: e-folding time (battle s). */
 export const AFTERGLOW_S = 0.24;
-export const AFTERGLOW_LEVEL = 0.6;
 /** A living ship's idle drive keeps a pilot light in the throat (units of the flare). */
 export const PILOT_LEVEL = 0.1;
 
@@ -523,6 +522,14 @@ class DriveDraw {
 
 const newColumn = (r, seed) => ({ r, seed, len: 0, R0: 0, slope: 0, lam: 1, onset: 0.1, I: [0, 0, 0], glow: 0, shocks: 0, sick: 0, ring: 0 });
 
+/** An unlit column: nothing of the last burn stays behind, so a scrub back to a dark drive finds the same state. */
+function dark(c, r) {
+  c.r = r;
+  c.len = c.R0 = c.slope = c.glow = c.shocks = c.sick = c.ring = 0;
+  c.I[0] = c.I[1] = c.I[2] = 0;
+  c.lam = 1; c.onset = 0.1;
+}
+
 /** Bounding cone of a lit column: 2.1 halo radii at the far end, the lip (and the pressure ring) at the near one. */
 function bound(c) {
   const x = c.len / c.lam;
@@ -561,7 +568,7 @@ export function createTorch({ radius, mouth = radius * 0.75, length, light = nul
   // Shock spacing at full burn: about six mouth radii, on small hulls less,
   // so that the whole train stands within the plume
   const cell = Math.min(6.2 * mouth, reach / (cluster > 1 ? 9 : 7)) * (0.97 + 0.06 * (cellPhase ?? 0.5));
-  const seed = ((cellPhase ?? Math.random()) * 7.13 + mouth) % 1;
+  const seed = ((cellPhase ?? 0.5) * 7.13 + mouth) % 1;
   const column = newColumn(mouth, seed);
 
   let draw = host?.draw ?? null;
@@ -575,7 +582,7 @@ export function createTorch({ radius, mouth = radius * 0.75, length, light = nul
         uSeg: shared.uSeg,
         uPixelWorld: Ribbon.pixelWorld,
         uCore: { value: new THREE.Color(...(fusion ? [0.86, 0.94, 1.0] : [1.0, 0.94, 0.82])) },
-        uSheath: { value: new THREE.Color(...(fusion ? [0.09, 0.40, 1.0] : [1.0, 0.52, 0.18])) },
+        uSheath: { value: new THREE.Color(...(fusion ? [0.045, 0.29, 1.0] : [1.0, 0.52, 0.18])) },
         uEdge: { value: new THREE.Color(...(fusion ? [0.30, 0.12, 1.0] : [0.8, 0.24, 0.1])) }
       },
       vertexShader,
@@ -641,9 +648,9 @@ export function createTorch({ radius, mouth = radius * 0.75, length, light = nul
     /** This frame's axial profile, in the torch's kit units (torchCentreline). */
     profile() {
       const c = column, b = draw.body;
-      const len = torch.lit ? Math.max(c.len, b ? b.len : 0) : 0;
-      return { ...c, I: [...c.I], len: torch.lit ? c.len : 0, reach: len, r0: radius, flare: c.glow,
-        body: b && torch.lit ? { ...b, I: [...b.I] } : null };
+      const own = torch.lit ? c.len : 0, merged = b ? b.len : 0;
+      return { ...c, I: [...c.I], len: own, reach: Math.max(own, merged), r0: radius, flare: c.glow,
+        body: merged > 0 ? { ...b, I: [...b.I] } : null };
     },
     /**
      * @param {number} thrust       0..1: the throttle the engine produces at
@@ -694,7 +701,7 @@ export function createTorch({ radius, mouth = radius * 0.75, length, light = nul
         c.lam = 1.2 * mouth; c.len = 2 * mouth; c.r = mouth; c.onset = 0.35 * mouth;
         c.I[0] = c.I[1] = c.I[2] = c.shocks = c.sick = c.ring = 0;
         c.glow = levels.flare * Math.min(1, ember);
-      } else c.len = c.glow = 0;
+      } else dark(c, mouth);
       const shown = c.len > 0;
       if (shown) {
         bound(c);
@@ -762,8 +769,8 @@ export function createTorch({ radius, mouth = radius * 0.75, length, light = nul
 }
 
 /** Stern light: level per (drive radius)^2, and how far beside the axis it stands (drive radii). */
-const LIGHT_LEVEL = 44;
-const LIGHT_ASIDE = 2.8;
+const LIGHT_LEVEL = 170;
+const LIGHT_ASIDE = 5;
 
 /** The pressure ring's phase (0 = none): it leaves the lip at light-off and is spent after three flash times. */
 function ringPhase(surge) {
@@ -788,12 +795,12 @@ function mergeBody(draw, home) {
     if (t.lit) { thrust += t.thrust; lit++; }
     surge = Math.max(surge, t.surge);
   }
-  b.len = 0;
-  if (lit > 0) {
+  if (lit === 0) dark(b, draw.radius);
+  else {
     b.len = draw.bodyReach * plumeShape(thrust / lit).length;
     b.lam = 0.1 * b.len;
     b.r = draw.radius;
-    b.onset = 1.6 * draw.radius;
+    b.onset = 2.6 * draw.radius;
     b.ring = ringPhase(surge);
     b.I[0] = BODY_LEVELS.core * level * level;
     b.I[1] = BODY_LEVELS.sheath * level;

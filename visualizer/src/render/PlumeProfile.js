@@ -20,8 +20,8 @@
  *          much wider, but drawing THAT cone made a dim smear across half
  *          the sky; the spear says who is burning, which way and how hard,
  *          and lies well inside the wash it stands for. Its side-on
- *          brightness falls as (1 + z / JET_NEAR_KM)^-JET_FALL from the
- *          nozzle (no fade-in).
+ *          brightness falls as about 1/z from the nozzle (jetAxial: no
+ *          fade-in).
  *
  * Neither layer has a fade-in or a second maximum, so there is no hole
  * between them for any hull, scale mode or magnification. The spear's
@@ -58,7 +58,7 @@ export const JET_NECK = 14;
 export const JET_REACH_KM = 60;
 /** Side-on centreline radiance of the jet at the nozzle, full throttle (scene HDR, additive). */
 export const JET_LEVEL = 0.42;
-/** Near-field length (km, true scale): the side-on brightness halves over the first one. */
+/** Near-field length (km, true scale): the bright root's side-on brightness halves over the first one. */
 export const JET_NEAR_KM = 0.5;
 /**
  * Far-field falloff of the side-on brightness: about 1/z (the density of an
@@ -67,6 +67,14 @@ export const JET_NEAR_KM = 0.5;
  * (its light per unit length goes as z^(1 - JET_FALL)).
  */
 export const JET_FALL = 1.15;
+/**
+ * A share of the spear dies away over JET_FAR_KM instead (e-folding): near a
+ * ship it is lost in the bright root, at fleet range (a pixel is a good part
+ * of a kilometre there) it is the line that shows who is burning and which
+ * way. Exponential, so the far half stays a few percent of the root.
+ */
+export const JET_FAR_KM = 8;
+export const JET_FAR_SHARE = 0.2;
 /** Soft ceiling of the jet's integrated radiance looking down its axis (scene HDR). */
 export const JET_CAP = 2.0;
 /**
@@ -82,7 +90,11 @@ export const JET_GAIN_SIN = 0.45;
  * of its own surroundings.
  */
 export const JET_LENS_CLEAR = 3;
-/** Pixel floor of the beam radius (pixels); the floor keeps the energy, so a far spear is a faint hairline. */
+/**
+ * Pixel floor of the beam radius (pixels). A spear thinner than the floor is
+ * dimmed by the square root of the ratio only: a hairline that still says who
+ * is burning at fleet range, where the energy-true one drowned in the sky.
+ */
 export const JET_PIXEL_FLOOR = 0.75;
 /** Sub-chords of the analytic column per pixel, by graphics tier. */
 export const JET_SEGMENTS = { low: 4, high: 8 };
@@ -110,7 +122,8 @@ export function jetReachFade(z, reach = JET_REACH_KM) {
  */
 export function jetAxial(z, throttle = 1, reach = JET_REACH_KM) {
   if (!(z >= 0) || z >= reach) return z < 0 ? JET_LEVEL * throttle : 0;
-  return JET_LEVEL * throttle * Math.pow(1 + z / JET_NEAR_KM, -JET_FALL) * jetReachFade(z, reach);
+  const fall = (1 - JET_FAR_SHARE) * Math.pow(1 + z / JET_NEAR_KM, -JET_FALL) + JET_FAR_SHARE * Math.exp(-z / JET_FAR_KM);
+  return JET_LEVEL * throttle * fall * jetReachFade(z, reach);
 }
 
 // erf: series near 0 (the difference of two small arguments stays exact),
@@ -205,7 +218,7 @@ export function jetColumn(ro, rd, jet, opt = {}) {
     const z = Math.max(-(ro[2] + rd[2] * te), 0);
     const w = jetWidth(z, w0);
     const wf = Math.max(w, px * te);
-    const S = jetAxial(z, throttle, reach) * (w / wf);
+    const S = jetAxial(z, throttle, reach) * Math.sqrt(w / wf);
     let d2, G;
     if (par) {
       const qx = ro[0] + rd[0] * te, qy = ro[1] + rd[1] * te;
