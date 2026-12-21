@@ -430,3 +430,34 @@ test('a correcting burn starts at the animated bell and has no separate world-sp
     assert.deepEqual(snapshot(fx), direct);
   } finally { fx.dispose(); }
 });
+
+test('a turn during a side burn never fires opposite nozzles of one ring', () => {
+  const fx = renderer(6);
+  try {
+    fx.ex.set(1, 0, 0); fx.ey.set(0, 1, 0);
+    const list = fx.pulses;
+    list.count = 2;
+    Object.assign(list[0], { start: 0, end: 1, level: 1, thrust: V(1, 0, 0), push: V(0, 0, 0) });
+    Object.assign(list[1], { start: 0, end: 1, level: 1, thrust: V(0, 0, 0), push: V(0.8, 0.6, 0) });
+    fx.netJets(0.5);
+    const open = Array.from(fx.jetNet, (n, k) => n * fx.jetSum[k] > 1e-6);
+    for (let k = 0; k < JET_COUNT; k++) assert.ok(!(open[k] && open[k ^ 2]), `nozzles ${k} and ${k ^ 2}`);
+    assert.ok(open.some(Boolean));
+    fx.netJets(2);   // nothing open: nothing held back
+    assert.ok(fx.jetNet.every(n => n === 1));
+  } finally { fx.dispose(); }
+});
+
+test('a unit a few pixels long is one small far mesh, without bell, contact marks or jets', () => {
+  const loader = recording(), near = renderer(15), far = renderer(15);
+  far.manager.camera.position.set(15, 0, 90);
+  try {
+    near.update(loader, 2.3); far.update(loader, 2.3);
+    assert.deepEqual([near.bodies.mesh.count, near.bodies.far.count], [1, 0]);
+    assert.deepEqual([far.bodies.mesh.count, far.bodies.bell.count, far.bodies.far.count], [0, 0, 1]);
+    const triangles = g => (g.index ? g.index.count : g.attributes.position.count) / 3;
+    assert.ok(triangles(far.bodies.farGeometry) < 250);
+    assert.ok(triangles(near.bodies.geometry) + triangles(near.bodies.bellGeometry) < 6000);
+    assert.equal(far.timeline.torpedoes.get('torp').detail, 0);
+  } finally { near.dispose(); far.dispose(); }
+});

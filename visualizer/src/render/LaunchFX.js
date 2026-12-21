@@ -97,7 +97,7 @@ export function drawRelease(fx, m, age, dir) {
   const rim = 0.17 * uk;
   if (rail && age < 0.12) {
     // Clamps let go at both ends of the rail
-    for (const z of [-0.42, 0.42]) {
+    for (let z = -0.42; z < 1; z += 0.84) {
       _p.copy(_o).addScaledVector(dir, z * uk);
       fx.flashes.add(_p, _ej, 0.42 * uk, 1.5 * (1 - age / 0.12) * near, FLASH.GLINT, GLINT_TINT.sun);
     }
@@ -127,7 +127,7 @@ export function drawRelease(fx, m, age, dir) {
         FLASH.VAPOUR + 0.97 * f, random(seed, 96 + i));
     }
   }
-  const flakes = Math.ceil(26 * fx.fxScale);
+  const flakes = Math.ceil(34 * fx.fxScale);
   for (let i = 0; i < flakes; i++) {
     const life = FROST_S * (0.45 + 0.55 * random(seed, 100 + i * 6));
     if (age >= life) continue;
@@ -139,8 +139,8 @@ export function drawRelease(fx, m, age, dir) {
     const blink = spin * spin * spin * spin;
     _p.copy(_o).addScaledVector(_w, run);
     radial(age * 5 + i, _h);
-    _q.copy(_p).addScaledVector(_h, 0.045 * uk);
-    fx.ribbons.add(_p, _q, 0.011 * uk, (0.25 + 2.1 * blink) * (1 - f) * near, RIBBON.FROST, seed, 0.35 * f, 0.35 * f);
+    _q.copy(_p).addScaledVector(_h, 0.034 * uk);
+    fx.ribbons.add(_p, _q, 0.0045 * uk, (0.3 + 2.4 * blink) * (1 - f) * near, RIBBON.FROST, seed, 0.35 * f, 0.35 * f);
   }
 }
 
@@ -175,7 +175,7 @@ function shadowed(fx, tr, at, sun) {
 export function drawLamps(fx, tr, at, up, axis, scale, lamp, vis) {
   if (lamp * vis <= 0.02) return;
   const tint = tr.faction === 'beta' ? GLINT_TINT.beta : GLINT_TINT.alpha;
-  for (const side of [1, -1]) {
+  for (let side = -1; side < 2; side += 2) {
     _p.copy(at).addScaledVector(axis, 0.345 * scale).addScaledVector(up, side * (TORPEDO_R + 0.025) * scale);
     fx.flashes.add(_p, axis, 0.3 * scale, 1.5 * lamp * vis, FLASH.GLINT, tint);
   }

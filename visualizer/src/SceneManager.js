@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Environment, disposeTree } from './render/Environment.js';
 import { batchRigidParts, syncRigidBatch } from './render/RigidBatch.js';
+import { gatherBarrels } from './render/Coilgun.js';
 import { OrbitalRelay } from './render/OrbitalRelay.js';
 import { getGraphicsSettings } from './render/Quality.js';
 import { RangeGrid } from './render/RangeGrid.js';
@@ -508,6 +509,7 @@ export class SceneManager {
     for (const c of shipId) seed = (seed * 31 + c.charCodeAt(0)) | 0;
     buildHull(shipType, group, size, mats, engineConfig, seed);
     batchRigidParts(group);   // one draw per material (render/RigidBatch.js)
+    gatherBarrels(group);
 
     // Fusion torches, one per bell; one budgeted stern bounce light per ship
     const torches = [];

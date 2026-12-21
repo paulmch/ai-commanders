@@ -1007,7 +1007,10 @@ export class Projectiles {
     if (!marked) this.surfaceOffset(tr, torpedo, time, this.d);
     this.d.multiplyScalar(rk);
     this.b.copy(target).add(this.d);
-    this.beamRibbon(this.a, this.b, 0.85 * intensity, seed, hk);
+    // Once the beam is finer than a pixel its floor width would keep it as
+    // bright as ever: ease it back so a dwell is a thread, not a girder.
+    const fine = THREE.MathUtils.smoothstep(0.055 * hk / this.pixelAt(this.a), 0.15, 2.2);
+    this.beamRibbon(this.a, this.b, (0.26 + 0.59 * fine) * intensity, seed, hk);
     // A pin of light in the lens. It never outgrows a few pixels' radius
     // at range, so a ship under attack isn't hung with green lanterns.
     const lensPx = this.pixelAt(this.a);

@@ -374,3 +374,16 @@ test('the salvo shot holds until the last round of the salvo has lit its torch (
   assert.equal(h.lit, 18);
   assert.ok(SALVO_AFTER_LIGHTOFF_S > 1);
 });
+
+// ----------------------------------------------------------- launch drawing
+
+test('running lights blink down a salvo, one round after the other, and go dark after light-off', async () => {
+  const { runningLight, LAMPS_OFF_S } = await import('../src/render/LaunchFX.js');
+  const round = i => ({ launch: { state: {} }, ignitionAt: 40, salvoIndex: i });
+  const first = i => { for (let t = 31.28; t < 34; t += 0.005) if (runningLight(t, round(i)) > 0.9) return t; return null; };
+  const at = [0, 1, 2, 3].map(first);
+  for (let i = 1; i < 4; i++) assert.ok(at[i] > at[i - 1] && at[i] - at[i - 1] < 0.3, `round ${i} follows`);
+  for (let t = 45; t < 50; t += 0.01) assert.equal(runningLight(40 + LAMPS_OFF_S + t - 45, round(0)), 0);
+  assert.equal(runningLight(31.3, { ignitionAt: 40, salvoIndex: 0 }), 0, 'old recordings have no launch sequence');
+  assert.equal(runningLight(31.3, round(1)), runningLight(31.3, round(1)));
+});

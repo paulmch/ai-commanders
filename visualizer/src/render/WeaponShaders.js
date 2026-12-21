@@ -111,7 +111,7 @@ export const ribbonVertex = /* glsl */`
     // Slug tracers carry their gun class in aAge: heavier rounds keep a
     // fatter streak at the pixel floor (battery 1.1 px .. siege 2.15 px
     // half-width) and are allowed a fatter one up close (3 .. 7.5 px).
-    float floorPx = slug ? 1.1 + 0.35 * aAge.x : beam ? 1.0 : plume ? 1.2 : engage ? 0.75 : jet || shaped ? 1.3 : 1.0;
+    float floorPx = slug ? 1.1 + 0.35 * aAge.x : beam ? 1.6 : plume ? 1.2 : engage ? 0.75 : jet || shaped ? 1.3 : 1.0;
     float capPx = plume || shaped || jet ? 4096.0 : engage ? 2.2 : beam ? 6.0
       : slug ? 3.0 + 1.5 * aAge.x : kind > 13.5 ? 7.0 : 3.0;
     float width = max(pixel * floorPx, min(aStyle.x, pixel * capPx));
@@ -215,7 +215,8 @@ export const ribbonFragment = /* glsl */`
       float packet = wave * wave;
       packet *= packet * seen;
       float live = 1.0 + seen * 0.10 * sin(vAge * 0.31 - uTime * 74.0);
-      float dpx = y * vPx, w = max(0.75, 0.13 * vPx);
+      // (a core under a pixel wide beads along its run without MSAA)
+      float dpx = y * vPx, w = max(1.05, 0.13 * vPx);
       float thin = exp(-dpx*dpx/(w*w));
       float skirt = exp(-y*y*4.2) * (1.0 - y) * smoothstep(1.0, 3.0, vPx);
       color = (vec3(1.35,2.75,1.75) * thin * (0.72 + 0.85 * packet)
@@ -300,7 +301,7 @@ export const ribbonFragment = /* glsl */`
       float w = max(0.016 + 0.045*open, 0.8/vPx);
       float sum = 0.0, deep = 0.0;
       for (int i = 0; i < 4; i++) {
-        float s = seed*611.0 + float(i)*17.0;
+        float s = floor(seed*611.0) + float(i)*17.0;   // whole numbers: a varying's rounding must not reach the hash
         float lane = (hash1(s) * 2.0 - 1.0) * 0.72 * open;
         float curl = (0.03 + 0.17*open) * (soft(x*(5.0 + 3.0*hash1(s + 1.0)) - f*1.3, s + 2.0) * 2.0 - 1.0);
         float q = (v - lane - curl) / w;
@@ -321,7 +322,7 @@ export const ribbonFragment = /* glsl */`
       float f = clamp(vAge, 0.0, 1.0);
       float cone = 0.13 + 0.8*sqrt(x);
       float r = y / cone;
-      float s = seed*331.0;
+      float s = floor(seed*331.0);
       float streak = 0.55 + 0.9*soft(v/cone*5.0 + 9.0, s) * soft(x*5.0 - f*3.0 + 7.0, s + 11.0 + floor(v/cone*3.0 + 5.0));
       float body = exp(-r*r*2.6) * (1.0 - smoothstep(0.7, 1.0, r));
       float along = exp(-x*2.6) * (1.0 - smoothstep(0.55, 1.0, x)) * smoothstep(f*0.9 - 0.25, f*0.9, x);
@@ -425,12 +426,13 @@ export const flashFragment = /* glsl */`
       off += 0.045*f*sin(ang*5.0 + s);
       // A hair-thin shock front, never finer than a pixel, with the field
       // it has swept up trailing off on the inside only
-      float tube = off / max(0.012 + 0.016*f, 0.8*fwidth(e));
+      float fine = (0.012 + 0.016*f) / max(0.8*fwidth(e), 1e-5);
+      float tube = off / (0.012 + 0.016*f) * min(1.0, fine);
       float skirt = off * (off > 0.0 ? 26.0 : 6.5);
       // looking along the tube at the ends of the ellipse gathers more light
       float limb = 1.0 + 1.1*(1.0 - vTilt)*smoothstep(0.35, 0.8, abs(q.x));
       vec3 hot = mix(vec3(2.4,3.3,4.2), vec3(0.5,0.42,2.0), f);
-      col = (hot*0.72*exp(-tube*tube) + mix(vec3(0.14,0.5,1.9), vec3(0.3,0.1,1.0), f)*exp(-skirt*skirt)*0.26)
+      col = (hot*(0.26 + 0.46*min(1.0, fine))*exp(-tube*tube) + mix(vec3(0.14,0.5,1.9), vec3(0.3,0.1,1.0), f)*exp(-skirt*skirt)*0.26)
         * threads * limb * (1.0 - smoothstep(0.92, 1.0, r));
     } else if (kind > 6.5) {
       // Cold gas: thin, torn vapour in sunlight. It opens up and is gone.
@@ -438,8 +440,8 @@ export const flashFragment = /* glsl */`
       vec2 w = p + vec2(sin(p.y*3.4 + s*41.0 + f*2.0), cos(p.x*3.7 - s*37.0 + f*1.8)) * 0.22;
       float n = 0.5 + 0.5*sin(w.x*5.1 + s*13.0)*cos(w.y*4.7 - s*17.0);
       float m = 0.5 + 0.5*sin((w.x + w.y)*8.3 - s*31.0)*sin((w.x - w.y)*7.7 + s*53.0);
-      float torn = smoothstep(0.25 + 0.5*f, 0.85 + 0.3*f, 0.62*n + 0.55*m);
-      col = vec3(0.52,0.62,0.78) * exp(-dot(w, w)*(2.4 - f)) * edge * (0.28 + 1.1*torn);
+      float torn = smoothstep(0.1 + 0.3*f, 1.05 + 0.2*f, 0.62*n + 0.55*m);
+      col = vec3(0.52,0.62,0.78) * exp(-dot(w, w)*(2.8 - f)) * edge * (0.36 + 0.75*torn);
     } else if (kind > 5.5) {
       // Point-defence emitter: a pin of light with four hair-thin spikes
       float cross4 = exp(-abs(p.x)*46.0)*exp(-abs(p.y)*3.4) + exp(-abs(p.y)*46.0)*exp(-abs(p.x)*3.4);

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { batchRigidParts, syncRigidBatch } from '../src/render/RigidBatch.js';
+import { coilgunGeometry, coilgunMesh, gatherBarrels, barrelDetail, packCharge } from '../src/render/Coilgun.js';
+import { coilCharge, barrelHeat, AFTERGLOW } from '../src/render/GunLooks.js';
 
 // Three parts of one material: two on the hull, one on a turret two groups deep
 function ship() {
@@ -63,4 +65,64 @@ test('the batch follows turret poses, hidden groups and swapped materials', () =
   tick();
   assert.equal(s.a.visible, false);
   assert.ok(pose(s.a).determinant() > 0.9);
+});
+
+test('all turret barrels of a ship are one draw, each with its own charge and one shared detail switch', () => {
+  const root = new THREE.Group(), mats = {}, barrels = [];
+  const small = coilgunGeometry(1, 0.08), big = coilgunGeometry(2, 0.2, { heavy: true });
+  for (const g of [small, small, big, big]) {
+    const mesh = coilgunMesh(g, () => {}, mats);
+    barrels.push(mesh);
+    root.add(mesh);
+  }
+  const spinal = coilgunMesh(coilgunGeometry(6, 0.5, { spinal: true }), () => {});
+  root.add(spinal);
+  assert.equal(new Set(barrels.map(b => b.material)).size, 1);
+  assert.notEqual(spinal.material, barrels[0].material, 'the spinal gun keeps its own (it slides in the shader)');
+  const triangles = barrels.map(b => b.geometry.userData.fullCount);
+  const batch = batchRigidParts(root);
+  gatherBarrels(root);
+  assert.equal(batch.meshes.length, 1);
+  const { geometry } = batch.meshes[0], full = triangles.reduce((a, b) => a + b);
+  assert.deepEqual(root.userData.barrelModels, [geometry]);
+  const partsDrawn = () => {
+    const { start, count } = geometry.drawRange, seen = new Map();
+    for (let i = start; i < start + count; i++) {
+      const bone = geometry.attributes.skinIndex.getX(geometry.index.getX(i));
+      seen.set(bone, (seen.get(bone) || 0) + 1);
+    }
+    return [...seen.values()];
+  };
+  barrelDetail(geometry, 1000);
+  assert.equal(geometry.drawRange.count, full);
+  assert.deepEqual(partsDrawn(), triangles, 'near: every barrel in full, once');
+  barrelDetail(geometry, 1);
+  assert.deepEqual(partsDrawn(), triangles.map(n => n / 2), 'far: every barrel at half the sides');
+  // one barrel fires: only its own number moves
+  const { skeleton, parts } = batch;
+  coilCharge(-0.1, 0.8, barrels[2].userData.coils.drive);
+  root.updateMatrixWorld(true);
+  skeleton.update();
+  barrels.forEach((b, i) => assert.equal(skeleton.boneMatrices[parts.indexOf(b) * 16 + 3] !== 0, i === 2));
+});
+
+test('a barrel packs its charge, afterglow and heat into one exact float', () => {
+  // the GLSL unpacking of Coilgun.js, in doubles
+  const bands = (n) => {
+    if (n >= 0) return AFTERGLOW.map(v => Math.floor(n / 4096) / 4095 * v);
+    const high = [262144, 4096, 64, 1].map(d => Math.floor(-n / d));
+    return high.map((h, i) => (h - 64 * (i ? high[i - 1] : 0)) * 1.3 / 63);
+  };
+  const drive = new THREE.Vector4(0, 0, 0, 0), after = new THREE.Vector2();
+  assert.equal(packCharge(drive, after), 0);
+  for (const cls of [0, 1]) {
+    for (let age = -0.8; age < 2; age += 0.013) {
+      coilCharge(age, 0.8, drive);
+      after.set(barrelHeat(age, cls), 0);
+      const n = packCharge(drive, after);
+      assert.equal(Math.fround(n), n);
+      bands(n).forEach((v, i) => assert.ok(Math.abs(v - drive.getComponent(i)) < 0.0105, `band ${i} at ${age}`));
+      assert.ok(Math.abs((n > 0 ? n % 4096 / 4095 : 0) - after.x) < 2e-4);
+    }
+  }
 });

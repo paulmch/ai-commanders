@@ -54,6 +54,8 @@ export const MUZZLE_LOOK = [
 /** Maximum pre-fire coil charge lookahead (s) across all gun classes. */
 export const MUZZLE_CHARGE_MAX = Math.max(...MUZZLE_LOOK.map(look => look.charge));
 export const COIL_AFTERGLOW = 0.36;
+/** What the three sleeves and the bore still hold the instant after a shot. */
+export const AFTERGLOW = [0.26, 0.36, 0.5, 0.86];
 
 const smooth = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
 // A moving peak leaves each sleeve holding a dimmer charge. All three
@@ -67,7 +69,7 @@ export function coilCharge(age, duration, out) {
   if (!(duration > 0) || !(age > -duration && age < COIL_AFTERGLOW)) return out.set(0, 0, 0, 0);
   if (age >= 0) {
     const tail = (1 - age / COIL_AFTERGLOW) ** 3;
-    return out.set(0.26 * tail, 0.36 * tail, 0.5 * tail, 0.86 * tail);
+    return out.fromArray(AFTERGLOW).multiplyScalar(tail);
   }
   const t = 1 + age / duration;
   const surge = 0.47 * smooth((t - 0.77) / 0.23);
