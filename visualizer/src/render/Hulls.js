@@ -3,7 +3,8 @@ import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js'
 import {
   getRadiatorTextures, getAccentTexture, getHazardTexture, getWindowTexture, mulberry32
 } from './Textures.js';
-import { addNozzle, getLinerTexture, LINER_GLOW } from './Nozzle.js';
+import { dressHull } from './HullDressing.js';
+import { addNozzle, revolve, getLinerTexture, LINER_GLOW } from './Nozzle.js';
 import { getHullTextures, getHullDetailTexture, DETAIL_REPEAT } from './HullPlates.js';
 import { buildHullLights } from './HullLights.js';
 import { buildMarkings, buildFloodlights, flankDetails, hullCode, LIVERY_FLOOD, GLASS_GLOW } from './HullMarkings.js';
@@ -306,7 +307,7 @@ function shadeLiner(shader) {
 export const GRAPHITE = { alpha: [0.3, 0.33, 0.38], beta: [0.34, 0.33, 0.34] };
 
 /** Bare structure and machinery: trim's maps under a darker coat, so pipes, clamps and bay floors carry relief too. */
-export const MACHINERY_COLOR = 0x8f959e;
+export const MACHINERY_COLOR = 0xb9bfc9;
 
 /** A plated material: the three maps of one set + the shared fine layer. */
 function plated(set, params) {
@@ -602,12 +603,16 @@ export class HullKit {
     // a dreadnought's plates come out ~1.8x the size of a frigate's.
     this.texel = TEXEL * Math.min(1, Math.pow(8 / this.L, 0.6));
     this.k = fitScale(this.L);
+    this.seed = seed;
     this.rnd = mulberry32(seed);
     // Own stream for part tones: tinting never shifts the layout stream
     this.tintRnd = mulberry32((seed ^ 0x5bd1e995) >>> 0);
     this.soot = true;         // darken toward the drive (off for sub-kits)
     this.faction = 'alpha';   // livery pattern (buildHull sets it)
     this.parts = [];          // {geom, mat, center}
+    this.detail = 2;          // quality tier the kit is built for (Quality.hullDetail)
+    this.fine = true;         // build the close-up layer (rails, bolts, whiskers)
+    this.fineKit = null;      // its own kit, one bright-steel mesh (HullDressing)
     this.radiators = [];      // {mesh} separate animated meshes
     this.lamps = [];          // nav lamps {pos, color, kind, size, period, phase, level}
     this.bellHeat = [];       // meshes whose emissive follows thrust
@@ -659,9 +664,7 @@ export class HullKit {
     this._colour(mat, geom, tint);
     const c = new THREE.Vector3();
     geom.boundingBox.getCenter(c);
-    const part = { geom, mat, center: c };
-    if (this.finish && mat === 'hull') part.finish = this.finish;
-    this.parts.push(part);
+    this.parts.push({ geom, mat, center: c });
     return geom;
   }
 
@@ -675,18 +678,16 @@ export class HullKit {
     const pos = geom.attributes.position;
     const uv = new Float32Array(pos.count * 2);
     const t = this.texel;
-    const P = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], n = new THREE.Vector3();
-    for (let i = 0; i + 2 < pos.count; i += 3) {
-      for (let j = 0; j < 3; j++) P[j].fromBufferAttribute(pos, i + j);
-      n.crossVectors(P[1].clone().sub(P[0]), P[2].clone().sub(P[0]));
-      const ax = Math.abs(n.x), ay = Math.abs(n.y), az = Math.abs(n.z);
+    const p = pos.array;                        // (non-indexed, tightly packed)
+    for (let i = 0; i + 8 < p.length; i += 9) {
+      const ex = p[i + 3] - p[i], ey = p[i + 4] - p[i + 1], ez = p[i + 5] - p[i + 2];
+      const fx = p[i + 6] - p[i], fy = p[i + 7] - p[i + 1], fz = p[i + 8] - p[i + 2];
+      const ax = Math.abs(ey * fz - ez * fy), ay = Math.abs(ez * fx - ex * fz), az = Math.abs(ex * fy - ey * fx);
+      const face = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2;
       for (let j = 0; j < 3; j++) {
-        const p = P[j];
-        let u, v;
-        if (ax >= ay && ax >= az) { u = p.z; v = p.y + 0.37; }
-        else if (ay >= az) { u = p.z + 0.5; v = p.x + 0.13; }
-        else { u = p.x + 0.21; v = p.y + 0.37; }
-        uv[(i + j) * 2] = u * t; uv[(i + j) * 2 + 1] = v * t;
+        const x = p[i + j * 3], y = p[i + j * 3 + 1], z = p[i + j * 3 + 2], o = (i / 3 + j) * 2;
+        uv[o] = (face === 0 ? z : face === 1 ? z + 0.5 : x + 0.21) * t;
+        uv[o + 1] = (face === 1 ? x + 0.13 : y + 0.37) * t;
       }
     }
     geom.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
@@ -949,10 +950,10 @@ export class HullKit {
     return this.add(mat, g, this.xf(x, y, z, ...(rot || [0, 0, 0]), parent));
   }
 
-  sphere(mat, r, x, y, z, { parent = null, ws = 12, hs = 8 } = {}) {
+  sphere(mat, r, x, y, z, { parent = null, ws = 12, hs = 8, tint = null } = {}) {
     const g = new THREE.SphereGeometry(r, ws, hs);
     scaleUVRange(g, 0, g.attributes.uv.count, 2 * Math.PI * r * this.texel, Math.PI * r * this.texel);
-    return this.add(mat, g, this.xf(x, y, z, 0, 0, 0, parent));
+    return this.add(mat, g, this.xf(x, y, z, 0, 0, 0, parent), tint);
   }
 
   /** Open truss: four longerons, cross frames, diagonal braces. */
@@ -1232,11 +1233,13 @@ export class HullKit {
 
   /** Thin lit accent band hugging a section (w x h, shoulder c) at z. */
   opsBand(w, h, z, t, c = 0) {
+    this.opsZ = z;
     this.frameBand('accent', w, h, z, t, { c });
   }
 
   /** Lit ops-deck band: a thin accent ring with a window ring beside it. */
   opsDeck(r, z, { sides = 8 } = {}) {
+    this.opsZ = z;
     this.rib('accent', r * 1.005, this.winS * 0.5, z + this.winS * 1.2, { sides });
     this.deckRing(r, z, { sides });
   }
@@ -1412,8 +1415,8 @@ export class HullKit {
   }
 
   /**
-   * RCS quad at a station: four thruster blocks around the hull at z,
-   * each with a radial, two tangential and two axial nozzles. rx/ry are
+   * RCS quad at a station: four faceted plasma-emitter blocks around the
+   * hull at z, each with a radial, two tangential and two axial emitters. rx/ry are
    * the skin offsets of the blocks; diag puts them on the corners
    * (X pattern) instead of the faces (+ pattern). Every nozzle exit is
    * recorded in rcsMounts {pos, dir} for the RCS jet effect.
@@ -1432,8 +1435,8 @@ export class HullKit {
         : new THREE.Vector3(nx * rx, ny * ry, z);
       // Block: local +Y outward, +Z along the hull
       const P = new THREE.Matrix4().makeBasis(new THREE.Vector3(ny, -nx, 0), n, new THREE.Vector3(0, 0, 1)).setPosition(base);
-      this.box('hull', s, s * 0.5, s * 1.25, 0, s * 0.25, 0, { bevel: 0.3, seg: 1, parent: P });
-      this.box('trim', s * 1.15, s * 0.12, s * 1.4, 0, s * 0.04, 0, { bevel: 0.2, seg: 1, parent: P });
+      this.box('dark', s, s * 0.5, s * 1.25, 0, s * 0.25, 0, { bevel: 0.6, seg: 1, parent: P });
+      this.box('hull', s * 1.15, s * 0.12, s * 1.4, 0, s * 0.04, 0, { bevel: 0.2, seg: 1, parent: P });
       const nozzles = [
         [n, base.clone().addScaledVector(n, s * 0.5)],
         [tan, base.clone().addScaledVector(n, s * 0.27).addScaledVector(tan, s * 0.5)],
@@ -1442,19 +1445,21 @@ export class HullKit {
         [new THREE.Vector3(0, 0, -1), base.clone().addScaledVector(n, s * 0.27).setZ(z - s * 0.625)]
       ];
       for (const [dir, seat] of nozzles) {
-        // The block face is the base of each bell. Keep the inlet in
-        // shadow and place the visible puff at the open end.
-        const len = s * 0.2;
+        // Plasma emitter: a short hexagonal collar, a lit ring just inside
+        // its mouth and a dark throat. The visible puff starts at the mouth.
+        const len = s * 0.2, r = s * 0.115; //T
         q.setFromUnitVectors(up, dir);
         const m = new THREE.Matrix4().makeRotationFromQuaternion(q).setPosition(seat);
-        const shell = new THREE.CylinderGeometry(s * 0.13, s * 0.055, len, 8, 1, true);
-        this.add('barrel', shell.translate(0, len / 2, 0), m);
-        // Sink the centre of a triangle fan. Its rim shares the shell's
-        // octagon and the inner wall costs just one triangle per facet.
-        const recess = new THREE.CircleGeometry(s * 0.13, 8).rotateX(-Math.PI / 2).translate(0, len, 0);
-        recess.attributes.position.setY(0, 0);
+        this.add('barrel', new THREE.CylinderGeometry(r, s * 0.145, len, 6, 1, true).translate(0, len / 2, 0), m, STEEL_TINT);
+        // (a hair wider at the foot than the arc masks know: not an occluder)
+        this.parts[this.parts.length - 1].seeded = true;
+        this.add('accent', new THREE.CylinderGeometry(r, s * 0.085, s * 0.03, 6, 1, true).scale(-1, 1, 1).translate(0, len - s * 0.015, 0), m);
+        // Sink the centre of a triangle fan: the throat costs one triangle
+        // per facet.
+        const recess = new THREE.CircleGeometry(s * 0.085, 6).rotateX(-Math.PI / 2).rotateY(Math.PI / 6).translate(0, len - s * 0.03, 0);
+        recess.attributes.position.setY(0, len - s * 0.15);
         recess.computeVertexNormals();
-        this.add('barrel', recess, m, [0.09, 0.08, 0.07]);
+        this.add('barrel', recess, m, [0.05, 0.05, 0.06]);
         this.rcsMounts.push({ pos: seat.addScaledVector(dir, len), dir: dir.clone() });
       }
     }
@@ -1634,7 +1639,7 @@ export class HullKit {
     const zT = -L * BELL_THROAT_AFT, bl = L * BELL_LENGTH;
     const liners = [];
     for (const [i, p] of seats.entries()) {
-      liners.push(...addNozzle(this, { x: p.x, y: p.y, R: bellR, zT, bl, zPlate: -L * 0.5, turn: 0.5 + i * 1.1, lip: BELL_LIP }));
+      liners.push(...addNozzle(this, { x: p.x, y: p.y, R: bellR, zT, bl, zPlate: -L * 0.5, turn: 0.5 + i * 1.1, lip: BELL_LIP, detail: this.detail }));
       // power bus from the skirt to the throat
       this.drum('barrel', bellR * 0.12, L * 0.05, -L * 0.465, { x: p.x * 0.9, y: p.y * 0.9, sides: 6 });
     }
@@ -1767,25 +1772,14 @@ export class HullKit {
     mount.add(yaw);
     const yk = new HullKit({ length: this.L, width: this.W }, this.rnd() * 1e6);
     yk.soot = false;
-    yk.box('trim', s * 0.9, s * 0.1, s * 0.62, 0, s * 0.05, -s * 0.1, { bevel: 0.2 });
-    if (heavy) {
-      // armoured gunhouse: sloped glacis, raised rangefinder ears
-      yk.box('hull', s * 0.96, s * 0.4, s * 0.86, 0, s * 0.26, -s * 0.1, { bevel: 0.3 });
-      yk.taperBox('hull', s * 0.96, s * 0.4, s * 0.8, s * 0.22, s * 0.2, 0, s * 0.24, s * 0.33);
-      yk.box('paint', s * 0.5, s * 0.03, s * 0.5, 0, s * 0.47, -s * 0.18, { bevel: 0.2, seg: 1 });
-      for (const ex of [-1, 1]) yk.box('trim', s * 0.14, s * 0.12, s * 0.22, ex * s * 0.52, s * 0.42, -s * 0.2, { bevel: 0.3 });
-    } else {
-      yk.box('hull', s * 0.82, s * 0.42, s * 0.9, 0, s * 0.28, -s * 0.05, { bevel: 0.35 });
-      yk.box('paint', s * 0.4, s * 0.03, s * 0.4, 0, s * 0.5, -s * 0.15, { bevel: 0.2, seg: 1 });
-      yk.box('trim', s * 0.3, s * 0.16, s * 0.3, s * 0.3, s * 0.55, -s * 0.2, { bevel: 0.3 });
-    }
+    this._gunhouse(yk, s, heavy);
     yk._mergeInto(yaw, mats);
     const pitch = new THREE.Group();
     pitch.position.set(0, s * 0.32, s * 0.15);
     yaw.add(pitch);
     const pk = new HullKit({ length: this.L, width: this.W }, this.rnd() * 1e6);
     pk.soot = false;
-    pk.box('dark', s * (heavy ? 0.7 : 0.6), s * (heavy ? 0.34 : 0.3), s * 0.28, 0, 0, s * 0.12, { bevel: 0.25 });   // mantlet
+    this._cradle(pk, s, heavy);
     pk._mergeInto(pitch, mats);
     // Twin barrels, each its own group so the one that fired recoils
     // (HullRigs) and the round leaves its muzzle (Projectiles)
@@ -1807,7 +1801,60 @@ export class HullKit {
     return { mount, yaw, pitch, barrels, s, kind: r.kind, yawAngle: 0, pitchAngle: 0.12, pitchZ: pitch.position.z, slot: r.slot };
   }
 
-  /** PD ball mount: one mesh (sphere, emitter housing, lens barrel). */
+  /**
+   * Gunhouse, in turret-local units of s (y 0 = ring, guns pivot at 0.32,
+   * z 0.15). A faceted armour shell that opens at the front between two
+   * cheeks, so the cradle and the barrels swing in a real slot; capacitor
+   * bustle behind, director head on the roof. Stays inside
+   * MountLimits.GUN_HOUSING.
+   */
+  _gunhouse(yk, s, heavy) {
+    const S = (...v) => v.map(x => x * s);
+    const w = heavy ? 0.98 : 0.86, h = heavy ? 0.42 : 0.38, y = heavy ? 0.29 : 0.28;
+    const upright = (yy) => yk.xf(0, yy * s, 0, Math.PI / 2, 0, 0);
+    // bearing: dark race under a light clamp ring
+    yk.drum('dark', s * 0.5, s * 0.07, 0, { sides: 16, parent: upright(0.035) });
+    // shell: back wall to the slot, then the two cheeks
+    const zb = -0.46, zs = 0.04, slot = heavy ? 0.33 : 0.31, cheek = w / 2 - slot;
+    yk.taper('hull', ...S(w * 0.86, h * 0.88, w, h, zs - zb, 0, y, zb), { c0: s * 0.11, c1: s * 0.12, cb0: s * 0.05, cb1: s * 0.05 });
+    for (const x of [-1, 1]) {
+      yk.taperBox('hull', ...S(cheek, h, cheek * 0.62, h * 0.5, heavy ? 0.42 : 0.38, x * (slot + cheek / 2), y, zs));
+      // applique plate standing off each flank, and a status light on it
+      yk.box('hull', ...S(0.035, h * 0.62, 0.36, x * (w / 2 + 0.005), y - 0.02, -0.17), { bevel: 0.8 });
+      yk.box('accent', ...S(0.008, 0.018, 0.2, x * (w / 2 + 0.024), y + 0.05, -0.17), { bevel: 0 });
+    }
+    // slot floor
+    yk.box('dark', ...S(slot * 2, 0.05, 0.34, 0, 0.1, 0.19), { bevel: 0 });
+    if (this.detail === 0) return;             // (low: the shell carries the shape)
+    // capacitor bustle with its cooling fins
+    yk.box('trim', ...S(w * 0.66, h * 0.66, 0.16, 0, y, zb - 0.05), { bevel: 0.5 });
+    for (let i = -2; i <= 2; i++) yk.box('dark', ...S(0.026, h * 0.5, 0.05, i * w * 0.12, y, zb - 0.145), { bevel: 0 });
+    // roof: livery panel, then the director with its glass eye
+    const roof = y + h / 2;
+    yk.box('paint', ...S(w * 0.42, 0.022, 0.3, -w * 0.1, roof, -0.2), { bevel: 0.4 });
+    yk.box('dark', ...S(0.17, 0.12, 0.2, w * 0.27, roof + 0.05, -0.12), { bevel: 0.5 });
+    yk.box('glass', ...S(0.1, 0.05, 0.012, w * 0.27, roof + 0.06, -0.015), { bevel: 0 });
+    if (!heavy) return;
+    // rangefinder arms out over the flanks
+    for (const x of [-1, 1]) {
+      yk.box('trim', ...S(0.15, 0.11, 0.2, x * 0.53, roof - 0.04, -0.3), { bevel: 0.5 });
+      yk.box('glass', ...S(0.07, 0.05, 0.012, x * 0.55, roof - 0.035, -0.197), { bevel: 0 });
+    }
+  }
+
+  /** Gun cradle on the trunnions: a cross drum, and a recoil housing round each breech. */
+  _cradle(pk, s, heavy) {
+    const S = (...v) => v.map(x => x * s);
+    const r = heavy ? 0.17 : 0.15;
+    pk.drum('dark', s * r, s * 0.6, 0, { sides: 12, rot: [0, Math.PI / 2, 0] });
+    for (const x of TWIN_BARREL_X) {
+      pk.box('trim', ...S(0.235, r * 1.75, 0.26, x, 0, 0.17), { bevel: 0.6 });
+      pk.drum('dark', s * (heavy ? 0.135 : 0.122), s * 0.07, s * 0.33, { sides: 12, x: x * s });
+    }
+    pk.box('hull', ...S(0.13, 0.1, 0.3, 0, r * 0.75, 0.13), { bevel: 0.6 });
+  }
+
+  /** PD ball mount: one mesh (sphere, armoured hood, emitter housing, lens barrel). */
   _buildPdRig(r, mats, name) {
     const s = r.s;
     const mount = new THREE.Group();
@@ -1816,7 +1863,11 @@ export class HullKit {
     const bk = new HullKit({ length: this.L, width: this.W }, this.rnd() * 1e6);
     bk.soot = false;
     const graphite = [0.105, 0.13, 0.17];
-    bk.sphere('hull', s * 0.3, 0, 0, 0, { ws: 20, hs: 14 });
+    bk.sphere('hull', s * 0.3, 0, 0, 0, { ws: 18, hs: 12, tint: [0.3, 0.33, 0.38] });
+    // Armoured hood over the back of the ball: facets, with a turned rim
+    const arc = [0, 24, 48, 70, 84].map(a => [Math.sin(a * Math.PI / 180) * s * 0.335, Math.cos(a * Math.PI / 180) * s * 0.335, [1, 1, 1]]);
+    arc.push([s * 0.296, s * 0.035, [0.3, 0.32, 0.36]]);
+    bk.add('hull', revolve(arc, 12), bk.xf(0, 0, 0, -Math.PI * 0.86, 0, 0));
     // The seams and pivot caps turn with the ball, in the same draw.
     bk.drum('hull', s * 0.301, s * 0.036, 0, { sides: 20, open: true, tint: graphite });
     for (const sign of [-1, 1]) {
@@ -1901,6 +1952,17 @@ export class HullKit {
   build(group, mats) {
     const faction = mats.faction || this.faction || 'alpha';
     this._mergeInto(group, mats, true);
+    if (this.fineKit?.parts.length) {
+      this.fineKit._mergeInto(group, mats);
+      const mesh = group.children[group.children.length - 1];
+      mesh.name = 'hull_fine';
+      // own draw, so it can be left out at range (FleetHulls.begin); not
+      // plating, so hits and scorch marks look through it
+      Object.assign(mesh.userData, { ownDraw: true, damageFx: true, kitSurface: false });
+      mesh.castShadow = false;
+      group.userData.fineDetail = mesh;
+      for (const p of this.fineKit.parts) p.geom.dispose();
+    }
     if (this.radiators.length) {
       const tex = getRadiatorTextures();
       const radiatorMaterial = new THREE.MeshStandardMaterial({
@@ -2077,6 +2139,7 @@ function hullCorvette(k) {
   k.graphite(() => k.box('hull', R * 0.8, W * 0.05, L * 0.3, 0, -deck, -L * 0.08, { bevel: 0.4 }));
   // ops deck forward, crew decks aft
   k.rib('accent', R * 1.012, L * 0.006, L * 0.26, { sides: 6 });
+  k.opsZ = L * 0.2;
   for (const z of [L * 0.2, L * 0.02, -L * 0.16]) k.deckRing(R, z, { sides: 6 });
   // Torpedo rails: 2 x 2 rounds on each chine (the 8-round magazine of the
   // nose launcher), noses forward in open cradles. Each round
@@ -2731,12 +2794,17 @@ export const HULL_CLASSES = Object.keys(BUILDERS);
  * Lay out a class hull into a kit (parts, rigs, lamps, magazine...) without
  * building meshes - no materials or canvas needed, so tests run headless.
  */
-export function assembleHull(shipType, size, engineConfig, seed, faction = 'alpha') {
+export function assembleHull(shipType, size, engineConfig, seed, faction = 'alpha', { detail = 2 } = {}) {
   const kit = new HullKit(size, seed);
+  kit.detail = detail;
+  kit.fine = detail > 0;
+  kit.fineKit = new HullKit(size, seed);
+  kit.fineKit.soot = false;
   kit.shipType = shipType;
   kit.faction = faction;
   (BUILDERS[shipType] || hullDestroyer)(kit);
   kit.driveSection(engineConfig);
+  dressHull(kit);
   return kit;
 }
 
@@ -2745,7 +2813,7 @@ export function assembleHull(shipType, size, engineConfig, seed, faction = 'alph
  * anything the caller wants to attach).
  */
 export function buildHull(shipType, group, size, mats, engineConfig, seed) {
-  const kit = assembleHull(shipType, size, engineConfig, seed, mats?.faction || 'alpha');
+  const kit = assembleHull(shipType, size, engineConfig, seed, mats?.faction || 'alpha', { detail: _hullDetail });
   kit.build(group, mats);
   return kit;
 }

@@ -80,7 +80,8 @@ const GAPS = [[0.40, 0.50, 0.51, 0.64], [0.67, 0.79, 0.79, 0.88]];
  * phase that keeps the cable runs of neighbouring bells apart.
  * Returns the glowing geometries for the ship's liner mesh.
  */
-export function addNozzle(kit, { x, y, R, zT, bl, zPlate, turn = 0, sides = 20, lip = 0.06 }) {
+export function addNozzle(kit, { x, y, R, zT, bl, zPlate, turn = 0, lip = 0.06, detail = 2 }) {
+  const lean = detail === 0, sides = lean ? 14 : 20;     // low tier: same silhouette, fewer facets
   const coat = COAT[kit.faction] || COAT.alpha;
   const shade = coat.map(c => c * 0.55);
   const at = (u, r, c) => [r * R, -u * bl, c];
@@ -88,7 +89,7 @@ export function addNozzle(kit, { x, y, R, zT, bl, zPlate, turn = 0, sides = 20, 
   RINGS.forEach(([u0, u1, r], n) => {
     const e = 0.014, face = r - 0.05;
     prof.push(at(u0, prof[prof.length - 1][0] / R, shade), at(u0, face, shade), at(u0, face, coat), at(u0 + e, r, coat));
-    if (n) {
+    if (n && !lean) {
       // the winding pack shows through a slot round the housing
       const w0 = u0 + (u1 - u0) * 0.36, w1 = u0 + (u1 - u0) * 0.64;
       prof.push(at(w0, r, coat), at(w0, r, WINDING), at(w1, r, WINDING), at(w1, r, coat));
@@ -100,7 +101,7 @@ export function addNozzle(kit, { x, y, R, zT, bl, zPlate, turn = 0, sides = 20, 
   prof.push(at(0.945, 0.985, STRAW), at(0.968, 0.99, PURPLE), at(1, 1, BLUE));
   const seat = kit.xf(x, y, zT);
   kit.add('barrel', revolve(prof, sides), seat);
-  const rim = kit.add('barrel', new THREE.TorusGeometry(R, R * lip, 5, sides), kit.xf(x, y, zT - bl), [1, 1, 1]);
+  const rim = kit.add('barrel', new THREE.TorusGeometry(R, R * lip, lean ? 4 : 5, sides), kit.xf(x, y, zT - bl), [1, 1, 1]);
   // the lip runs from blue at its root to straw on the hot aft edge
   const rp = rim.attributes.position, rc = rim.attributes.color;
   for (let i = 0; i < rp.count; i++) {
@@ -110,7 +111,7 @@ export function addNozzle(kit, { x, y, R, zT, bl, zPlate, turn = 0, sides = 20, 
 
   // struts carry the rings' load past the gaps to the thrust plate
   const pt = (a, r, u) => new THREE.Vector3(x + Math.cos(a) * r * R, y + Math.sin(a) * r * R, zT - bl * u);
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 6 && !lean; i++) {
     const a = turn + (i + 0.5) / 6 * Math.PI * 2;
     kit.rod('barrel', R * 0.05, pt(a, 0.78, 0.35), pt(a, 1.0, 0.86), { sides: 4, tint: [0.42, 0.44, 0.48] });
   }

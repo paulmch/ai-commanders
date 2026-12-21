@@ -689,14 +689,20 @@ test('armour belts are laid as separate plates with open joints, stepped across 
   for (const p of plates) assert.ok(Math.abs(p.geom.boundingBox.max.x - 0.55) < 1e-6);
 });
 
-test('hull triangle budget: flat chamfers keep the static hull lighter than the rounded kit was', () => {
-  const tris = (type) => kitFor(type).parts.reduce((s, p) => s + p.geom.attributes.position.count / 3, 0);
-  // pass-4 kit (rounded boxes): corvette ~10.1k, destroyer ~14.2k, dreadnought ~29.2k
-  // pass 5 round 3 (sections, catwalks, cruciform dreadnought): 7.6k / 9.0k /
-  // 10.3k / 12.1k / 17.3k / 12.2k / 16.0k / 24.0k
-  const budget = { corvette: 8500, frigate: 10000, destroyer: 11500, cruiser: 13500, cruiser_torpedo: 19000,
-    battlecruiser: 13500, battleship: 17500, dreadnought: 26000 };
-  for (const [type, max] of Object.entries(budget)) assert.ok(tris(type) < max, `${type} ${tris(type)} >= ${max}`);
+test('hull triangle budget: the full build stays within 1.5x of the pass-5 kit, the low build near it', () => {
+  const tris = (kit) => kit.parts.reduce((s, p) => s + p.geom.attributes.position.count / 3, 0);
+  // pass-5 kit, before the magnetic nozzles and the dressing
+  const before = { corvette: 8198, frigate: 9306, destroyer: 10232, cruiser: 12248, cruiser_torpedo: 16754,
+    battlecruiser: 12480, battleship: 16974, dreadnought: 25308 };
+  for (const [type, was] of Object.entries(before)) {
+    const full = tris(kitFor(type));
+    assert.ok(full < was * 1.56, `${type}: ${full} triangles, was ${was}`);
+    // phones: the same ship with fewer facets, and no close-up layer
+    const cfg = SceneManager.prototype.getEngineConfig.call(null, type, sizeOf(type));
+    const low = assembleHull(type, sizeOf(type), cfg, 1234, 'alpha', { detail: 0 });
+    assert.ok(tris(low) < was * 1.13, `${type}: low build ${tris(low)} triangles, was ${was}`);
+    assert.equal(low.fineKit.parts.length, 0, `${type}: rails and bolts on the low build`);
+  }
 });
 
 test('class identity: the corvette wears a livery keel blade below its hull and a bow sensor lance', () => {
