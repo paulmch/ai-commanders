@@ -200,8 +200,9 @@ def main() -> int:
     p.add_argument("--fps", type=float, default=24.0, help="frames per battle second")
     p.add_argument("--width", type=int, default=1280)
     p.add_argument("--height", type=int, default=720)
-    p.add_argument("--gfx", choices=["low", "high", "auto"],
+    p.add_argument("--gfx", choices=["low", "medium", "high", "auto"],
                    help="graphics quality (default: viewer auto-detect; software GL -> low)")
+    p.add_argument("--gpu", action="store_true", help="render on the real GPU (viewer_snapshot.py --gpu)")
     p.add_argument("--hud", action="store_true", help="keep the HUD panels (default: canvas only)")
     p.add_argument("--director", action="store_true", help="auto director camera (the default)")
     p.add_argument("--focus", help="ship id to orbit instead of the director")
@@ -270,7 +271,7 @@ def main() -> int:
             from playwright.sync_api import sync_playwright
             with sync_playwright() as pw:
                 session = ViewerSession(pw, page_url, args.width, args.height,
-                                        init_timeout_s=args.init_timeout)
+                                        init_timeout_s=args.init_timeout, gpu=args.gpu)
                 page = session.page
                 if not args.hud:
                     session.hide_ui()

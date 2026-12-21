@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { panelShown as shown, viewInsets } from './ViewInsets.js';
+import { setHidden, setStyle } from './hudDom.js';
+import { panelBox, viewInsets } from './ViewInsets.js';
 import { THREAT_IMMINENT_S, WAVE_DISTANT_S } from './ContactOverlay.js';
 
 /**
@@ -152,10 +153,8 @@ export class OffscreenIndicators {
   blockers(left, top) {
     const boxes = [];
     for (const id of BLOCKER_IDS) {
-      const el = document.getElementById(id);
-      if (!shown(el)) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) boxes.push({ left: r.left - left - 8, top: r.top - top - 8,
+      const r = panelBox(document.getElementById(id));
+      if (r) boxes.push({ left: r.left - left - 8, top: r.top - top - 8,
         right: r.right - left + 8, bottom: r.bottom - top + 8 });
     }
     return boxes;
@@ -173,7 +172,7 @@ export class OffscreenIndicators {
    * @param {string|null} selectedId
    */
   update(scene, states, ships, selectedId, inbound = null) {
-    this.root.hidden = !this.enabled;
+    setHidden(this.root, !this.enabled);
     if (!this.enabled || !scene?.camera) return;
     const { width, height, left, top } = scene.viewport;
     const camera = scene.camera;
@@ -232,7 +231,7 @@ export class OffscreenIndicators {
       this.place(`ship:${selected.id}`, `ship ${ships?.[selected.id]?.faction || ''}`, edge, name, `${name} is off screen - click to focus`);
       seen.add(`ship:${selected.id}`);
     }
-    for (const [key, c] of this.chevrons) c.button.hidden = !seen.has(key);
+    for (const [key, c] of this.chevrons) setHidden(c.button, !seen.has(key));
   }
 
   place(key, cls, edge, text, title) {
@@ -241,7 +240,7 @@ export class OffscreenIndicators {
       this._blockers.push({ left: edge.x - 41, right: edge.x + 41, top: edge.y - 41, bottom: edge.y + 41 });
     }
     const c = this.chevron(key, cls);
-    c.button.hidden = false;
+    setHidden(c.button, false);
     if (text !== c.text) {
       c.text = text;
       c.label.textContent = text;
@@ -251,8 +250,9 @@ export class OffscreenIndicators {
     // Label sits inward from the arrow so it never runs off screen
     const right = Math.cos(edge.angle) > 0;
     c.button.classList.toggle('flip', right);
-    c.button.style.transform = `translate(${Math.round(edge.x)}px, ${Math.round(edge.y)}px)`;
-    c.arrow.style.transform = `rotate(${edge.angle}rad)`;
+    setStyle(c.button, 'transform', `translate(${Math.round(edge.x)}px, ${Math.round(edge.y)}px)`);
+    // 0.02 rad is a pixel at the tip of the arrow
+    setStyle(c.arrow, 'transform', `rotate(${(Math.round(edge.angle * 50) / 50).toFixed(2)}rad)`);
   }
 
   clear() {

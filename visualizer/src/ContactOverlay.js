@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { setText } from './hudDom.js';
+import { setHidden, setStyle, setText } from './hudDom.js';
+import { panelBox } from './ViewInsets.js';
 import { getShipClassName } from './shipSilhouettes.js';
 import { detonationTime, lastHitAt, reactorPulseRate, HIT_FLASH_S } from './DamageTimeline.js';
 import { layoutTactical, groupWaves, wavesByTarget, waveLabel, shortName, DEFAULT_LABEL_MODE, normalizeLabelMode } from './TacticalLayout.js';
@@ -77,14 +78,16 @@ export function pickShip(scene, x, y, tolerance) {
   return chosen;
 }
 
+const setClass = (el, cls) => { if (el.className !== cls) el.className = cls; };
+
 /** Position a leader line element (TacticalLayout.leaderTo) relative to `ox, oy`. */
 function setLeader(el, leader, ox, oy) {
-  el.hidden = !leader;
+  setHidden(el, !leader);
   if (!leader) return;
-  el.style.left = `${(leader.x - ox).toFixed(1)}px`;
-  el.style.top = `${(leader.y - oy).toFixed(1)}px`;
-  el.style.width = `${leader.len.toFixed(1)}px`;
-  el.style.transform = `rotate(${leader.angle.toFixed(4)}rad)`;
+  setStyle(el, 'left', `${(leader.x - ox).toFixed(1)}px`);
+  setStyle(el, 'top', `${(leader.y - oy).toFixed(1)}px`);
+  setStyle(el, 'width', `${leader.len.toFixed(1)}px`);
+  setStyle(el, 'transform', `rotate(${leader.angle.toFixed(3)}rad)`);
 }
 
 /**
@@ -229,7 +232,7 @@ export class ContactOverlay {
   }
 
   update(scene, states, selectedId) {
-    this.container.hidden = !this.enabled;
+    setHidden(this.container, !this.enabled);
     if (scene.weapons?.engagements) scene.weapons.engagements.enabled = this.enabled;
     if (!this.enabled) return;
     const now = scene.currentTime || 0;
@@ -238,10 +241,11 @@ export class ContactOverlay {
     const { width, height, left, top } = scene.viewport;
     const camera = scene.camera;
     camera.updateMatrixWorld();
-    const panels = this.panelElements().filter(panel => !panel.hidden && getComputedStyle(panel).visibility !== 'hidden').map(panel => {
-      const r = panel.getBoundingClientRect();
-      return { x: r.left - left - 6, y: r.top - top - 6, w: r.width + 12, h: r.height + 12 };
-    }).filter(r => r.w > 12 && r.h > 12);
+    const panels = [];
+    for (const el of this.panelElements()) {
+      const r = panelBox(el);
+      if (r) panels.push({ x: r.left - left - 6, y: r.top - top - 6, w: r.width + 12, h: r.height + 12 });
+    }
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
     const project = (pos) => {
       this.point.copy(pos).project(camera);
@@ -346,12 +350,12 @@ export class ContactOverlay {
       const x = Math.round(ref.x * width), y = Math.round(ref.y * height);
       const area = { x: x - 42, y: y - 14, w: 84, h: 28 };
       const items = [...layout.ships.values(), ...layout.groups, ...layout.waves, ...layout.misses];
-      this.range.hidden = panels.some(r => overlaps(area, r)) ||
+      setHidden(this.range, panels.some(r => overlaps(area, r)) ||
         ships.some(s => overlaps(area, { x: s.x - 12, y: s.y - 12, w: 24, h: 24 })) ||
-        items.some(item => item.box && overlaps(area, item.box));
+        items.some(item => !!item.box && overlaps(area, item.box)));
       setText(this.range, ref.km + ' km');
-      this.range.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
-    } else if (this.range) this.range.hidden = true;
+      setStyle(this.range, 'transform', `translate(${x}px, ${y}px) translate(-50%, -50%)`);
+    } else if (this.range) setHidden(this.range, true);
 
     for (const s of ships) {
       const contact = this.contacts.get(s.id);
@@ -359,7 +363,7 @@ export class ContactOverlay {
       const state = states[s.id];
       const place = layout.ships.get(s.id);
       const x = s.x, y = s.y;
-      button.style.transform = `translate(${(x - 10).toFixed(1)}px, ${(y - 10).toFixed(1)}px)`;
+      setStyle(button, 'transform', `translate(${(x - 10).toFixed(1)}px, ${(y - 10).toFixed(1)}px)`);
       button.classList.toggle('grouped', place?.kind === 'group');
       button.classList.toggle('selected', s.id === selectedId);
       button.classList.toggle('dying', !!state.dying);
@@ -378,11 +382,12 @@ export class ContactOverlay {
       button.classList.toggle('damaged', hull < 100);
       // A hit flashes the bracket white for HIT_FLASH_S
       const flash = hitFlash(now - lastHitAt(sd, now));
-      bracket.style.boxShadow = flash > 0 ? `0 0 ${(3 + 9 * flash).toFixed(1)}px rgba(255,244,228,${(0.35 + 0.65 * flash).toFixed(2)})` : '';
-      bracket.style.borderColor = flash > 0 ? `rgba(255,250,240,${(0.45 + 0.55 * flash).toFixed(2)})` : '';
+      setStyle(bracket, 'boxShadow', flash > 0 ? `0 0 ${(3 + 9 * flash).toFixed(1)}px rgba(255,244,228,${(0.35 + 0.65 * flash).toFixed(2)})` : '');
+      setStyle(bracket, 'borderColor', flash > 0 ? `rgba(255,250,240,${(0.45 + 0.55 * flash).toFixed(2)})` : '');
       const cls = getShipClassName(info.type);
-      button.title = `${info.name || s.id} · ${cls} · hull ${hull}%`;
-      health.style.width = `${hull}%`;
+      const title = `${info.name || s.id} · ${cls} · hull ${hull}%`;
+      if (button.title !== title) button.title = title;
+      setStyle(health, 'width', `${hull}%`);
       const kind = place?.box ? place.kind : 'none';
       if (contact.kind !== kind) {
         contact.kind = kind;
@@ -393,31 +398,31 @@ export class ContactOverlay {
       const nameText = kind === 'card' ? (info.name || s.id) : contact.short;
       if (contact.nameText !== nameText) { contact.nameText = nameText; name.textContent = nameText; }
       setText(detail, state.dying ? detonationLabel(ttd) : `${cls} · ${hull}%`);
-      label.hidden = !place?.box;
-      if (!place?.box) { leader.hidden = true; continue; }
+      setHidden(label, !place?.box);
+      if (!place?.box) { setHidden(leader, true); continue; }
       const box = place.box;
       // a chip left of its ship is anchored by its right edge, so the hover
       // expansion grows away from the hull, never across it
       const leftOf = box.x + box.w / 2 < x;
-      label.style.left = leftOf ? 'auto' : `${(box.x - x + 10).toFixed(1)}px`;
-      label.style.right = leftOf ? `${(x + 10 - box.x - box.w).toFixed(1)}px` : 'auto';
-      label.style.top = `${(box.y - y + 10).toFixed(1)}px`;
-      label.style.width = `${box.w}px`;
+      setStyle(label, 'left', leftOf ? 'auto' : `${(box.x - x + 10).toFixed(1)}px`);
+      setStyle(label, 'right', leftOf ? `${(x + 10 - box.x - box.w).toFixed(1)}px` : 'auto');
+      setStyle(label, 'top', `${(box.y - y + 10).toFixed(1)}px`);
+      setStyle(label, 'width', `${box.w}px`);
       setLeader(leader, place.leader, x - 10, y - 10);
     }
 
     layout.groups.forEach((g, i) => {
       const rec = this.groupEl(i);
-      rec.el.hidden = !g.box;
+      setHidden(rec.el, !g.box);
       if (!g.box) return;
-      rec.el.className = `contact-group ${g.faction}${g.ids.includes(this.hoverId) ? ' linked' : ''}`;
-      rec.frame.style.transform = `translate(${(g.x - g.r).toFixed(1)}px,${(g.y - g.r).toFixed(1)}px)`;
+      setClass(rec.el, `contact-group ${g.faction}${g.ids.includes(this.hoverId) ? ' linked' : ''}`);
+      setStyle(rec.frame, 'transform', `translate(${(g.x - g.r).toFixed(1)}px,${(g.y - g.r).toFixed(1)}px)`);
       rec.frame.style.width = rec.frame.style.height = `${(g.r * 2).toFixed(1)}px`;
       const leftOf = g.box.x + g.box.w / 2 < g.x;   // grows away from its ships on hover
-      rec.chip.style.left = leftOf ? 'auto' : `${g.box.x.toFixed(1)}px`;
-      rec.chip.style.right = leftOf ? `${(width - g.box.x - g.box.w).toFixed(1)}px` : 'auto';
-      rec.chip.style.top = `${g.box.y.toFixed(1)}px`;
-      rec.chip.style.minWidth = `${g.box.w}px`;
+      setStyle(rec.chip, 'left', leftOf ? 'auto' : `${g.box.x.toFixed(1)}px`);
+      setStyle(rec.chip, 'right', leftOf ? `${(width - g.box.x - g.box.w).toFixed(1)}px` : 'auto');
+      setStyle(rec.chip, 'top', `${g.box.y.toFixed(1)}px`);
+      setStyle(rec.chip, 'minWidth', `${g.box.w}px`);
       if (rec.text.textContent !== g.text) rec.text.textContent = g.text;
       if (rec.key !== g.key) {
         rec.key = g.key;
@@ -436,21 +441,21 @@ export class ContactOverlay {
       for (const row of rec.list.children) {
         const st = states?.[row.dataset.shipId];
         row.classList.toggle('current', row.dataset.shipId === this.hoverId);
-        row.querySelector('i').style.width = `${Math.round(THREE.MathUtils.clamp(st?.hull ?? 100, 0, 100))}%`;
+        setStyle(row.querySelector('i'), 'width', `${Math.round(THREE.MathUtils.clamp(st?.hull ?? 100, 0, 100))}%`);
       }
       setLeader(rec.leader, g.leader, 0, 0);
     });
-    for (let i = layout.groups.length; i < this.groupEls.length; i++) this.groupEls[i].el.hidden = true;
+    for (let i = layout.groups.length; i < this.groupEls.length; i++) setHidden(this.groupEls[i].el, true);
 
     layout.waves.forEach((w, i) => {
       const rec = this.waveEl(i);
-      rec.el.hidden = !w.box;
+      setHidden(rec.el, !w.box);
       if (!w.box) return;
       rec.target = w.target;
-      rec.el.className = `wave-contact ${waveUrgency(w)}`;
-      rec.chip.style.left = `${w.box.x.toFixed(1)}px`;
-      rec.chip.style.top = `${w.box.y.toFixed(1)}px`;
-      rec.chip.style.width = `${w.box.w}px`;
+      setClass(rec.el, `wave-contact ${waveUrgency(w)}`);
+      setStyle(rec.chip, 'left', `${w.box.x.toFixed(1)}px`);
+      setStyle(rec.chip, 'top', `${w.box.y.toFixed(1)}px`);
+      setStyle(rec.chip, 'width', `${w.box.w}px`);
       if (rec.chip.textContent !== w.text) rec.chip.textContent = w.text;
       const later = w.later ? `, ${w.later} more in later waves` : '';
       const title = `${w.count} torpedoes (${w.live} guided) inbound on ${this.contacts.get(w.target)?.info.name || w.target}${later}`;
@@ -460,20 +465,20 @@ export class ContactOverlay {
       }
       setLeader(rec.leader, w.leader, 0, 0);
     });
-    for (let i = layout.waves.length; i < this.waveEls.length; i++) this.waveEls[i].el.hidden = true;
+    for (let i = layout.waves.length; i < this.waveEls.length; i++) setHidden(this.waveEls[i].el, true);
 
     layout.misses.forEach((m, i) => {
       const rec = this.missEl(i);
-      rec.el.hidden = !m.box;
+      setHidden(rec.el, !m.box);
       if (!m.box) return;
-      rec.el.style.opacity = m.alpha.toFixed(3);
-      rec.chip.style.left = `${m.box.x.toFixed(1)}px`;
-      rec.chip.style.top = `${m.box.y.toFixed(1)}px`;
-      rec.chip.style.width = `${m.box.w}px`;
+      setStyle(rec.el, 'opacity', m.alpha.toFixed(3));
+      setStyle(rec.chip, 'left', `${m.box.x.toFixed(1)}px`);
+      setStyle(rec.chip, 'top', `${m.box.y.toFixed(1)}px`);
+      setStyle(rec.chip, 'width', `${m.box.w}px`);
       if (rec.chip.textContent !== m.text) rec.chip.textContent = m.text;
       setLeader(rec.leader, m.leader, 0, 0);
     });
-    for (let i = layout.misses.length; i < this.missEls.length; i++) this.missEls[i].el.hidden = true;
+    for (let i = layout.misses.length; i < this.missEls.length; i++) setHidden(this.missEls[i].el, true);
     return inbound;
   }
 
