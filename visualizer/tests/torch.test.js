@@ -1,7 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { TORCH_LEVELS, clusterLevels, plumeShape, torchCough, flowPhase, FLOW_RATE } from '../src/render/Torch.js';
+import * as THREE from 'three';
+
+// createTorch bakes a small noise texture: a canvas that accepts every 2D call is enough
+const ctx2d = new Proxy({}, {
+  get: (t, prop) => (prop === 'createImageData' || prop === 'getImageData'
+    ? (w, h) => ({ data: new Uint8ClampedArray(Math.max(1, w * h * 4)), width: w, height: h })
+    : prop === 'canvas' ? fakeCanvas() : () => ctx2d),
+  set: () => true
+});
+function fakeCanvas() { return { width: 4, height: 4, style: {}, getContext: () => ctx2d }; }
+globalThis.document ??= { createElement: () => fakeCanvas() };
+
+const {
+  TORCH_LEVELS, BODY_LEVELS, AFTERGLOW_S, PILOT_LEVEL, clusterLevels, plumeShape, torchCough, flowPhase, FLOW_RATE,
+  createTorch, plumeAfterglow, plumeIgnition, damagedNozzle
+} = await import('../src/render/Torch.js');
 import { Interpolator } from '../src/Interpolator.js';
 
 test('plume shape follows the throttle: idle is short and dim, full burn long and hot', () => {
@@ -30,8 +45,11 @@ test('a drive cluster keeps one plume worth of light', () => {
     assert.ok(n * k.wide >= 1, 'more bells never get dimmer as a whole');
     assert.ok(k.core < 1 && k.core >= 1 / n);
   }
-  // only the core (throat, diamonds) is meant to cross the bloom threshold
-  assert.ok(TORCH_LEVELS.core > 1.35 && TORCH_LEVELS.sheath < 1 && TORCH_LEVELS.halo < 0.3);
+  // only the light in the bells and the standing shocks are meant to cross
+  // the bloom threshold: a core over it along its whole length was a white bar
+  assert.ok(TORCH_LEVELS.flare > 1.35 && TORCH_LEVELS.shocks > 1.35);
+  assert.ok(TORCH_LEVELS.core <= 1.35 && TORCH_LEVELS.sheath < 1 && TORCH_LEVELS.halo < 0.3);
+  assert.ok(BODY_LEVELS.core + BODY_LEVELS.sheath + BODY_LEVELS.halo < 1.35, 'the merged body alone never blooms');
 });
 
 test('torch shader keeps the renderer contracts', () => {
@@ -132,4 +150,120 @@ test('plume axes are parallel to the thrust axis: no cant on any bell', () => {
   const block = src.slice(i, src.indexOf('torches.push(torch)', i));
   assert.ok(block.includes('torch.group.position.set('), 'bells are placed');
   assert.ok(!/torch\.group\.(rotation|quaternion|lookAt)/.test(block), 'and never rotated off the drive axis');
+});
+
+// ---------------------------------------------------------------------------
+// One drive, one draw
+// ---------------------------------------------------------------------------
+function cluster(n, opts = {}) {
+  const ship = new THREE.Group(), torches = [];
+  for (let i = 0; i < n; i++) {
+    const t = createTorch({ radius: 0.5, length: 12, cluster: n, phase: (i * 0.37) % 1, host: torches[0], ...opts });
+    const a = 2 * Math.PI * i / n;
+    t.group.position.set(n > 1 ? Math.cos(a) : 0, n > 1 ? Math.sin(a) : 0, -4);
+    ship.add(t.group);
+    torches.push(t);
+  }
+  return { ship, torches };
+}
+const attrs = (d) => ['aGeo', 'aGas', 'aLight', 'aState'].map(k => [...d[k].array]);
+
+test('all the bells of a drive share one draw, plus one merged body', () => {
+  for (const n of [1, 2, 6, 8]) {
+    const { ship, torches } = cluster(n);
+    let meshes = 0;
+    ship.traverse(o => { if (o.isMesh) meshes++; });
+    assert.equal(meshes, 1, `${n} bells: one draw call`);
+    for (const t of torches) assert.equal(t.draw, torches[0].draw);
+    assert.equal(torches[0].draw.mesh.geometry.instanceCount, n > 1 ? n + 1 : 1);
+    torches[0].dispose();
+  }
+});
+
+test('the draw survives any mix of dark and burning bells, and goes when all are dark', () => {
+  const { torches } = cluster(6);
+  const health = [];
+  for (let i = 0; i < 6; i++) health.push({ ...damagedNozzle(40, i, 6, 7) });
+  assert.ok(health.some(h => h.level === 0) && health.some(h => h.level > 0));
+  torches.forEach((t, i) => t.update(health[i].level, 0, health[i].sputter, 5));
+  const d = torches[0].draw;
+  assert.equal(torches[0].group.visible, true, 'the first bell carries the draw even if it is dark');
+  torches.forEach((t, i) => assert.equal(d.aGeo.array[i * 4 + 3] > 0, health[i].level > 0));
+  // dead bells take their share out of the merged body too
+  torches.forEach((t, i) => t.update(health[i].level > 0 ? 1 : 0, 0));
+  const part = torches[0].profile().body.I[1];
+  torches.forEach(t => t.update(1, 0));
+  assert.ok(torches[0].profile().body.I[1] > part * 1.2);
+  torches.forEach(t => t.update(0, 0));
+  assert.equal(torches[0].group.visible, false);
+  assert.equal(torches[0].profile().body, null);
+  torches[0].dispose();
+});
+
+test('a drive is a pure function of throttle, battle time and events: any detour leads back to the same numbers', () => {
+  const { torches } = cluster(4);
+  const look = (thr, sputter, t, surge, ember) => {
+    torches.forEach(q => q.update(thr, 3, sputter, t, surge, ember));
+    return JSON.stringify([attrs(torches[0].draw), torches[0].profile()]);
+  };
+  const states = [[1, 0, 10, 0, 0], [1, 0, 10, 0.8, 0], [0.4, 0.7, 11.3, 0, 0], [0, 0, 12, 0, 0.5], [0, 0, 13, 0, 0], [0.1, 0, 14, 0, 0]];
+  const first = states.map(s => look(...s));
+  for (const i of [3, 0, 5, 2, 4, 1, 1, 0]) assert.equal(look(...states[i]), first[i], `state ${i}`);
+  assert.ok(!first.join().includes('null,null') && attrs(torches[0].draw).flat().every(Number.isFinite));
+  torches[0].dispose();
+});
+
+test('cutoff: the plume is gone on the step, only the light in the bell fades', () => {
+  assert.equal(plumeAfterglow(1, 0, -0.01), 0);
+  assert.equal(plumeAfterglow(0.2, 0.8, 0.1), 0, 'no afterglow while burning');
+  assert.equal(plumeAfterglow(1, 0.1, 0.1), 0, 'throttled down, not cut');
+  assert.equal(plumeAfterglow(undefined, 0, undefined), 0, 'old recordings');
+  let prev = 1.0001;
+  for (let a = 0; a < 2; a += 0.05) { const v = plumeAfterglow(1, 0, a); assert.ok(v < prev && v >= 0); prev = v; }
+  assert.ok(plumeAfterglow(1, 0, 4 * AFTERGLOW_S) < 0.02);
+  // an ember is light inside the bell: no plume, no shocks, no merged body
+  const { torches } = cluster(2);
+  torches.forEach(t => t.update(0, 0, 0, 0, 0, PILOT_LEVEL));
+  const p = torches[0].profile();
+  assert.equal(p.len, 0);
+  assert.equal(p.body, null);
+  assert.ok(p.glow > 0 && p.shocks === 0 && p.I.every(v => v === 0));
+  assert.ok(torches[0].draw.aGeo.array[3] < 4 * torches[0].mouth, 'nothing reaches out of the bell');
+  torches[0].dispose();
+});
+
+test('ignition is one ring for the drive and one flash, both spent within a second', () => {
+  const { torches } = cluster(3);
+  const at = (age) => {
+    const s = plumeIgnition(0, 1, age);
+    torches.forEach(t => t.update(1, 0, 0, age, s));
+    return { p: torches[0].profile(), bells: torches.map(t => t.column.ring) };
+  };
+  const a = at(0.02), b = at(0.2), c = at(0.9);
+  assert.ok(a.p.body.ring > 0 && b.p.body.ring > a.p.body.ring, 'the ring runs outward');
+  assert.ok(a.bells.every(r => r === 0), 'one ring, not one per bell');
+  assert.equal(c.p.body.ring, 0);
+  assert.ok(a.p.glow > 1.5 * c.p.glow);
+  // the shock cells snap out to their stations; the plume's reach is there at once
+  assert.ok(a.p.lam < b.p.lam && b.p.lam < c.p.lam);
+  assert.equal(a.p.len, c.p.len);
+  torches[0].dispose();
+});
+
+test('the stern light stands beside the plume on the camera\'s side, and on the axis when there is none', () => {
+  const light = new THREE.PointLight();
+  light.distance = 20;
+  const t = createTorch({ radius: 0.5, length: 12, cluster: 1, phase: 0.2, light });
+  const k = 0.02;
+  t.group.scale.setScalar(k);
+  t.update(1, 0);
+  assert.ok(Math.abs(light.distance - 20 * k) < 1e-9, 'reach in drawn units');
+  const place = (x, y, z) => { t.fitBounds(1, new THREE.Vector3(x, y, z)); return light.position.clone(); };
+  const right = place(1, 0, 0.4), left = place(-1, 0, 0.4), bow = place(0, 0, 1);
+  assert.ok(right.x > 0 && Math.abs(right.x + left.x) < 1e-12 && right.z < 0);
+  assert.ok(Math.abs(bow.x) < 1e-12 && Math.abs(bow.y) < 1e-12, 'no side to prefer from dead ahead');
+  assert.ok(place(1, 0, 0.4).distanceTo(right) < 1e-15, 'no memory');
+  t.update(0, 0);
+  assert.equal(light.intensity, 0);
+  t.dispose();
 });

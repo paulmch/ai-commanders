@@ -76,10 +76,14 @@ function engineStrip(ud) {
       varying vec2 vJet;
       void main() {
         #include <logdepthbuf_fragment>
-        float d = vJet.y * vJet.y;
-        vec3 core = vec3(3.2, 4.2, 5.) * exp(-18. * d - 9. * vJet.x);
-        vec3 halo = vec3(.12, .46, 1.4) * exp(-4.5 * d - 4.6 * vJet.x);
-        gl_FragColor = vec4((core + halo) * (1. - vJet.x) * uGain, 1.);
+        // the torch's own palette and falloff (render/Torch.js), its shock
+        // train a last faint beading before the hull is lost to the distance
+        float x = vJet.x, d = vJet.y * vJet.y;
+        float beads = 1. + .55 * cos(119. * x - 3.9) * exp(-8. * x);
+        vec3 core = vec3(3.6, 4., 4.3) * beads * exp(-20. * d - 11. * x);
+        vec3 sheath = vec3(.08, .5, 1.7) * exp(-6. * d - 4.6 * x);
+        vec3 edge = vec3(.12, .06, .4) * exp(-2.6 * d - 3.2 * x);
+        gl_FragColor = vec4((core + sheath + edge * (1. - d)) * (1. - x) * uGain, 1.);
       }`,
     side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
   });
@@ -138,7 +142,7 @@ export class FleetHulls {
       strip.visible = throttle >= 0.015 && ud.torches.some(t => t.group.visible);
       if (strip.visible) {
         const u = strip.material.uniforms;
-        u.uLength.value = ud.plumeLength * 0.75 * plumeShape(throttle).length;
+        u.uLength.value = ud.plumeLength * 0.62 * plumeShape(throttle).length;
         u.uGain.value = Math.sqrt(throttle);
       }
       mesh.visible = true;

@@ -5,7 +5,7 @@ import {
   ATTITUDE, MODE_NONE, MODE_TV, MODE_RCS, RCS_TIMING,
   jetTorqueAxes, jetDemands, defaultRcsMounts, planJet, pulseEnvelope,
   buildShipKinematics, sampleKinematics, newSample, bodyDemand, lookAtBasis,
-  RcsPlanner, smoothingWindow, demandLevel
+  RcsPlanner, RcsSystem, smoothingWindow, demandLevel, jetDims, jetLength, emitterStep
 } from '../src/render/Rcs.js';
 
 const DEG = Math.PI / 180;
@@ -251,4 +251,75 @@ test('jet intensity is a pure function of battle time (seek-safe)', () => {
   const burn = (j, t0, t1) => times.reduce((acc, t, i) => acc + (t >= t0 && t < t1 ? fwd[i][j] : 0), 0);
   assert.ok(burn(NOSE_DOWN, 6, 20) > 10 * burn(NOSE_UP, 6, 20));
   assert.ok(burn(NOSE_UP, 30, 44) > 10 * burn(NOSE_DOWN, 30, 44));
+});
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+const ctx2d = new Proxy({}, {
+  get: (t, prop) => (prop === 'createImageData' || prop === 'getImageData'
+    ? (w, h) => ({ data: new Uint8ClampedArray(Math.max(1, w * h * 4)), width: w, height: h })
+    : prop === 'canvas' ? fakeCanvas() : () => ctx2d),
+  set: () => true
+});
+function fakeCanvas() { return { width: 4, height: 4, style: {}, getContext: () => ctx2d }; }
+globalThis.document ??= { createElement: () => fakeCanvas() };
+
+/** A ship turning hard on its thrusters, seen from 20 km. */
+function scene(pixelsPerKm = 100) {
+  const ship = new THREE.Group();
+  ship.userData = { shipType: 'corvette', size: { length: 4, width: 1 }, k: 1, rcsMounts: defaultRcsMounts(4, 1) };
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(0, 0, 20);
+  const sys = new RcsSystem({ scene: new THREE.Scene(), camera, pixelsPerKm: () => pixelsPerKm });
+  sys.setSource('s', { sample(t, out) {
+    out.alive = true; out.mode = MODE_RCS; out.fwd = [Math.sin(0.03 * t), 0, Math.cos(0.03 * t)]; out.up = [0, 1, 0];
+    out.demand[1] = 1;
+    return out;
+  } });
+  const ships = new Map([['s', ship]]);
+  const look = (t) => {
+    sys.update(ships, null, t);
+    const nj = sys.jets.count, np = sys.ions.geometry.instanceCount;
+    return { nj, np, all: JSON.stringify([nj, np, [...sys.jets.instanceMatrix.array.slice(0, nj * 16)], [...sys.jetAttr.array.slice(0, nj * 4)],
+      [...sys.ionPos.array.slice(0, np * 4)], [...sys.ionCol.array.slice(0, np * 4)], sys.jets.material.uniforms.uTime.value]) };
+  };
+  return { sys, look, ship };
+}
+
+test('what is drawn is a pure function of battle time: lances, glints and ions', () => {
+  const { sys, look } = scene();
+  const times = [3.02, 3.1, 3.27, 3.4, 5.05, 7.7];
+  const first = times.map(t => look(t).all);
+  let lit = 0;
+  for (let t = 2; t < 9; t += 1 / 30) { const v = look(t); lit = Math.max(lit, v.nj); assert.ok(!v.all.includes('null'), `finite at ${t}`); }
+  assert.ok(lit >= 2, 'a couple fires');
+  for (const i of [4, 0, 5, 2, 1, 3]) assert.equal(look(times[i]).all, first[i], `t = ${times[i]}`);
+  // a dying hulk's thrusters are dead
+  const { sys: s2, look: l2, ship } = scene();
+  ship.userData.dyingNow = true;
+  for (let t = 3; t < 4; t += 0.05) assert.equal(l2(t).nj, 0);
+  sys.dispose(); s2.dispose();
+});
+
+test('a far ship keeps the glint of its firing nozzles and drops the lances, then everything', () => {
+  const at = (ppk) => { const { sys, look } = scene(ppk); let nj = 0, np = 0; for (let t = 3; t < 5; t += 0.05) { const v = look(t); nj = Math.max(nj, v.nj); np = Math.max(np, v.np); } sys.dispose(); return [nj, np]; };
+  const [nj, np] = at(100), [fj, fp] = at(9), [gj, gp] = at(4);
+  assert.ok(nj >= 2 && np > nj);
+  assert.ok(fj <= nj && fp >= 2 && fp < np, 'fewer billboards');
+  assert.deepEqual([gj, gp], [0, 0], 'a subpixel pod draws nothing');
+});
+
+test('a lance retracts with its valve and steps like a pulsed emitter', () => {
+  const dims = jetDims(8);
+  let prev = 0;
+  for (let I = 0; I <= 1.0001; I += 0.1) { const l = jetLength(dims, I); assert.ok(l > prev && l <= dims.reach + 1e-9); prev = l; }
+  assert.equal(jetLength(dims, 1, 0.5 * dims.reach), 0.47 * dims.reach, 'stops short of the hull');
+  const seen = new Set();
+  for (let t = 0; t < 2; t += 0.004) {
+    const v = emitterStep(t, 7, 3);
+    assert.equal(v, emitterStep(t, 7, 3));
+    seen.add(v.toFixed(3));
+  }
+  assert.deepEqual([...seen].sort(), ['0.740', '0.870', '1.000'], 'three hard levels');
 });
