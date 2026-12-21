@@ -15,7 +15,7 @@ export function fleetGeometry(parts, size, faction) {
   const pos = [], normal = [], color = [];
   const paint = faction === 'beta' ? 0xf46d30 : 0x1baff8;
   const tint = new THREE.Color();
-  for (const { geom, mat, seeded, spinal, center } of parts) {
+  for (const { geom, mat, seeded, spinal, center, finish } of parts) {
     if (seeded || !(mat in FINISH || mat === 'paint' || mat === 'accent')) continue;
     if (!geom.boundingBox) geom.computeBoundingBox();
     geom.boundingBox.getSize(dim);
@@ -31,6 +31,7 @@ export function fleetGeometry(parts, size, faction) {
       ? new THREE.BoxGeometry(dim.x * 0.68, dim.y * 0.68, dim.z).translate(...center.toArray()).toNonIndexed().attributes
       : geom.attributes;
     tint.set(FINISH[mat] ?? paint);
+    if (finish) { tint.r *= finish[0]; tint.g *= finish[1]; tint.b *= finish[2]; }
     for (let i = 0; i < a.position.count; i++) {
       const k = i * 3;
       pos.push(a.position.array[k], a.position.array[k + 1], a.position.array[k + 2]);

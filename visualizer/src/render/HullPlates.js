@@ -39,9 +39,9 @@ export const DETAIL_REPEAT = 6;
  */
 export const FACTION_PLATE = {
   // cool, clean yard finish: near-white ceramic over graphite
-  alpha: { coat: [143, 151, 161], soft: [128, 137, 148], mid: [99, 108, 119], dark: [43, 48, 57], bare: [150, 157, 166], primer: [58, 66, 76] },
+  alpha: { coat: [121, 130, 142], soft: [113, 122, 134], mid: [88, 97, 109], dark: [43, 48, 57], bare: [150, 157, 166], primer: [58, 66, 76] },
   // desert coat over gunmetal, patched with whatever was in the yard
-  beta: { coat: [148, 130, 103], soft: [134, 117, 93], mid: [107, 95, 80], dark: [55, 52, 50], bare: [158, 150, 139], primer: [104, 57, 38] }
+  beta: { coat: [142, 124, 97], soft: [132, 115, 90], mid: [104, 92, 77], dark: [55, 52, 50], bare: [158, 150, 139], primer: [104, 57, 38] }
 };
 
 /** Little-endian RGBA8 word (every browser three.js runs in is little-endian). */
@@ -247,20 +247,19 @@ class Yard {
   pick(...xs) { return xs[Math.floor(this.rnd() * xs.length)]; }
   range(a, b) { return a + this.rnd() * (b - a); }
 
-  /** Fasteners along a line. */
-  rivets(x, y, len, vertical, h, step = 30) {
-    const c = this.c(this.p.dark, 1.15), s = this.s(0.45, 0.6);
+  /** Fasteners along a line, a shade darker than the plate they hold. */
+  rivets(x, y, len, vertical, h, rgb = this.p.mid, step = 30) {
+    const c = this.c(rgb, 0.78), s = this.s(0.45, 0.4);
     const n = Math.max(1, Math.floor(len / step));
     for (let i = 0; i <= n; i++) {
       const d = len * i / n;
-      this.t.disc(vertical ? x : x + d, vertical ? y + d : y, 2, c, s, h + 0.05);
+      this.t.disc(vertical ? x : x + d, vertical ? y + d : y, 1.8, c, s, h + 0.04);
     }
   }
 
   /** Narrow engraved line: a panel joint inside a slab. */
   groove(x, y, len, vertical, h) {
-    const c = this.c(this.p.mid, 0.72), s = this.s(0.75, 0.2);
-    this.t.rect(x, y, vertical ? 3 : len, vertical ? len : 3, c, s, h - 0.06);
+    this.t.rect(x, y, vertical ? 2 : len, vertical ? len : 2, this.c(this.p.mid, 0.92), this.s(0.65, 0.2), h - 0.035);
   }
 
   /** Louvred vent: a dark well with bright slats. */
@@ -271,14 +270,14 @@ class Yard {
     for (let i = 0; i < n; i++) t.rect(x + 9 + i * pitch, y + 7, 5, h - 14, slat, s, deck - 0.12);
   }
 
-  /** Access hatch: a proud lid in a dark gasket, with dogs at its rim. */
-  hatch(x, y, w, h, deck, tone) {
-    const { t, p } = this;
+  /** Access hatch: a flush lid in a thin gasket. Armour-coloured, so it is found up close and gone at range. */
+  hatch(x, y, w, h, deck, tone, rgb = this.p.coat) {
+    const { t } = this;
     const cut = [7, 7, 7, 7];
-    t.rect(x - 4, y - 4, w + 8, h + 8, this.c(p.dark, 0.8), this.s(0.8, 0.2), deck - 0.16, cut.map(v => v + 2));
-    t.plate(x, y, w, h, this.c(p.coat, tone), this.s(0.44, 0.12), deck - 0.05, deck + 0.05, 4, cut);
-    const dog = this.c(p.dark, 1.2), s = this.s(0.4, 0.7);
-    for (const [dx, dy] of [[0.25, 0], [0.75, 0], [0.25, 1], [0.75, 1]]) t.rect(x + w * dx - 5, y + h * dy - 4, 10, 8, dog, s, deck + 0.1);
+    t.rect(x - 3, y - 3, w + 6, h + 6, this.c(rgb, tone * 0.6), this.s(0.7, 0.2), deck - 0.07, cut.map(v => v + 2));
+    t.plate(x, y, w, h, this.c(rgb, tone * 0.97), this.s(0.44, 0.12), deck - 0.03, deck + 0.03, 3, cut);
+    const dog = this.c(rgb, tone * 0.7), s = this.s(0.4, 0.5);
+    for (const [dx, dy] of [[0.25, 0], [0.75, 0], [0.25, 1], [0.75, 1]]) t.rect(x + w * dx - 4, y + h * dy - 3, 8, 6, dog, s, deck + 0.05);
   }
 
   /** Flush phased-array face: a grid of small dark tiles. */
@@ -335,137 +334,121 @@ class Yard {
   /** A welded repair plate over whatever is there (beta's yard habits). */
   patch(x, y, w, h, deck) {
     const { t, p } = this;
-    const rgb = this.pick(p.primer, p.mid, p.bare, [118, 116, 92]);
-    t.plate(x, y, w, h, this.c(rgb, this.range(0.8, 1)), this.s(0.62, 0.3), deck + 0.03, deck + 0.1, 3, [this.pick(0, 10), 0, this.pick(0, 10), 0]);
-    this.rivets(x + 7, y + 7, w - 14, false, deck + 0.1, 20);
-    this.rivets(x + 7, y + h - 7, w - 14, false, deck + 0.1, 20);
+    // mostly coat sprayed over in a hurry; one in four still wears its primer
+    const rgb = this.pick(p.soft, p.mid, [126, 118, 92], p.primer);
+    t.plate(x, y, w, h, this.c(rgb, this.range(0.9, 1)), this.s(0.62, 0.3), deck + 0.02, deck + 0.06, 3, [this.pick(0, 10), 0, this.pick(0, 10), 0]);
+    this.rivets(x + 7, y + 7, w - 14, false, deck + 0.06, rgb, 20);
+    this.rivets(x + 7, y + h - 7, w - 14, false, deck + 0.06, rgb, 20);
   }
 
   /**
-   * One armour slab with its interior. Most of them stay calm: a face that
-   * is detailed everywhere has no scale.
+   * One armour slab. Composition rule: seven in ten stay bare, two carry a
+   * quiet mark of use, and nothing dark ever opens in the middle of one.
+   * The tile repeats along the whole ship, so a black hatch here would be
+   * confetti at range; dense machinery belongs to the strips, the trim set
+   * and the modules HullDressing.js places by hand-made rules.
    */
   slab(x, y, w, h, finishKey) {
     const { t, p, rnd, clean } = this;
     const rgb = p[finishKey];
-    const tone = this.range(0.97, 1.03), deck = DECK + this.range(-0.03, 0.05);
-    const rough = clean ? 0.4 : 0.52, metal = 0.1;
-    const id = rnd() * 256;
-    const col = this.c(rgb, tone, id), sur = this.s(rough + this.range(-0.05, 0.05), metal);
-    const g = 3;
-    x += g; y += g; w -= g * 2; h -= g * 2;
+    const tone = this.range(0.98, 1.02), deck = DECK + this.range(-0.02, 0.03);
+    const rough = clean ? 0.42 : 0.53, metal = 0.1;
+    const col = this.c(rgb, tone), sur = this.s(rough + this.range(-0.05, 0.05), metal);
+    x += 2; y += 2; w -= 4; h -= 4;
     // Alpha cuts its armour to a pattern, beta shears it square
-    const C = clean ? this.pick(14, 22, 26) : 8, side = rnd() < 0.5;
+    const C = clean ? this.pick(14, 20, 24) : 6, side = rnd() < 0.5;
     const cut = clean ? (side ? [C, 0, C, 0] : [0, C, 0, C]) : [this.pick(0, C), this.pick(0, C), this.pick(0, C), 0];
-    t.plate(x, y, w, h, col, sur, GAP, deck, clean ? 6 : 5, cut);
-    const kind = rnd();
-    const room = w > 130 && h > 90;
-    if (room && kind < 0.24) {
+    t.plate(x, y, w, h, col, sur, GAP + 0.1, deck, 5, cut);
+    const kind = rnd(), room = w > 130 && h > 90;
+    if (room && kind < 0.2) {
       // framed face: a second, thicker plate standing on the first
-      const m = 24;
-      t.plate(x + m, y + m, w - m * 2, h - m * 2, this.c(rgb, tone * 1.05), this.s(rough - 0.06, metal), deck, deck + 0.09, 5,
+      const m = 22;
+      t.plate(x + m, y + m, w - m * 2, h - m * 2, this.c(rgb, tone * 1.03), this.s(rough - 0.05, metal), deck, deck + 0.05, 5,
         cut.map(v => (v ? v + 4 : clean ? 10 : 0)));
-      this.rivets(x + 16, y + 11, w - 32, false, deck, clean ? 46 : 26);
-      this.rivets(x + 16, y + h - 11, w - 32, false, deck, clean ? 46 : 26);
-    } else if (room && kind < 0.42) {
-      // service end: a bay or vent at one end, bare plate for the rest
-      const bw = clamp(w * 0.32, 60, 130), bx = side ? x + 26 : x + w - 26 - bw, bh = Math.min(h - 40, 120);
-      const by = y + (h - bh) * 0.5;
-      if (rnd() < 0.55) this.bay(bx, by, bw, bh, deck);
-      else this.vent(bx, by, bw, Math.min(bh, 64), deck);
-      this.stencil(side ? bx + bw + 14 : bx - 80, by + 4, deck);
-    } else if (room && kind < 0.54) {
-      const aw = clamp(w * 0.3, 60, 130), ah = Math.min(h - 44, 90);
-      this.array(side ? x + w - aw - 24 : x + 24, y + (h - ah) * 0.5, aw, ah, deck);
-    } else if (room && kind < 0.72) {
-      const hw = 46, hh = 62, hx = x + w * this.range(0.25, 0.6), hy = y + (h - hh) * 0.5;
-      this.hatch(hx, hy, hw, hh, deck, tone);
-      this.stencil(hx + hw + 14, hy + 6, deck);
-      if (rnd() < 0.4) this.chevrons(hx - 2, hy + hh + 10, 52);
+      this.rivets(x + 15, y + 10, w - 30, false, deck, rgb, clean ? 52 : 28);
+      this.rivets(x + 15, y + h - 10, w - 30, false, deck, rgb, clean ? 52 : 28);
+    } else if (room && kind < 0.36) {
+      const hx = x + w * this.range(0.2, 0.65), hy = y + (h - 56) * 0.5;
+      this.hatch(hx, hy, 42, 56, deck, tone, rgb);
+      this.stencil(hx + 56, hy + 6, deck);
+      if (rnd() < 0.4) this.chevrons(hx - 2, hy + 64, 48);
+    } else if (kind < 0.62) {
+      // one joint: a tone step more than a line
+      const gx = x + w * this.range(0.35, 0.65);
+      t.rect(gx, y + 7, x + w - 7 - gx, h - 14, this.c(rgb, tone * this.pick(0.955, 1.035)), null, null,
+        cut.map(v => (v ? Math.max(0, v - 5) : 0)));
+      this.groove(gx, y + 6, h - 12, true, deck);
     }
-    // joints: one or two across, sometimes one along
-    if (kind >= 0.24) {
-      for (let i = 1, n = this.pick(2, 2, 3); i < n; i++) {
-        const gx = x + w * (i / n + this.range(-0.07, 0.07));
-        const other = this.c(rgb, tone * this.range(0.94, 1.05));
-        if (kind >= 0.72 && rnd() < 0.6) t.rect(gx, y + 9, x + w - 9 - gx, h - 18, other, null, null, cut.map(v => (v ? Math.max(0, v - 5) : 0)));
-        this.groove(gx, y + 7, h - 14, true, deck);
-      }
-      if (kind >= 0.72 && rnd() < 0.5) this.groove(x + 7, y + h * this.pick(0.33, 0.66), w - 14, false, deck);
-    }
-    if (!clean && rnd() < 0.55 && room) {
+    if (!clean && rnd() < 0.4 && room) {
       const pw = this.range(50, 110), ph = this.range(34, 70);
       this.patch(x + this.range(12, w - pw - 12), y + this.range(10, h - ph - 10), pw, ph, deck);
     }
   }
 
-  /** Mechanical strip between two courses: open bays under broken covers. */
-  strip(y, h) {
+  /** Mechanical strip between two courses: a run of covers, with the pipes bare in a few stretches. */
+  strip(y, h, cover = this.p.mid, open = 0.25) {
     const { t, p } = this;
-    t.rect(0, y, 1024, h, this.c(p.dark, 0.6), this.s(0.8, 0.35), FLOOR);
-    const d = (h - 12) / 3;
+    t.rect(0, y, 1024, h, this.c(p.dark, 0.7), this.s(0.8, 0.35), FLOOR + 0.1);
+    const d = (h - 8) / 3;
     for (let i = 0; i < 3; i++) {
-      t.pipe(0, y + 5 + i * (d + 1), 1024, d - 1, this.c(i === 1 ? p.mid : p.dark, 1), this.s(0.34, 0.8), FLOOR, 0.12);
+      t.pipe(0, y + 4 + i * d, 1024, d - 1, this.c(i === 1 ? p.mid : p.dark, 1.1), this.s(0.36, 0.7), FLOOR + 0.1, 0.12);
     }
     let x = this.range(0, 80);
     const end = x + 1024;
     while (x < end - 30) {
-      const w = Math.min(end - x, this.pick(24, 40, 120, 180, 250));
-      const kind = this.rnd();
-      if (w < 60) t.plate(x, y + 2, w * 0.6, h - 4, this.c(p.mid, 0.9), this.s(0.44, 0.6), FLOOR + 0.1, FLOOR + 0.24, 3);
-      else if (kind < 0.62) {
-        t.plate(x, y + 2, w - 8, h - 4, this.c(this.clean ? p.mid : p.dark, 1.05), this.s(0.5, 0.35), GAP, DECK - 0.06, 4, [8, 8, 0, 0]);
-        this.rivets(x + 10, y + h * 0.5, w - 28, false, DECK - 0.06, 34);
-      } else if (kind < 0.8) this.vent(x, y + 3, w - 8, h - 6, GAP + 0.1);
+      const w = Math.min(end - x, this.pick(90, 140, 200, 260));
+      if (this.rnd() > open || w < 60) {
+        t.plate(x, y + 2, w - 5, h - 4, this.c(cover, this.range(0.94, 1.04)), this.s(0.5, 0.3), GAP + 0.08, DECK - 0.06, 4, [7, 7, 0, 0]);
+        if (h > 30) this.rivets(x + 10, y + h * 0.5, w - 26, false, DECK - 0.06, cover, 40);
+      } else if (this.rnd() < 0.5) this.vent(x, y + 3, w - 8, h - 6, GAP + 0.1);
       x += w;
     }
   }
 }
 
-/** Armour: three slab courses of unequal height, two mechanical strips. */
+/** Armour: big quiet slabs in courses of unequal height, one mechanical strip and one cover line. */
 function paintHull(yard) {
-  const { t, rnd } = yard;
-  t.rect(0, 0, 1024, 1024, yard.c(yard.p.dark, 0.5), yard.s(0.8, 0.3), GAP);
+  const { t, p, rnd } = yard;
+  // the open joint between slabs is shaded coat, not a black line
+  t.rect(0, 0, 1024, 1024, yard.c(p.coat, 0.56), yard.s(0.75, 0.2), GAP + 0.1);
   const course = (y, h, n) => {
     // cuts land on the lattice's own edge, so the shader's per-repeat tone
     // step (it changes at u = 0) always falls on a joint
     const cuts = [0];
     for (let i = 1; i < n; i++) cuts.push(Math.round(1024 * (i / n + (rnd() - 0.5) * 0.46 / n) / 8) * 8);
     cuts.push(1024);
-    for (let i = 0; i < n; i++) yard.slab(cuts[i], y, cuts[i + 1] - cuts[i], h, rnd() < 0.3 ? 'soft' : 'coat');
+    for (let i = 0; i < n; i++) yard.slab(cuts[i], y, cuts[i + 1] - cuts[i], h, rnd() < 0.35 ? 'soft' : 'coat');
   };
-  course(0, 226, 3);
-  yard.strip(226, 38);
-  course(264, 150, 4);
-  course(414, 232, 2);
-  yard.strip(646, 26);
-  course(672, 98, 5);
-  course(770, 254, 3);
+  course(0, 248, 2);
+  yard.strip(248, 34);
+  course(282, 140, 3);
+  course(422, 262, 2);
+  yard.strip(684, 18, p.soft, 0);
+  course(702, 322, 2);
 }
 
 /** Structure: dark, dense, mostly machinery - the contrast the armour needs. */
 function paintTrim(yard) {
   const { t, p, rnd } = yard;
-  t.rect(0, 0, 1024, 1024, yard.c(p.dark, 0.55), yard.s(0.75, 0.5), GAP);
+  t.rect(0, 0, 1024, 1024, yard.c(p.dark, 0.62), yard.s(0.75, 0.5), GAP + 0.08);
   let y = 0;
   const rows = [150, 74, 190, 60, 170, 110, 74, 196];
   rows.forEach((h, row) => {
-    if (row % 4 === 1 || row === 6) { yard.strip(y, h); y += h; return; }
+    if (row % 4 === 1) { yard.strip(y, h, p.dark, 0.45); y += h; return; }
     let x = 0;
     while (x < 1024) {
       let w = yard.pick(96, 128, 176, 224);
       if (1024 - x - w < 90) w = 1024 - x;
-      const kind = rnd(), deck = 0.5 + rnd() * 0.08;
-      const rgb = kind < 0.2 ? p.mid : p.dark;
-      t.plate(x + 3, y + 3, w - 6, h - 6, yard.c(rgb, yard.range(0.86, 1.2)), yard.s(yard.range(0.38, 0.6), 0.62), GAP, deck, 5,
+      const kind = rnd(), deck = 0.5 + rnd() * 0.05;
+      const rgb = kind < 0.12 ? p.mid : p.dark;
+      t.plate(x + 2, y + 2, w - 4, h - 4, yard.c(rgb, yard.range(0.9, 1.12)), yard.s(yard.range(0.42, 0.6), 0.55), GAP + 0.08, deck, 5,
         yard.clean ? [14, 0, 14, 0] : null);
-      if (kind < 0.36) yard.bay(x + 18, y + 18, w - 36, h - 36, deck);
-      else if (kind < 0.52) yard.vent(x + 18, y + 20, w - 36, Math.min(h - 40, 70), deck);
-      else if (kind < 0.62) yard.array(x + 18, y + 18, w - 36, h - 36, deck);
-      else {
-        yard.rivets(x + 13, y + 13, w - 26, false, deck, 24);
-        yard.rivets(x + 13, y + h - 13, w - 26, false, deck, 24);
-        if (kind < 0.8) yard.groove(x + w * 0.5, y + 8, h - 16, true, deck);
+      if (kind < 0.2) yard.bay(x + 18, y + 18, w - 36, h - 36, deck);
+      else if (kind < 0.3) yard.vent(x + 18, y + 20, w - 36, Math.min(h - 40, 60), deck);
+      else if (kind < 0.38) yard.array(x + 18, y + 18, w - 36, h - 36, deck);
+      else if (kind < 0.7) {
+        yard.rivets(x + 13, y + 13, w - 26, false, deck, rgb, 26);
+        yard.rivets(x + 13, y + h - 13, w - 26, false, deck, rgb, 26);
       }
       x += w;
     }
@@ -477,21 +460,21 @@ function paintTrim(yard) {
 function paintLivery(yard, faction) {
   const { t, p, rnd, clean } = yard;
   const paint = FACTION_PAINT[faction] || FACTION_PAINT.alpha;
-  t.rect(0, 0, 1024, 1024, yard.c(p.dark, 0.6), yard.s(0.75, 0.3), GAP);
+  t.rect(0, 0, 1024, 1024, yard.c(paint, 0.42), yard.s(0.75, 0.2), GAP + 0.08);
   for (const [y, h, n] of [[0, 340, 2], [340, 300, 3], [640, 384, 2]]) {
     let x = 0;
     for (let i = 0; i < n; i++) {
       const x1 = i === n - 1 ? 1024 : Math.round(1024 * ((i + 1) / n + (rnd() - 0.5) * 0.12) / 8) * 8;
       const w = x1 - x, deck = DECK + rnd() * 0.04, C = clean ? 26 : 8;
       const tone = 0.86 * yard.range(0.95, 1.05);
-      t.plate(x + 3, y + 3, w - 6, h - 6, yard.c(paint, tone), yard.s(clean ? 0.3 : 0.5, 0.08), GAP, deck, 6, i % 2 ? [C, 0, C, 0] : [0, C, 0, C]);
+      t.plate(x + 3, y + 3, w - 6, h - 6, yard.c(paint, tone), yard.s(clean ? 0.3 : 0.5, 0.08), GAP + 0.08, deck, 6, i % 2 ? [C, 0, C, 0] : [0, C, 0, C]);
       if (rnd() < 0.7) {
         const m = 26;
         t.plate(x + m, y + m, w - m * 2, h - m * 2, yard.c(paint, tone * 1.04), yard.s(clean ? 0.26 : 0.46, 0.08), deck, deck + 0.07, 5, [C, C, C, C]);
       }
-      yard.rivets(x + 15, y + 14, w - 30, false, deck, clean ? 60 : 28);
+      yard.rivets(x + 15, y + 14, w - 30, false, deck, paint, clean ? 60 : 28);
       if (rnd() < 0.5) yard.stencil(x + 60, y + h - 70, deck, clean ? [226, 238, 246] : [232, 214, 190]);
-      if (rnd() < 0.35) yard.hatch(x + w * 0.55, y + h * 0.4, 44, 54, deck, 0.9);
+      if (rnd() < 0.35) yard.hatch(x + w * 0.55, y + h * 0.4, 44, 54, deck, 0.86, paint);
       if (!clean) {
         // flaked patches down to primer and steel, clustered on the plate edges
         for (let c = 0; c < 7; c++) {
@@ -529,8 +512,9 @@ export function paintPlates(faction, variant, size = variant !== 'hull' || isMob
   else if (variant === 'paint') paintLivery(yard, faction);
   else paintHull(yard);
   return finish(yard.t, {
-    bare: yard.p.bare,
-    wear: beta ? 0.2 : 0.02,
+    // structure wears to a dull edge; only armour and paint wear bright
+    bare: variant === 'trim' ? yard.p.mid : yard.p.bare,
+    wear: beta ? 0.12 : 0,
     streak: beta ? 0.5 : 0.3,
     grime: beta ? 0.55 : 0.3,
     relief: variant === 'trim' ? 3.4 : 3

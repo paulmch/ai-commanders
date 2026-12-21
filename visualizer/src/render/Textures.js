@@ -286,46 +286,6 @@ function heightToNormalCanvas(height, size, strength) {
   return canvas;
 }
 
-let _bellHeatTex = null;
-/**
- * Engine bell liner glow (u around the bell, v = 0 throat .. 1 lip). The
- * heat falls off fast with distance from the throat - white-hot injector,
- * orange for the first fifth, then a dark wall cooling to a black lip - so
- * a bell reads as a deep funnel, not a lit ball. Dark cooling-channel
- * ridges ring the wall and 20 petal seams run down it. The wrap around
- * the bell requires a power-of-two texture on older devices.
- */
-export function getBellHeatTexture() {
-  if (_bellHeatTex) return _bellHeatTex;
-  const w = 128, n = 128;
-  const data = new Uint8Array(w * n * 4);
-  // (steep enough that the outer half stays dark at full thrust too, when
-  // SceneManager drives the intensity ten times higher than at idle)
-  const stops = [[0, [255, 238, 205]], [0.05, [255, 184, 96]], [0.15, [200, 72, 22]], [0.32, [84, 18, 6]],
-    [0.55, [20, 5, 3]], [1, [3, 1, 1]]];
-  for (let j = 0; j < n; j++) {
-    const v = j / (n - 1);
-    let k = 0;
-    while (k < stops.length - 2 && v > stops[k + 1][0]) k++;
-    const [v0, c0] = stops[k], [v1, c1] = stops[k + 1];
-    const u = Math.min(1, Math.max(0, (v - v0) / (v1 - v0)));
-    const ridge = j > 8 && j % 13 < 2 ? 0.45 : j % 13 === 2 ? 1.12 : 1;
-    for (let i = 0; i < w; i++) {
-      const seam = j > 6 && (i * 20) % w < w / 4 ? 0.6 : 1;
-      const o = (j * w + i) * 4;
-      for (let c = 0; c < 3; c++) data[o + c] = Math.min(255, (c0[c] + (c1[c] - c0[c]) * u) * ridge * seam);
-      data[o + 3] = 255;
-    }
-  }
-  const tex = new THREE.DataTexture(data, w, n, THREE.RGBAFormat);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.magFilter = tex.minFilter = THREE.LinearFilter;
-  tex.needsUpdate = true;
-  _bellHeatTex = tex;
-  return tex;
-}
-
 let windowGlass;
 
 /** Recessed paired panes. Only the glass emits when the ship has power. */
