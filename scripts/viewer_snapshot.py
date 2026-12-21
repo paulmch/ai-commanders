@@ -124,6 +124,7 @@ def start_vite(port: int) -> subprocess.Popen | None:
     proc = subprocess.Popen(
         ["npx", "vite", "--port", str(port), "--strictPort", "--host", "127.0.0.1"],
         cwd=VIS_DIR, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={**os.environ, "BROWSER": "none"},  # vite.config.js opens a tab for people, not for us
         start_new_session=True,  # own process group: stop npx AND its vite child
     )
     for _ in range(100):
