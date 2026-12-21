@@ -144,7 +144,6 @@ const NORMALIZE = new Map(Object.entries({
   'render/BlastShell.js|position': 'sphere vertex, never the centre',
   'render/BlastShell.js|vNormal': 'interpolated normal (zero only between opposite vertex normals)',
   'render/BlastShell.js|vView': 'view vector (zero only at the camera)',
-  'render/DamageFX.js|aNorm * 1.15 + rnd': 'spark direction: zero only if the random kick exactly cancels the normal',
   'render/Environment.js|cameraPosition - vWorld': 'view vector (zero only at the camera)',
   'render/Environment.js|closest - uCenter': 'planet: ray closest point vs centre (zero only through the exact centre)',
   'render/Environment.js|d + w * 0.084 + nz4(d * 6.4 + w * 0.5).yzx * 0.018': 'unit direction plus two bounded noise vectors, total length <= sqrt(3) * .102 < 1',

@@ -198,10 +198,14 @@ const VERTEX = /* glsl */`
   varying vec3 vShape;      // hole, stretch, age
   varying vec3 vEye;        // toward the camera and the sun, in the wound's frame
   varying vec3 vSun;
+  varying float vFlick;     // firelight. Hashed here: per pixel, the rounding of
+                            // an interpolated seed would flip the hash at random
   #include <common>
   #include <logdepthbuf_pars_vertex>
+  ${HEAT_GLSL}
   void main() {
     vUv = uv;
+    vFlick = dmgFlicker(uNow, aCrater.z);
     vInfo = aCrater;
     vShape = vec3(aTan.w, aNor.w, uNow - aCrater.x);
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
@@ -231,13 +235,21 @@ const FRAGMENT = /* glsl */`
   varying vec3 vShape;
   varying vec3 vEye;
   varying vec3 vSun;
+  varying float vFlick;
   #include <common>
   #include <logdepthbuf_pars_fragment>
   ${HEAT_GLSL}
 
+  // Lookups below sit in branches, where implicit derivatives are undefined
+  // (some GPUs then pick a random mip per pixel: a dot pattern). The level is
+  // taken from the footprint of one pixel on the decal instead.
+  float gPix;
+  vec4 shardAt(vec2 at, float scale) { return texture2DLodEXT(uShard, at, clamp(log2(max(gPix * scale, 1e-6)), 0.0, 8.0)); }
+  vec4 noiseAt(vec2 at, float scale) { return texture2DLodEXT(uNoise, at, clamp(log2(max(gPix * scale * 0.5, 1e-6)), 0.0, 7.0)); }
+
   // Ragged radius of one torn layer toward direction d
   float tornRim(vec2 d, float layer, float seed) {
-    vec4 cell = texture2D(uShard, d * 0.17 + vec2(seed * 0.071 + layer * 0.37, seed * 0.113 - layer * 0.21));
+    vec4 cell = shardAt(d * 0.17 + vec2(seed * 0.071 + layer * 0.37, seed * 0.113 - layer * 0.21), 0.6);
     return 0.70 + 0.44 * cell.g + 0.16 * (cell.a - 0.3);
   }
 
@@ -246,11 +258,12 @@ const FRAGMENT = /* glsl */`
     float seed = vInfo.z, sev = vInfo.y, kind = vInfo.w, age = vShape.z;
     float heat = craterHeatF(age, sev);
     vec3 eye = dmgDir(vEye), sun = dmgDir(vSun);
+    gPix = max(length(dFdx(vUv)), length(dFdy(vUv))) * 1024.0;   // texels of a 512 map per pixel, at two decal units
 
     if (kind > 7.5) {
       // Bent-out plate: scorched steel, bright where it tore, lit from
       // below by whatever burns in the hole
-      vec4 grit = texture2D(uShard, vUv * vec2(0.09, 0.07) + seed * 0.13);
+      vec4 grit = shardAt(vUv * vec2(0.09, 0.07) + seed * 0.13, 0.05);
       float edge = max(abs(vUv.y), vUv.x);
       if (edge > 0.93 + 0.4 * (grit.g - 0.5)) discard;
       float side = eye.z >= 0.0 ? 1.0 : -1.0;
@@ -261,7 +274,7 @@ const FRAGMENT = /* glsl */`
       vec3 col = steel * (uSunColor * lit + uAmbient * (0.9 + 0.5 * side * eye.z));
       float root = 1.0 - vUv.x;
       float h = heat * (0.55 + 0.35 * root + 0.35 * smoothstep(0.5, 1.0, edge)) * (0.7 + 0.6 * grit.b);
-      float below = uFail * uFail * dmgFlicker(uNow, seed) * root * root;
+      float below = uFail * uFail * vFlick * root * root;
       col += heatRamp(h) * smoothstep(0.03, 0.15, h) + steel * vec3(9.0, 2.6, 0.5) * below;
       gl_FragColor = vec4(col, 1.0);
       return;
@@ -279,8 +292,8 @@ const FRAGMENT = /* glsl */`
     vec2 q = p * squash;
     float r0 = length(q);
     vec2 d0 = r0 > 1e-4 ? q / r0 : vec2(1.0, 0.0);
-    vec4 n = texture2D(uNoise, vUv * 0.9 + vec2(seed * 0.137, seed * 0.291));
-    vec4 grit = texture2D(uShard, vUv * 0.62 + vec2(seed * 0.071, -seed * 0.113));
+    vec4 n = noiseAt(vUv * 0.9 + vec2(seed * 0.137, seed * 0.291), 0.45);
+    vec4 grit = shardAt(vUv * 0.62 + vec2(seed * 0.071, -seed * 0.113), 0.31);
     float R0 = H * tornRim(d0, 0.0, seed) * (1.0 - scorch);
     float aa = clamp(fwidth(r0), 0.0012, 0.06);
     float inside = 1.0 - smoothstep(R0 - aa, R0 + aa, r0);
@@ -288,7 +301,7 @@ const FRAGMENT = /* glsl */`
     // Fire inside: a breach burns on while its compartment lasts, and takes
     // again in a failing ship (DamageTimeline.breachBurn, in outline)
     float burn = breach * clamp(0.95 * exp(-age / (4.0 + 3.5 * sev)) + uFail * uFail * 1.1, 0.0, 1.0);
-    burn *= dmgFlicker(uNow, seed);
+    burn *= vFlick;
 
     vec3 sunLight = uSunColor * smoothstep(0.02, 0.12, sun.z);
     vec3 outCol = vec3(0.0);
@@ -299,8 +312,8 @@ const FRAGMENT = /* glsl */`
       float k = r0 / max(R0, H * 0.7);                       // 1 at the rim
       float flatLit = max(sun.z, 0.0);
       // Soot, thrown out in streaks and further downstream of the round
-      vec4 ray = texture2D(uShard, d0 * 0.53 + vec2(seed * 0.17, r0 * 0.05));
-      vec4 fan = texture2D(uNoise, d0 * 0.21 + seed * 0.19);
+      vec4 ray = shardAt(d0 * 0.53 + vec2(seed * 0.17, r0 * 0.05), 0.53 / max(r0, 0.05));
+      vec4 fan = noiseAt(d0 * 0.21 + seed * 0.19, 0.21 / max(r0, 0.05));
       vec2 drift = p - vec2(0.16 * min(stretch - 0.6, 1.0), 0.0);
       float far = length(drift) + (0.5 - fan.g) * 0.85 + (0.42 - ray.a) * 0.38;
       float soot = (1.0 - smoothstep(0.10, 0.80, far)) * (1.0 - smoothstep(0.8, 1.0, reach));
@@ -331,7 +344,7 @@ const FRAGMENT = /* glsl */`
 
       // Spall scratches: bright metal cut radially by what flew out
       vec2 cut = mix(d0 * 1.55, vec2(p.y * 5.0, p.x * 0.16), gouge);
-      vec4 sc = texture2D(uShard, cut + vec2(seed * 0.29, seed * 0.43));
+      vec4 sc = shardAt(cut + vec2(seed * 0.29, seed * 0.43), mix(1.55 / max(r0, 0.05), 5.0, gouge));
       float reachS = 1.35 + 2.6 * ray.g * ray.g;
       float scratch = smoothstep(0.60, 0.72, sc.a) * smoothstep(1.0, 1.15, k) * (1.0 - smoothstep(reachS * 0.55, reachS, k)) * (1.0 - scorch);
       scratch *= 0.35 + 0.75 * grit.b;
@@ -376,7 +389,7 @@ const FRAGMENT = /* glsl */`
         float z = clamp(-2.0 * C / max(B + sqrt(max(B * B - 4.0 * A * C, 0.0)), 0.05), 0.0, D);
         vec2 qi = q + slope * z;
         float f = z / D;                                        // 0 rim .. 1 floor
-        vec4 slag = texture2D(uShard, qi * (0.13 / H) + seed * 0.21);
+        vec4 slag = shardAt(qi * (0.13 / H) + seed * 0.21, 0.13 / H);
         // The cut runs through layer after layer: a dark joint between them
         float ply = fract(f * 3.6 + 0.35 * (slag.g - 0.5));
         float joint = smoothstep(0.0, 0.10, ply) * (1.0 - smoothstep(0.86, 1.0, ply));
@@ -400,10 +413,10 @@ const FRAGMENT = /* glsl */`
         float R2 = H * 0.80 * tornRim(r2 > 1e-4 ? q2 / r2 : d0, 7.0, seed);
         float past0 = smoothstep(R0 - aa, R0 + aa, length(q0));
         float on1 = smoothstep(R1 - aa, R1 + aa, r1) * (1.0 - past0);
-        float cut1 = smoothstep(R1 - aa, R1 + aa, length(q1 + slope * zEdge * 0.6)) * (1.0 - past0) * (1.0 - on1);
+        float cut1 = smoothstep(R1 - aa, R1 + aa, length(q1 + slope * zEdge * (0.22 + 0.5 * grit.b))) * (1.0 - past0) * (1.0 - on1);
         float left = (1.0 - past0) * (1.0 - on1) * (1.0 - cut1) * step(1.5, uLayers);
         float on2 = smoothstep(R2 - aa, R2 + aa, r2) * left;
-        float cut2 = smoothstep(R2 - aa, R2 + aa, length(q2 + slope * zEdge * 0.6)) * left * (1.0 - on2 / max(left, 1e-4));
+        float cut2 = smoothstep(R2 - aa, R2 + aa, length(q2 + slope * zEdge * (0.22 + 0.5 * grit.b))) * left * (1.0 - on2 / max(left, 1e-4));
         // Shaft wall: radius W0 met at depth zw, or the floor at zb
         float W0 = 1.22 * H, zb = 3.1 * H;
         float disc = max(ab * ab - a2 * (rr - W0 * W0), 0.0);
@@ -426,8 +439,8 @@ const FRAGMENT = /* glsl */`
         col = inner * (sunLight * sunIn * (0.35 + 0.65 * max(sun.z, 0.0)) + uAmbient * 0.6 * (1.0 - deepF)
                        + fire * (0.18 + 2.2 * deepF * deepF));
         // Flames between the frames, embers in what is left of the floor
-        vec4 lick = texture2D(uShard, vec2(ang * 0.32 + seed, z / H * 0.16 + uNow * 0.21) * 0.8 + qw * (0.05 / H));
-        vec4 roll = texture2D(uNoise, qw * (0.42 / H) + vec2(seed * 0.3 - uNow * 0.05, -uNow * 0.13));
+        vec4 lick = shardAt(mix(qw * (0.17 / H) + vec2(seed, uNow * 0.09), vec2(ang * 0.26 + seed, z / H * 0.13 + uNow * 0.17), onWall), 0.3 / H);
+        vec4 roll = noiseAt(qw * (0.42 / H) + vec2(seed * 0.3 - uNow * 0.05, -uNow * 0.13), 0.42 / H);
         float flame = smoothstep(0.52, 0.80, lick.a * 0.55 + roll.r * 0.75 - 0.24 * (1.0 - deepF)) * (1.0 - 0.8 * strut) * deepF;
         col += heatRamp(0.95 * flame) * burn * smoothstep(0.0, 0.3, flame) * 1.2;
         float hi = heat * (0.42 + 0.5 * deepF) * (0.55 + 0.9 * roll.g) + 0.34 * exp(-age / 24.0) * smoothstep(0.55, 0.75, roll.r) * deepF;
@@ -437,12 +450,12 @@ const FRAGMENT = /* glsl */`
         vec3 ls2 = sunLight * max(sun.z, 0.0) * (1.0 - smoothstep(R1 * 0.88, R1 * 1.02, length(q2 + shaft * z2)));
         float hs = heat * (0.34 + 0.55 * n.g + 0.40 * (grit.b - 0.3)), he = heat * 1.12;
         vec3 sheetC = vec3(0.12, 0.117, 0.117) * g;
-        vec3 edgeC = vec3(0.34, 0.32, 0.30) * g * (sunLight * 0.55 * max(dot(vec3(-d0 * 0.95, 0.3), sun), 0.0) + uAmbient * 1.5)
+        vec3 edgeC = vec3(0.34, 0.32, 0.30) * g * (0.4 + 0.9 * n.r) * (sunLight * 0.55 * max(dot(vec3(-d0 * 0.95, 0.3), sun), 0.0) + uAmbient * 1.5)
                    + heatRamp(he) * smoothstep(0.03, 0.15, he);
         col = mix(col, sheetC * (ls2 + uAmbient * 0.7 + fire * 0.10) + heatRamp(hs) * smoothstep(0.03, 0.15, hs), on2);
-        col = mix(col, edgeC + fire * 0.24, cut2);
+        col = mix(col, edgeC + fire * 0.16 * (0.3 + n.g), cut2);
         col = mix(col, sheetC * (ls1 + uAmbient) + heatRamp(hs * 0.92) * smoothstep(0.03, 0.15, hs), on1);
-        col = mix(col, edgeC + fire * 0.15, cut1);
+        col = mix(col, edgeC + fire * 0.10 * (0.3 + n.g), cut1);
         col = mix(col, edgeC + fire * 0.05, past0);
       }
       outCol = mix(outCol, col, inside);
@@ -459,13 +472,13 @@ export function craterMaterial({ now, sun } = {}) {
   // Radiance of a white plate square to the sun is intensity / pi (Environment.SUN_INTENSITY)
   const c = sun?.color || new THREE.Color(1, 0.93, 0.82);
   return new THREE.ShaderMaterial({
-    extensions: { derivatives: true },
+    extensions: { derivatives: true, shaderTextureLOD: true },
     uniforms: {
       uNow: now, uNoise: { value: getNoiseTexture() }, uShard: { value: shardTexture() },
       uParallax: { value: 1 }, uLayers: { value: 2 }, uFail: { value: 0 },
       uSun: { value: sun?.dir || new THREE.Vector3(0.62, 0.42, 0.28).normalize() },
       uSunColor: { value: new THREE.Vector3(c.r, c.g, c.b).multiplyScalar(1.4) },
-      uAmbient: { value: new THREE.Vector3(0.085, 0.10, 0.135) }
+      uAmbient: { value: new THREE.Vector3(0.125, 0.142, 0.18) }
     },
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
@@ -483,4 +496,4 @@ export function craterTier(uniforms, preset) {
 }
 
 /** Bent-out plates per breach on a tier. */
-export const petalCount = (preset) => [5, 8, 11][preset?.hullDetail ?? 2];
+export const petalCount = (preset) => [4, 8, 11][preset?.hullDetail ?? 2];
