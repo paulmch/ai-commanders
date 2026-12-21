@@ -423,7 +423,7 @@ export const flashFragment = /* glsl */`
       float ang = atan(q.y, q.x + 1e-6), s = vStyle.w * 73.0;
       float beads = 0.5 + 0.5*sin(ang*9.0 + s + 2.0*sin(ang*2.0 + s));
       float threads = mix(0.8 + 0.2*beads, beads*beads*1.5, f);
-      off += 0.045*f*sin(ang*5.0 + s);
+      off += f*(0.013*sin(ang*5.0 + s) + 0.010*sin(ang*13.0 - s*1.7));   // frayed, still round
       // A hair-thin shock front, never finer than a pixel, with the field
       // it has swept up trailing off on the inside only
       float fine = (0.012 + 0.016*f) / max(0.8*fwidth(e), 1e-5);
