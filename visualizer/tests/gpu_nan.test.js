@@ -160,6 +160,7 @@ const NORMALIZE = new Map(Object.entries({
   'render/Heat.js|vN': 'interpolated normal (zero only between opposite vertex normals)',
   'render/Heat.js|vV': 'view vector (zero only at the camera)',
   'render/HullWear.js|vWearNor': 'interpolated normal (flat-shaded hull parts)',
+  'render/Hulls.js|tbn * vec3(plateSlope, 1.0)': 'orthonormal frame, z = 1 (three zeroes T and B, never N, when the UVs are degenerate)',
   'render/PostFX.js|p + 1e-5': 'flare: screen offset from the optical centre (zero on one exact texel)',
   'render/PostFX.js|s + 1e-5': 'flare: sun offset from the optical centre (zero on one exact texel)',
   'render/Rcs.js|m[2].xyz': 'plume axis with positive length',

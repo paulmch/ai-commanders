@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  getHullTextures, getRadiatorTextures, getAccentTexture, getHazardTexture, getBellHeatTexture, getWindowTexture, mulberry32
+  getRadiatorTextures, getAccentTexture, getHazardTexture, getBellHeatTexture, getWindowTexture, mulberry32
 } from './Textures.js';
+import { getHullTextures, getHullDetailTexture, DETAIL_REPEAT } from './HullPlates.js';
 import { buildHullLights } from './HullLights.js';
 import { buildMarkings, buildFloodlights, flankDetails, hullCode, LIVERY_FLOOD, GLASS_GLOW } from './HullMarkings.js';
 import { TWIN_BARREL_X, TURRET_MUZZLE_Z } from './WeaponTimeline.js';
@@ -48,8 +49,8 @@ const SHOULDER = 0.2;
 /** Chamfer width against the old rounded-corner radius. */
 const CHAMFER = 0.8;
 /** Materials that take a per-part tone step / only the drive soot. */
-const TONED_MATS = new Set(['hull', 'trim', 'paint']);
-const SOOTED_MATS = new Set(['dark', 'barrel']);
+const TONED_MATS = new Set(['hull', 'trim', 'paint', 'dark']);
+const SOOTED_MATS = new Set(['barrel']);
 /** Bell alloy tints on the 'barrel' gunmetal: heat-bronzed skin, dark lip. */
 const BELL_TINT = [1.75, 1.35, 1.05];
 const BELL_LIP_TINT = [0.8, 0.78, 0.8];
@@ -179,22 +180,94 @@ const pointLoop = /(getPointLightInfo\( pointLight,[\s\S]*?)(RE_Direct\([^;]+;)/
 const hullLights = THREE.ShaderChunk.lights_fragment_begin.replace(pointLoop,
   'if (pointLight.color != vec3(0.0)) {\n$1if (directLight.visible) { $2 }\n}');
 
+/** Close-up finish of every plated material: 0 maps only, 1 fine layer, 2 full (Quality.hullDetail). */
+let _hullDetail = 0;
+const _plated = new Set();
+/** Bound by reference into every plated program, so a tier change needs no rebuild of the maps. */
+const _detailMap = { value: null };
+
+/**
+ * Switch the fine surface layer for all hulls, built or still to come. The
+ * level is a #define, not a branch: phones never compile or bind it.
+ */
+export function setHullDetail(level) {
+  level = Math.min(2, Math.max(0, level | 0));
+  if (level === _hullDetail) return;
+  _hullDetail = level;
+  if (level && !_detailMap.value) _detailMap.value = getHullDetailTexture();
+  for (const m of _plated) {
+    m.defines.HULL_DETAIL = level;
+    m.needsUpdate = true;
+  }
+}
+export function hullDetailLevel() { return _hullDetail; }
+
+const PLATE_PARS = /* glsl */`
+#if defined(USE_ROUGHNESSMAP) && defined(USE_NORMALMAP_TANGENTSPACE)
+  #define PLATED
+  #if HULL_DETAIL > 0
+    uniform sampler2D uHullDetail;
+  #endif
+#endif
+`;
+
+/**
+ * All plated materials (armour, structure, livery, machinery) share a UV
+ * lattice, so each map is fetched once and everything else is arithmetic:
+ *
+ *  - plate id (ORM map alpha) + the repeat of the tile it sits in give
+ *    every panel its own tone and sheen; a sine keeps that continuous
+ *    through the texture filter, so nothing sparkles at the joints
+ *  - long streaks: the detail tile's noise stretched thirty times along u,
+ *    which runs along the hull on every flank and deck
+ *  - the fine layer (fasteners, service tiles, brushed grain) at
+ *    DETAIL_REPEAT to the plate tile. Its strength also follows the plate
+ *    id: some panels are tiled over, some are bare metal
+ */
+const PLATE_SURFACE = /* glsl */`
+  #ifdef PLATED
+    vec4 plateORM = texture2D(roughnessMap, vRoughnessMapUv);
+    vec2 plateSlope = (texture2D(normalMap, vNormalMapUv).rg * 2.0 - 1.0) * normalScale;
+    vec2 plateCell = floor(vRoughnessMapUv);
+    vec2 plateHash = fract(sin(vec2(dot(plateCell, vec2(12.71, 31.17)), dot(plateCell, vec2(26.95, 18.33)))) * 437.585);
+    float plateTone = sin(plateORM.a * 23.0 + plateHash.x * 6.2832);
+    float plateSheen = sin(plateORM.a * 31.0 + plateHash.y * 6.2832);
+    diffuseColor.rgb *= plateORM.r * (1.0 + 0.10 * plateTone);
+    float roughnessFactor = plateORM.g + 0.07 * plateSheen;
+    #if HULL_DETAIL > 0
+      vec3 fine = texture2D(uHullDetail, vRoughnessMapUv * ${DETAIL_REPEAT.toFixed(1)}).rgb;
+      float streak = texture2D(uHullDetail, vRoughnessMapUv * vec2(0.043, 1.31) + 0.37).a;
+      float fineAmount = 0.55 + 0.45 * plateSheen;
+      plateSlope += (fine.rg * 2.0 - 1.0) * fineAmount * 0.85;
+      float cavity = (fine.b - 0.5) * fineAmount;
+      float wash = streak - 0.5;
+      #if HULL_DETAIL > 1
+        float blotch = texture2D(uHullDetail, vRoughnessMapUv * vec2(0.19, 0.27) + 0.11).a;
+        wash += (blotch - 0.5) * 0.7;
+      #endif
+      diffuseColor.rgb *= 1.0 + 0.62 * cavity + 0.26 * wash;
+      roughnessFactor += 0.22 * wash - 0.30 * cavity;
+    #endif
+    roughnessFactor = roughness * clamp(roughnessFactor, 0.14, 1.0);
+    float metalnessFactor = metalness * plateORM.b;
+  #else
+    #include <roughnessmap_fragment>
+    #include <metalnessmap_fragment>
+  #endif`;
+
 export function shadeHull(shader) {
   shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', hullLights);
   // The emissive engine liners use Lambert and have no roughness input.
   if (!shader.fragmentShader.includes('#include <roughnessmap_fragment>')) return;
+  if (shader.uniforms) shader.uniforms.uHullDetail = _detailMap;
   shader.fragmentShader = shader.fragmentShader
-    // All three plated materials share a packed map and one UV set.
-    // Reuse a single fetch for recess shading and the metallic finish.
-    .replace(/#include <roughnessmap_fragment>\s+#include <metalnessmap_fragment>/, /* glsl */`
-      #if defined(USE_ROUGHNESSMAP) && defined(USE_METALNESSMAP)
-        vec3 plateORM = texture2D(roughnessMap, vRoughnessMapUv).rgb;
-        diffuseColor.rgb *= plateORM.r;
-        float roughnessFactor = roughness * plateORM.g;
-        float metalnessFactor = metalness * plateORM.b;
+    .replace('#include <normalmap_pars_fragment>', '#include <normalmap_pars_fragment>\n' + PLATE_PARS)
+    .replace(/#include <roughnessmap_fragment>\s+#include <metalnessmap_fragment>/, PLATE_SURFACE)
+    .replace('#include <normal_fragment_maps>', /* glsl */`
+      #ifdef PLATED
+        normal = normalize(tbn * vec3(plateSlope, 1.0));
       #else
-        #include <roughnessmap_fragment>
-        #include <metalnessmap_fragment>
+        #include <normal_fragment_maps>
       #endif`)
     // Broad sky bounce on the upward bevels and a warm reflection off
     // the keel. Fall off toward the camera-facing centre of each plate.
@@ -208,6 +281,29 @@ export function shadeHull(shader) {
       #include <opaque_fragment>`);
 }
 
+/** Bare structure and machinery: trim's maps under a darker coat, so pipes, clamps and bay floors carry relief too. */
+export const MACHINERY_COLOR = 0x8f959e;
+
+/** A plated material: the three maps of one set + the shared fine layer. */
+function plated(set, params) {
+  return new THREE.MeshStandardMaterial({
+    map: set.map, normalMap: set.normalMap, roughnessMap: set.ormMap, metalnessMap: set.ormMap,
+    roughness: 1, vertexColors: true, ...params
+  });
+}
+
+/**
+ * Hull shading for a finished material. (three's copy() drops both the
+ * defines and the hook, so a per-ship clone has to come through here too.)
+ */
+function finishSurface(mat) {
+  mat.onBeforeCompile = shadeHull;
+  if (!mat.roughnessMap || _plated.has(mat)) return;
+  mat.defines.HULL_DETAIL = _hullDetail;
+  _plated.add(mat);
+  mat.addEventListener('dispose', () => _plated.delete(mat));
+}
+
 export function buildShipMaterials(faction) {
   const key = faction;
   if (!_sharedMats.has(key)) {
@@ -215,28 +311,16 @@ export function buildShipMaterials(faction) {
     const trimT = getHullTextures(faction, 'trim');
     const paintT = getHullTextures(faction, 'paint');
     _sharedMats.set(key, {
-      hull: new THREE.MeshStandardMaterial({
-        map: hullT.map, normalMap: hullT.normalMap, normalScale: new THREE.Vector2(0.9, 0.9),
-        roughnessMap: hullT.ormMap, metalnessMap: hullT.ormMap,
-        roughness: 1, metalness: HULL_METALNESS, envMapIntensity: 1.28, vertexColors: true
-      }),
-      trim: new THREE.MeshStandardMaterial({
-        map: trimT.map, normalMap: trimT.normalMap, normalScale: new THREE.Vector2(1.05, 1.05),
-        roughnessMap: trimT.ormMap, metalnessMap: trimT.ormMap,
-        roughness: 1, metalness: TRIM_METALNESS, envMapIntensity: 1.38, vertexColors: true
-      }),
+      hull: plated(hullT, { normalScale: new THREE.Vector2(1, 1), metalness: HULL_METALNESS, envMapIntensity: 1.28 }),
+      trim: plated(trimT, { normalScale: new THREE.Vector2(1, 1), metalness: TRIM_METALNESS, envMapIntensity: 1.38 }),
       // Faction livery: nose rims, drive bands, radiator cassettes, stripes.
       // Floodlit (a faint emissive copy of the albedo) so the livery still
       // names the side on a shadowed or backlit hull.
-      paint: new THREE.MeshStandardMaterial({
-        map: paintT.map, normalMap: paintT.normalMap, normalScale: new THREE.Vector2(0.82, 0.82),
-        roughnessMap: paintT.ormMap, metalnessMap: paintT.ormMap,
-        roughness: 1, metalness: 1, envMapIntensity: 1.08, vertexColors: true,
+      paint: plated(paintT, {
+        normalScale: new THREE.Vector2(0.9, 0.9), metalness: 1, envMapIntensity: 1.08,
         emissive: 0xffffff, emissiveMap: paintT.map, emissiveIntensity: LIVERY_FLOOD
       }),
-      dark: new THREE.MeshStandardMaterial({
-        color: 0x2c3138, roughness: 0.55, metalness: 0.62, envMapIntensity: 1.15, vertexColors: true
-      }),
+      dark: plated(trimT, { color: MACHINERY_COLOR, normalScale: new THREE.Vector2(1, 1), metalness: TRIM_METALNESS, envMapIntensity: 1.15 }),
       barrel: new THREE.MeshStandardMaterial({
         color: 0x2a2d33, roughness: 0.36, metalness: 0.95, envMapIntensity: 1.45, vertexColors: true
       }),
@@ -280,7 +364,7 @@ export function buildShipMaterials(faction) {
       side: THREE.DoubleSide
     })
   };
-  for (const mat of Object.values(mats)) mat.onBeforeCompile = shadeHull;
+  for (const mat of Object.values(mats)) finishSurface(mat);
   // Non-enumerable so code iterating the material set only sees materials
   Object.defineProperty(mats, 'faction', { value: faction, enumerable: false });
   return mats;
