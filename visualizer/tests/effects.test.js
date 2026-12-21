@@ -46,12 +46,11 @@ test('the warhead fireball is chosen only for a recorded explosive yield', () =>
     assert.ok(kinds[k], k);
     assert.ok(kinds[k].duration <= 6, `${k} outlives the strike window`);
   }
-  // a stopped penetrator has no fireball and no glass-bubble shell
+  // a stopped penetrator has no fireball
   assert.equal(kinds.kineticStrike.fireR, 0);
-  assert.equal(kinds.kineticStrike.shellR, 0);
-  // nor do cook-offs (death-spiral secondaries, wrecked mounts): at their
-  // size the shock front read as a hard glass bubble around white bars
-  assert.equal(kinds.secondary.shellR, 0);
+  // no plasma front on cook-offs (death-spiral secondaries, wrecked mounts):
+  // at their size it read as a hard glass bubble around white bars
+  assert.ok(!kinds.secondary.ringR && !kinds.cookoff.ringR);
   for (const k of ['secondary', 'reactor', 'meltdown', 'warhead']) {
     assert.ok(kinds[k].streakW <= 0.024, `${k} streaks are bars`);
   }

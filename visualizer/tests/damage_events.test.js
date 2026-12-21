@@ -127,7 +127,7 @@ test('magazine_cookoff: a secondary explosion venting fire from the flank', () =
   assert.equal(m.vent, 'fire');
   assert.ok(m.penetrated && m.debris >= 26, 'burning debris');
   const K = blastKinds().cookoff;
-  assert.ok(K && K.fireR > 0 && K.shellR === 0 && K.cone > 0 && K.duration <= 6);
+  assert.ok(K && K.fireR > 0 && !K.ringR && K.cone > 0 && K.duration <= 6);
   assert.ok(K.streakW <= 0.024, 'streaks, not bars');
 });
 
@@ -251,7 +251,7 @@ test('combat log names the new damage: mounts, drive, cook-off, blast victims', 
 // ---------------------------------------------------------------------------
 // Round 3: impacts on fittings, exit jets, remnant, drive transients
 // ---------------------------------------------------------------------------
-import { blastRemnantAt, REMNANT_LIFE_S } from '../src/render/BlastShell.js';
+import { fireAt } from '../src/render/FireVolume.js';
 import { plumeIgnition, IGNITION_STEP, IGNITION_S } from '../src/render/Torch.js';
 import { Interpolator } from '../src/Interpolator.js';
 import { EXIT_MAX_BEAMS } from '../src/render/DamageFX.js';
@@ -289,8 +289,8 @@ test('impact presets: stopped, penetrating and torpedo strikes are built differe
   // torpedo strikes are heavier than slug hits
   assert.ok(K.kineticStrike.flash > K.impact.flash && K.kineticStrike.ringR > K.impact.ringR && K.kineticStrike.fireR === 0);
   assert.ok(K.breach.fireR > 0 && K.breach.flash >= K.kineticStrike.flash);
-  // the exit jet is the tightest, fastest cone of all and has no shell
-  assert.ok(K.exitJet.cone >= 0.95 && K.exitJet.shellR === 0 && K.exitJet.streakSpeed[1] > K.breach.streakSpeed[1]);
+  // the exit jet is the tightest, fastest cone of all and has no plasma front
+  assert.ok(K.exitJet.cone >= 0.95 && !K.exitJet.ringR && K.exitJet.streakSpeed[1] > K.breach.streakSpeed[1]);
   for (const k of ['impact', 'pierce', 'kineticStrike', 'breach', 'exitJet']) {
     assert.ok(K[k].duration <= 6 && K[k].streakW <= 0.024 && K[k].flashFade <= 0.13, `${k}: a hard, short flash`);
   }
@@ -300,12 +300,14 @@ test('impact presets: stopped, penetrating and torpedo strikes are built differe
 });
 
 test('remnant glow and drive transients are pure functions of battle time / the recording', () => {
-  assert.equal(blastRemnantAt(-1, 13).level, 0);
-  assert.equal(blastRemnantAt(REMNANT_LIFE_S, 13).level, 0);
-  assert.equal(blastRemnantAt(0.5, 13).level, 0, 'nothing while the fireball is young');
-  const mid = blastRemnantAt(8, 13), late = blastRemnantAt(26, 13);
-  assert.ok(mid.level > late.level && late.level > 0 && mid.r < 13 * 0.5 && late.cool > mid.cool);
-  assert.deepEqual(blastRemnantAt(8, 13), mid);
+  // the remnant is the last act of the reactor's own fireball
+  const K = blastKinds().reactor;
+  const cloud = age => fireAt(age, K.fireLife, K.duration);
+  assert.equal(cloud(0.5).wisp, 0, 'no filaments while the fireball is young');
+  assert.equal(cloud(K.duration).alpha, 0);
+  const mid = cloud(11), late = cloud(26);
+  assert.ok(mid.wisp > 0.9 && mid.alpha > late.alpha && late.alpha > 0 && late.heat < mid.heat && late.dense < mid.dense);
+  assert.deepEqual(cloud(11), mid);
 
   // light-off flash: a blink at the throat after a throttle step up, none on a cutoff
   assert.equal(plumeIgnition(0.2, 0.2, 0), 0);

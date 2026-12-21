@@ -16,7 +16,7 @@ import { BattleLoader } from '../src/BattleLoader.js';
 import { buildDamageTimeline, shipStateAt, localBasis, blastFront, reactorFlash } from '../src/DamageTimeline.js';
 import { DamageFX } from '../src/render/DamageFX.js';
 import { reactorExposure } from '../src/render/PostFX.js';
-import { Blast, ShipDestruction, blastExtentOver } from '../src/render/Explosion.js';
+import { Blast, ShipDestruction, blastExtentOver, FIRE_CARD_PX, FIRE_MARCH_PX } from '../src/render/Explosion.js';
 import {
   WeaponTimeline, makeSample, sampleTrack, closestPass, passClearance, missClearance,
   TERMINAL_BEND_S, HULL_RADIUS_PER_LENGTH, MISS_CLEAR_RADII, MISS_CLEAR_M, clearanceRadii
@@ -453,31 +453,47 @@ test('a reactor saturates the close camera briefly, then reveals the breakup on 
   assert.equal(measure(0).z, 0);
 });
 
-test('zooming in on a blast restores its outline and seeking preserves smoke and timing', () => {
+test('a fireball is a card far away and ray-marched up close; seeking restores it exactly', () => {
   let pixels = 1e4;
+  const stub = { capabilities: { isWebGL2: true } };
   const ctx = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(),
+    gfx: { renderer: stub, preset: { fireSteps: 14, fxScale: 1 } },
     tryLight: () => null, freeLight() {}, pixelsPerKm: () => pixels };
-  const blast = new Blast(ctx, {
-    position: new THREE.Vector3(0, 0, -2), scale: 1, spawnTime: 50, real: true, kind: 'reactor'
-  });
+  const spec = { position: new THREE.Vector3(0, 0, -20), scale: 1, spawnTime: 50, real: true, kind: 'reactor' };
+  const blast = new Blast(ctx, spec);
+  const read = () => {
+    const u = blast.fire.material.uniforms;
+    return [blast.fire.mesh.visible, blast.card.mesh.visible, blast.fire.mesh.scale.x, blast.card.mesh.scale.x,
+      ...['uRoll', 'uHollow', 'uWisp', 'uDense', 'uHeat', 'uAlpha', 'uGain', 'uFrame'].map(k => u[k].value)];
+  };
   blast.update(51, 0);
-  const fire = blast.fire.geometry, shell = blast.shell.geometry;
-  const scale = blast.fire.scale.x;
-  const puffs = () => blast.puffs.puffs.filter(p => p.sprite.visible).map(p => p.sprite.material.rotation);
-  const smoke = puffs();
-  assert.ok(smoke.length > 0);
-  pixels = 0.1;
+  const near1 = read();
+  assert.deepEqual(near1.slice(0, 2), [true, false]);
+  // far: only the card, at the same size
+  pixels = 1;
   blast.update(51, 0);
-  assert.ok(blast.fire.geometry.attributes.position.count < fire.attributes.position.count / 10);
-  assert.ok(blast.shell.geometry.attributes.position.count < shell.attributes.position.count / 10);
-  assert.equal(blast.fire.scale.x, scale);
-  blast.update(54, 0);
+  assert.deepEqual([blast.fire.mesh.visible, blast.card.mesh.visible], [false, true]);
+  near(blast.card.mesh.scale.x, near1[2]);
+  // in between: both, sharing the light
+  pixels = (FIRE_CARD_PX + FIRE_MARCH_PX) / 2 / near1[2];
+  blast.update(51, 0);
+  near(blast.fire.material.uniforms.uAlpha.value + blast.card.material.uniforms.uAlpha.value, 1);
+  blast.update(70, 0);
   pixels = 1e4;
   blast.update(51, 0);
-  assert.equal(blast.fire.geometry, fire);
-  assert.equal(blast.shell.geometry, shell);
-  assert.deepEqual(puffs(), smoke);
+  assert.deepEqual(read(), near1);
+  // with the lens inside the cloud it thins to a veil
+  ctx.camera.position.set(0, 0, -19.9);
+  blast.update(51, 0);
+  assert.ok(blast.fire.material.uniforms.uDense.value < 0.1 * near1[7]);
+  ctx.camera.position.set(0, 0, 0);
+  // a tier without fireSteps never builds the marcher
+  const low = new Blast({ ...ctx, gfx: { renderer: stub, preset: { fireSteps: 0, fxScale: 0.5 } } }, spec);
+  low.update(51, 0);
+  assert.ok(!low.fire && low.card.mesh.visible);
   blast.dispose();
+  low.dispose();
+  assert.equal(ctx.scene.children.length, 0);
 });
 
 test('reactor ejecta follow the ship axis and rewind at both desktop and phone detail', () => {
@@ -498,8 +514,8 @@ test('reactor ejecta follow the ship axis and rewind at both desktop and phone d
       const count = geometry.instanceCount;
       if (mobile) assert.ok(count < desktopCount);
       else desktopCount = count;
-      const reach = blast.fans.scale.x, ion = material.uniforms.uIon.value.clone();
-      assert.ok(ion.y > 0);
+      const reach = blast.fans.scale.x, phase = material.uniforms.uPhase.value;
+      assert.equal(material.uniforms.uHue.value, kind === 'meltdown' ? 1 : 0);
       pixels = 0.1;
       blast.update(50.6, 0);
       assert.ok(geometry.instanceCount > 0 && geometry.instanceCount < count);
@@ -507,13 +523,12 @@ test('reactor ejecta follow the ship axis and rewind at both desktop and phone d
       pixels = 1000;
       blast.update(54, 0);
       assert.ok(blast.fans.visible && blast.fans.scale.x > reach);
-      assert.equal(material.uniforms.uIon.value.y, 0);
-      blast.update(58, 0);
+      blast.update(60, 0);
       assert.equal(blast.fans.visible, false);
       blast.update(50.6, 0);
       assert.ok(blast.fans.visible);
       near(blast.fans.scale.x, reach);
-      assert.deepEqual(material.uniforms.uIon.value, ion);
+      assert.equal(material.uniforms.uPhase.value, phase);
       assert.equal(geometry.instanceCount, count);
       let disposed = 0;
       for (const resource of [geometry, material]) resource.addEventListener('dispose', () => disposed++);

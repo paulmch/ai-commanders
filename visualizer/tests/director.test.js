@@ -10,6 +10,7 @@ import { shotPose, clearObstacles, obstaclesOf, fitDistance } from '../src/Direc
 import { CameraController, DIRECTOR_BLEND_S } from '../src/CameraController.js';
 import { shipDetonationTime, blastFrameTime, wreckDriftS, WRECK_DRIFT_S, buildDamageTimeline } from '../src/DamageTimeline.js';
 import { blastExtent, blastExtentOver, blastKinds, latestWreckEnd } from '../src/render/Explosion.js';
+import { ejectaReach } from '../src/render/ReactorEjecta.js';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { trueLengthM } from '../src/render/Scale.js';
@@ -639,11 +640,12 @@ test('the pull-back fits what the death blast still draws, asked of the effect',
   assert.equal(blastExtent('reactor', 12, -1), 0);
   assert.equal(blastExtent('nope', 12, 1), 0);
   assert.equal(blastExtent('reactor', 12, K.duration + 1), 0);
-  // Early: the shock front, far beyond the fireball; later only the fireball and its lobes
+  // Early: the plasma ring, far beyond the fireball; later only the fireball
   const early = blastExtent('reactor', 12, 0.4);
   const late = blastExtent('reactor', 12, 3);
-  assert.ok(early > 100, `shock front ${early.toFixed(0)}`);
-  assert.ok(late > 12 * K.fireR && late < 0.5 * early, `fireball ${late.toFixed(1)}`);
+  assert.ok(early > 2 * 12 * K.fireR * ejectaReach(0.4), `plasma ring ${early.toFixed(0)}`);
+  assert.equal(late, 12 * K.fireR * ejectaReach(3), 'the radius the fireball is drawn at');
+  assert.equal(blastExtent('reactor', 12, K.fireLife), 0, 'a remnant veil does not hold the camera back');
   assert.equal(blastExtent('reactor', 6, 3), late / 2, 'linear in the blast scale');
   assert.ok(blastExtentOver('reactor', 12, 1.5, 5) >= late);
   // the bright ejecta ring at +1.2 s is wider than the fireball that outlasts it

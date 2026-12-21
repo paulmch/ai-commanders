@@ -110,7 +110,6 @@ test('the smoke ring keeps no expired puff, and its buffers do not depend on the
 // --------------------------------------------------------------------------
 const REVIEWED = new Map(Object.entries({
   // pow() bases
-  'render/BlastShell.js|pow|ndv': 'abs(dot(...))',
   'render/DamageFX.js|pow|1.0 - fl': 'smoke: fl = clamp(f, 0.0, 1.0)',
   'render/DamageFX.js|pow|facing': 'plume wash: facing < 0.03 is discarded first',
   'render/Environment.js|pow|clouds': 'fbm() clamps to 0..1',
@@ -128,6 +127,7 @@ const REVIEWED = new Map(Object.entries({
   // sqrt / inversesqrt / log2 arguments
   'render/MotorPlume.js|inversesqrt|1.0 + 9.0*ray.z*ray.z*ray.z*ray.z': '1 plus a nonnegative fourth power',
   'render/MotorPlume.js|log2|1.0 + depth': 'vFragDepth = 1 + clip w and the segment fraction is nonnegative',
+  'render/FireVolume.js|log2|1.0 + max(vFragDepth - 1.0, 0.0) * where / max(cover * lens, 1e-6)': '1 plus a product of nonnegative terms',
   'render/DamageFX.js|inversesqrt|c2': 'c2 = dot(c, c) > 1e-30 (smaller is discarded)',
   'render/PostFX.js|sqrt|(fi + 0.5) / 16.0': 'loop index fi >= 0',
   'render/PostFX.js|sqrt|(fi + 0.5) / float(TAPS)': 'loop index fi >= 0',
@@ -151,11 +151,6 @@ const NORMALIZE = new Map(Object.entries({
   'render/Environment.js|vDir': 'interpolated sky direction',
   'render/Environment.js|vNormal': 'interpolated normal (sphere)',
   'render/Environment.js|vWorld - cameraPosition': 'view vector (zero only at the camera)',
-  'render/Explosion.js|normalMatrix * normal': 'normal attribute',
-  'render/Explosion.js|position': 'sphere vertex, never the centre',
-  'render/Explosion.js|vLocal': 'interpolated sphere position',
-  'render/Explosion.js|vNormal': 'interpolated normal (sphere)',
-  'render/Explosion.js|vView': 'view vector (zero only at the camera)',
   'render/Heat.js|normalMatrix * normal': 'normal attribute',
   'render/Heat.js|vN': 'interpolated normal (zero only between opposite vertex normals)',
   'render/Heat.js|vV': 'view vector (zero only at the camera)',
