@@ -41,8 +41,8 @@ import { Scoreboard, ResultBanner, resultBannerDue, endCause } from './Scoreboar
 import { fittingsAt } from './FittingsIndex.js';
 import { FittingsCard } from './FittingsHud.js';
 import { TimelineMarkers } from './TimelineMarkers.js';
-import { showLightbox } from './hudDom.js';
-import { freeViewFrame, viewInsets } from './ViewInsets.js';
+import { setStyle, setText, showLightbox } from './hudDom.js';
+import { freeViewFrame, refreshPanels, viewInsets, watchPanels } from './ViewInsets.js';
 import { HullInspector } from './HullInspector.js';
 import { ShipCutaway3D } from './ShipCutaway3D.js';
 import { ApproachView, computeRelayScoreAt } from './ApproachView.js';
@@ -618,6 +618,7 @@ class BattleVisualizer {
    * Main animation loop
    */
   startAnimationLoop() {
+    watchPanels();
     let lastTimestamp, lastDraw;
     const meter = new URLSearchParams(location.search).get('perf') === '1'
       ? frameMeter(document.getElementById('frameMeter')) : null;
@@ -630,6 +631,7 @@ class BattleVisualizer {
         return;
       }
       const workStart = performance.now();
+      refreshPanels(workStart);
       const elapsed = (timestamp - (lastTimestamp ?? timestamp)) / 1000;
       // A stalled tab must not fast-forward the battle. Still sample the
       // current playhead, even on a slow first frame or a manual seek.
@@ -2187,14 +2189,19 @@ class BattleVisualizer {
   updateTimeDisplay(time, duration) {
     // Only update input if it's not focused (user might be typing)
     if (document.activeElement !== this.elements.timeInput) {
-      this.elements.timeInput.value = this.formatTime(time);
+      const text = this.formatTime(time);
+      if (this.elements.timeInput.value !== text) this.elements.timeInput.value = text;
     }
-    this.elements.missionTime.textContent = this.formatTimeFull(time);
+    setText(this.elements.missionTime, this.formatTimeFull(time));
 
+    // 0.05 % of the bar is under a pixel: at 1x that is a few writes a
+    // second instead of a layout of the transport bar on every frame
     const progress = (time / duration) * 100;
-    this.elements.timelineProgress.style.width = `${progress}%`;
-    this.elements.timelineHandle.style.left = `${progress}%`;
-    this.elements.timeline.value = progress * 10;
+    const place = `${(Math.round(progress * 20) / 20).toFixed(2)}%`;
+    setStyle(this.elements.timelineProgress, 'width', place);
+    setStyle(this.elements.timelineHandle, 'left', place);
+    const value = String(Math.round(progress * 10));
+    if (this.elements.timeline.value !== value) this.elements.timeline.value = value;
   }
 
   /**
@@ -2599,8 +2606,8 @@ class BattleVisualizer {
     this.elements.missionTime.textContent = this.formatTimeFull(0);
     this.elements.timeInput.value = this.formatTime(0);
     this.elements.totalTime.textContent = this.formatTime(0);
-    this.elements.timelineProgress.style.width = '0%';
-    this.elements.timelineHandle.style.left = '0%';
+    setStyle(this.elements.timelineProgress, 'width', '0%');
+    setStyle(this.elements.timelineHandle, 'left', '0%');
     this.elements.timeline.value = 0;
     this.updatePlayPauseButton();
   }
