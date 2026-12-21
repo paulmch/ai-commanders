@@ -12,7 +12,7 @@ import {
 import { TrackHud, formatExaggeration } from '../src/TrackHud.js';
 import { TrackModeControl } from '../src/TrackModeControl.js';
 import { trailLifeCap, focusFade, blastCloseDim, closeUpK } from '../src/render/CloseRange.js';
-import { puffScale } from '../src/render/Rcs.js';
+import { jetDims } from '../src/render/Rcs.js';
 
 const close = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg || ''} ${a} vs ${b}`);
 const closeVec = (a, b, tol, msg) => { for (let k = 0; k < 3; k++) close(a[k], b[k], tol, `${msg || ''}[${k}]`); };
@@ -232,11 +232,13 @@ test('close-range helpers leave fleet range alone and tame close-ups', () => {
   assert.ok(blastCloseDim(5, 3) >= 0.4);
 });
 
-test('RCS puffs scale sub-linearly with the jet', () => {
-  const corvette = 0.36 * 1.04 + 0.06 * 4.0, dread = 0.36 * 5.6 + 0.06 * 20.8;
-  close(puffScale(0.6), 0.6, 1e-12);
-  const ratio = puffScale(dread) / puffScale(corvette);
-  assert.ok(ratio > 1.5 && ratio < dread / corvette * 0.6, `sub-linear (${ratio})`);
+test('RCS lances grow with the hull, their nozzles, glints and ions sub-linearly', () => {
+  const corvette = jetDims(4), dread = jetDims(20.8);
+  for (const k of ['block', 'mouth', 'cone', 'flash']) {
+    const ratio = dread[k] / corvette[k];
+    assert.ok(ratio >= 1 && ratio < 20.8 / 4 * 0.6, `${k}: sub-linear (${ratio})`);
+  }
+  assert.ok(dread.reach / corvette.reach > 2, 'a turning dreadnought still reads at whole-ship range');
 });
 
 test('checkpoint ghost: readable at mid and fleet range, never looming at the lens', () => {
