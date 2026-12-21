@@ -189,9 +189,11 @@ export const LINER_GLOW = /* glsl */`
   {
     float burn = clamp((totalEmissiveRadiance.r - 0.3) / 2.8, 0.0, 1.2);
     vec4 cell = texture2D(emissiveMap, vEmissiveMapUv);
-    float v = vEmissiveMapUv.y;
+    // MSAA shades a pixel that only clips a facet's edge at a uv beyond it;
+    // unclamped, the exponential below turns that into a white-hot dot
+    float v = clamp(vEmissiveMapUv.y, 0.0, 1.0);
     if (vEmissiveMapUv.x > ${(GAP_U / 2).toFixed(1)}) {
-      float mid = 1.0 - abs(v - 0.5) * 3.0;
+      float mid = max(0.0, 1.0 - abs(v - 0.5) * 3.0);
       totalEmissiveRadiance = vec3(0.13, 0.42, 1.15) * cell.r * mid * (0.22 + 1.9 * burn);
     } else {
       // idle: an ember in the throat and the coils' standby shimmer

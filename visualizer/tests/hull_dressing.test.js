@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { assembleHull, HULL_CLASSES, hullSize, setHullDetail, hullDetailLevel } from '../src/render/Hulls.js';
 import { hullRegions } from '../src/render/HullDressing.js';
 import { paintPlates, getHullDetailTexture } from '../src/render/HullPlates.js';
-import { revolve, GAP_U, getLinerTexture } from '../src/render/Nozzle.js';
+import { revolve, GAP_U, getLinerTexture, LINER_GLOW } from '../src/render/Nozzle.js';
 import { jetClearance, jetDims, jetRoles } from '../src/render/Rcs.js';
 import { SceneManager } from '../src/SceneManager.js';
 
@@ -99,6 +99,13 @@ test('the liner mesh carries the field gaps, told apart by u', () => {
   for (let i = 0; i < uv.count; i++) (uv.getX(i) > GAP_U / 2 ? gap++ : liner++);
   assert.ok(liner > 0 && gap > 0);
   assert.equal(getLinerTexture().image.data.length, 256 * 64 * 4);
+});
+
+test('liner glow is bounded for uvs beyond the facet (MSAA edge pixels)', () => {
+  // seen as a white flare on a destroyer's stern: exp(-v * 9) at v far below 0
+  assert.match(LINER_GLOW, /float v = clamp\(vEmissiveMapUv\.y, 0\.0, 1\.0\);/);
+  assert.equal(LINER_GLOW.match(/vEmissiveMapUv\.y/g).length, 1, 'v is only read clamped');
+  assert.match(LINER_GLOW, /float mid = max\(0\.0,/);
 });
 
 test('the surface detail level is clamped and starts off', () => {
