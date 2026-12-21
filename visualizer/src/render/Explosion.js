@@ -3,6 +3,7 @@ import { getNoiseTexture, getGlowTexture, mulberry32 } from './Textures.js';
 import { SparkBurst, StreakBurst, Flare } from './Particles.js';
 import { ejectaReach, reactorEjecta, updateEjecta } from './ReactorEjecta.js';
 import { FireBall, FirePuffs, fireAt, fireInside, fireSize, disposeFire } from './FireVolume.js';
+import { blastShellAt, shockFront, setShockFront, FRONT_HOT, FRONT_COOL, SHELL_EXPAND_S, SHELL_LIFE_S, SHELL_LEVEL } from './BlastShell.js';
 import { blastCloseDim } from './CloseRange.js';
 import { buildDebrisChunks } from './Hulls.js';
 import { breakHull } from './DamageFX.js';
@@ -18,11 +19,11 @@ export { WRECK_DRIFT_S };
  *   1  flash      a pinpoint with spikes (Particles.Flare) while the lens
  *                 stops down (PostFX reactorExposure), over in ~0.3 s
  *   2  shock      the plasma front running out to the recorded radius
- *                 (BlastShell.js) and a tilted ring of plasma ahead of it
+ *                 (BlastShell.js)
  *   3  fireball   a ray-marched cloud (FireVolume.js) with burning fingers
  *                 (ReactorEjecta.js), cooling from the outside in
- *   4  aftermath  the cloud torn into glowing filaments, embers with long
- *                 trails, wreckage with hot edges, small cook-offs
+ *   4  aftermath  the cloud torn open into drifting lumps, then filaments,
+ *                 embers with long trails, wreckage, small cook-offs
  * The small blasts speak the same language: a hard flash, sparks drawn as
  * trails, and puffs of the same fire on cards.
  */
@@ -36,9 +37,9 @@ const ADDITIVE = {
   blendEquation: THREE.AddEquation
 };
 
-// A front of plasma in a plane: racing over the plating from a weapon hit, or
-// the great ring of a reactor. A thin bright edge with streamers trailing
-// back inwards; drawn on an annulus, so its empty middle costs nothing.
+// The plasma of a weapon hit racing out over the plating: a thin edge, bright
+// in some arcs and nearly dark in others, with streamers trailing back
+// inwards; drawn on an annulus, so its empty middle costs nothing.
 function ringMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -73,12 +74,11 @@ function ringMaterial() {
         // Noise by direction, barely by radius: it draws streamers.
         vec3 a = texture2D(uNoise, dir * 0.43 + uSeed).rgb;
         vec3 b = texture2D(uNoise, dir * 1.7 + (r - 0.8 * uAge) * 0.16 * a.rg - uSeed).rgb;
-        float front = 0.90 + (a.g - 0.5) * 0.11 + (b.r - 0.5) * 0.045;
+        float front = 0.90 + (a.g - 0.5) * 0.04 + (b.r - 0.5) * 0.045;
         float x = r - front;
-        float thin = 0.004 + 0.009 * b.b;
-        float rim = exp(-sq(x / thin)) + 0.30 * exp(-sq(x / 0.022));       // x * x: pow(<0, 2.0) is NaN on some GPUs
+        float rim = exp(-sq(x / (0.005 + 0.010 * b.b))) + 0.30 * exp(-sq(x / 0.026));       // x * x: pow(<0, 2.0) is NaN on some GPUs
         float wake = step(x, 0.0) * exp(min(x, 0.0) / (0.03 + 0.13 * a.b)) * smoothstep(0.44, 0.72, b.g) * 0.32;
-        float gaps = smoothstep(0.30 + 0.22 * uAge, 0.62, a.r * 0.6 + b.b * 0.4);
+        float gaps = smoothstep(0.38 + 0.18 * uAge, 0.66, a.r * 0.6 + b.b * 0.4);
         vec3 color = mix(uNew, uOld, clamp(uAge - x * 2.2, 0.0, 1.0));
         float ends = (1.0 - smoothstep(0.97, 1.0, r)) * smoothstep(0.42, 0.55, r);
         // a front sweeping past the lens thins out instead of barring the view
@@ -126,12 +126,12 @@ const SURFACE_KINDS = new Set(['impact', 'pop', 'graze', 'pierce', 'kineticStrik
 /** Blast presets (exported for tests: kinds and their durations). */
 export function blastKinds() { return KINDS; }
 
-/** Radius of the plasma ring at `p` of its life, as a share of the preset's ringR. */
+/** Radius of the ring on the plating at `p` of its life, as a share of the preset's ringR. */
 function ringReach(p) { return 0.03 + 0.97 * (1 - Math.exp(-4.6 * p)) / (1 - Math.exp(-4.6)); }
 
 /**
  * Radius (same unit as `scale`) a blast of this kind still visibly draws
- * `age` seconds after it spawns: the fireball and the plasma ring, each
+ * `age` seconds after it spawns: the fireball and the plasma front, each
  * counted only while it is above `floor` of its peak brightness (the same
  * curves Blast.update animates - keep the two in step). Sparks and streaks
  * are points, and a reactor's remnant is a faint veil: not counted. For
@@ -145,6 +145,10 @@ export function blastExtent(kind, scale, age, floor = 0.25) {
   if (K.fireR > 0 && age < K.fireLife) {
     const p = age / K.fireLife;
     if (1 - p >= floor) r = s * K.fireR * (K.fans ? ejectaReach(age) : fireSize(p, K.fireGrow));
+  }
+  if (K.frontR > 0) {
+    const f = blastShellAt(age, s * K.frontR, {}, ...K.frontS);
+    if (f.level * (1 - f.cool) >= floor) r = Math.max(r, f.r);
   }
   if (K.ringR > 0 && age < K.ringLife) {
     const p = age / K.ringLife;
@@ -166,7 +170,8 @@ export function blastExtentOver(kind, scale, fromAge, toAge, floor = 0.25) {
 // flash, flashFade   halo level and decay of the flash; flashR its size
 // core               the pinpoint: level (HDR), life
 // fireR .. fireLife  fireball: radius, growth over its life, seconds
-// ringR, ringLife    plasma front in a plane
+// frontR, frontS     plasma front, a sphere: radius, [expansion, life] in s
+// ringR, ringLife    plasma front along the plating
 // sparks             points;  streaks  fragments drawing `trail` seconds of path
 // puffs              cards of the same fire thrown out with the spall
 // cone               0 all round .. 1 along the surface normal
@@ -176,19 +181,21 @@ const KINDS = {
     duration: 32, flash: 5.0, flashFade: 0.11, flashR: 5.5,
     core: { life: 0.16, level: 26 },
     fireR: 1.35, fireLife: 9, fireGrow: 0, fans: true,
-    ringR: 8.0, ringLife: 3.0,
+    // 5.4: where the recorded front ends when SceneManager sizes the blast by it
+    frontR: 5.4, frontS: [SHELL_EXPAND_S, SHELL_LIFE_S],
     sparks: 620, sparkSpeed: [0.6, 6.5], sparkLife: [2.5, 13], sparkSize: 0.020,
     streaks: 210, streakSpeed: [0.9, 8], streakLife: [2.4, 14], trail: 0.75, streakW: 0.013,
     puffs: 0,
     light: 23, lightLife: 1.5
   },
   // A thermal meltdown burns hotter and ionises the escaping gas: the same
-  // four acts in electric blue and violet, faster, under two crossed rings.
+  // four acts in electric blue and violet, faster, behind a
+  // double front.
   meltdown: {
     duration: 32, flash: 6.0, flashFade: 0.13, flashR: 6.5,
     core: { life: 0.19, level: 32 },
     fireR: 1.55, fireLife: 9.5, fireGrow: 0, fans: true, hue: 1,
-    ringR: 10, ringLife: 3.2, rings: 2,
+    frontR: 6.2, frontS: [SHELL_EXPAND_S, SHELL_LIFE_S], fronts: 2,
     sparks: 760, sparkSpeed: [0.8, 9], sparkLife: [2.5, 12], sparkSize: 0.021,
     streaks: 260, streakSpeed: [1.4, 12], streakLife: [2.0, 12], trail: 0.70, streakW: 0.013,
     puffs: 0,
@@ -199,7 +206,7 @@ const KINDS = {
     duration: 5.5, flash: 3.4, flashFade: 0.13, screenFlash: 0.10, flashR: 3.4,
     core: { life: 0.12, level: 16 },
     fireR: 2.1, fireGrow: 0.35, fireLife: 3.6,
-    ringR: 7, ringLife: 1.5,
+    frontR: 6.5, frontS: [0.55, 1.6],
     sparks: 420, sparkSpeed: [2, 14], sparkLife: [0.8, 3.5], sparkSize: 0.045,
     streaks: 150, streakSpeed: [4, 16], streakLife: [0.6, 2.8], trail: 0.16, streakW: 0.022,
     puffs: 7, puffSize: [0.7, 1.3], puffSpeed: [0.9, 2.4], puffLife: 3.6,
@@ -415,28 +422,21 @@ export class Blast {
       this.puffs = new FirePuffs(ctx.gfx, this._puffs(dir, surface), { hue, warm: surface ? 0.8 : 0.9 });
       this.group.add(this.puffs.mesh);
     }
-    // Plasma front. On a hull it races over the plating; a reactor's ring
-    // is thrown out across the keel, tilted a little by the seed.
-    this.rings = [];
-    for (let i = 0; i < (K.ringR ? K.rings || 1 : 0); i++) {
-      const ring = new THREE.Mesh(ringGeometry(), ringMaterial());
-      const onHull = surface && dir;
-      const axis = onHull ? dir.clone() : o.axis?.clone().normalize() || new THREE.Vector3(0, 1, 0);
-      if (!onHull) {
-        const tilt = new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize();
-        axis.addScaledVector(tilt, i ? 2.4 : 0.75).normalize();
-      }
-      ring.quaternion.setFromUnitVectors(Z_AXIS, axis);
-      const u = ring.material.uniforms;
-      u.uSeed.value = this.seed + i * 3.7;
-      if (K.fans) {
-        u.uNew.value.setRGB(...(hue ? [0.75, 1.35, 2.9] : [0.95, 1.45, 2.4]));
-        u.uOld.value.setRGB(...(hue ? [0.85, 0.20, 1.45] : [0.50, 0.24, 1.10]));
-      }
-      ring.renderOrder = 36;
-      ring.frustumCulled = false;
-      this.rings.push(ring);
-      this.group.add(ring);
+    // Plasma front: a sphere in the open, a ring over the plating on a hull
+    this.fronts = [];
+    for (let i = o.front === false ? 1 : 0; i < (K.frontR ? K.fronts || 1 : 0); i++) {
+      const front = shockFront(hue ? [0.70, 1.05, 2.5] : FRONT_HOT, hue ? [0.60, 0.12, 1.15] : FRONT_COOL);
+      front.userData.share = i ? 0.60 : 1;
+      this.fronts.push(front);
+      this.group.add(front);
+    }
+    if (K.ringR && dir) {
+      this.ring = new THREE.Mesh(ringGeometry(), ringMaterial());
+      this.ring.quaternion.setFromUnitVectors(Z_AXIS, dir);
+      this.ring.material.uniforms.uSeed.value = this.seed;
+      this.ring.renderOrder = 36;
+      this.ring.frustumCulled = false;
+      this.group.add(this.ring);
     }
 
     // Counts thin out with the graphics tier from here on: everything above
@@ -530,12 +530,16 @@ export class Blast {
     const eye = camPos ? camPos.distanceTo(this.group.position) / k : Infinity;
     if (this.card) this._updateFire(age, pixels, sun, eye);
     this.puffs?.setAge(age, 1, sun);
-    for (const ring of this.rings) {
-      const p = Math.min(1, age / K.ringLife);
-      ring.visible = p < 1;
-      ring.scale.setScalar(s * K.ringR * ringReach(p));
-      ring.material.uniforms.uAge.value = p;
-      ring.material.uniforms.uIntensity.value = (K.fans ? 1.25 : 2.5) * (1 - p) * (1 - p) * Math.min(1, age / 0.05);
+    for (const front of this.fronts) {
+      const share = front.userData.share;
+      setShockFront(front, blastShellAt(age, s * K.frontR * share, this._s ||= {}, ...K.frontS), SHELL_LEVEL, this.seed * share);
+    }
+    if (this.ring) {
+      const p = Math.min(1, age / K.ringLife), u = this.ring.material.uniforms;
+      this.ring.visible = p < 1;
+      this.ring.scale.setScalar(s * K.ringR * ringReach(p));
+      u.uAge.value = p;
+      u.uIntensity.value = 1.6 * (1 - p) * (1 - p) * Math.min(1, age / 0.05);
     }
     this.sparks.setAge(age);
     this.streaks.setAge(age);
@@ -570,9 +574,9 @@ export class Blast {
     this.fire?.set(f, radius, near, sun, px, inside);
     if (K.fans) {
       this.card.mesh.scale.setScalar(radius);
-      updateEjecta(this.fans, age, K.fireLife, radius, pixels, 1 - 0.85 * inside);
+      updateEjecta(this.fans, age, K.fireLife, radius, pixels, 1 - 0.6 * inside);
     }
-    this.card.setAge(age, (1 - near) * (1 - 0.88 * inside), sun);
+    this.card.setAge(age, (1 - near) * (1 - 0.75 * inside), sun);
   }
 
   /**
@@ -620,7 +624,8 @@ export class Blast {
     this.card?.dispose();
     this.puffs?.dispose();
     if (this.fans) { this.fans.geometry.dispose(); this.fans.material.dispose(); }
-    for (const ring of this.rings) ring.material.dispose();
+    for (const front of this.fronts) front.material.dispose();
+    this.ring?.material.dispose();
     this.sparks.dispose();
     this.streaks.dispose();
     if (this.crater) this.crater.material.dispose();
@@ -713,9 +718,14 @@ export class ShipDestruction {
     this.reactorOff = reactorOff;
     this.blastPos = origin.clone().addScaledVector(reactorOff, this._k());
 
+    // With real-size hulls the recorded front (BlastShells) runs exactly where
+    // the blast's own would: one of them is enough.
+    const kind = this.meltdown ? 'meltdown' : 'reactor';
+    const recorded = (this.ctx.damage || this.ctx.scene.userData.damageFX)?.timeline?.blasts?.find(b => b.shipId === this.shipId);
+    const front = !(recorded && Math.abs(KINDS[kind].frontR * this.blastScale / recorded.radius - 1) < 0.25);
     this.ctx.spawnBlast({
-      position: origin.clone().add(reactorOff), anchor: origin, shipId: this.shipId, real: true,
-      scale: this.blastScale, spawnTime: now, kind: this.meltdown ? 'meltdown' : 'reactor',
+      position: origin.clone().add(reactorOff), anchor: origin, shipId: this.shipId, real: true, front,
+      scale: this.blastScale, spawnTime: now, kind,
       baseVel: this.driftVel,
       axis: new THREE.Vector3(0, 0, 1).applyQuaternion(g?.quaternion || new THREE.Quaternion())
     });

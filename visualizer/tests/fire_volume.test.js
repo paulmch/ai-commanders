@@ -6,7 +6,7 @@ import {
 } from '../src/render/FireVolume.js';
 import { ejectaReach } from '../src/render/ReactorEjecta.js';
 import { Blast, blastKinds } from '../src/render/Explosion.js';
-import { BlastShells } from '../src/render/BlastShell.js';
+import { BlastShells, blastShellAt } from '../src/render/BlastShell.js';
 
 // Effect objects bake small canvas textures (glow, puffs, plating): a
 // canvas that accepts every 2D call is enough to build them without a DOM
@@ -42,15 +42,16 @@ test('a cloud cools, hollows out and fades on battle time alone', () => {
     for (let i = 0; i <= 200; i++) {
       const f = fireAt(i / 200 * end, life, end);
       for (const [k, v] of Object.entries(f)) assert.ok(Number.isFinite(v) && v >= 0, `${k} ${v}`);
-      for (const k of ['hollow', 'wisp', 'alpha', 'roll']) assert.ok(f[k] <= 1, k);
+      for (const k of ['hollow', 'wisp', 'torn', 'alpha', 'roll']) assert.ok(f[k] <= 1, k);
       if (last) {
-        assert.ok(f.heat < last.heat && f.dense < last.dense && f.hollow >= last.hollow && f.wisp >= last.wisp);
+        assert.ok(f.heat < last.heat && f.dense < last.dense && f.hollow >= last.hollow && f.wisp >= last.wisp && f.torn >= last.torn);
       }
       last = { ...f };
     }
     assert.equal(last.alpha, 0);
     assert.deepEqual(fireAt(1, life, end), fireAt(1, life, end));
   }
+  assert.ok(fireAt(0.5, 9).torn === 0 && fireAt(5, 9).torn > 0.95, 'whole at first, open sky between the lumps later');
   assert.ok(fireHeat(0) > 1.3 && fireHeat(1) < 0.2, 'white hot to dull red');
   assert.ok(fireSize(0, 0.4) < 0.4 && fireSize(1, 0.4) > 1.3);
   for (let t = 0; t < 32; t += 0.5) assert.ok(ejectaReach(t + 0.5) > ejectaReach(t));
@@ -101,7 +102,24 @@ test('every kind of blast plays through finite, adds no light and gives a borrow
   }
 });
 
-test('the shock shell draws two meshes a slot and hides when it is spent', () => {
+test('a death blast has one shock front, never two on top of each other', () => {
+  const build = (kind, front) => {
+    const ctx = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), tryLight: () => null, freeLight() {} };
+    const b = new Blast(ctx, { position: new THREE.Vector3(0, 0, -30), scale: 2, spawnTime: 10, kind, front });
+    b.update(10.5, 0);
+    return b;
+  };
+  const own = build('reactor');
+  assert.equal(own.fronts.length, 1);
+  assert.ok(!own.ring, 'no flat ring around it');
+  // the curve of the recorded front (BlastShells), at the preset's radius
+  assert.equal(own.fronts[0].scale.x, blastShellAt(0.5, 2 * blastKinds().reactor.frontR).r);
+  assert.equal(build('reactor', false).fronts.length, 0, 'the recorded front is drawn instead');
+  assert.equal(build('meltdown').fronts.length, 2);
+  assert.equal(build('meltdown', false).fronts.length, 1, 'a meltdown keeps its inner one');
+});
+
+test('the shock shell draws two meshes a slot', () => {
   const shells = new BlastShells(new THREE.Scene());
   for (const s of shells.slots) assert.deepEqual(Object.keys(s).sort(), ['kill', 'outer']);
   shells.dispose();

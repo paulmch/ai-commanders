@@ -16,7 +16,7 @@ import { BattleLoader } from '../src/BattleLoader.js';
 import { buildDamageTimeline, shipStateAt, localBasis, blastFront, reactorFlash } from '../src/DamageTimeline.js';
 import { DamageFX } from '../src/render/DamageFX.js';
 import { reactorExposure } from '../src/render/PostFX.js';
-import { Blast, ShipDestruction, blastExtentOver, FIRE_CARD_PX, FIRE_MARCH_PX } from '../src/render/Explosion.js';
+import { Blast, ShipDestruction, blastExtentOver, blastKinds, FIRE_CARD_PX, FIRE_MARCH_PX } from '../src/render/Explosion.js';
 import {
   WeaponTimeline, makeSample, sampleTrack, closestPass, passClearance, missClearance,
   TERMINAL_BEND_S, HULL_RADIUS_PER_LENGTH, MISS_CLEAR_RADII, MISS_CLEAR_M, clearanceRadii
@@ -464,7 +464,7 @@ test('a fireball is a card far away and ray-marched up close; seeking restores i
   const read = () => {
     const u = blast.fire.material.uniforms;
     return [blast.fire.mesh.visible, blast.card.mesh.visible, blast.fire.mesh.scale.x, blast.card.mesh.scale.x,
-      ...['uRoll', 'uHollow', 'uWisp', 'uDense', 'uHeat', 'uAlpha', 'uGain', 'uFrame'].map(k => u[k].value)];
+      ...['uRoll', 'uTorn', 'uWisp', 'uDense', 'uHeat', 'uAlpha', 'uGain', 'uFrame'].map(k => u[k].value)];
   };
   blast.update(51, 0);
   const near1 = read();
@@ -482,10 +482,14 @@ test('a fireball is a card far away and ray-marched up close; seeking restores i
   pixels = 1e4;
   blast.update(51, 0);
   assert.deepEqual(read(), near1);
-  // with the lens inside the cloud it thins to a veil
+  // with the lens inside, the cloud is cooler, torn open and soon gone
+  const u = blast.fire.material.uniforms, whole = u.uTorn.value;
   ctx.camera.position.set(0, 0, -19.9);
   blast.update(51, 0);
-  assert.ok(blast.fire.material.uniforms.uDense.value < 0.1 * near1[7]);
+  assert.ok(whole < 0.2 && u.uTorn.value >= 0.9);
+  assert.ok(u.uHeat.value * u.uGain.value < 0.4 * near1[8] * near1[10]);
+  blast.update(50 + 0.36 * blastKinds().reactor.fireLife, 0);
+  assert.equal(blast.fire.mesh.visible && u.uAlpha.value > 0.01, false, 'clear after a third of its life');
   ctx.camera.position.set(0, 0, 0);
   // a tier without fireSteps never builds the marcher
   const low = new Blast({ ...ctx, gfx: { renderer: stub, preset: { fireSteps: 0, fxScale: 0.5 } } }, spec);

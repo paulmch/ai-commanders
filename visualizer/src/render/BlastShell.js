@@ -8,7 +8,7 @@ import { blastsAt, blastFront, BLAST_EXPAND_S } from '../DamageTimeline.js';
  * `radius_km`, blue-white cooling to violet as it tears into filaments, so a
  * spectator sees which ships and torpedoes were inside it, plus a short,
  * hotter inner sphere at the torpedo kill radius. It is the shock wave of the
- * death blast as well: fireball, ring and remnant are Explosion.js.
+ * death blast as well: fireball, sparks and remnant are Explosion.js.
  *
  * Everything is a pure function of battle time: the pool is refilled from
  * the timeline every frame, so a seek shows the same shells.
@@ -23,7 +23,9 @@ export const KILL_EXPAND_S = 0.4;
 export const KILL_LIFE_S = 1.6;
 /** Peak rim radiance (scene HDR units) of the outer front / the kill sphere. */
 export const SHELL_LEVEL = 0.75;
-export const KILL_LEVEL = 0.45;
+export const KILL_LEVEL = 0.40;
+/** The front's light: fresh, and cooling. */
+export const FRONT_HOT = [0.42, 0.95, 2.1], FRONT_COOL = [0.30, 0.085, 0.75];
 
 /**
  * Outer shell `age` seconds after the detonation: radius (same unit as
@@ -47,6 +49,7 @@ const vertexShader = /* glsl */`
   varying vec3 vNormal;
   varying vec3 vView;
   varying vec3 vLocal;
+  varying float vShow;
   #include <common>
   #include <logdepthbuf_pars_vertex>
   void main() {
@@ -54,6 +57,10 @@ const vertexShader = /* glsl */`
     vNormal = normalize(normalMatrix * normal);
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vView = -(viewMatrix * wp).xyz;
+    // Radius in half screen heights. A front that small is just a circle
+    // drawn round the ship: at fleet range the fire and sparks carry it.
+    float seen = length(modelMatrix[0].xyz) * projectionMatrix[1][1] / max(length((viewMatrix * modelMatrix[3]).xyz), 1e-6);
+    vShow = smoothstep(0.17, 0.60, seen);
     gl_Position = projectionMatrix * viewMatrix * wp;
     #include <logdepthbuf_vertex>
   }
@@ -68,25 +75,27 @@ const fragmentShader = /* glsl */`
   varying vec3 vNormal;
   varying vec3 vView;
   varying vec3 vLocal;
+  varying float vShow;
   #include <common>
   #include <logdepthbuf_pars_fragment>
   ${VOLUME_GLSL}
   void main() {
     #include <logdepthbuf_fragment>
     float ndv = abs(dot(normalize(vNormal), normalize(vView)));
-    // Keep the true front at the recorded radius. A net of filaments lies on
-    // it, from a 3D field (no seams, no poles): bright where the sheet is
-    // seen edge-on, a faint web across its face, tearing open as it cools.
+    // A thin sheet of glowing gas at the recorded radius: brightest where it
+    // is seen edge-on, falling off softly towards the middle. It never lights
+    // up evenly - some arcs blaze, some are nearly dark from the first frame
+    // on - and filaments run through it. All from a 3D field: no seams.
     vec3 a = fireVol(vLocal * 0.27 + uSeed).rgb;
-    vec3 b = fireVol(vLocal * 0.71 + (a - 0.5) * 0.22 + uSeed * 3.1).rgb;
-    float web = 0.62 * a.b + 0.55 * b.b;
-    float tear = smoothstep(0.10 + 0.22 * uCoolK, 0.62 + 0.10 * uCoolK, web + 0.30 * (a.g - 0.5));
-    float centre = 0.13 + 0.16 * a.g;
-    float x = (ndv - centre) / (0.030 + 0.075 * b.g);
-    float limb = exp(-x * x) * smoothstep(0.0, 0.12, ndv);
-    float skin = limb * (0.04 + 1.15 * tear * tear) + 0.040 * tear * tear * tear;
-    vec3 col = mix(uHot, uCool, clamp(uCoolK * 1.3 - 0.4 * tear, 0.0, 1.0)) * skin;
-    gl_FragColor = vec4(col * uLevel, 1.0);
+    vec3 b = fireVol(vLocal * 0.90 + (a - 0.5) * 0.20 + uSeed * 3.1).rgb;
+    float arc = smoothstep(0.42 + 0.08 * uCoolK, 0.66 + 0.06 * uCoolK, a.g + 0.24 * (b.g - 0.5));
+    float web = smoothstep(0.10, 0.75, b.b + 0.35 * a.b);
+    float x = ndv - 0.015 - 0.07 * b.g;
+    float deep = max(x, 0.0);
+    float limb = smoothstep(0.0, 0.06, x) * (0.74 * exp(-10.0 * deep) + 0.26 * exp(-2.8 * deep));
+    float light = limb * (0.05 + 0.95 * arc) * (0.45 + 0.55 * web) + 0.035 * arc * web * web;
+    vec3 col = mix(uHot, uCool, clamp(uCoolK * 1.4 - 0.35 * arc, 0.0, 1.0));
+    gl_FragColor = vec4(col * light * uLevel * vShow, 1.0);
   }
 `;
 
@@ -111,6 +120,24 @@ function shellMaterial(hot, cool) {
   });
 }
 
+/** One front as a mesh of its own, for a blast that is not a recorded reactor_blast (Explosion.js). */
+export function shockFront(hot, cool) {
+  const m = new THREE.Mesh(shellGeometry(), shellMaterial(hot, cool));
+  m.frustumCulled = false; m.renderOrder = 35;
+  return m;
+}
+
+/** @param {Object} s  blastShellAt() state */
+export function setShockFront(mesh, s, level, seed) {
+  mesh.visible = s.level > 0.004;
+  if (!mesh.visible) return;
+  mesh.scale.setScalar(s.r);
+  const u = mesh.material.uniforms;
+  u.uLevel.value = s.level * level;
+  u.uCoolK.value = s.cool;
+  u.uSeed.value = seed;
+}
+
 /** Blasts drawn at once (newest first); each uses an outer and a kill mesh. */
 export const SHELL_SLOTS = 6;
 
@@ -121,10 +148,9 @@ export class BlastShells {
     this.group.userData.damageFx = true;
     this.slots = [];
     for (let i = 0; i < SHELL_SLOTS; i++) {
-      const outer = new THREE.Mesh(shellGeometry(), shellMaterial([0.42, 0.95, 2.1], [0.30, 0.085, 0.75]));
-      const kill = new THREE.Mesh(shellGeometry(), shellMaterial([1.3, 1.1, 1.0], [1.05, 0.16, 0.03]));
+      const outer = shockFront(FRONT_HOT, FRONT_COOL), kill = shockFront([1.3, 1.1, 1.0], [1.05, 0.16, 0.03]);
       for (const m of [outer, kill]) {
-        m.visible = false; m.frustumCulled = false; m.renderOrder = 35;
+        m.visible = false;
         this.group.add(m);
       }
       this.slots.push({ outer, kill });
@@ -166,16 +192,11 @@ export class BlastShells {
   }
 
   _place(mesh, b, s, scale, level) {
-    mesh.visible = s.level > 0.004;
+    setShockFront(mesh, s, level, b.seed % 97 / 97);
     if (!mesh.visible) return;
     // coasts with the wreck (b.vel), like the fireball and the debris
     const age = this._age, v = b.vel || ZERO;
     mesh.position.set((b.pos[0] + v[0] * age) * scale, (b.pos[1] + v[1] * age) * scale, (b.pos[2] + v[2] * age) * scale);
-    mesh.scale.setScalar(s.r);
-    const u = mesh.material.uniforms;
-    u.uLevel.value = s.level * level;
-    u.uCoolK.value = s.cool;
-    u.uSeed.value = b.seed % 97 / 97;
   }
 
   dispose() {

@@ -211,19 +211,23 @@ const FIELD_GLSL = /* glsl */`
   uniform vec3 uSeedV;
   uniform float uRoll;      // how far the billows have rolled over
   uniform float uHollow;    // 0 solid .. 1 a shell round an emptied middle
-  uniform float uWisp;      // 0 cloud .. 1 torn into filaments
+  uniform float uWisp;      // 0 cloud .. 1 only filaments left
+  uniform float uTorn;      // 0 whole .. 1 open sky between separate lumps
   uniform float uJet;       // 0 ball .. 1 blown out along +z
   uniform vec3 uSun;        // towards the sun, in the cloud's own frame
   // Coarse shape only: low-frequency lobes, stretched along the radius so the
   // surface breaks into fingers pushing outward, not into pebbles.
   float fireShape(vec3 p, float r, vec4 a) {
-    float edge = 0.64 + 0.78 * (a.r - 0.52) + 0.75 * (a.g - 0.5);
+    float edge = 0.64 + 0.16 * uTorn + 0.78 * (a.r - 0.52) + 0.75 * (a.g - 0.5);
     float cone = smoothstep(-0.30, 0.85, p.z / max(r, 1e-4));
     edge *= mix(1.0, 0.24 + 0.86 * cone * cone, uJet);
     return (edge - r) * 4.2;
   }
+  // Turned off the axes: gradient noise is boxy along its own lattice, and
+  // the flip-book looks straight down one.
+  const mat3 TILT = mat3(0.68, 0.45, -0.58, -0.71, 0.60, -0.37, 0.18, 0.66, 0.73);
   vec4 fireCoarse(vec3 p, float r) {
-    return fireVol(p * (0.17 + 0.19 / (0.45 + r)) + uSeedV);
+    return fireVol(TILT * p * (0.17 + 0.19 / (0.45 + r)) + uSeedV);
   }
   vec3 fireField(vec3 p) {
     float r = length(p);
@@ -233,23 +237,33 @@ const FIELD_GLSL = /* glsl */`
     // nothing the detail could add reaches out here
     if (shape < -1.35) return vec3(0.0);
     // Detail is carried outward and bent by the coarse field: it curls.
-    vec3 q = p * 0.80 + (a.gba - 0.5) * (0.16 + 0.34 * uRoll) - n * 0.17 * uRoll + uSeedV.yzx;
+    // As it tears, the same pattern is read more slowly: the lumps drift apart.
+    vec3 q = p * (0.80 - 0.20 * uTorn) + (a.gba - 0.5) * (0.16 + 0.34 * uRoll) - n * 0.17 * uRoll + uSeedV.yzx;
     vec4 b = fireVol(q);
     vec4 c = fireVol(q * 2.63 + (b.gba - 0.5) * 0.16 - n * 0.21 * uRoll);
     // How deep under the ragged surface this point lies.
     float bump = 1.9 * (b.r - 0.50) + 0.85 * (c.r - 0.50);
     float deep = shape + bump;
-    float d = smoothstep(0.0, 0.42, deep) * (1.0 - smoothstep(0.90, 1.0, r));
+    // Tearing: what lies between the lobes thins out first, then all but
+    // their cores, the outskirts before the middle. Uneven on a large scale,
+    // so one side opens before the other.
+    float open = uTorn * (1.0 - 0.22 * uWisp);      // the last filaments spread into the gaps again
+    float lump = 4.2 * (b.r + 0.80 * (a.g - 0.5) + 0.45 * (c.r - 0.5) - mix(-0.45, 0.55 + 0.38 * r, open));
+    float whole = deep;
+    deep = min(deep, lump);
+    float d = smoothstep(0.0, 0.42 + 0.22 * uTorn, deep) * (1.0 - smoothstep(0.90, 1.0, r));
     // The hot middle empties into the shell that carries the mass away.
     float inner = smoothstep(0.10, 0.70, r + 0.40 * (b.g - 0.5) + 0.12 * (c.g - 0.5));
     d *= mix(1.0, inner, uHollow);
     // Long after: only the filaments still shine, in the thinned-out gas.
-    float strand = smoothstep(0.34, 0.90, b.b + 0.35 * c.b);
-    d *= mix(1.0, 0.02 + strand, uWisp);
+    float strand = smoothstep(0.30, 0.85, b.b + 0.40 * c.b);
+    d *= mix(1.0, 0.02 + 1.3 * strand, uWisp);
     // It cools from the outside in: a crust of soot over hot gas. The creases
     // between the lobes stay open to the heat underneath, which is what makes
-    // fire look like fire.
-    float t = 0.42 + 0.26 * min(deep, 1.8) + 0.62 * (0.52 - b.r) + 0.34 * (0.5 - c.r) - 0.52 * (r - 0.35);
+    // fire look like fire. A torn-off lump has a crust and
+    // a core of its own, and some are still blazing when others have gone dark.
+    float own = mix(0.26 * min(whole, 1.8), 0.05 * min(whole, 1.8) + 0.30 * min(deep, 1.3) + 0.8 * (a.a - 0.44) + 1.3 * (b.a - 0.46), uTorn);
+    float t = 0.42 + own + 0.62 * (0.52 - b.r) + (0.34 + 0.14 * uTorn) * (0.5 - c.r) - (0.52 + 0.25 * uTorn) * (r - 0.35);
     // One coarse look towards the sun is enough to give the soot a lit side.
     float sun = 0.0;
     if (d > 0.01) {
@@ -266,7 +280,9 @@ const FIELD_GLSL = /* glsl */`
 // `lens` the distance back to the eye. Everything is measured from `at`,
 // which is of order one, so a small cloud hundreds of km away stays exact.
 const MARCH_GLSL = /* glsl */`
+  #ifndef FIRE_MAX_STEPS
   #define FIRE_MAX_STEPS 32
+  #endif
   uniform float uSteps;
   uniform float uDense;     // optical density of the cloud
   uniform float uHeat;      // cooling: scales temperature
@@ -379,7 +395,7 @@ function ballGeometry() {
 function shapeUniforms() {
   return {
     uVol: { value: _vol }, uSeedV: { value: new THREE.Vector3() }, uRoll: { value: 0 }, uHollow: { value: 0 },
-    uWisp: { value: 0 }, uJet: { value: 0 }, uSun: { value: new THREE.Vector3(0.6, 0.6, 0.5) },
+    uWisp: { value: 0 }, uTorn: { value: 0 }, uJet: { value: 0 }, uSun: { value: new THREE.Vector3(0.6, 0.6, 0.5) },
     uSteps: { value: 24 }, uDense: { value: 8 }, uHeat: { value: 1 }, uClear: { value: 0.001 }, uFrame: { value: 0 }
   };
 }
@@ -418,7 +434,11 @@ export class FireBall {
     const u = this.material.uniforms;
     u.uRoll.value = f.roll; u.uHollow.value = f.hollow; u.uWisp.value = f.wisp;
     u.uAlpha.value = alpha * f.alpha;
-    u.uDense.value = f.dense * (1 - 0.94 * inside); u.uHeat.value = f.heat * (1 - 0.42 * inside); u.uGain.value = f.gain * (1 - 0.62 * inside);
+    // Round the lens the cloud is torn wide open and soon gone, or a close
+    // camera would look at a wall of one colour for seconds.
+    u.uTorn.value = Math.max(f.torn, inside * (0.90 + 0.10 * smooth(0, 0.22, f.phase)));
+    u.uAlpha.value *= 1 - inside * smooth(0.10, 0.36, f.phase);
+    u.uDense.value = f.dense; u.uHeat.value = f.heat * (1 - 0.55 * inside); u.uGain.value = f.gain * (1 - 0.40 * inside);
     u.uFrame.value = Math.round(f.age * 60) % 987;
     u.uClear.value = 0.55 + 0.45 * inside;
     // Steps where they show: fewer on a small ball, and fewer again on one
@@ -441,13 +461,13 @@ const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t
 export function fireSize(phase, grow) { return 0.30 + 0.70 * (1 - Math.exp(-5.5 * phase)) + grow * phase; }
 
 /** Cooling: what a cloud's temperature field is multiplied by. */
-export function fireHeat(phase) { return 1.70 * Math.exp(-3.2 * phase) + 0.13 * Math.exp(-0.8 * phase); }
+export function fireHeat(phase) { return 1.64 * Math.exp(-2.6 * phase) + 0.10 * Math.exp(-0.8 * phase); }
 
 /**
  * 0 with the lens well outside a cloud, 1 inside it; `d` = eye distance in
- * cloud radii. A cloud round the lens thins to a veil: the middle of a real
- * one is a white frame for seconds, which shows nothing and is hard on
- * light-sensitive viewers.
+ * cloud radii. A cloud round the lens opens up (FireBall.set): the middle of
+ * a real one is a white frame for seconds, which shows nothing and is hard
+ * on light-sensitive viewers.
  */
 export function fireInside(d) { return 1 - smooth(1.0, 2.1, d); }
 
@@ -465,6 +485,7 @@ export function fireAt(age, life, end = life, out = {}) {
   out.gain = 1 + 0.9 * Math.exp(-age / (0.05 * life));
   out.hollow = smooth(0.10, 0.62, p);
   out.wisp = smooth(0.55, 1.15, p);
+  out.torn = smooth(0.06, 0.54, p);
   out.dense = 2.0 + 20 * Math.exp(-p * 2.2);
   out.alpha = clamp01(age / 0.03) * (end > life ? 1 - smooth(life, end, age) : 1 - smooth(0.62, 1, p));
   return out;
@@ -479,6 +500,7 @@ export const ATLAS_FRAMES = ATLAS_GRID * ATLAS_GRID;
 export const ATLAS_PHASE = 1.2;
 /** Share of a cell's half-width the unit sphere fills (the rest is margin for mip bleed). */
 const CELL_FILL = 0.94;
+const BAKE_STEPS = 48;
 
 const bakeFragment = /* glsl */`
   precision highp float;
@@ -494,7 +516,7 @@ const bakeFragment = /* glsl */`
     gl_FragColor = vec4(0.0);
     if (!fireSpan(at, ray, 4.0, span)) return;
     float dt = (span.y - span.x) / uSteps;
-    float s = span.x + dt * fireDither(gl_FragCoord.xy);
+    float s = span.x + dt * (0.25 + 0.5 * fireDither(gl_FragCoord.xy));     // baked grain would show on every card
     float through = 1.0;
     vec3 sum = vec3(0.0);
     for (int i = 0; i < FIRE_MAX_STEPS; i++) {
@@ -533,6 +555,7 @@ export function fireAtlas(gfx) {
   fireVolume(renderer.capabilities.isWebGL2);
   const material = new THREE.ShaderMaterial({
     uniforms: shapeUniforms(), depthTest: false, depthWrite: false, blending: THREE.NoBlending,
+    defines: { FIRE_MAX_STEPS: BAKE_STEPS },
     vertexShader: /* glsl */`
       varying vec2 vUv;
       void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
@@ -543,7 +566,7 @@ export function fireAtlas(gfx) {
   const scene = new THREE.Scene(), camera = new THREE.Camera();
   scene.add(quad);
   const u = material.uniforms;
-  u.uSteps.value = gfx.software ? 14 : 24;
+  u.uSteps.value = gfx.software ? 14 : gfx.mobile ? 30 : BAKE_STEPS;
   u.uSun.value.set(0, 0, 1);           // lit from the viewer's side; the cards turn it
   seedVector(4.2, u.uSeedV.value);
   const target = renderer.getRenderTarget(), auto = renderer.autoClear;
@@ -554,6 +577,7 @@ export function fireAtlas(gfx) {
     if (i === ATLAS_FRAMES - 1) rt.texture.generateMipmaps = true;
     fireAt(i / (ATLAS_FRAMES - 1) * ATLAS_PHASE, 1, 1, f);
     u.uRoll.value = f.roll; u.uHollow.value = f.hollow; u.uWisp.value = f.wisp; u.uDense.value = f.dense;
+    u.uTorn.value = f.torn;
     rt.viewport.set(i % ATLAS_GRID * cell, Math.floor(i / ATLAS_GRID) * cell, cell, cell);
     rt.scissor.copy(rt.viewport);
     rt.scissorTest = true;
@@ -644,7 +668,7 @@ const puffFragment = /* glsl */`
     vec2 q = vCell * ${CELL_FILL.toFixed(2)};
     vec4 s = mix(cell(q, i), cell(q, i + 1.0), x - i);
     float p = vLife.x;
-    float cooling = uWarm * (1.70 * exp(-3.2 * p) + 0.13 * exp(-0.8 * p));   // fireHeat()
+    float cooling = uWarm * (1.64 * exp(-2.6 * p) + 0.10 * exp(-0.8 * p));   // fireHeat()
     float cover = max(s.a, 1e-3);
     float heat = clamp(s.r / cover * cooling, 0.0, 1.3);
     // The card is flat: round it off so the soot has a sunlit side.

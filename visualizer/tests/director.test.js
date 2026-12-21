@@ -640,10 +640,10 @@ test('the pull-back fits what the death blast still draws, asked of the effect',
   assert.equal(blastExtent('reactor', 12, -1), 0);
   assert.equal(blastExtent('nope', 12, 1), 0);
   assert.equal(blastExtent('reactor', 12, K.duration + 1), 0);
-  // Early: the plasma ring, far beyond the fireball; later only the fireball
+  // Early: the plasma front, far beyond the fireball; later only the fireball
   const early = blastExtent('reactor', 12, 0.4);
   const late = blastExtent('reactor', 12, 3);
-  assert.ok(early > 2 * 12 * K.fireR * ejectaReach(0.4), `plasma ring ${early.toFixed(0)}`);
+  assert.ok(early > 2 * 12 * K.fireR * ejectaReach(0.4), `plasma front ${early.toFixed(0)}`);
   assert.equal(late, 12 * K.fireR * ejectaReach(3), 'the radius the fireball is drawn at');
   assert.equal(blastExtent('reactor', 12, K.fireLife), 0, 'a remnant veil does not hold the camera back');
   assert.equal(blastExtent('reactor', 6, 3), late / 2, 'linear in the blast scale');
