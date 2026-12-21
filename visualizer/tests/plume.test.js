@@ -358,6 +358,13 @@ test('the spear leaves the drawn nozzle plane straight down the hull axis: a pur
       assert.ok(Math.abs(pose.w0 - g.userData.driveRadius * k) < 1e-12, 'drawn drive radius');
     }
   }
+  // a failing drive's spear is tinted with its torch (render/Torch.js), a sound one's is not
+  const { torch } = drive('frigate');
+  torch.update(0.6, 0, 0, 5);
+  assert.equal(jetPose(shipGroup('frigate', 1, { torches: [torch] }), pose).sick, 0);
+  torch.update(0.6, 0, 0.6, 5);
+  assert.ok(jetPose(shipGroup('frigate', 1, { torches: [torch] }), pose).sick > 0.5);
+  torch.dispose();
   // no jet for a hidden, idle or dying ship
   assert.equal(jetPose(Object.assign(shipGroup('frigate', 1), { visible: false }), pose), null);
   assert.equal(jetPose(shipGroup('frigate', 1, { plumeThrottle: 0.01 }), pose), null);

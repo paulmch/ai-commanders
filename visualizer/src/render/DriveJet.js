@@ -25,15 +25,16 @@ export { JET_CORE_DEG, JET_MAX_DEG, JET_REACH_KM, jetAxial } from './PlumeProfil
  * in scene km; the fragment shader integrates the beam along its view ray
  * in closed form (erf over a few sub-chords spaced in log z: the metres-wide
  * root and the kilometres-wide far field are both resolved), with a pixel
- * floor (a far spear is a fine hairline, not a fat line). No noise and no clock: the same frame at the same battle time,
- * always - a steady lance. JS twin: PlumeProfile.jetColumn (tests).
+ * floor (a far spear is a fine hairline, not a fat line). No noise and no
+ * clock: the same frame at the same battle time, always - a steady lance.
+ * JS twin: PlumeProfile.jetColumn (tests).
  * ?jets=0 hides it (SceneManager).
  */
 
 const f = (x, n = 6) => x.toFixed(n);
 
 const vertexShader = /* glsl */`
-  attribute vec4 aJet;      // throttle, drive radius at the nozzle (km), reach (km), unused
+  attribute vec4 aJet;      // throttle, drive radius at the nozzle (km), reach (km), sickness of the drive 0..1
   uniform float uPixelWorld;
   varying vec3 vPos;
   varying vec3 vCam;
@@ -175,7 +176,10 @@ const fragmentShader = /* glsl */`
     // colour goes with the distance aft, not with the brightness: a faint
     // stretch of spear is a darker blue, never a purple veil
     float hotFrac = clamp(hot / max(col, 1e-9), 0.0, 1.0);
-    gl_FragColor = vec4(mix(uColor, uHot, hotFrac) * a, 1.0);
+    vec3 tint = mix(uColor, uHot, hotFrac);
+    // a failing drive throws a dirty orange spear (render/Torch.js)
+    tint = mix(tint, vec3(0.8, 0.26, 0.05), min(3.0 * vJet.w, 1.0));
+    gl_FragColor = vec4(tint * a, 1.0);
   }
 `;
 
@@ -204,9 +208,10 @@ export function jetPose(ship, out) {
   out.quat.copy(ship.quaternion);
   out.w0 = (ud.driveRadius ?? 0.25 * (ud.size?.width ?? 0.4 * L / k)) * k;
   out.throttle = Math.min(1, thr);
+  out.sick = ud.torches?.[0]?.driveSick ?? 0;
   return out;
 }
-const _pose = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), w0: 0, throttle: 0 };
+const _pose = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), w0: 0, throttle: 0, sick: 0 };
 
 const SEG = JET_SEGMENTS;
 
@@ -266,7 +271,7 @@ export class DriveJets {
         if (!jetPose(ship, _pose)) continue;
         _m.compose(_pose.pos, _q.copy(_pose.quat), _one);
         this.mesh.setMatrixAt(n, _m);
-        A[n * 4] = _pose.throttle; A[n * 4 + 1] = _pose.w0; A[n * 4 + 2] = JET_REACH_KM; A[n * 4 + 3] = 0;
+        A[n * 4] = _pose.throttle; A[n * 4 + 1] = _pose.w0; A[n * 4 + 2] = JET_REACH_KM; A[n * 4 + 3] = _pose.sick;
         n++;
       }
     }

@@ -213,10 +213,12 @@ const fragmentShader = /* glsl */`
     // with a hard upstream edge and a decaying wake, and the oblique shocks
     // that cross at every one of them
     float side = smoothstep(0.08, 0.35, sinT) * step(t0, tc) * step(tc, t1);
-    if (vState.x * side > 0.004) {
+    // (a shock streaming past the lens would only be a white slab)
+    float strung = vState.x * side * smoothstep(4.0, 15.0, tm * sinT / m);
+    if (strung > 0.004) {
       float c = fract(xm - ${FIRST_SHOCK.toFixed(3)});
       float mid = 1.0 - abs(2.0 * c - 1.0);              // 0 at a shock, 1 halfway to the next
-      float train = vState.x * side * exp(-0.42 * xm) * (1.0 - smoothstep(${(TORCH_CORE_CELLS - 1.5).toFixed(2)}, ${TORCH_CORE_CELLS.toFixed(2)}, xm));
+      float train = strung * exp(-0.42 * xm) * (1.0 - smoothstep(${(TORCH_CORE_CELLS - 1.5).toFixed(2)}, ${TORCH_CORE_CELLS.toFixed(2)}, xm));
       float knot = max(exp(-4.2 * c), smoothstep(0.88, 1.0, c));
       float rl = max(m * (0.10 + 0.52 * (1.0 - mid)), 0.9 * px);
       float h = max(1.0 - rm * rm / (rl * rl), 0.0);
@@ -254,14 +256,15 @@ const fragmentShader = /* glsl */`
 
     // Straight up the exhaust: a glare on the nozzle plane, with a ring and
     // rays (noise around a circle: no seam, no atan)
-    float axis = smoothstep(0.93, 0.999, rd.z) * step(ro.z, 0.0);
+    float axis = smoothstep(0.965, 0.999, rd.z) * step(ro.z, 0.0);
     if (axis > 0.0 && glow <= 0.0) {
       vec2 q0 = ro.xy - rd.xy * (ro.z / rd.z);
       float r = length(q0) / m;
       vec2 n = q0 / (m * max(r, 1e-3));
-      float ray = smoothstep(0.42, 0.78, streakNoise(n * 0.23 + seed, 0.0).b);
-      float ring = (r - 1.7) / 0.07;
-      col += axis * vLight.x * (uCore * 0.55 * exp(-2.2 * r * r) + uSheath * (0.8 * ray * exp(-1.25 * r) + 0.16 * exp(-ring * ring)));
+      float ray = streakNoise(n * 0.55 + seed, 0.0).b * 0.65 + streakNoise(n * 1.3 - seed, 0.0).g * 0.35;
+      ray = smoothstep(0.44, 0.66, ray);
+      float ring = (r - 1.75) / (r < 1.75 ? 0.12 : 0.05);      // soft inside, crisp outside, like a lens
+      col += axis * vLight.x * (uCore * (0.8 * exp(-1.6 * r * r) + 1.5 * ray * exp(-2.4 * r)) + uSheath * (3.2 * (0.25 + ray) * exp(-1.15 * r) + 0.35 * exp(-ring * ring)));
     }
 
     // Light-off: a thin pressure ring runs out and aft
@@ -280,7 +283,8 @@ const fragmentShader = /* glsl */`
     if (vState.y > 0.0) {
       float lop = clamp(1.0 + vState.y * 1.3 * dot(qm, vec2(cos(seed * 6.28), sin(seed * 6.28))) / m, 0.15, 2.2);
       lum *= lop * mix(1.0, 0.45 + 1.1 * fil, vState.y);
-      col = mix(col * lop, lum * mix(vec3(1.0, 0.27, 0.05), vec3(1.0, 0.74, 0.44), clamp(0.55 * lum, 0.0, 1.0)), min(1.2 * vState.y, 1.0));
+      lum *= 1.0 - 0.35 * vState.y;
+      col = mix(col * lop, lum * mix(vec3(1.0, 0.24, 0.03), vec3(1.0, 0.68, 0.36), clamp(0.4 * lum, 0.0, 1.0)), min(3.0 * vState.y, 1.0));
     }
     const float CAP = 4.0;
     col *= CAP * (1.0 - exp(-lum / CAP)) / max(lum, 1e-4);
@@ -422,7 +426,7 @@ export function plumeIgnition(from, to, age) {
   return Math.min(1, (to - from) / IGNITION_STEP) * Math.exp(-age / IGNITION_S);
 }
 
-/** Extra core/sheath level of a dying drive at full sputter (x 1 + this). */
+/** Extra core/sheath level of a dying drive at full sputter (x 1 + this), at low throttle: a failing drive never outshines a sound one. */
 export const DYING_GASP = 1.6;
 
 /**
@@ -645,6 +649,8 @@ export function createTorch({ radius, mouth = radius * 0.75, length, light = nul
       s.radius = Math.hypot(0.5 * len + 0.1, wide + pad);
       draw.mesh.frustumCulled = true;
     },
+    /** How badly the drive burns, 0 (sound) .. 1: render/DriveJet.js tints the spear with it. */
+    get driveSick() { return (draw.body ?? column).sick; },
     /** This frame's axial profile, in the torch's kit units (torchCentreline). */
     profile() {
       const c = column, b = draw.body;
@@ -679,7 +685,7 @@ export function createTorch({ radius, mouth = radius * 0.75, length, light = nul
         let level = 1, gasp = 1;
         if (sputter > 0) {
           level = 1 - sputter * 0.75 * torchCough((sputterTime ?? time) + 0.37 * slot);
-          gasp = 1 + DYING_GASP * sputter;
+          gasp = 1 + DYING_GASP * sputter * (1 - Math.min(1, thrust));
         }
         const shape = plumeShape(thrust);
         // The cells snap out from the throat to their stations
@@ -789,9 +795,9 @@ function mergeBody(draw, home) {
     draw.cx = x; draw.cy = y; draw.seen = n;
     draw.bodyOffset = Math.hypot(x - home.x, y - home.y);
   }
-  let level = 0, sick = 0, thrust = 0, surge = 0, lit = 0;
+  let level = 0, sick = 0, thrust = 0, surge = 0, lit = 0;   // (sickness of the bells that burn)
   for (const t of all) {
-    level += t.level / n; sick += t.sick / n;
+    level += t.level / n; sick += t.sick;
     if (t.lit) { thrust += t.thrust; lit++; }
     surge = Math.max(surge, t.surge);
   }
@@ -805,7 +811,7 @@ function mergeBody(draw, home) {
     b.I[0] = BODY_LEVELS.core * level * level;
     b.I[1] = BODY_LEVELS.sheath * level;
     b.I[2] = BODY_LEVELS.halo * level;
-    b.sick = sick;
+    b.sick = sick / lit;
     bound(b);
   }
   draw.write(draw.bells, draw.cx - home.x, draw.cy - home.y, b);
