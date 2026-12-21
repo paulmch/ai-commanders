@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { uploadPrefix } from './DynamicBuffer.js';
 import {
   JET_REACH_KM, JET_LEVEL, JET_NEAR_KM, JET_FALL, JET_CAP, JET_PIXEL_FLOOR, JET_SEGMENTS, JET_GAIN_SIN, JET_LENS_CLEAR,
-  TAN_CORE, BOUND_TAN, BOUND_R0, NOZZLE_AFT, PLUME_RAY_GLSL
+  JET_WAIST, JET_NECK, TAN_SPEAR, BOUND_TAN, BOUND_R0, NOZZLE_AFT, PLUME_RAY_GLSL
 } from './PlumeProfile.js';
 import { getGraphicsSettings } from './Quality.js';
 import { Ribbon } from './Trails.js';
@@ -14,14 +14,12 @@ export { JET_CORE_DEG, JET_MAX_DEG, JET_REACH_KM, jetAxial } from './PlumeProfil
  * plume render/PlumeProfile.js describes (the torch flame, render/Torch.js,
  * is the near half; both start at the nozzle and only fade from there).
  *
- * The engine's drive plume (src/drive_plume.py) washes anything within 7.5
- * degrees of dead astern out to 100 km (a Gaussian 3 degree core). The jet
- * draws that core: a Gaussian beam whose radius is the drive's DRAWN root radius (PlumeProfile.driveRadius)
- * at the nozzle plus z tan 3 deg, so near the ship it is as wide as the
- * drawn bells (magnified with the hull in the auto scale mode) and far
- * astern it is the real cone. Its side-on brightness is jetAxial(z): bright
- * at the bells, falling steadily from there - no fade-in, so no hole after
- * the flame, and no second maximum, so no cloud in the distance.
+ * A Gaussian beam: as wide as the drawn bells at the nozzle (magnified with
+ * the hull in the auto scale mode), necking down to a waist and opening by
+ * half a degree from there (PlumeProfile.jetWidth), well inside the engine's
+ * 3 degree wash (src/drive_plume.py). Its side-on brightness is jetAxial(z):
+ * bright at the bells, falling steadily from there - no fade-in, so no hole
+ * after the flame, and no second maximum, so no cloud in the distance.
  *
  * One instanced draw for the whole fleet. Each instance is a bounding cone
  * in scene km; the fragment shader integrates the beam along its view ray
@@ -129,7 +127,7 @@ const fragmentShader = /* glsl */`
     float d2line = dot(lq, lq);
     float w0 = vJet.y;
     float zA = max(-(ro.z + rd.z * tIn), 0.0), zB = max(-(ro.z + rd.z * tOut), 0.0);
-    float c = min(${f(JET_NEAR_KM, 4)}, w0 / ${f(TAN_CORE)}) + 1e-6;
+    float c = min(${f(JET_NEAR_KM, 4)}, w0 * ${f(JET_NECK, 3)}) + 1e-6;
     float lA = log(max(zA + c, 1e-6)), lB = log(max(zB + c, 1e-6)), dzAB = zB - zA;
     // a chord nearly across the axis spans almost no z: plain even sub-chords
     // (also keeps fp32 cancellation in exp(log(z + c)) - c - zA out)
@@ -148,7 +146,7 @@ const fragmentShader = /* glsl */`
       // the axis and its (log) middle: continuous in the pixel
       float te = par ? tm : 0.5 * (clamp(tc, a, b) + tm);
       float z = max(-(ro.z + rd.z * te), 0.0);
-      float w = w0 + z * ${f(TAN_CORE)};
+      float w = w0 * (${f(JET_WAIST, 4)} + ${f(1 - JET_WAIST, 4)} * exp(-z / max(${f(JET_NECK, 3)} * w0, 1e-9))) + z * ${f(TAN_SPEAR)};
       float wf = max(w, px * te);
       float S = axial(z) * (w / wf);
       float d2, G;
@@ -168,17 +166,16 @@ const fragmentShader = /* glsl */`
       float lens = 1.0 - exp(-(tl * tl) / (rc * rc));
       float dc = S * exp(-d2 / (wf * wf)) * G * gain * lens;
       col += dc;
-      hot += dc * exp(-z / ${f(0.6 * JET_NEAR_KM, 4)});
+      hot += dc * exp(-z / ${f(1.6 * JET_NEAR_KM, 4)});
     }
     // looking down the axis the column is the whole jet deep: a soft
     // ceiling keeps that a bright disc at the ship, never a white-out
     float a = ${f(JET_CAP, 3)} * (1.0 - exp(-col / ${f(JET_CAP, 3)}));
     if (a < 0.0004) discard;
+    // colour goes with the distance aft, not with the brightness: a faint
+    // stretch of spear is a darker blue, never a purple veil
     float hotFrac = clamp(hot / max(col, 1e-9), 0.0, 1.0);
-    vec3 coreTint = mix(uColor, uHot, hotFrac);
-    vec3 fringe = vec3(0.24, 0.22, 0.98);
-    vec3 tint = mix(fringe, coreTint, smoothstep(0.01, 0.22, a));
-    gl_FragColor = vec4(tint * a, 1.0);
+    gl_FragColor = vec4(mix(uColor, uHot, hotFrac) * a, 1.0);
   }
 `;
 
@@ -231,8 +228,8 @@ export class DriveJets {
     g.setAttribute('aJet', this.jetAttr);
     this.material = new THREE.ShaderMaterial({
       uniforms: {
-        uColor: { value: new THREE.Color(0.18, 0.50, 1.0) },
-        uHot: { value: new THREE.Color(0.76, 0.92, 1.0) },
+        uColor: { value: new THREE.Color(0.07, 0.27, 1.0) },
+        uHot: { value: new THREE.Color(0.14, 0.50, 1.0) },
         uPixelWorld: Ribbon.pixelWorld,
         uSeg: { value: SEG.high }
       },

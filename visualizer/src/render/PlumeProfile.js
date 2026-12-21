@@ -4,36 +4,39 @@
  * A fusion torch's exhaust leaves at 10,256 km/s: it crosses 100 km in ten
  * milliseconds, so to the eye it is a rigid, steady lance along the thrust
  * axis. The viewer draws it as two layers that both start AT THE NOZZLE and
- * both only fade from there, so their sum - the plume - is one continuous,
- * non-increasing function of the distance aft:
+ * both only fade from there, so their sum - the plume - is one continuous
+ * function of the distance aft that never rises again past the shock train:
  *
- *   torch  (render/Torch.js, one draw per bell) - the blinding near field:
- *          throat, standing shock diamonds, streaming sheath. Authored in
- *          kit units on the hull's group, so it is drawn at the hull's
- *          scale k (render/Scale.js) and ends a few DRAWN hull lengths aft.
+ *   torch  (render/Torch.js, one instanced draw per ship) - the blinding
+ *          near field: the light in the bells, standing shock train,
+ *          streaming sheath, merged body. Authored in kit units on the
+ *          hull's group, so it is drawn at the hull's scale k
+ *          (render/Scale.js) and ends a few DRAWN hull lengths aft.
  *   jet    (render/DriveJet.js, one instanced draw for the fleet) - the
- *          spear: a Gaussian beam of the engine's 3 degree core
- *          (src/drive_plume.py), in scene km. Its radius is the drive's
- *          drawn radius at the nozzle plus z tan 3 deg, so near the ship it
- *          is as wide as the drawn drive and far astern it converges to the
- *          real cone whatever k is; its side-on brightness falls as
- *          (1 + z / JET_NEAR_KM)^-JET_FALL from the nozzle (no fade-in).
+ *          spear, in scene km: the confined, still glowing heart of the
+ *          exhaust. It is as wide as the drawn drive at the nozzle, necks
+ *          down to a waist and then opens by JET_SPEAR_DEG only. The engine's
+ *          wash (src/drive_plume.py: a 3 degree core, felt out to 7.5) is
+ *          much wider, but drawing THAT cone made a dim smear across half
+ *          the sky; the spear says who is burning, which way and how hard,
+ *          and lies well inside the wash it stands for. Its side-on
+ *          brightness falls as (1 + z / JET_NEAR_KM)^-JET_FALL from the
+ *          nozzle (no fade-in).
  *
  * Neither layer has a fade-in or a second maximum, so there is no hole
  * between them for any hull, scale mode or magnification. The spear's
- * side-on brightness falls as 1/z (its density with the square of the
- * distance, the 3 degree cone; see JET_FALL). An optically thin beam seen from near its
- * axis gains 1/sin(angle) along each line of sight, and toward the axis's
- * vanishing point that angle falls as 1/z too: a 1/z beam would pile up
- * there into a detached disc of light (the old jet's "blob"). So the
- * line-of-sight gain is held at 1/JET_GAIN_SIN - the art call that makes
- * the screen brightness along the projected axis fall with the side-on
- * brightness from every camera: brightest at the bells, fading into the
- * distance, never a second bright region. Straight down the axis the jet
- * then adds a faint ring and the flame's own end-on disc is the picture.
- * tests/plume.test.js checks the column integrator below from the cameras
- * that showed the old blob, and the side-on profile of torch + jet in all
- * three scale modes.
+ * side-on brightness falls as about 1/z (see JET_FALL). An optically thin
+ * beam seen from near its axis gains 1/sin(angle) along each line of sight,
+ * and toward the axis's vanishing point that angle falls as 1/z too: a 1/z
+ * beam would pile up there into a detached disc of light (the old jet's
+ * "blob"). So the line-of-sight gain is held at 1/JET_GAIN_SIN - the art
+ * call that makes the screen brightness along the projected axis fall with
+ * the side-on brightness from every camera: brightest at the bells, fading
+ * into the distance, never a second bright region. Straight down the axis
+ * the jet then adds a faint ring and the flame's own end-on disc is the
+ * picture. tests/plume.test.js checks the column integrator below from the
+ * cameras that showed the old blob, and the side-on profile of torch + jet
+ * in all three scale modes.
  */
 
 // Bell geometry in fractions of the ship's length. The lathed liner and
@@ -43,18 +46,23 @@ export const BELL_LENGTH = 0.065;
 export const NOZZLE_AFT = BELL_THROAT_AFT + BELL_LENGTH;
 export const BELL_BORE = 0.93; // inner lip radius / bell radius
 
-/** Half-angle of the engine's Gaussian core and of its wash edge (src/drive_plume.py). */
+/** Half-angle of the engine's Gaussian core and of its wash edge (src/drive_plume.py): the zone the spear stands for. */
 export const JET_CORE_DEG = 3.0;
 export const JET_MAX_DEG = 7.5;
+/** Half-angle (1/e) the drawn spear opens by. */
+export const JET_SPEAR_DEG = 0.5;
+/** The spear necks down from the drive's drawn radius to this share of it, over JET_NECK root radii. */
+export const JET_WAIST = 0.38;
+export const JET_NECK = 14;
 /** Drawn reach (km); the engine washes out to 100 km, under 0.4 GJ/s past 60. Fades over its last 40%. */
 export const JET_REACH_KM = 60;
 /** Side-on centreline radiance of the jet at the nozzle, full throttle (scene HDR, additive). */
-export const JET_LEVEL = 0.45;
+export const JET_LEVEL = 0.42;
 /** Near-field length (km, true scale): the side-on brightness halves over the first one. */
 export const JET_NEAR_KM = 0.5;
 /**
- * Far-field falloff of the side-on brightness: about 1/z (the density of a
- * 3 degree cone falls with the square of the distance), a little steeper so
+ * Far-field falloff of the side-on brightness: about 1/z (the density of an
+ * opening cone falls with the square of the distance), a little steeper so
  * a far spear seen as a sub-pixel hairline still fades along its length
  * (its light per unit length goes as z^(1 - JET_FALL)).
  */
@@ -79,14 +87,15 @@ export const JET_PIXEL_FLOOR = 0.75;
 /** Sub-chords of the analytic column per pixel, by graphics tier. */
 export const JET_SEGMENTS = { low: 4, high: 8 };
 
-export const TAN_CORE = Math.tan(JET_CORE_DEG * Math.PI / 180);
-/** Bounding cone of the draw: the wash edge plus 2 degrees, from 2.5 drive radii at the nozzle. */
-export const BOUND_TAN = Math.tan((JET_MAX_DEG + 2) * Math.PI / 180);
-export const BOUND_R0 = 2.5;
+export const TAN_SPEAR = Math.tan(JET_SPEAR_DEG * Math.PI / 180);
+/** Bounding cone of the draw, in beam radii: tight, so that a fleet of burning ships costs few pixels. */
+export const BOUND_R0 = 2.4;
+export const BOUND_TAN = BOUND_R0 * TAN_SPEAR;
 
 /** Beam radius (1/e, km) z km aft of a nozzle of drawn radius w0 km. */
 export function jetWidth(z, w0) {
-  return w0 + Math.max(0, z) * TAN_CORE;
+  const d = Math.max(0, z);
+  return w0 * (JET_WAIST + (1 - JET_WAIST) * Math.exp(-d / (JET_NECK * w0))) + d * TAN_SPEAR;
 }
 
 /** Reach fade 0..1: 1 out to 60% of the reach, smoothly 0 at the reach. */
@@ -179,7 +188,7 @@ export function jetColumn(ro, rd, jet, opt = {}) {
   const lx = ro[0] + rd[0] * tc, ly = ro[1] + rd[1] * tc;
   const d2line = lx * lx + ly * ly;
   const zA = Math.max(-(ro[2] + rd[2] * tIn), 0), zB = Math.max(-(ro[2] + rd[2] * tOut), 0);
-  const c = Math.min(JET_NEAR_KM, w0 / TAN_CORE) + 1e-6;
+  const c = Math.min(JET_NEAR_KM, JET_NECK * w0) + 1e-6;
   const lA = Math.log(zA + c), lB = Math.log(zB + c), dzAB = zB - zA;
   // sub-chord ends spaced evenly in log(z + c): fine at the nozzle, long far aft
   const even = Math.abs(dzAB) <= 1e-4 * (Math.min(zA, zB) + c);

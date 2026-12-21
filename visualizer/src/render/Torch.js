@@ -5,229 +5,288 @@ import { Ribbon } from './Trails.js';
 import { PLUME_RAY_GLSL } from './PlumeProfile.js';
 
 /**
- * Fusion torch exhaust as a real volume. Each plume is ONE draw: a convex
- * bounding cone whose fragments integrate an analytic emission field along
- * the view ray, in the torch's own frame (nozzle at the origin, exhaust
- * down -Z).
+ * Fusion torch exhaust: magnetically confined, star-hot plasma. White in
+ * the bell, blue-white in the shock train, electric blue and then violet
+ * where it thins out. Never smoke, never orange (a failing drive excepted).
  *
- * The field is three nested Gaussian tubes - a white-hot core that pinches
- * into shock diamonds, a blue sheath that fans out as the exhaust expands
- * into vacuum and a wide violet halo. All three are clipped to the opening. A ray
- * through a Gaussian tube has a closed-form line integral (erf), so there
- * is no ray-march and no banding: the ray's chord through the plume is cut
- * into a few sub-chords only so the axial profile (decay, diamonds,
- * turbulence) is sampled along it. Side-on the sub-chord holding the ray's
- * closest approach to the axis carries the whole integral, sampled exactly
- * there; end-on every sub-chord contributes and the plume becomes the
- * bright disc it should be. The column is normalised so a layer's
- * intensity is its side-on centreline radiance in scene HDR units.
+ * One drive is ONE instanced draw, whatever its number of bells. Each
+ * instance is a tight bounding cone whose fragments integrate an analytic
+ * emission field along the view ray, in the drive's own frame (nozzle plane
+ * at z = 0, exhaust down -Z):
  *
- * The exhaust leaves at 10,256 km/s, so to the eye the plume is a rigid,
- * steady lance down the thrust axis: it swings with the hull (no sweep, no
- * lag), its length and brightness follow the throttle the engine produced
- * this instant (ignition and cutoff are instant along its whole length),
- * and nothing in it drifts. What reads as speed is texture: fine streaks
- * long along the axis scrolling several plume lengths per second on the
- * wall clock (FLOW_RATE: a feature moves about its own length per frame, so
- * none can be followed - a shimmer, not puffs), over standing shock
- * diamonds that never move. Beyond the flame the plume continues as the
- * spear (render/DriveJet.js); render/PlumeProfile.js states how the two
- * add up to one field. Chemical vents (wrecks) keep slow, puffy gas.
+ *   bell  one per nozzle, short and slim: the light standing inside the
+ *         bell, the incandescent root, the standing shock train (lozenges
+ *         strung on the axis, the oblique shocks crossing between them) and
+ *         the bell's own blue sheath.
+ *   body  one per cluster, wide and long: the exhausts of all the bells
+ *         merged into a single column. It fades in where the bells' sheaths
+ *         meet, so the nozzles stay distinct and the plume downstream is one
+ *         thing. Drawing the wide, dim part once instead of once per bell is
+ *         also what keeps the overdraw of an eight-bell drive down.
  *
- * Wall-clock time only scrolls the streaks; length, width, colour, the
- * ignition flash and the dying-drive cough are functions of the throttle
- * and of battle time.
+ * The smooth layers are Gaussian tubes: a ray through one has a closed-form
+ * line integral (erf), so there is no ray-march and no banding. The chord is
+ * cut into a few sub-chords only to sample the axial decay along it. The
+ * crisp parts (lozenges, shock lines, filaments) are evaluated once, where
+ * the ray passes closest to the axis; they fade out toward an end-on view,
+ * where that point means nothing, and the light inside the bells and the
+ * glare on the nozzle plane take over. Intensities are side-on centreline
+ * radiance in scene HDR units (bloom starts at 1.3).
+ *
+ * The exhaust leaves at 10,256 km/s, so to the eye the plume is a rigid
+ * lance down the thrust axis: it swings with the hull (no sweep, no lag) and
+ * its length and brightness follow the throttle the engine produced this
+ * instant. What reads as speed is texture: filaments long along the axis,
+ * scrolling several plume lengths per second on the wall clock (FLOW_RATE: a
+ * feature moves about its own length per frame, so none can be followed),
+ * over shock cells that stand still. Beyond the flame the plume continues as
+ * the spear (render/DriveJet.js); render/PlumeProfile.js states how the two
+ * add up to one field.
+ *
+ * Wall-clock time only scrolls the filaments; length, width, colour, the
+ * ignition flash and its pressure ring, the afterglow and the dying-drive
+ * cough are functions of the throttle and of battle time.
  */
 
-/** Shock cells (aft of the nozzle) after which the standing knots are gone: past it the plume only fades. */
-export const TORCH_CORE_CELLS = 3.5;
+/** Shock cells aft of the nozzle after which the standing train is gone: past it the plume only fades. */
+export const TORCH_CORE_CELLS = 5.5;
+/** Where the first shock stands, in cells. */
+const FIRST_SHOCK = 0.62;
+/** e-folding lengths of core, sheath and halo, in cells. */
+const DECAY = [1.3, 2.3, 2.8];
+/** Gaussian radii of the three layers at the lip and their growth per cell, in column radii. */
+const WIDTH0 = [0.34, 0.56, 0.62];
+const WIDTH1 = [0.05, 0.17, 0.30];
+const v3 = (a) => `vec3(${a.map(x => x.toFixed(4)).join(', ')})`;
 
 const vertexShader = /* glsl */`
-  uniform float uLen;
-  uniform float uR0;
-  uniform float uW;
+  attribute vec4 aGeo;     // column centre x, y; column radius at the lip; length
+  attribute vec4 aGas;     // bounding cone radius at the lip, its slope; shock cell; onset
+  attribute vec4 aLight;   // core, sheath, halo; light inside the bell
+  attribute vec4 aState;   // shock strength, sickness, pressure ring phase, seed
   uniform float uPixelWorld;
   varying vec3 vPos;
   varying vec3 vCam;
-  varying float vInside;
+  varying vec4 vCone;      // bounding cone radius, slope, length; camera inside
+  varying vec4 vGas;       // column radius, shock cell, onset, seed
+  varying vec4 vLight;
+  varying vec3 vState;
   #include <common>
   #include <logdepthbuf_pars_vertex>
 
-  // Linear in t, so the bound stays a convex cone
-  float boundR(float t) { return uW * uR0 * mix(3.8, 11.0, t); }
-
   void main() {
-    // The front cap coincides with the engine lip. The emissive liner
-    // inside the bell is opaque geometry and shades itself.
-    float t = clamp(-position.z, 0.0, 1.0);
     // Three supplies the inverse transpose of the linear model-view
     // transform. A row vector undoes rotation and scale in one multiply.
-    vCam = -modelViewMatrix[3].xyz * normalMatrix;
+    vCam = -modelViewMatrix[3].xyz * normalMatrix - vec3(aGeo.xy, 0.0);
     // Room for the pixel floor of the core and sheath at fleet range
-    float z = -uLen * t;
-    float pad = 3.2 * uPixelWorld * length(vCam - vec3(0.0, 0.0, z));
-    vec3 lp = vec3(position.xy * (boundR(t) + pad), z);
+    // (triangle inequality: covers every point of the cone)
+    float px = 2.4 * uPixelWorld;
+    float R0 = aGas.x + px * length(vCam);
+    float TB = aGas.y + px;
+    float s = -position.z * aGeo.w;
+    // 1.04: the twelve-sided proxy circumscribes the analytic cone
+    vec3 lp = vec3(position.xy * (1.04 * (R0 + TB * s)), -s);
     vPos = lp;
+    vGas = vec4(aGeo.z, aGas.zw, aState.w);
+    vLight = aLight;
+    vState = aState.xyz;
     // Camera inside the cone: the front faces are behind it, so the back
     // faces carry the plume instead (see the fragment shader)
-    float tc = clamp(-vCam.z / uLen, 0.0, 1.0);
-    float margin = 0.6 + 0.3 * uR0;
-    vInside = (vCam.z < margin && vCam.z > -uLen - margin
-      && length(vCam.xy) < boundR(tc) * 1.02 + margin) ? 1.0 : 0.0;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(lp, 1.0);
+    float sc = -vCam.z;
+    float margin = 0.3 + 0.3 * aGeo.z;
+    float inside = (sc > -margin && sc < aGeo.w + margin
+      && length(vCam.xy) < 1.04 * (R0 + TB * clamp(sc, 0.0, aGeo.w)) + margin) ? 1.0 : 0.0;
+    vCone = vec4(R0, TB, aGeo.w, inside);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(lp + vec3(aGeo.xy, 0.0), 1.0);
     #include <logdepthbuf_vertex>
   }
 `;
 
 const fragmentShader = /* glsl */`
   uniform sampler2D uNoise;
-  vec4 streakNoise(vec2 p) {
-    #if __VERSION__ >= 300
-      return textureLod(uNoise, p, 0.0);
-    #else
-      return texture2D(uNoise, p, -8.0);
-    #endif
-  }
-  uniform vec2 uFlow;    // streak scroll phases (wall clock, wrapped on the CPU)
-  uniform vec4 uStreak;  // streak scale across (x, y) and along (A, B), in nozzle radii
-  uniform vec3 uRough;   // turbulence floor of core, sheath, halo (1 = smooth)
-  uniform int uSeg;
-  uniform float uLen;
-  uniform float uR0;
-  uniform float uW;
-  uniform float uThrust;
-  uniform float uDiamonds;
-  uniform float uFlare;
-  uniform float uMouth;
-  uniform float uSeed;
-  uniform float uPhase;  // per-bell shock cell phase 0..1
+  uniform vec2 uFlow;    // filament scroll phases (wall clock, wrapped on the CPU)
+  uniform vec4 uStreak;  // filament scale across (x, y) and along (z, w), in column radii
+  uniform int uSeg;      // sub-chords; also stands for the tier (2 = one noise fetch)
   uniform float uPixelWorld;
-  uniform vec3 uI;       // core, sheath, halo side-on centreline radiance
   uniform vec3 uCore;
   uniform vec3 uSheath;
   uniform vec3 uEdge;
   varying vec3 vPos;
   varying vec3 vCam;
-  varying float vInside;
+  varying vec4 vCone;
+  varying vec4 vGas;
+  varying vec4 vLight;
+  varying vec3 vState;
   #include <common>
   #include <logdepthbuf_pars_fragment>
   ${PLUME_RAY_GLSL}
 
-  // Abramowitz-Stegun 7.1.27, |error| < 5e-4, no exp
-  float erfa(float x) {
-    float a = abs(x);
-    float d = 1.0 + a * (0.278393 + a * (0.230389 + a * (0.000972 + a * 0.078108)));
+  vec4 streakNoise(vec2 p, float lod) {
+    #if __VERSION__ >= 300
+      return textureLod(uNoise, p, lod);
+    #else
+      return texture2D(uNoise, p, -8.0);
+    #endif
+  }
+  // Abramowitz-Stegun 7.1.27, |error| < 5e-4, no exp; three layers at once
+  vec3 erfa(vec3 x) {
+    vec3 a = abs(x);
+    vec3 d = 1.0 + a * (0.278393 + a * (0.230389 + a * (0.000972 + a * 0.078108)));
     d *= d; d *= d;
     return sign(x) * (1.0 - 1.0 / d);
-  }
-
-  // Normalised column through a Gaussian tube of width sig over the ray
-  // span [ga, gb] (measured from the closest approach): 1 on the centreline
-  // of a side-on view, path/(sig*sqrt(pi)) looking straight down the axis
-  float column(float sig, float d2, float sinT, float ga, float gb) {
-    float k = sinT / sig;
-    // Exact column, then eased toward the side-on value: an oblique view of
-    // a long plume is deeper, but must not whiten the whole body
-    return exp(-d2 / (sig * sig)) * 0.5 * (erfa(gb * k) - erfa(ga * k)) / sinT * sqrt(max(sinT, 0.2));
   }
 
   void main() {
     // Convex cone: exactly one face per pixel - front faces from outside,
     // back faces once the camera is inside the plume
-    if (gl_FrontFacing == (vInside > 0.5)) discard;
+    if (gl_FrontFacing == (vCone.w > 0.5)) discard;
     #include <logdepthbuf_fragment>
 
     vec3 ro = vCam;
     vec3 toFrag = vPos - ro;
     float reach = max(length(toFrag), 1e-9);
     vec3 rd = toFrag / reach;
-    vec3 col = vec3(0.0);
-
-    // Begin at the liner's open bore and let the plasma fan out aft.
-    // The pixel floor matters only when the bell itself is unresolved.
-    float sA = -ro.z, sD = -rd.z;
     float t0, t1;
-    float mouth = max(uMouth, 3.2 * uPixelWorld * length(ro));
-    const float spread = 0.48;
-    plumeChord(ro, rd, mouth, spread, uLen, t0, t1);
+    plumeChord(ro, rd, vCone.x, vCone.y, vCone.z, t0, t1);
     plumeDepth(t0, reach);
-    if (t1 > t0) {
-      float dd = max(dot(rd.xy, rd.xy), 1e-6);
-      float sinT = sqrt(dd);
-      float tc = -dot(ro.xy, rd.xy) / dd;          // closest approach to the axis
-      vec2 qc = ro.xy + rd.xy * tc;
-      // shock cell length, a little different on every bell (uPhase) so a
-      // cluster's cells never line up in rows across the plumes
-      float lam = uR0 * (4.0 + 3.0 * uThrust) * (0.86 + 0.28 * uPhase);
-      // Down the axis (a chase camera sitting in the exhaust) the wide layers
-      // are the whole plume deep: keep them a haze, not a blue screen
-      float wide = mix(0.22, 1.0, smoothstep(0.05, 0.6, sinT));
-      float dt = (t1 - t0) / float(uSeg);
-      for (int i = 0; i < 4; i++) {
-        if (i >= uSeg) break;
-        float a = t0 + dt * float(i), b = a + dt;
-        float te = clamp(tc, a, b);                // nearest the axis in this sub-chord
-        float s = sA + sD * te;
-        float t = clamp(s / uLen, 0.0, 1.0);
-        float d2 = dot(qc, qc);
-        float tcs = tc;
-        vec2 q = ro.xy + rd.xy * te;
 
-        // Streaming: fine streaks, long in the flow direction and narrow
-        // across it, scrolling aft fast enough that none can be followed
-        // (two octaves at incommensurate rates); laminar at the throat
-        float n1 = streakNoise(vec2(q.x / (uR0 * uStreak.x) + uSeed, s / (uR0 * uStreak.z) - uFlow.x)).r;
-        float n2 = streakNoise(vec2(q.y / (uR0 * uStreak.y) + uSeed * 1.7 + 0.37, s / (uR0 * uStreak.w) - uFlow.y)).g;
-        float fil = clamp(n1 * n2 * 4.0, 0.0, 1.8);
-        float rough = smoothstep(0.0, 0.22, t);
-        float coreTurb = mix(1.0, uRough.x + (1.0 - uRough.x) * fil, rough);
-        float sheathTurb = mix(1.0, uRough.y + (1.0 - uRough.y) * fil, rough);
-        float haloTurb = mix(1.0, uRough.z + 2.0 * (1.0 - uRough.z) * n1, rough);
+    float m = vGas.x, lam = vGas.y, seed = vGas.w, len = vCone.z;
+    float dd = max(dot(rd.xy, rd.xy), 1e-6);
+    float sinT = sqrt(dd);
+    float tc = -dot(ro.xy, rd.xy) / dd;          // closest approach to the axis
+    vec2 qc = ro.xy + rd.xy * tc;
+    float d2 = dot(qc, qc);
+    float tm = clamp(tc, t0, t1);
+    float sm = max(-(ro.z + rd.z * tm), 0.0);
+    vec2 qm = ro.xy + rd.xy * tm;
+    float rm = length(qm);
+    float px = uPixelWorld * max(tm, 0.01);
+    float xm = sm / lam;
 
-        // Shock diamonds: the core necks down and flares at each cell
-        float ph = 6.28318 * s / lam - 2.0 - 6.28318 * uPhase;
-        // (each cell weaker and blurrier than the last: three read, and the
-        // pattern is gone by TORCH_CORE_CELLS - past it the plume only fades)
-        float cell = exp(-s / (lam * 1.25)) * uDiamonds * (1.0 - smoothstep(2.0 * lam, ${TORCH_CORE_CELLS.toFixed(2)} * lam, s));
-        float pinch = 1.0 - 0.46 * cos(ph) * cell;
-        float knot = 1.0 + 2.4 * pow(0.5 + 0.5 * cos(ph), mix(1.3, 3.0, cell)) * cell;
+    // Filaments: ridges of two noise octaves, long in the flow direction and
+    // narrow across it, scrolling aft at incommensurate rates. Across the
+    // plume they follow the signed distance from the axis, so toward an
+    // end-on view they converge on the vanishing point like the plume does.
+    float lat = dot(qm, vec2(-rd.y, rd.x)) / sinT;
+    float lod = clamp(log2(max(px * 90.0 / m, 1.0)), 0.0, 7.0);
+    vec4 nA = streakNoise(vec2(lat / (m * uStreak.x) + seed, sm / (m * uStreak.z) - uFlow.x), lod);
+    float n1 = nA.r;
+    float n2 = uSeg > 2 ? streakNoise(vec2(lat / (m * uStreak.y) + seed * 1.7 + 0.37, sm / (m * uStreak.w) - uFlow.y), lod).g : nA.g;
+    float ra = 1.0 - abs(2.0 * n1 - 1.0), rb = 1.0 - abs(2.0 * n2 - 1.0);
+    float fil = ra * ra * ra * 0.9 + rb * rb * rb * rb * 1.1;
+    float rough = smoothstep(0.1, 1.6, xm);
+    float ragged = 1.0 + (n1 + n2 - 1.0) * 0.7 * rough;   // the edge of the column is not a ruled line
 
-        float rise = smoothstep(0.0, uR0 * 0.7, s);
-        float tip = 1.0 - smoothstep(0.35, 1.0, t);
-        float env = rise * tip;
-        // Pixel floor: at fleet range the core is thinner than a pixel and
-        // would shimmer or vanish; keep it (and the sheath) a readable
-        // streak that still tells who is burning and which way
-        float px = uPixelWorld * max(te, 0.01);
-        float sc = max(uW * mix(uMouth * 0.54, uR0 * (0.28 + 0.64 * t) * pinch, rise), 0.8 * px);
-        // Let the sheath grow out of the bore. It should have faded
-        // before the edge of the integration cone becomes visible.
-        float width = mouth + spread * s;
-        float ss = max(min(uW * uR0 * (0.85 + 2.9 * pow(t, 0.7)), 0.46 * width), 1.5 * px);
-        float sh = min(uW * uR0 * (1.7 + 6.2 * pow(t, 0.8)), 0.62 * width);
-        float ga = a - tcs, gb = b - tcs;
+    // Smooth layers: closed-form Gaussian columns over a few sub-chords
+    vec3 sum = vec3(0.0);
+    float dt = (t1 - t0) / float(uSeg);
+    for (int i = 0; i < 4; i++) {
+      if (i >= uSeg) break;
+      float a = t0 + dt * float(i), b = a + dt;
+      float te = clamp(tc, a, b);
+      float s = max(-(ro.z + rd.z * te), 0.0);
+      float x = s / lam;
+      vec3 w = m * (${v3(WIDTH0)} + ${v3(WIDTH1)} * x);
+      w.yz *= ragged;
+      w = max(w, px * vec3(0.7, 1.0, 1.2));
+      vec3 k = sinT / w;
+      float env = smoothstep(0.0, vGas.z, s) * (1.0 - smoothstep(0.4, 1.0, s / len));
+      // a lens standing in the exhaust sees the ship, not a veil of the gas around it
+      float near = te * max(sinT, 0.3) / (2.6 * w.z);
+      env *= 1.0 - exp(-near * near);
+      sum += env * exp(-x / ${v3(DECAY)} - d2 / (w * w)) * (erfa((b - tc) * k) - erfa((a - tc) * k));
+    }
+    // An oblique view of a long plume is deeper, but must not whiten the
+    // whole body; straight down the axis the wide layers are a haze.
+    sum *= 0.5 / sinT * sqrt(max(sinT, 0.2));
+    sum.yz *= mix(0.14, 1.0, smoothstep(0.05, 0.6, sinT));
+    vec3 I = vLight.xyz * sum;
 
-        // White-hot at the throat and inside each standing Mach shock diamond;
-        // the core cools rapidly to vivid electric cyan-blue between knots and
-        // into deep ionized violet along the outer shear sheath.
-        float heat = clamp(exp(-t * 10.5) * (0.26 + 0.34 * knot) + 0.55 * smoothstep(1.35, 2.45, knot), 0.0, 1.0);
-        vec3 cc = mix(uSheath * 1.15, uCore, heat);
-        vec3 cs = mix(uSheath, uEdge, smoothstep(0.04, 0.58, t));
-        // The ignition surge travels in the core. Its visible length is
-        // bounded by the same gas chord as the standing shock diamonds.
-        float core = uFlare * (1.0 - rise) + uI.x * exp(-t * 5.5) * knot * coreTurb * env;
-        col += mix(uCore, cc, rise) * (core * column(sc, d2, sinT, ga, gb));
-        col += cs * (uI.y * wide * exp(-t * 3.4) * sheathTurb * env * column(ss, d2, sinT, ga, gb));
-        col += uEdge * (uI.z * wide * exp(-t * 2.4) * haloTurb * env * column(sh, d2, sinT, ga, gb));
+    // (the merged body starts where the bells' own light has cooled)
+    float glow = vLight.w;
+    float cool = 1.0 - (glow > 0.0 ? 0.85 : 0.18) * exp(-1.2 * xm);
+    vec3 col = mix(uCore, uSheath * 1.2, cool) * (I.x * mix(1.0, 0.55 + 0.75 * fil, rough));
+    col += mix(uSheath, uEdge, 0.6 * smoothstep(0.4, 5.0, xm)) * (I.y * mix(1.0, 0.22 + 1.35 * fil, 0.9 * rough));
+    col += uEdge * (I.z * mix(1.0, 0.3 + 1.4 * n2, rough));
+
+    // The standing shock train: bright lozenges strung on the axis, each
+    // with a hard upstream edge and a decaying wake, and the oblique shocks
+    // that cross at every one of them
+    float side = smoothstep(0.08, 0.35, sinT) * step(t0, tc) * step(tc, t1);
+    if (vState.x * side > 0.004) {
+      float c = fract(xm - ${FIRST_SHOCK.toFixed(3)});
+      float mid = 1.0 - abs(2.0 * c - 1.0);              // 0 at a shock, 1 halfway to the next
+      float train = vState.x * side * exp(-0.42 * xm) * (1.0 - smoothstep(${(TORCH_CORE_CELLS - 1.5).toFixed(2)}, ${TORCH_CORE_CELLS.toFixed(2)}, xm));
+      float knot = max(exp(-4.2 * c), smoothstep(0.88, 1.0, c));
+      float rl = max(m * (0.10 + 0.52 * (1.0 - mid)), 0.9 * px);
+      float h = max(1.0 - rm * rm / (rl * rl), 0.0);
+      float bow = mid * (2.0 - mid);                     // the oblique shock bulges between two crossings
+      float e = (rm - 0.8 * m * bow) / (0.09 * m + 0.8 * px);
+      float flick = 0.86 + 0.28 * n2;                    // the plasma shivers, the shocks stand still
+      col += mix(uCore, uSheath * 1.1, 0.16 * xm) * (train * knot * h * sqrt(max(h, 0.0)) * flick);
+      col += mix(uSheath, vec3(0.7, 0.9, 1.0), 0.45) * (0.15 * train * exp(-e * e) * (1.2 - 0.8 * mid) * (0.3 + 0.7 * fil));
+    }
+
+    // Light at and inside the bell
+    if (glow > 0.0) {
+      // The incandescent root: a column the width of the mouth that runs on
+      // up into the throat, narrowing with the bell. Rays that pass its
+      // axis inside the bell only see it through the open mouth.
+      float su = -(ro.z + rd.z * tc) / m;
+      vec2 qp = ro.xy - rd.xy * (ro.z / (abs(rd.z) > 1e-4 ? rd.z : 1e-4));
+      float open = su > 0.0 ? step(tc, t1) : step(-2.0, su) * step(0.0, rd.z) * (1.0 - smoothstep(0.86, 1.0, length(qp) / m));
+      float h = clamp(1.0 - d2 / (m * m * max(0.86 + 0.36 * min(su, 0.0), 0.1)), 0.0, 1.0);
+      float sideOn = smoothstep(0.08, 0.35, sinT) * step(t0, tc);
+      // Without a plume (cutoff, pilot light) only a cooling haze is left.
+      float lit = step(1e-4, vLight.x);
+      col += mix(uCore, uSheath, 0.75 * (1.0 - h)) * (glow * lit * h * sqrt(max(h, 0.0)) * exp(-4.0 * max(su, 0.0) * m / lam) * open * sideOn);
+      // Looking up the bell: three depths of the gas filling it, brighter
+      // and narrower toward the throat, with real parallax between them.
+      // The hull's own liner glows behind this, and adds to it.
+      if (rd.z > 0.03 && ro.z < 0.0) {
+        vec2 q0 = ro.xy - rd.xy * (ro.z / rd.z), g = rd.xy * (m / rd.z);
+        vec2 q1 = q0 + 0.35 * g, q2 = q0 + g, q3 = q0 + 1.7 * g;
+        float lip = 1.0 - smoothstep(0.88, 1.03, length(q0) / m);
+        vec3 e = exp(-vec3(dot(q1, q1), dot(q2, q2), dot(q3, q3)) / (m * m) * vec3(1.9, 4.2, 14.0));
+        col += lip * glow * (mix(uEdge, uSheath, 0.4 + 0.6 * lit) * 0.55 * e.x + mix(uSheath, uCore, 0.5 * lit) * 0.6 * e.y + mix(uSheath, uCore, 0.35 + 0.65 * lit) * 1.2 * e.z);
       }
     }
 
-    // Looking down the axis the column is the whole plume deep: roll the
-    // radiance off smoothly so an end-on torch is a hot disc, not a wash
+    // Straight up the exhaust: a glare on the nozzle plane, with a ring and
+    // rays (noise around a circle: no seam, no atan)
+    float axis = smoothstep(0.93, 0.999, rd.z) * step(ro.z, 0.0);
+    if (axis > 0.0 && glow <= 0.0) {
+      vec2 q0 = ro.xy - rd.xy * (ro.z / rd.z);
+      float r = length(q0) / m;
+      vec2 n = q0 / (m * max(r, 1e-3));
+      float ray = smoothstep(0.42, 0.78, streakNoise(n * 0.23 + seed, 0.0).b);
+      float ring = (r - 1.7) / 0.07;
+      col += axis * vLight.x * (uCore * 0.55 * exp(-2.2 * r * r) + uSheath * (0.8 * ray * exp(-1.25 * r) + 0.16 * exp(-ring * ring)));
+    }
+
+    // Light-off: a thin pressure ring runs out and aft
+    if (vState.z > 0.0) {
+      float u = vState.z;
+      float rz = abs(rd.z) > 0.02 ? rd.z : 0.02;
+      float tr = -(ro.z + m * 0.9 * u) / rz;
+      vec2 qr = ro.xy + rd.xy * tr;
+      float e = (length(qr) - m * (1.0 + 0.85 * u)) / (m * 0.07 + 0.9 * px);
+      col += step(0.0, tr) * mix(uCore, uSheath, 0.6) * (1.5 * exp(-1.5 * u - e * e) * min(1.0 / abs(rz), 3.0));
+    }
+
+    // Soft ceiling, by the brightest channel so the hue survives
     float lum = max(col.r, max(col.g, col.b));
-    const float CAP = 5.0;
+    // A failing drive: contaminated, lopsided, burning orange
+    if (vState.y > 0.0) {
+      float lop = clamp(1.0 + vState.y * 1.3 * dot(qm, vec2(cos(seed * 6.28), sin(seed * 6.28))) / m, 0.15, 2.2);
+      lum *= lop * mix(1.0, 0.45 + 1.1 * fil, vState.y);
+      col = mix(col * lop, lum * mix(vec3(1.0, 0.27, 0.05), vec3(1.0, 0.74, 0.44), clamp(0.55 * lum, 0.0, 1.0)), min(1.2 * vState.y, 1.0));
+    }
+    const float CAP = 4.0;
     col *= CAP * (1.0 - exp(-lum / CAP)) / max(lum, 1e-4);
-    gl_FragColor = vec4(col, 1.0);
+    // the cone's own wall never shows: whatever is left of a layer dies there
+    float edge = 1.0 - smoothstep(0.7, 1.0, rm / (vCone.x + vCone.y * sm));
+    gl_FragColor = vec4(col * mix(1.0, edge, side), 1.0);
   }
 `;
 
@@ -235,7 +294,7 @@ let _coneGeom = null;
 /** Unit bounding cone, z 0 .. -1, capped; the vertex shader shapes it. */
 function coneGeometry() {
   if (_coneGeom) return _coneGeom;
-  const g = new THREE.CylinderGeometry(1, 1, 1, 20, 6, false);
+  const g = new THREE.CylinderGeometry(1, 1, 1, 12, 1, false);
   g.rotateX(Math.PI / 2);
   g.translate(0, 0, -0.5);
   _coneGeom = g;
@@ -247,7 +306,8 @@ const shared = {
   uNoise: { value: null },
   uSeg: { value: 4 }
 };
-const SEGMENTS = { low: 2, high: 4 };
+/** Sub-chords per `plumeDetail`: the same plume, sampled more or less finely. */
+const SEGMENTS = [2, 3, 4];
 
 const coughHash = (k) => { const x = Math.sin(k * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 
@@ -270,60 +330,66 @@ export function torchCough(t) {
 }
 
 const smooth01 = (x) => { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); };
-/** The shader's radiance ceiling per bell (max channel, scene HDR). */
-export const TORCH_CAP = 5.0;
+/** The shader's radiance ceiling per column (max channel, scene HDR). */
+export const TORCH_CAP = 4.0;
 
-/**
- * Side-on centreline radiance (max channel, scene HDR, after the ceiling)
- * of ONE bell `s` kit units aft of its nozzle plane, without the streaks:
- * the JS twin of the fragment shader's axial profile (nozzle, core
- * with its standing shock knots, sheath, halo). `p` is a torch's current
- * profile (torch.profile()). Used by tests/plume.test.js to check that
- * torch + spear is one continuous, non-increasing field.
- */
-export function torchCentreline(s, p) {
-  const { len, r0, I, flare, thrust, diamonds, phase } = p;
-  if (!(len > 0) || s < 0 || s > len) return 0;
-  const t = Math.max(0, Math.min(1, s / len));
-  const lam = r0 * (4 + 3 * thrust) * (0.86 + 0.28 * phase);
-  const ph = 2 * Math.PI * s / lam - 2 - 2 * Math.PI * phase;
-  const cell = Math.exp(-Math.max(0, s) / (lam * 1.25)) * diamonds * (1 - smooth01((s - 2 * lam) / ((TORCH_CORE_CELLS - 2) * lam)));
-  const knot = 1 + 2.4 * Math.pow(0.5 + 0.5 * Math.cos(ph), 1.3 + 1.7 * cell) * cell;
-  const rise = smooth01(s / (r0 * 0.7));
-  const env = rise * (1 - smooth01((t - 0.35) / 0.65));
-  const lum = flare * (1 - rise) + env * (I[0] * Math.exp(-t * 5.5) * knot +
-    I[1] * Math.exp(-t * 3.4) + I[2] * Math.exp(-t * 2.4));
+/** Side-on centreline radiance of one column (a bell or the merged body) `s` kit units aft: the shader's axial profile. */
+function columnCentreline(s, c) {
+  if (!(c.len > 0) || s < 0 || s > c.len) return 0;
+  const x = s / c.lam;
+  const env = smooth01(s / c.onset) * (1 - smooth01((s / c.len - 0.4) / 0.6));
+  let lum = 0;
+  for (let i = 0; i < 3; i++) lum += c.I[i] * env * Math.exp(-x / DECAY[i]);
+  if (c.shocks > 0) {
+    const y = x - FIRST_SHOCK, f = y - Math.floor(y), mid = 1 - Math.abs(2 * f - 1);
+    const train = c.shocks * Math.exp(-0.42 * x) * (1 - smooth01((x - (TORCH_CORE_CELLS - 1.5)) / 1.5));
+    const e = 0.8 * mid * (2 - mid) / 0.09;
+    lum += train * Math.max(Math.exp(-4.2 * f), smooth01((f - 0.88) / 0.12)) + 0.15 * train * Math.exp(-e * e) * (1.2 - 0.8 * mid);
+  }
+  lum += c.glow * Math.exp(-4 * x);
   return TORCH_CAP * (1 - Math.exp(-lum / TORCH_CAP));
 }
 
-
-/** End of the shock-diamond zone (kit units aft of the nozzle) of a torch profile: past it the plume only fades. */
-export function torchCoreEnd(p) {
-  return TORCH_CORE_CELLS * p.r0 * (4 + 3 * p.thrust) * (0.86 + 0.28 * p.phase);
-}
-
 /**
- * Side-on centreline radiance of the three layers and the nozzle core at
- * full throttle for ONE nozzle (scene HDR units; bloom threshold ~1.35).
- * Only the throat, the diamonds and the first stretch of core cross the
- * bloom threshold - the body of the plume stays a visible blue gradient.
+ * Side-on centreline radiance (max channel, scene HDR, after the ceiling)
+ * of ONE bell `s` kit units aft of its nozzle plane, without the filaments:
+ * the JS twin of the fragment shader's axial profile. `p` is a torch's
+ * current profile (torch.profile()). Used by tests/plume.test.js to check
+ * that torch + spear is one continuous field.
  */
-export const TORCH_LEVELS = { core: 2.1, sheath: 0.68, halo: 0.11, flare: 1.7 };
+export function torchCentreline(s, p) { return columnCentreline(s, p); }
+
+/** The same for the merged body of the drive the torch belongs to (0 for a single nozzle). */
+export function torchBodyCentreline(s, p) { return p.body ? columnCentreline(s, p.body) : 0; }
+
+/** End of the shock train (kit units aft of the nozzle) of a torch profile: past it the plume only fades. */
+export function torchCoreEnd(p) { return TORCH_CORE_CELLS * p.lam; }
 
 /**
- * Per-nozzle level scale for a drive of `cluster` bells: cores overlap by
- * about sqrt(n) along a typical view ray, the wide sheath and halo of every
- * bell overlap everywhere, so the cluster as a whole keeps the look of one
- * plume instead of summing to white.
+ * Side-on centreline radiance at full throttle for ONE nozzle (scene HDR
+ * units; bloom threshold ~1.3): `core`, `sheath`, `halo` layers, `flare`
+ * the incandescent root and the light in the bell, `shocks` the first
+ * standing shock. Only the root and the shocks cross the bloom threshold -
+ * the body of the plume stays a visible blue gradient.
+ */
+export const TORCH_LEVELS = { core: 1.35, sheath: 0.5, halo: 0.12, flare: 2.8, shocks: 2.8 };
+/** The merged body of a cluster, whatever its size. */
+export const BODY_LEVELS = { core: 0.32, sheath: 0.44, halo: 0.12 };
+
+/**
+ * Per-nozzle level scale for a drive of `cluster` bells: along a typical
+ * view ray about n^0.3 cores and n^0.6 of the tight sheaths overlap, so the
+ * cluster as a whole keeps the look of one drive instead of summing to white.
  */
 export function clusterLevels(cluster = 1) {
   const n = Math.max(1, cluster);
-  return { core: 1 / Math.sqrt(n), wide: 1 / Math.pow(n, 0.85) };
+  return { core: Math.pow(n, -0.3), wide: Math.pow(n, -0.6) };
 }
 
 /**
- * Plume shape at a (smoothed) throttle 0..1: an idle torch is a short dim
- * violet flicker, full burn a long white-cored spike.
+ * Plume shape at a throttle 0..1: an idle torch is a short violet flicker,
+ * full burn a long white-cored lance. `cell` is the shock spacing: the
+ * train stretches with the pressure, so the throttle can be read off it.
  */
 export function plumeShape(thrust) {
   const th = Math.pow(Math.max(0, Math.min(1, thrust)), 0.85);
@@ -331,7 +397,8 @@ export function plumeShape(thrust) {
     length: 0.14 + 0.86 * th,
     width: 0.72 + 0.28 * th,
     core: 0.22 + 0.78 * th,
-    wide: 0.28 + 0.72 * th
+    wide: 0.28 + 0.72 * th,
+    cell: 0.38 + 0.62 * th
   };
 }
 
@@ -384,19 +451,85 @@ export function damagedNozzle(health, i, n, seed, out = { level: 1, sputter: 0 }
   return out;
 }
 
-/** Streak scroll (texture tiles per wall-clock second) and scale (nozzle radii) by tint. */
-export const FLOW_RATE = { fusion: [4.3, 7.1], chemical: [0.4, 0.7] };
-const STREAK = { fusion: [3.0, 2.2, 26, 17], chemical: [7, 5, 44, 44 / 2.1] };
-/** Turbulence floor of core, sheath, halo (1 = smooth): a fusion jet shimmers, vented gas billows. */
-const ROUGH = { fusion: [0.8, 0.32, 0.6], chemical: [0.7, 0.22, 0.4] };
+/** Afterglow in the bell when the drive is cut: e-folding time (battle s), and its level in units of the flare. */
+export const AFTERGLOW_S = 0.24;
+export const AFTERGLOW_LEVEL = 0.6;
+/** A living ship's idle drive keeps a pilot light in the throat (units of the flare). */
+export const PILOT_LEVEL = 0.1;
 
-/** Streak phases at wall-clock time `time` (wrapped, so float precision never degrades). */
+/**
+ * Plasma left standing in the bell 0..1, `age` battle seconds after the
+ * throttle went from `from` to `to`. The plume itself is gone on the step;
+ * only the light inside the bell dies away. Pure.
+ */
+export function plumeAfterglow(from, to, age) {
+  if (!(age >= 0) || !(from > to) || !(to < 0.015)) return 0;
+  return Math.sqrt(Math.min(1, from)) * Math.exp(-age / AFTERGLOW_S);
+}
+
+/** Filament scroll (texture tiles per wall-clock second) and scale (column radii) by tint. */
+export const FLOW_RATE = { fusion: [4.3, 7.1], chemical: [0.4, 0.7] };
+const STREAK = { fusion: [5.2, 3.1, 58, 37], chemical: [7, 5, 44, 44 / 2.1] };
+
+/** Filament phases at wall-clock time `time` (wrapped, so float precision never degrades). */
 export function flowPhase(time, rate, out = [0, 0]) {
   const a = (time * rate[0]) % 1, b = (time * rate[1]) % 1;
   out[0] = a < 0 ? a + 1 : a; out[1] = b < 0 ? b + 1 : b;
   return out;
 }
 const _flow = [0, 0];
+
+/** The instanced draw all the bells of one drive share, plus the merged body in the last slot. */
+class DriveDraw {
+  constructor(bells, material) {
+    const cone = coneGeometry();
+    const g = new THREE.InstancedBufferGeometry();
+    g.index = cone.index;
+    g.setAttribute('position', cone.attributes.position);
+    this.bells = bells;
+    this.count = bells + (bells > 1 ? 1 : 0);
+    for (const name of ['aGeo', 'aGas', 'aLight', 'aState']) {
+      this[name] = new THREE.InstancedBufferAttribute(new Float32Array(this.count * 4), 4);
+      this[name].setUsage(THREE.DynamicDrawUsage);
+      g.setAttribute(name, this[name]);
+    }
+    g.instanceCount = this.count;
+    this.material = material;
+    this.torches = [];
+    this.mesh = new THREE.Mesh(g, material);
+    this.mesh.name = 'drivePlume';
+    // The vertex shader places and stretches the shared cylinder
+    this.mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, -0.5), 1);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 20;
+    // Sub-chord count follows the graphics tier (read-only use of Quality.js)
+    this.mesh.onBeforeRender = (renderer) => {
+      const seg = SEGMENTS[getGraphicsSettings(renderer).preset.plumeDetail] ?? 4;
+      if (shared.uSeg.value !== seg) shared.uSeg.value = seg;
+    };
+  }
+
+  /** Column `c` into slot i; a dark one collapses to a point and shades nothing. */
+  write(i, x, y, c) {
+    const k = i * 4, lit = c.len > 0;
+    const { aGeo, aGas, aLight, aState } = this;
+    aGeo.array[k] = x; aGeo.array[k + 1] = y; aGeo.array[k + 2] = c.r; aGeo.array[k + 3] = lit ? c.len : 0;
+    aGas.array[k] = lit ? c.R0 : 0; aGas.array[k + 1] = lit ? c.slope : 0; aGas.array[k + 2] = c.lam; aGas.array[k + 3] = c.onset;
+    aLight.array[k] = c.I[0]; aLight.array[k + 1] = c.I[1]; aLight.array[k + 2] = c.I[2]; aLight.array[k + 3] = c.glow;
+    aState.array[k] = c.shocks; aState.array[k + 1] = c.sick; aState.array[k + 2] = c.ring; aState.array[k + 3] = c.seed;
+    aGeo.needsUpdate = aGas.needsUpdate = aLight.needsUpdate = aState.needsUpdate = true;
+  }
+}
+
+const newColumn = (r, seed) => ({ r, seed, len: 0, R0: 0, slope: 0, lam: 1, onset: 0.1, I: [0, 0, 0], glow: 0, shocks: 0, sick: 0, ring: 0 });
+
+/** Bounding cone of a lit column: 2.1 halo radii at the far end, the lip (and the pressure ring) at the near one. */
+function bound(c) {
+  const x = c.len / c.lam;
+  const far = 2.1 * c.r * (WIDTH0[2] + WIDTH1[2] * x);
+  c.R0 = c.r * (1.06 + (c.ring > 0 ? 0.85 * c.ring + 0.25 : 0));
+  c.slope = Math.max(0.02, (Math.max(far, c.R0) - c.R0) / c.len);
+}
 
 /**
  * @param {Object} opts
@@ -407,156 +540,266 @@ const _flow = [0, 0];
  *   tint      - 'fusion' (white/blue) | 'chemical' (white/orange, vents)
  *   intensity - overall level scale
  *   cluster   - number of bells in the drive this nozzle belongs to
+ *   host      - the first torch of the same drive: this bell joins its draw
  */
-export function createTorch({ radius, mouth = radius * 0.75, length, light = null, tint = 'fusion', intensity = 1, cluster = 1, phase: cellPhase = null, driveR = null, lightOffset = null }) {
+export function createTorch({ radius, mouth = radius * 0.75, length, light = null, tint = 'fusion', intensity = 1, cluster = 1, phase: cellPhase = null, driveR = null, lightOffset = null, host = null }) {
   const group = new THREE.Group();
   const fusion = tint === 'fusion';
   const I = intensity;
   const k = clusterLevels(cluster);
   const effDriveR = driveR ?? (radius * Math.sqrt(Math.max(1, cluster)));
-  // The bright stretch is the first third of this; the rest is the halo
-  // thinning out. Shorter than the pass-4 neon tubes so the falloff and the
-  // tip land inside a hull-framing shot.
-  const reach = length * (fusion ? 0.75 : 1.0);
+  // Where the plume ends. The bright stretch is its first quarter; the rest
+  // is the body thinning out, so the falloff lands inside a hull-framing shot
+  const reach = length * (fusion ? 0.62 : 1.0);
   const levels = {
     core: TORCH_LEVELS.core * I * k.core,
     sheath: TORCH_LEVELS.sheath * I * k.wide,
     halo: TORCH_LEVELS.halo * I * k.wide,
-    // per bell, and inside the liner: a big cluster must not weld its
-    // throats into one blob that hides the bells
-    flare: TORCH_LEVELS.flare * Math.min(1, I) * Math.min(k.core, 1.6 * k.wide)
+    flare: TORCH_LEVELS.flare * Math.min(1, I) * k.core,
+    shocks: TORCH_LEVELS.shocks * I * k.core * (fusion ? 1 : 0.35)
   };
+  // Shock spacing at full burn: about six mouth radii, on small hulls less,
+  // so that the whole train stands within the plume
+  const cell = Math.min(6.2 * mouth, reach / (cluster > 1 ? 9 : 7)) * (0.97 + 0.06 * (cellPhase ?? 0.5));
+  const seed = ((cellPhase ?? Math.random()) * 7.13 + mouth) % 1;
+  const column = newColumn(mouth, seed);
 
-  shared.uNoise.value = getNoiseTexture();
-  const material = new THREE.ShaderMaterial({
-    uniforms: {
-      uNoise: shared.uNoise,
-      uFlow: { value: new THREE.Vector2() },
-      uStreak: { value: new THREE.Vector4(...STREAK[fusion ? 'fusion' : 'chemical']) },
-      uRough: { value: new THREE.Vector3(...ROUGH[fusion ? 'fusion' : 'chemical']) },
-      uSeg: shared.uSeg,
-      uLen: { value: reach },
-      uR0: { value: radius },
-      uMouth: { value: mouth },
-      uW: { value: 1 },
-      uThrust: { value: 0 },
-      uDiamonds: { value: fusion ? 1.0 : 0.35 },
-      uFlare: { value: 0 },
-      uSeed: { value: Math.random() },
-      uPhase: { value: cellPhase ?? Math.random() },
-      uPixelWorld: Ribbon.pixelWorld,
-      uI: { value: new THREE.Vector3() },
-      uCore: { value: new THREE.Color(...(fusion ? [1.0, 0.98, 1.0] : [1.0, 0.94, 0.82])) },
-      uSheath: { value: new THREE.Color(...(fusion ? [0.12, 0.56, 1.0] : [1.0, 0.52, 0.18])) },
-      uEdge: { value: new THREE.Color(...(fusion ? [0.38, 0.14, 1.0] : [0.8, 0.24, 0.1])) }
-    },
-    vertexShader,
-    fragmentShader,
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    blending: THREE.CustomBlending,
-    blendSrc: THREE.OneFactor,
-    blendDst: THREE.OneFactor,
-    blendEquation: THREE.AddEquation
-  });
-  const diamonds = material.uniforms.uDiamonds.value;
-  const plume = new THREE.Mesh(coneGeometry(), material);
-  // The vertex shader stretches the shared cylinder. Keep a separate bound
-  // for each bell and retain the original centre for transparent sorting.
-  plume.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, -0.5), 1);
-  plume.frustumCulled = false;
-  plume.renderOrder = 20;
-  // Sub-chord count follows the graphics tier (read-only use of Quality.js)
-  plume.onBeforeRender = (renderer) => {
-    const seg = SEGMENTS[getGraphicsSettings(renderer).level] || SEGMENTS.high;
-    if (shared.uSeg.value !== seg) shared.uSeg.value = seg;
-  };
-  group.add(plume);
+  let draw = host?.draw ?? null;
+  if (!draw) {
+    shared.uNoise.value = getNoiseTexture();
+    draw = new DriveDraw(Math.max(1, cluster), new THREE.ShaderMaterial({
+      uniforms: {
+        uNoise: shared.uNoise,
+        uFlow: { value: new THREE.Vector2() },
+        uStreak: { value: new THREE.Vector4(...STREAK[fusion ? 'fusion' : 'chemical']) },
+        uSeg: shared.uSeg,
+        uPixelWorld: Ribbon.pixelWorld,
+        uCore: { value: new THREE.Color(...(fusion ? [0.86, 0.94, 1.0] : [1.0, 0.94, 0.82])) },
+        uSheath: { value: new THREE.Color(...(fusion ? [0.09, 0.40, 1.0] : [1.0, 0.52, 0.18])) },
+        uEdge: { value: new THREE.Color(...(fusion ? [0.30, 0.12, 1.0] : [0.8, 0.24, 0.1])) }
+      },
+      vertexShader,
+      fragmentShader,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneFactor,
+      blendEquation: THREE.AddEquation
+    }));
+    // One pass for both faces: the shader keeps exactly one of them
+    draw.material.forceSinglePass = true;
+    group.add(draw.mesh);
+    draw.home = group;
+    draw.body = cluster > 1 ? newColumn(mouth, 0.41) : null;
+    draw.bodyReach = reach;
+  }
+  const slot = draw.torches.length;
+  const u = draw.material.uniforms;
 
   const _wp = new THREE.Vector3();
-  const _wd = new THREE.Vector3();
+  const _side = new THREE.Vector3();
   const lightReach = light ? light.distance : 0;   // kit units, as borrowed
-  const u = material.uniforms;
   const flowRate = FLOW_RATE[fusion ? 'fusion' : 'chemical'];
-  const state = { thrust: 0 };
+  let lightK = 0;
 
-  return {
+  const torch = {
     group,
     light,
     levels,
-    /** Distance to the ship origin in the same kit units as the nozzle. */
-    fitBounds(shipDistance) {
+    draw,
+    mouth,
+    lit: false,
+    thrust: 0, level: 0, sick: 0, surge: 0,   // what this bell feeds into the merged body
+    column,
+    /**
+     * Bound the drive's draw for culling, once its bells are updated.
+     * `shipDistance` is in the same kit units as the nozzle. With the camera
+     * position, the ship's stern light also moves to the camera's side.
+     */
+    fitBounds(shipDistance, camera = null) {
       if (!group.visible) return;
-      const extent = u.uLen.value;
+      if (light && camera && light.intensity > 0) torch.placeLight(camera);
+      if (draw.home !== group) return;
+      let len = 0, wide = 0;
+      const each = (c, off) => {
+        if (!(c.len > 0)) return;
+        len = Math.max(len, c.len);
+        wide = Math.max(wide, off + 1.04 * (c.R0 + c.slope * c.len));
+      };
+      for (const t of draw.torches) each(t.column, Math.hypot(t.group.position.x - group.position.x, t.group.position.y - group.position.y));
+      if (draw.body) each(draw.body, draw.bodyOffset || 0);
       // Triangle inequality bounds length(vCam - (0,0,z)) even with the
       // ship offscreen, the camera in the plume or the pixel floor dominant.
-      const pad = 3.2 * u.uPixelWorld.value * (shipDistance + group.position.length() + extent);
-      plume.boundingSphere.radius = Math.hypot(extent + 0.5, 11 * radius * u.uW.value + pad);
-      plume.frustumCulled = true;
+      const pad = 2.6 * u.uPixelWorld.value * (shipDistance + group.position.length() + wide + len);
+      const s = draw.mesh.boundingSphere;
+      s.center.set(0, 0, -0.5 * len);
+      s.radius = Math.hypot(0.5 * len + 0.1, wide + pad);
+      draw.mesh.frustumCulled = true;
     },
     /** This frame's axial profile, in the torch's kit units (torchCentreline). */
     profile() {
-      if (!group.visible) return { len: 0, r0: radius, I: [0, 0, 0], flare: 0, thrust: 0, diamonds: 0, phase: u.uPhase.value };
-      return { len: u.uLen.value, r0: radius, I: [u.uI.value.x, u.uI.value.y, u.uI.value.z], flare: u.uFlare.value,
-        thrust: u.uThrust.value, diamonds: u.uDiamonds.value, phase: u.uPhase.value };
+      const c = column, b = draw.body;
+      const len = torch.lit ? Math.max(c.len, b ? b.len : 0) : 0;
+      return { ...c, I: [...c.I], len: torch.lit ? c.len : 0, reach: len, r0: radius, flare: c.glow,
+        body: b && torch.lit ? { ...b, I: [...b.I] } : null };
     },
     /**
      * @param {number} thrust       0..1: the throttle the engine produces at
      *                              this battle time (a step, not eased)
-     * @param {number} time         wall-clock seconds: streak scroll only
+     * @param {number} time         wall-clock seconds: filament scroll only
      * @param {number} sputter      0..1 extra flicker (dying drives)
      * @param {number} sputterTime  battle seconds driving the sputter, so a
      *                              paused or scrubbed frame always shows the
      *                              same cough (falls back to `time`)
      * @param {number} surge        0..1 ignition flash (plumeIgnition)
+     * @param {number} ember        0..1 light left in a dark bell: the
+     *                              afterglow of a cutoff or the pilot light
      */
-    update(thrust, time, sputter = 0, sputterTime = undefined, surge = 0) {
-      state.thrust = thrust;
-      if (thrust < 0.015) {
-        group.visible = false;
-        if (light) light.intensity = 0;
-        return;
+    update(thrust, time, sputter = 0, sputterTime = undefined, surge = 0, ember = 0) {
+      const burning = thrust >= 0.015;
+      const sg = burning ? Math.max(0, Math.min(1, surge || 0)) : 0;
+      const c = column;
+      torch.lit = burning;
+      torch.thrust = burning ? thrust : 0;
+      torch.level = torch.sick = 0;
+      torch.surge = sg;
+      if (burning) {
+        // Steady: a healthy torch has no slow variation. A failing drive
+        // burns rough and over-rich between its dropouts, so a hulk limping
+        // at a few percent throttle still shows its torch stuttering
+        let level = 1, gasp = 1;
+        if (sputter > 0) {
+          level = 1 - sputter * 0.75 * torchCough((sputterTime ?? time) + 0.37 * slot);
+          gasp = 1 + DYING_GASP * sputter;
+        }
+        const shape = plumeShape(thrust);
+        // The cells snap out from the throat to their stations
+        c.lam = cell * shape.cell * (1 - 0.4 * sg);
+        c.len = Math.min(reach, (TORCH_CORE_CELLS + 1.2) * cell * shape.cell) * (0.85 + 0.15 * level);
+        c.r = mouth * (0.86 + 0.14 * shape.width);
+        c.onset = 0.35 * mouth;
+        const wide = shape.wide * level * gasp;
+        c.I[0] = levels.core * shape.core * level * gasp * (1 + IGNITION_CORE * sg);
+        c.I[1] = levels.sheath * wide;
+        c.I[2] = levels.halo * wide;
+        c.shocks = levels.shocks * shape.core * level * gasp * (1 + IGNITION_KNOTS * sg);
+        c.glow = levels.flare * (0.25 + 0.75 * Math.min(1, thrust * 1.3 * gasp * gasp)) * level * (1 + IGNITION_FLARE * sg);
+        torch.level = shape.wide * level * gasp;
+        torch.sick = c.sick = sputter > 0 ? Math.min(1, 1.25 * sputter) : 0;
+        c.ring = cluster > 1 ? 0 : ringPhase(sg);
+      } else if (ember > 0.02) {
+        // only the light inside the bell
+        c.lam = 1.2 * mouth; c.len = 2 * mouth; c.r = mouth; c.onset = 0.35 * mouth;
+        c.I[0] = c.I[1] = c.I[2] = c.shocks = c.sick = c.ring = 0;
+        c.glow = levels.flare * Math.min(1, ember);
+      } else c.len = c.glow = 0;
+      const shown = c.len > 0;
+      if (shown) {
+        bound(c);
+        flowPhase(time, flowRate, _flow);
+        u.uFlow.value.set(_flow[0], _flow[1]);
       }
-      group.visible = true;
-      // Steady: a healthy torch has no breathing. A failing drive burns
-      // rough and over-rich between its dropouts, so a hulk limping at a
-      // few percent throttle still shows its torch stuttering
-      let level = 1, gasp = 1;
-      if (sputter > 0) {
-        level = 1 - sputter * 0.75 * torchCough(sputterTime ?? time);
-        gasp = 1 + DYING_GASP * sputter;
-      }
-      const sg = Math.max(0, Math.min(1, surge || 0));
-      const shape = plumeShape(thrust);
-      flowPhase(time, flowRate, _flow);
-      u.uFlow.value.set(_flow[0], _flow[1]);
-      u.uThrust.value = thrust;
-      u.uLen.value = reach * shape.length * (0.85 + 0.15 * level);
-      u.uW.value = shape.width;
-      u.uDiamonds.value = diamonds * (1 + IGNITION_KNOTS * sg);
-      const coreK = 1 + IGNITION_CORE * sg;
-      u.uI.value.set(levels.core * shape.core * level * gasp * coreK, levels.sheath * shape.wide * level * gasp,
-        levels.halo * shape.wide * level);
-      u.uFlare.value = levels.flare * Math.min(1, thrust * 1.3 * gasp * gasp) * level * (1 + IGNITION_FLARE * sg);
+      const at = group.position, home = draw.home.position;
+      if (shown || group.visible || draw.home.visible) draw.write(slot, at.x - home.x, at.y - home.y, c);
+      group.visible = shown;
+      if (draw.body) mergeBody(draw, home);
+      // The first bell carries the draw: it stays up while any bell is lit
+      if (draw.torches.some(t => t.column.len > 0)) draw.home.visible = true;
+      else if (draw.home !== group) draw.home.visible = false;
+
       if (light) {
-        // A pool light lives in world space: carry the hull's draw scale
-        // (render/Scale.js) into its offset, reach and - inverse-square -
-        // its intensity, scaled by the drive ring radius^2 so a dreadnought's
-        // 8-bell cluster casts the same plasma bounce on its stern as a corvette.
-        group.updateWorldMatrix(true, false);
-        const e = group.matrixWorld.elements;
-        const k = Math.hypot(e[8], e[9], e[10]);
-        const aft = Math.max(radius * 3.4, effDriveR * 1.45);
-        _wp.set(lightOffset ? lightOffset.x : 0, lightOffset ? lightOffset.y : 0, -aft);
-        _wp.applyMatrix4(group.matrixWorld);
-        light.position.copy(_wp);
-        if (lightReach > 0) light.distance = lightReach * k;
-        light.intensity = (0.2 + 0.8 * shape.wide) * 44 * effDriveR * effDriveR * I * level * (1 + 0.5 * sg) * k * k;
+        if (!burning) light.intensity = 0;
+        else {
+          // A pool light lives in world space: carry the hull's draw scale
+          // (render/Scale.js) into its offset, reach and - inverse-square -
+          // its intensity, scaled by the drive ring radius^2 so a dreadnought's
+          // 8-bell cluster casts the same plasma bounce on its stern as a corvette.
+          group.updateWorldMatrix(true, false);
+          const e = group.matrixWorld.elements;
+          lightK = Math.hypot(e[8], e[9], e[10]);
+          _side.set(0, 0, 0);
+          setLight();
+          if (lightReach > 0) light.distance = lightReach * lightK;
+          const shape = plumeShape(thrust);
+          const cough = sputter > 0 ? 1 - sputter * 0.75 * torchCough(sputterTime ?? time) : 1;
+          light.intensity = (0.2 + 0.8 * shape.wide) * LIGHT_LEVEL * effDriveR * effDriveR * I * cough * (1 + 0.8 * sg) * lightK * lightK;
+        }
       }
     },
+    /**
+     * Rim light. One light on the drive axis can never reach the flanks (it
+     * lies behind the surfaces it should graze), so it stands beside the
+     * plume, on the side the camera sees: the hull is edged by its own torch
+     * from the bow as well. Pure function of the two positions.
+     */
+    placeLight(camera) {
+      const e = group.matrixWorld.elements;
+      const ax = e[8] / lightK, ay = e[9] / lightK, az = e[10] / lightK;
+      _side.set(camera.x - e[12], camera.y - e[13], camera.z - e[14]);
+      const along = _side.x * ax + _side.y * ay + _side.z * az;
+      const dist = _side.length();
+      _side.x -= along * ax; _side.y -= along * ay; _side.z -= along * az;
+      // no side to prefer straight up or down the axis: ease back onto it
+      const off = _side.length();
+      const want = LIGHT_ASIDE * effDriveR * lightK * smooth01(off / Math.max(0.25 * dist, 1e-9));
+      if (off > 1e-9) _side.multiplyScalar(want / off); else _side.set(0, 0, 0);
+      setLight();
+    },
     dispose() {
-      material.dispose();   // the cone geometry and the noise are shared
+      if (draw.home !== group) return;   // the drive's draw goes with its first bell
+      draw.material.dispose();           // (the cone and the noise are shared)
+      draw.mesh.geometry.dispose();
     }
   };
+  function setLight() {
+    _wp.set(lightOffset ? lightOffset.x : 0, lightOffset ? lightOffset.y : 0, -Math.max(radius * 3.4, effDriveR * 1.45));
+    light.position.copy(_wp.applyMatrix4(group.matrixWorld)).add(_side);
+  }
+  draw.torches.push(torch);
+  return torch;
+}
+
+/** Stern light: level per (drive radius)^2, and how far beside the axis it stands (drive radii). */
+const LIGHT_LEVEL = 44;
+const LIGHT_ASIDE = 2.8;
+
+/** The pressure ring's phase (0 = none): it leaves the lip at light-off and is spent after three flash times. */
+function ringPhase(surge) {
+  return surge > 0.045 ? 0.02 - Math.log(Math.min(1, surge)) : 0;
+}
+
+/** The merged body, from the bells as updated so far this frame (the last one leaves it complete). */
+function mergeBody(draw, home) {
+  const b = draw.body, all = draw.torches, n = all.length;
+  if (draw.seen !== n) {
+    // centre and radius of the cluster, once every bell sits on its seat
+    let x = 0, y = 0;
+    for (const t of all) { x += t.group.position.x / n; y += t.group.position.y / n; }
+    draw.radius = 0;
+    for (const t of all) draw.radius = Math.max(draw.radius, Math.hypot(t.group.position.x - x, t.group.position.y - y) + t.mouth);
+    draw.cx = x; draw.cy = y; draw.seen = n;
+    draw.bodyOffset = Math.hypot(x - home.x, y - home.y);
+  }
+  let level = 0, sick = 0, thrust = 0, surge = 0, lit = 0;
+  for (const t of all) {
+    level += t.level / n; sick += t.sick / n;
+    if (t.lit) { thrust += t.thrust; lit++; }
+    surge = Math.max(surge, t.surge);
+  }
+  b.len = 0;
+  if (lit > 0) {
+    b.len = draw.bodyReach * plumeShape(thrust / lit).length;
+    b.lam = 0.1 * b.len;
+    b.r = draw.radius;
+    b.onset = 1.6 * draw.radius;
+    b.ring = ringPhase(surge);
+    b.I[0] = BODY_LEVELS.core * level * level;
+    b.I[1] = BODY_LEVELS.sheath * level;
+    b.I[2] = BODY_LEVELS.halo * level;
+    b.sick = sick;
+    bound(b);
+  }
+  draw.write(draw.bells, draw.cx - home.x, draw.cy - home.y, b);
 }
