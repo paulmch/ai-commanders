@@ -42,6 +42,9 @@ test('a frame exactly on a checkpoint is recognised from the header or the event
   assert.ok(isCheckpointTime(hdr, 120.0004));
   assert.ok(!isCheckpointTime(hdr, 121));
   assert.ok(!isCheckpointTime(hdr, 0), 'battle start is not a re-plan');
+  const t0 = deriveCheckpointSchedule({ decision_interval_s: 30, first_checkpoint_s: 0 }, []);
+  assert.ok(isCheckpointTime(t0, 0) && isCheckpointTime(t0, 30), 'unless the first orders are given at T+0');
+  assert.ok(!isCheckpointTime(t0, 1));
   const ev = deriveCheckpointSchedule({}, [45, 90].map(t => ({ event_type: 'checkpoint', timestamp: t })));
   assert.ok(isCheckpointTime(ev, 45) && isCheckpointTime(ev, 90));
   assert.ok(isCheckpointTime(ev, 135), 'extrapolated past the last recorded checkpoint');
@@ -122,6 +125,21 @@ test('the drift locus lists this interval\'s earlier predictions and restarts at
   closeVec(L.pts.subarray(12, 15), [6000, 10, 0], 1e-9);
   tr = pred.predict(30, interpolated(loader, 30)).get('a');
   assert.equal(tr.locus.n, 1, 'right on the checkpoint nothing earlier belongs to the new interval');
+
+  // First orders at T+0: the frame at 0 still carries the plan from before
+  // them. Kept in the locus, it drew a line of kilometres through the hull.
+  const start = [];
+  for (let t = 0; t <= 4; t++) {
+    const fr = { t, ships: { a: cruise([0, 0, 0], v, t) } };
+    fr.ships.a.plan = linePlan(fr.ships.a.pos, v, t, 30);
+    if (t === 0) fr.ships.a.plan.path.at(-1)[1] += 4500;
+    start.push(fr);
+  }
+  const sl = { simTrace: start, events: [], sourceData: { decision_interval_s: 30, first_checkpoint_s: 0 } };
+  const sp = new TrajectoryPredictor(sl, { samples: 8 });
+  tr = sp.predict(3.5, interpolated(sl, 3.5)).get('a');
+  assert.deepEqual([...tr.locus.times.subarray(1, tr.locus.n)], [3, 2, 1]);
+  closeVec(sp.predict(0.5, interpolated(sl, 0.5)).get('a').cp, [3000, 0, 0], 1e-6, 'the new orders count from T+0');
 
   // plan-less recordings: the frames propagated at constant acceleration
   const bare = [];

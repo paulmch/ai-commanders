@@ -68,7 +68,9 @@ export function hermiteInto(out, o, p0, v0, p1, v1, h, s) {
 export function deriveCheckpointSchedule(header, events) {
   const interval = Number(header?.decision_interval_s);
   if (Number.isFinite(interval) && interval > 0) {
-    return { interval, times: [], spacing: interval, source: 'header' };
+    // first_checkpoint_s 0: the first orders are given on the clock's zero
+    // (older recordings lack the field and decided first at T + interval)
+    return { interval, times: [], spacing: interval, source: 'header', atStart: header.first_checkpoint_s === 0 };
   }
   const set = new Set();
   for (const e of events || []) {
@@ -113,7 +115,7 @@ export function nextCheckpointTime(schedule, t) {
  * describes the orders just replaced.
  */
 export function isCheckpointTime(schedule, t) {
-  if (!(t > EPS)) return false;
+  if (!(t > EPS)) return !!schedule.atStart && t > -EPS;
   const tol = 1e-3;
   if (schedule.interval) {
     const k = Math.round(t / schedule.interval);
