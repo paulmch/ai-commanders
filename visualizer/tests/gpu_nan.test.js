@@ -123,8 +123,6 @@ const REVIEWED = new Map(Object.entries({
   'render/Particles.js|pow|1.0 - f': 'f = clamp(age / aLife, 0.0, 1.0)',
   'render/PostFX.js|pow|abs(sin(ang * 3.0 + 0.35)) * w': 'w = r / 0.0028, r = length(...)',
   'render/PostFX.js|pow|abs(sin(ang * 3.0 + 0.35 + 0.5236)) * w * 1.4': 'w = r / 0.0028, r = length(...)',
-  'render/Rcs.js|pow|ndv': 'abs(dot(...))',
-  'render/Torch.js|pow|t': 't = clamp(s / uLen, 0.0, 1.0)',
   // sqrt / inversesqrt / log2 arguments
   'render/MotorPlume.js|inversesqrt|1.0 + 9.0*ray.z*ray.z*ray.z*ray.z': '1 plus a nonnegative fourth power',
   'render/MotorPlume.js|log2|1.0 + depth': 'vFragDepth = 1 + clip w and the segment fraction is nonnegative',
@@ -132,6 +130,7 @@ const REVIEWED = new Map(Object.entries({
   'render/PostFX.js|sqrt|(fi + 0.5) / 16.0': 'loop index fi >= 0',
   'render/PostFX.js|sqrt|(fi + 0.5) / float(TAPS)': 'loop index fi >= 0',
   'render/PostFX.js|sqrt|vv': 'vv = dot(v, v)',
+  'render/Rcs.js|sqrt|dd': 'dd = max(dot(rd.xy, rd.xy), 1e-6)',
   'render/Torch.js|sqrt|dd': 'dd = max(dot(rd.xy, rd.xy), 1e-6)',
   'render/Tracks.js|log2|uDashPx * fw / uDashBase': 'fw = max(fwidth(...), 1e-6); only under uDashBase > 0',
   'render/WeaponShaders.js|sqrt|x': 'x = clamp(vUv.x, 0.0, 1.0)'
@@ -162,11 +161,6 @@ const NORMALIZE = new Map(Object.entries({
   'render/HullWear.js|vWearNor': 'interpolated normal (flat-shaded hull parts)',
   'render/PostFX.js|p + 1e-5': 'flare: screen offset from the optical centre (zero on one exact texel)',
   'render/PostFX.js|s + 1e-5': 'flare: sun offset from the optical centre (zero on one exact texel)',
-  'render/Rcs.js|m[2].xyz': 'plume axis with positive length',
-  'render/Rcs.js|nm * normal': 'normal attribute transformed by the plume frame',
-  'render/Rcs.js|mv.xyz': 'view vector (zero only at the camera)',
-  'render/Rcs.js|vNormal': 'interpolated normal (zero only between opposite vertex normals)',
-  'render/Rcs.js|vViewDir': 'view vector (zero only at the camera)',
   'render/Tracks.js|aTangent': 'zero for coincident samples: NaN side vector falls back (length test)',
   'render/Tracks.js|cameraPosition - wp': 'view vector (zero only at the camera)',
   'render/Tracks.js|normalMatrix * normal': 'normal attribute',
