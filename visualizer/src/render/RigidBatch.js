@@ -64,6 +64,10 @@ class RigSkeleton extends THREE.Skeleton {
         _m.premultiply(o.matrix);
       }
       (shown && o ? _m : HIDDEN).toArray(boneMatrices, i * 16);
+      // The bottom row of an affine matrix is free: one number per part for
+      // its shader (a barrel's coil charge), read as rigMatrix[0][3]
+      const value = parts[i].userData.rigValue;
+      if (value) boneMatrices[i * 16 + 3] = value();
     }
     let moved = false;
     for (let i = 0; i < parts.length * 16 && !moved; i++) moved = boneMatrices[i] !== last[i];

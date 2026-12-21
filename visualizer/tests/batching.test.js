@@ -48,9 +48,12 @@ test('the batch follows turret poses, hidden groups and swapped materials', () =
   const version = skeleton.boneTexture.version;
   tick();
   assert.equal(skeleton.boneTexture.version, version, 'nothing moved: nothing uploaded');
+  s.c.userData.rigValue = () => 0.75;              // a number for the part's shader
+  tick();
+  assert.equal(skeleton.boneMatrices[parts.indexOf(s.c) * 16 + 3], 0.75);
   s.mount.visible = false;                         // a turret torn off
   tick();
-  assert.equal(pose(s.c).determinant(), 0);
+  assert.equal(skeleton.boneMatrices[parts.indexOf(s.c) * 16 + 5], 0);
   s.mount.visible = true;
   s.a.material = s.other;                          // a holed panel wears its own material
   tick();
