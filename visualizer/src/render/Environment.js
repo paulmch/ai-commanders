@@ -60,7 +60,8 @@ export function fleetViewDir(ndcX, ndcY, fov = 55, aspect = 16 / 9) {
 const SUN_DIST = 240000;
 const SUN_ANGULAR_RADIUS = 0.0085;          // rad (~0.5 deg; dramatic, not huge)
 const PLANET_DIST = 90000;
-const PLANET_ANGULAR_RADIUS = 0.053;        // rad (~3 deg)
+const PLANET_ANGULAR_RADIUS = 0.086;        // rad (~5 deg; the rings span ~22 deg, a portrait frame 27)
+const PLANET_LIGHT_RADIUS = 0.053;          // its share of the light probe, tuned with ENV_BOUNCE
 const STAR_MAX = 18000;
 // Key light. With the shadow map the key:fill ratio carries the form: a hard
 // sun ~4x the combined fill (hemisphere + rim + planet-shine + IBL).
@@ -288,7 +289,7 @@ export class Environment {
           float fine = fbm(dw * 14.0 + 5.0, 4);
           float micro = fbm(dw * 28.0 + 13.0, 3);
           float grain = (0.58 + 0.58 * fine) * (0.78 + 0.44 * micro);
-          float light = disk * along * (0.2 + 1.45 * pow(clouds, 2.4)) * grain + core * 1.55 * (0.78 + 0.4 * fine);
+          float light = disk * along * (0.2 + 1.45 * pow(clouds, 2.4)) * grain + core * 0.95 * (0.62 + 0.7 * fine);
 
           // Dust lanes: crisp multi-scale ridged filaments hugging the mid-plane
           // (Great Rift + fine dark absorption tendrils that hold detail close up)
@@ -300,7 +301,8 @@ export class Environment {
           float absorb = clamp(max(lanes, patches * 0.88), 0.0, 0.96);
 
           vec3 mwCol = mix(vec3(0.32, 0.68, 1.0), vec3(1.0, 0.72, 0.48), clamp(bulge * 0.75 + core, 0.0, 1.0));
-          vec3 mw = mwCol * light * (1.0 - absorb);
+          mwCol = mix(mwCol, vec3(1.0, 0.56, 0.42), 0.55 * bulge * (1.0 - core));   // rose shoulder round the gold heart
+          vec3 mw = mwCol * light / (1.0 + 0.55 * light) * (1.0 - absorb);          // a ship must still read in front of it
           mw *= mix(vec3(1.0), vec3(1.0, 0.76, 0.54), clamp(absorb * 0.92, 0.0, 1.0));
 
           // HII regions (magenta-rose knots) and sapphire reflection wisps along the band
@@ -347,7 +349,7 @@ export class Environment {
           vec3 ion = mix(vec3(0.11, 0.57, 0.89), vec3(1.0, 0.48, 0.26),
                          smoothstep(0.4, 0.72, shapeB + bulge * 0.22));
           vec3 col = vec3(0.0016, 0.0030, 0.0065)
-                   + mw * 0.099 + emis * 0.078 + nebula * cavity * 0.102 + cirrus * 0.052
+                   + mw * 0.21 + emis * 0.13 + nebula * cavity * 0.115 + cirrus * 0.10
                    + ion * (gas + 0.08) * (1.0 - absorb) * lip * 0.108;
           // gamma-2 encoding: 8-bit cube without banding in the blacks
           gl_FragColor = vec4(sqrt(max(col, vec3(0.0))), 1.0);
@@ -426,7 +428,7 @@ export class Environment {
 
   // -------------------------------------------------------------------------
   _buildStars() {
-    const cat = makeStarCatalogue(STAR_MAX, { seed: 2024, bandNormal: this.galN.toArray() });
+    const cat = makeStarCatalogue(STAR_MAX, { seed: 2024, bandNormal: this.galN.toArray(), bandCentre: this.galC.toArray() });
     const R = 260000;
     const pos = new Float32Array(STAR_MAX * 3);
     for (let i = 0; i < STAR_MAX * 3; i++) pos[i] = cat.dir[i] * R;
@@ -841,7 +843,7 @@ export class Environment {
       new THREE.MeshBasicMaterial({ color: new THREE.Color(30, 27, 23) }));
     sun.position.copy(this.sunDir).multiplyScalar(900);
     envScene.add(sun);
-    const planet = new THREE.Mesh(new THREE.SphereGeometry(900 * Math.sin(PLANET_ANGULAR_RADIUS), 32, 24),
+    const planet = new THREE.Mesh(new THREE.SphereGeometry(900 * Math.sin(PLANET_LIGHT_RADIUS), 32, 24),
       new THREE.MeshLambertMaterial({ map: getGasGiantTexture() }));
     planet.position.copy(this.planetDir).multiplyScalar(900);
     envScene.add(planet);

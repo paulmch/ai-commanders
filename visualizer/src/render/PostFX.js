@@ -229,7 +229,12 @@ const COMPOSITE_FRAG = /* glsl */`
     float lNW = luma(nw), lNE = luma(ne), lSW = luma(sw), lSE = luma(se), lM = luma(m);
     float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
     float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
-    if (lMax - lMin < max(0.02, lMax * 0.125)) return expand(m);
+    if (lMax - lMin < max(0.02, lMax * 0.125)) {
+      // Not an edge: give back the crispness a scaled-down frame loses, from
+      // the taps already in hand (inside their range, so nothing rings)
+      vec3 lo = min(m, min(min(nw, ne), min(sw, se))), up = max(m, max(max(nw, ne), max(sw, se)));
+      return expand(clamp(m + 0.55 * (m - 0.25 * (nw + ne + sw + se)), lo, up));
+    }
     vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));
     float reduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
     float rcpMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
@@ -295,7 +300,9 @@ const COMPOSITE_FRAG = /* glsl */`
     #elif defined(USE_CA)
       // Radial chromatic aberration, stronger toward the corners and
       // during a detonation flash
-      vec2 dir = c * uAberration * (1.0 + uFlash * 6.0) * (0.35 + r2 * 3.0);
+      // (half a pixel at the edge of the frame: a tint on hard edges, not
+      // three coloured copies of every star)
+      vec2 dir = c * uAberration * (1.0 + uFlash * 6.0) * r2 * 3.0;
       col = vec3(texture2D(tScene, uv + dir).r, texture2D(tScene, uv).g, texture2D(tScene, uv - dir).b);
     #else
       col = texture2D(tScene, uv).rgb;
@@ -533,7 +540,7 @@ export class PostFX {
         uFlash: { value: 0 },
         uReactorFlash: { value: new THREE.Vector4(0, 0, 0, 1) },
         uFlashColor: { value: new THREE.Color(1, 0.96, 0.9) },
-        uAberration: { value: 0.0018 },
+        uAberration: { value: 0.0011 },
         uVignette: { value: 0.32 },
         uGrain: { value: 0.025 },
         uBurnFocus: { value: 0 },
