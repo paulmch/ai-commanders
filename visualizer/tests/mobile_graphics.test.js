@@ -24,9 +24,10 @@ test('phones and tablets start light, with bounded presets even on a manual upgr
   for (const preset of Object.values(MOBILE_PRESETS)) {
     assert.equal(preset.msaa, 0);
     assert.ok(preset.fxaa);
-    assert.ok(preset.pixelRatioCap <= 1.25 && preset.shadowMapSize <= 1024);
+    // where a phone starts; the governor goes past it only at a steady 60 fps
+    assert.ok(preset.pixelRatioCap <= 1.25 && preset.pixelRatioMax <= 2 && preset.shadowMapSize <= 1024);
+    assert.ok(preset.compactHdr);
   }
-  assert.equal(MOBILE_PRESETS.low.pixelRatioCap, 1);
 });
 
 test('half float needs color-buffer support, not just texture sampling', () => {

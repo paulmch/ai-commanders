@@ -180,6 +180,7 @@ export class SceneManager {
     // Shared context for effect objects
     this.fxCtx = {
       mobile: this.gfx.mobile,
+      gfx: this.gfx,                  // quality tier: gfx.preset (render/Quality.js)
       scene: this.scene,
       camera: this.camera,
       postfx: this.postfx,

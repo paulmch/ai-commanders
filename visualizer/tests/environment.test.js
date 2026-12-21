@@ -26,7 +26,12 @@ test('quality resolves param > saved choice > auto-detect', () => {
   assert.equal(resolveQuality({ param: 'low', stored: 'high', rendererName: 'NVIDIA' }), 'low');
   // garbage values fall through
   assert.equal(resolveQuality({ param: 'ultra', stored: 'bogus', rendererName: SWIFTSHADER }), 'low');
-  assert.equal(nextQuality('low'), 'high');
+  assert.equal(resolveQuality({ rendererName: 'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11)' }), 'medium');
+  assert.equal(resolveQuality({ rendererName: 'ANGLE (AMD, AMD Radeon(TM) Graphics Direct3D11)' }), 'medium');
+  assert.equal(resolveQuality({ rendererName: 'ANGLE (Intel, Intel(R) Arc(TM) A770 Graphics Direct3D11)' }), 'high');
+  assert.equal(resolveQuality({ rendererName: 'ANGLE (AMD, AMD Radeon RX 7800 XT Direct3D11)' }), 'high');
+  assert.equal(nextQuality('low'), 'medium');
+  assert.equal(nextQuality('medium'), 'high');
   assert.equal(nextQuality('high'), 'low');
 });
 
@@ -59,6 +64,7 @@ test('GraphicsSettings notifies subscribers and adjusts the pixel ratio', () => 
     g.set('low', { persist: false });            // no-op when unchanged
     assert.deepEqual(seen, [['low', 0]]);
     assert.equal(renderer.pr, 1);
+    g.toggle();
     g.toggle();
     assert.equal(g.level, 'high');
   } finally {

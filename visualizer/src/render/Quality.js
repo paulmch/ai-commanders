@@ -1,17 +1,30 @@
 /**
- * Graphics quality: 'low' | 'high'.
+ * Graphics quality: 'low' | 'medium' | 'high', plus a render scale that
+ * follows the measured frame rate.
  *
- * Resolution order: `?gfx=low|high` URL parameter, then the choice saved in
- * localStorage by the GFX button / G hotkey, then auto-detection - software
- * rasterisers and mobile devices start on 'low'.
+ * Resolution order: `?gfx=low|medium|high` URL parameter, then the choice
+ * saved in localStorage by the GFX button / G hotkey, then auto-detection:
+ * software rasterisers and mobile devices start on 'low', integrated
+ * desktop graphics on 'medium', everything else on 'high'. An automatic
+ * tier can step down (never up) when even the smallest render scale misses
+ * the frame budget; a tier the viewer picked is never changed.
  *
- * The render modules (Environment, PostFX, DustMotes) subscribe with
- * onChange() and rebuild what the preset changes; nothing else in the
- * viewer needs to know the level.
+ * The render modules (Environment, PostFX, DustMotes, the hull materials,
+ * the effects) subscribe with onChange() or read `preset` when they build;
+ * nothing else in the viewer needs to know the level.
  */
+import { FrameGovernor } from './FrameGovernor.js';
 
-export const QUALITY_LEVELS = ['low', 'high'];
+export const QUALITY_LEVELS = ['low', 'medium', 'high'];
 
+/**
+ * What each tier pays for. The last block is read by the effect modules:
+ *   hullDetail   0 plate maps only | 1 + detail layer | 2 + full close-up finish
+ *   plumeDetail  0 cheapest plume/jet shading | 1 | 2 full
+ *   fireSteps    ray-march steps through a volumetric fireball (0 = impostor)
+ *   fxScale      share of the full particle budget
+ *   compactHdr   R11F_G11F_B10F colour buffers (half the bandwidth of RGBA16F)
+ */
 export const QUALITY_PRESETS = {
   low: {
     msaa: 0,             // 4x MSAA on the half-float target is ~650 ms/frame in SwiftShader
@@ -27,7 +40,27 @@ export const QUALITY_PRESETS = {
     shadowMapSize: 0,
     streak: false,       // anamorphic lens streak off the bloom chain
     ao: false,           // screen-space ambient occlusion
-    pixelRatioCap: 1
+    pixelRatioCap: 1,
+    minScale: 0.6,       // smallest share of the starting pixel ratio the governor may use
+    hullDetail: 0, plumeDetail: 0, fireSteps: 0, fxScale: 0.5, compactHdr: true
+  },
+  medium: {
+    msaa: 0,
+    fxaa: true,
+    aberration: false,
+    godRays: false,
+    dust: true,
+    skySize: 1024,
+    starCount: 13500,
+    bloomMips: 6,
+    fleetPixels: 40,
+    shadows: true,
+    shadowMapSize: 2048,
+    streak: true,
+    ao: true,
+    pixelRatioCap: 1.25,
+    minScale: 0.6,
+    hullDetail: 1, plumeDetail: 1, fireSteps: 14, fxScale: 0.75, compactHdr: true
   },
   high: {
     msaa: 4,
@@ -43,18 +76,27 @@ export const QUALITY_PRESETS = {
     shadowMapSize: 4096, // halved on software GL (Environment._shadowSize)
     streak: true,
     ao: true,
-    pixelRatioCap: 1.5
+    pixelRatioCap: 1.5,
+    minScale: 0.6,
+    hullDetail: 2, plumeDetail: 2, fireSteps: 28, fxScale: 1, compactHdr: false
   }
 };
 
 // Keep even a manually requested high tier within a phone's buffer budget.
 // In particular, avoid 4x MSAA on an HDR colour + depth target and a 4K
 // shadow map. HUD text is native resolution at either setting.
+// `pixelRatioCap` is where a phone starts; the governor sharpens the picture
+// up to `pixelRatioMax` only while the frame rate holds.
 export const MOBILE_PRESETS = {
-  low: { ...QUALITY_PRESETS.low, bloomMips: 4, fleetPixels: 64 },
+  low: { ...QUALITY_PRESETS.low, bloomMips: 4, fleetPixels: 64, pixelRatioCap: 1.25, pixelRatioMax: 2 },
+  medium: {
+    ...QUALITY_PRESETS.medium, shadowMapSize: 1024, skySize: 512, bloomMips: 5, fleetPixels: 52,
+    ao: false, pixelRatioMax: 1.75, fireSteps: 10, fxScale: 0.6
+  },
   high: {
     ...QUALITY_PRESETS.high, msaa: 0, fxaa: true, shadowMapSize: 1024,
-    skySize: 512, starCount: 13500, pixelRatioCap: 1.25, bloomMips: 5, fleetPixels: 44
+    skySize: 512, starCount: 13500, pixelRatioCap: 1.25, pixelRatioMax: 1.75, bloomMips: 5, fleetPixels: 44,
+    hullDetail: 1, plumeDetail: 1, fireSteps: 14, fxScale: 0.75, compactHdr: true
   }
 };
 
@@ -74,6 +116,10 @@ export function supportsHDR(renderer) {
 }
 
 const STORAGE_KEY = 'aic.gfxQuality';
+// Desktop GPUs that share the CPU's memory and power budget. ANGLE names
+// them "Intel(R) UHD Graphics 620", "AMD Radeon(TM) Graphics", ... Arc is a
+// discrete card; Apple silicon is left on high (its GPU is far wider).
+const INTEGRATED_RE = /intel(?!.*\barc\b)|\b(u?hd|iris)\b.*graphics|radeon(\(tm\))? (vega \d+ )?graphics|adreno|mali|powervr|videocore/i;
 const SOFTWARE_RE = /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render|mesa offscreen|gdi generic/i;
 
 export function isValidQuality(q) {
@@ -85,11 +131,17 @@ export function isSoftwareRenderer(rendererName) {
   return SOFTWARE_RE.test(String(rendererName || ''));
 }
 
+/** True for a desktop GPU without its own memory (starts on 'medium'). */
+export function isIntegratedRenderer(rendererName) {
+  return INTEGRATED_RE.test(String(rendererName || ''));
+}
+
 /** Pick the level: explicit param > saved choice > auto-detect. */
 export function resolveQuality({ param = null, stored = null, rendererName = '', mobile = false } = {}) {
   if (isValidQuality(param)) return param;
   if (isValidQuality(stored)) return stored;
-  return mobile || isSoftwareRenderer(rendererName) ? 'low' : 'high';
+  if (mobile || isSoftwareRenderer(rendererName)) return 'low';
+  return isIntegratedRenderer(rendererName) ? 'medium' : 'high';
 }
 
 export function nextQuality(level) {
@@ -144,9 +196,11 @@ export class GraphicsSettings {
     if (renderer.capabilities?.isWebGL2 === false && !renderer.extensions.has('WEBGL_depth_texture')) {
       this.presets = { ...this.presets, high: { ...this.presets.high, ao: false, godRays: false } };
     }
-    this.level = resolveQuality({
-      param: readParam(), stored: readStored(), rendererName: this.rendererName, mobile: this.mobile
-    });
+    const param = readParam(), stored = readStored();
+    this.level = resolveQuality({ param, stored, rendererName: this.rendererName, mobile: this.mobile });
+    /** The tier was detected, not picked: the governor may lower it. */
+    this.auto = !isValidQuality(param) && !isValidQuality(stored);
+    this.governor = new FrameGovernor();
     this.listeners = new Set();
     this.button = null;
     this._applyPixelRatio();
@@ -161,10 +215,12 @@ export class GraphicsSettings {
     return () => this.listeners.delete(fn);
   }
 
-  set(level, { persist = true } = {}) {
+  set(level, { persist = true, auto = false } = {}) {
     if (!isValidQuality(level) || level === this.level) return;
     this.level = level;
+    if (!auto) this.auto = false;
     if (persist) writeStored(level);
+    this.governor.reset();
     this._applyPixelRatio();
     for (const fn of this.listeners) fn(level, this.preset);
     this._syncButton();
@@ -176,10 +232,31 @@ export class GraphicsSettings {
     this.set(nextQuality(this.level));
   }
 
+  /**
+   * One displayed frame, from the main loop: `interval` ms since the last
+   * one and the `cpu` ms the page spent on it. Adjusts the render scale
+   * when the frame rate calls for it; true when the renderer was resized.
+   * Capture runs and software GL never call this, so a frame's pixels
+   * stay a function of the battle time there.
+   */
+  measure(interval, cpu) {
+    const p = this.preset;
+    const start = Math.min(globalThis.devicePixelRatio || 1, p.pixelRatioCap);
+    const max = Math.min(globalThis.devicePixelRatio || 1, p.pixelRatioMax || p.pixelRatioCap);
+    const verdict = this.governor.frame(interval, cpu, { min: p.minScale, max: Math.max(1, max / start) });
+    if (verdict === 'tier' && this.auto && this.level !== QUALITY_LEVELS[0]) {
+      this.set(QUALITY_LEVELS[QUALITY_LEVELS.indexOf(this.level) - 1], { persist: false, auto: true });
+      return true;
+    }
+    return verdict === 'scale' && this._applyPixelRatio();
+  }
+
   _applyPixelRatio() {
     const dpr = globalThis.devicePixelRatio || 1;
-    const want = Math.min(dpr, this.preset.pixelRatioCap);
-    if (Math.abs(this.renderer.getPixelRatio() - want) > 1e-3) this.renderer.setPixelRatio(want);
+    const want = Math.min(dpr, this.preset.pixelRatioCap) * this.governor.scale;
+    if (Math.abs(this.renderer.getPixelRatio() - want) <= 1e-3) return false;
+    this.renderer.setPixelRatio(want);
+    return true;
   }
 
   /**
@@ -225,10 +302,9 @@ export class GraphicsSettings {
 
   _syncButton() {
     if (!this.button) return;
-    const high = this.level === 'high';
-    this.button.innerHTML = `GFX ${high ? 'HIGH' : 'LOW'} <kbd>G</kbd>`;
-    this.button.classList.toggle('active', high);
-    this.button.setAttribute('aria-pressed', String(high));
+    this.button.innerHTML = `GFX ${{ low: 'LOW', medium: 'MED', high: 'HIGH' }[this.level]} <kbd>G</kbd>`;
+    this.button.classList.toggle('active', this.level !== 'low');
+    this.button.setAttribute('aria-label', `Graphics quality: ${this.level}`);
     this.button.title = `Graphics quality (G)${this.software ? ' - software renderer detected' : ''}`;
   }
 }

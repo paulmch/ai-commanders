@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { reactorFlash } from '../DamageTimeline.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
-import { BloomChain } from './Bloom.js';
+import { BloomChain, PACKED_HDR } from './Bloom.js';
 import { getGraphicsSettings } from './Quality.js';
 import { sunScreenInfo } from './sunScreen.js';
 
@@ -467,19 +467,25 @@ export class PostFX {
     this.height = size.y;
 
     this.colorType = this.gfx.hdr ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    // R11F_G11F_B10F: the same range in half the bytes, for every buffer
+    // that needs no alpha. three passes unknown constants through as GL
+    // enum names, which is how a packed RGB format is requested.
+    this.packable = this.gfx.hdr && renderer.capabilities.isWebGL2 && renderer.extensions.has('EXT_color_buffer_float');
     this.samples = this._sampleCount();
     this.sceneRT = this._makeSceneTarget();
 
     // Only true emitters bloom - torches, blasts, beams, the sun
     this.bloom = new BloomChain({ mips: preset.bloomMips, type: this.colorType,
+      packed: this.packable,
       threshold: this.gfx.hdr ? BLOOM_THRESHOLD : 0.78, knee: this.gfx.hdr ? 0.45 : 0.14, scatter: 0.62, karis: 0.15 });
     this.bloom.setSize(this.width, this.height);
     this.BLOOM_BASE = BLOOM_STRENGTH;
 
-    const lin = { type: this.colorType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
+    const lin = { type: this.colorType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+      ...(this.packable ? PACKED_HDR : null) };
     // The composite reads one half-float per sample for shafts / visibility.
     const scalar = renderer.capabilities.isWebGL2 && renderer.extensions.has('EXT_color_buffer_float')
-      ? { ...lin, format: THREE.RedFormat } : lin;
+      ? { ...lin, format: THREE.RedFormat, internalFormat: null } : lin;
     this.visRT = new THREE.WebGLRenderTarget(1, 1, scalar);
     this.godRT = new THREE.WebGLRenderTarget(Math.max(1, this.width >> 1), Math.max(1, this.height >> 1), scalar);
     this.streakRT = new THREE.WebGLRenderTarget(Math.max(1, this.width >> 2), Math.max(1, this.height >> 2), lin);
@@ -592,8 +598,10 @@ export class PostFX {
   _makeSceneTarget() {
     // God rays and AO need the depth buffer (sky = never written)
     this.hasDepthTex = !!(this.gfx.preset.godRays || this.gfx.preset.ao);
+    this.compact = this.packable && this.gfx.preset.compactHdr;
     return new THREE.WebGLRenderTarget(this.width, this.height, {
       type: this.colorType,
+      ...(this.compact ? PACKED_HDR : null),
       samples: this.samples,
       depthTexture: this.hasDepthTex ? new THREE.DepthTexture(this.width, this.height) : undefined
     });
@@ -614,7 +622,8 @@ export class PostFX {
   applyQuality() {
     const p = this.gfx.preset;
     const samples = this._sampleCount();
-    if (samples !== this.samples || !!(p.godRays || p.ao) !== this.hasDepthTex) {
+    if (samples !== this.samples || !!(p.godRays || p.ao) !== this.hasDepthTex ||
+        (this.packable && p.compactHdr) !== this.compact) {
       this.samples = samples;
       this.sceneRT.dispose();
       this.sceneRT = this._makeSceneTarget();

@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
+/** Render-target options for a packed 32-bit HDR colour buffer (no alpha). */
+export const PACKED_HDR = { format: 'RGB', internalFormat: 'R11F_G11F_B10F' };
+
 /**
  * Physically-flavoured bloom (Jimenez, "Next Generation Post Processing in
  * Call of Duty: Advanced Warfare", 2014):
@@ -87,8 +90,9 @@ const UP_FRAG = /* glsl */`
   }`;
 
 export class BloomChain {
-  constructor({ mips = 6, threshold = 1.3, knee = 0.5, scatter = 0.7, karis = 0.15, type = THREE.HalfFloatType } = {}) {
+  constructor({ mips = 6, threshold = 1.3, knee = 0.5, scatter = 0.7, karis = 0.15, type = THREE.HalfFloatType, packed = false } = {}) {
     this.type = type;
+    this.packed = packed;
     this.threshold = threshold;
     this.karis = karis;
     this.knee = knee;
@@ -118,7 +122,7 @@ export class BloomChain {
 
   _makeTarget(w, h) {
     return new THREE.WebGLRenderTarget(Math.max(1, w), Math.max(1, h), {
-      type: this.type, depthBuffer: false,
+      type: this.type, depthBuffer: false, ...(this.packed ? PACKED_HDR : null),
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
       wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping
     });

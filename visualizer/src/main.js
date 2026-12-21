@@ -629,6 +629,7 @@ class BattleVisualizer {
         this.animationId = requestAnimationFrame(animate);
         return;
       }
+      const workStart = performance.now();
       const elapsed = (timestamp - (lastTimestamp ?? timestamp)) / 1000;
       // A stalled tab must not fast-forward the battle. Still sample the
       // current playhead, even on a slow first frame or a manual seek.
@@ -814,6 +815,10 @@ class BattleVisualizer {
         }
         this.directorChip?.update(this.cameraController.directorState());
       }
+      // Trade resolution for frame rate (render/FrameGovernor.js). Only
+      // back-to-back frames of a running replay say anything about speed.
+      if (!this.slowFrameOk && this.isInitialized && clock.isPlaying && !clock.buffering && !this.scene.gfx.software &&
+          this.scene.gfx.measure(elapsed * 1000, performance.now() - workStart)) this.scene.onResize();
 
       this.animationId = requestAnimationFrame(animate);
     };
