@@ -56,9 +56,10 @@ export function kelvinToRGB(kelvin) {
  * Returns { dir: Float32Array(n*3), color: Float32Array(n*3),
  *           size: Float32Array(n), spike: Float32Array(n) }.
  */
-export function makeStarCatalogue(count, { seed = 2024, bandNormal = [0, 1, 0] } = {}) {
+export function makeStarCatalogue(count, { seed = 2024, bandNormal = [0, 1, 0], bandCentre = null } = {}) {
   const rnd = mulberry32(seed);
   const bn = new THREE.Vector3(...bandNormal).normalize();
+  const bc = bandCentre ? new THREE.Vector3(...bandCentre).normalize() : null;
   const stars = [];
   const v = new THREE.Vector3();
   while (stars.length < count) {
@@ -67,9 +68,16 @@ export function makeStarCatalogue(count, { seed = 2024, bandNormal = [0, 1, 0] }
     const s = Math.sqrt(1 - z * z);
     v.set(s * Math.cos(th), s * Math.sin(th), z);
     const lat = v.dot(bn);
-    // ~40% isotropic, the rest concentrated toward the band
-    if (rnd() > 0.4 + 0.6 * Math.exp(-lat * lat * 14)) continue;
-    const m = Math.pow(rnd(), 26);                 // 0 faint .. 1 brightest (heavy tail)
+    // a third isotropic, a broad disc, and a thin crowded plane that
+    // thickens toward the galactic centre
+    const centre = bc ? Math.max(0, v.dot(bc)) ** 2 : 0;
+    const plane = Math.exp(-lat * lat * (90 - 55 * centre)) * (0.6 + 0.4 * centre);
+    if (rnd() > 0.2 + 0.25 * Math.exp(-lat * lat * 12) + 0.55 * plane) continue;
+    // Star counts follow a power law: a handful of landmarks, hundreds of
+    // clear stars, thousands at the edge of sight. An even spread of
+    // brightness is what makes a star field look like sprinkled salt.
+    const flux = Math.min(4.5, 0.062 * Math.pow(Math.max(rnd(), 1e-7), -0.6));
+    const m = THREE.MathUtils.clamp((Math.log2(flux) + 2) / 4, 0, 1);   // 0 faint .. 1 brightest
     const hot = rnd();
     let T;
     if (m > 0.2 && hot < 0.35) T = 3200 + rnd() * 1500;        // bright K/M giants
@@ -78,9 +86,9 @@ export function makeStarCatalogue(count, { seed = 2024, bandNormal = [0, 1, 0] }
     else if (hot < 0.62) T = 4800 + rnd() * 1600;              // G/K
     else if (hot < 0.88) T = 6200 + rnd() * 2500;              // F/A
     else T = 9000 + rnd() * 14000;                             // B
-    stars.push({ x: v.x, y: v.y, z: v.z, m, T, spin: rnd() });
+    stars.push({ x: v.x, y: v.y, z: v.z, m, flux, T });
   }
-  stars.sort((a, b) => b.m - a.m);
+  stars.sort((a, b) => b.flux - a.flux);
   const dir = new Float32Array(count * 3);
   const color = new Float32Array(count * 3);
   const size = new Float32Array(count);
@@ -89,12 +97,9 @@ export function makeStarCatalogue(count, { seed = 2024, bandNormal = [0, 1, 0] }
   stars.forEach((st, i) => {
     dir[i * 3] = st.x; dir[i * 3 + 1] = st.y; dir[i * 3 + 2] = st.z;
     const c = kelvinToRGB(st.T);
-    // most stars barely visible, a few hundred clear, a couple dozen bright
-    const top = i < SPIKED ? 1.6 : 1;
-    const bright = (0.046 + 1.7 * st.m) * top;
-    // keep colour visible but not cartoonish: 70% black-body, 30% white
-    for (let k = 0; k < 3; k++) color[i * 3 + k] = (c[k] * 0.7 + 0.3) * bright;
-    size[i] = 2.4 + 3.0 * Math.sqrt(st.m);
+    // keep colour visible but not cartoonish: 75% black-body, 25% white
+    for (let k = 0; k < 3; k++) color[i * 3 + k] = (c[k] * 0.75 + 0.25) * st.flux;
+    size[i] = 2.4 + 3.6 * st.m;
     spike[i] = i < SPIKED ? 1 - 0.6 * (i / SPIKED) : 0;
   });
   return { dir, color, size, spike };

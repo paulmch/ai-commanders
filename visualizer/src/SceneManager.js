@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Environment, disposeTree } from './render/Environment.js';
+import { batchRigidParts, syncRigidBatch } from './render/RigidBatch.js';
 import { OrbitalRelay } from './render/OrbitalRelay.js';
 import { getGraphicsSettings } from './render/Quality.js';
 import { RangeGrid } from './render/RangeGrid.js';
@@ -232,6 +233,7 @@ export class SceneManager {
     this.postfx.dispose();
     for (const ship of this.ships.values()) {
       for (const t of ship.userData.torches || []) t.dispose();
+      ship.userData.rigidBatch?.dispose();
     }
     this.scene.clear();
     this.ships.clear();
@@ -505,6 +507,7 @@ export class SceneManager {
     let seed = 0;
     for (const c of shipId) seed = (seed * 31 + c.charCodeAt(0)) | 0;
     buildHull(shipType, group, size, mats, engineConfig, seed);
+    batchRigidParts(group);   // one draw per material (render/RigidBatch.js)
 
     // Fusion torches, one per bell; one budgeted stern bounce light per ship
     const torches = [];
@@ -1025,6 +1028,7 @@ export class SceneManager {
     this.tacticalOverlay.update(this.camera, viewingDistance, this.cleanView);
     this.relay?.update(this.currentTime, this.relayState, this.camera, viewingDistance, this.cleanView);
     if (this.gfx.preset.shadows && this.frameIndex % 20 === 0) this._flagShadowMeshes();
+    for (const ship of this.ships.values()) if (ship.visible) syncRigidBatch(ship);
     const subjectCount = this._collectShadowSubjects();
     this.environment.update(this.camera, this.delta, this.controls.target, viewingDistance,
       this._shadowSubjects, subjectCount);
