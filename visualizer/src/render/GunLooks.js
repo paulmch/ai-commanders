@@ -1,46 +1,61 @@
 /**
  * Coilgun looks by gun class (WeaponTimeline.shotClass: 0 battery, 1 heavy
  * battery, 2 spinal coiler, 3 siege coiler). Plain data + pure functions,
- * shared by render/Projectiles.js and the tests.
+ * shared by render/Projectiles.js, render/Discharge.js and the tests.
  *
  * Tracer: `width` is the streak half-width in scene units (the ribbon
  * shader floors it at ~1 px and caps it at 3 + 1.5 * class px), `length`
- * scales the virtual-shutter streak, `gain` its HDR level (the head of a
- * battery round peaks near 3.9 in scene units, a siege round near 8),
- * `head` / `headPx` size the glow bead riding the slug.
+ * scales the virtual-shutter streak, `gain` its HDR level, `head` / `headPx`
+ * size the small star riding the slug.
  */
 export const SLUG_LOOK = [
-  { width: 0.045, length: 1.0, gain: 1.0, head: 0.085, headPx: 1.5 },
-  { width: 0.06, length: 1.3, gain: 1.15, head: 0.11, headPx: 1.9 },
-  { width: 0.085, length: 1.8, gain: 1.35, head: 0.16, headPx: 2.5 },
-  { width: 0.11, length: 2.3, gain: 1.55, head: 0.21, headPx: 3.1 }
+  { width: 0.045, length: 1.0, gain: 1.0, head: 0.10, headPx: 2.0 },
+  { width: 0.06, length: 1.3, gain: 1.12, head: 0.13, headPx: 2.5 },
+  { width: 0.085, length: 1.8, gain: 1.3, head: 0.19, headPx: 3.2 },
+  { width: 0.11, length: 2.3, gain: 1.5, head: 0.25, headPx: 4.0 }
 ];
 
 /**
- * Muzzle discharge: `size` scales the flash and its plasma ring (times the
- * hull factor), `jet` the forward jet, `sparks`/`spray` the forward spray,
- * `rings` how many discharge rings travel down the line of fire, `light`
- * the PointLight pop's peak intensity and `reach` its range (scene units).
- * Magnetic plasma exhaust (Expanse-style coilgun plume): `cloudLife` is the
- * lingering plasma cloud duration (s), `cloudSize` its puff radius scale,
- * `puffs` forward exhaust puff count, `vents` lateral muzzle-brake vent count
- * (2 = port/stbd, 4 = quad on spinal/siege). `charge` is the buildup along
- * the barrel and `ionize` the much shorter glint at the tip, in battle s.
+ * Coil discharge, drawn by render/Discharge.js. No smoke: there is no powder.
+ * A pulse of field throws the slug out, the bore spits a needle of plasma,
+ * rings of trapped field roll away down range and what is left is a thin
+ * ionised thread that shears apart. Lengths are multiples of `size` (kit
+ * units, times the hull factor); times are battle seconds.
+ *
+ *   size    the discharge's unit length
+ *   lance   length and life of the needle down the firing axis
+ *   rings   how many magnetic rings leave the bore; `ring` their final
+ *           radius, `roll` how far they travel, `ringLife` how long
+ *   arcs    bolts forking off the crown; `arcLife` how long they crawl
+ *   thread  length and life of the ionised channel, `threadW` its half-width
+ *   vents   side jets out of the muzzle brake (2 port/starboard, 4 all round)
+ *   sparks  cold sparks thrown forward
+ *   light / reach  peak intensity and range of the light it throws
+ *   charge  build-up along the barrel; `ionize` the glint at the crown
+ *   field   bolts crawling between the sleeves while it charges
+ *   kick    recoil stroke of a spinal barrel in bore radii (turret barrels
+ *           run back in HullRigs)
  */
 export const MUZZLE_LOOK = [
-  { size: 0.9, jet: 1.0, sparks: 6, spray: 0.5, rings: 1, light: 22, reach: 14,
-    cloudLife: 0.75, cloudSize: 0.75, puffs: 6, vents: 2, charge: 0.68, ionize: 0.12 },
-  { size: 1.2, jet: 1.25, sparks: 9, spray: 0.6, rings: 1, light: 34, reach: 18,
-    cloudLife: 1.05, cloudSize: 1.1, puffs: 9, vents: 2, charge: 0.84, ionize: 0.15 },
-  { size: 3.0, jet: 1.7, sparks: 16, spray: 0.65, rings: 2, light: 60, reach: 28,
-    cloudLife: 1.45, cloudSize: 1.85, puffs: 14, vents: 4, charge: 1.04, ionize: 0.18 },
-  { size: 4.0, jet: 2.0, sparks: 22, spray: 0.75, rings: 3, light: 90, reach: 36,
-    cloudLife: 1.85, cloudSize: 2.5, puffs: 18, vents: 4, charge: 1.28, ionize: 0.24 }
+  { size: 0.9, lance: 3.6, lanceLife: 0.11, rings: 1, ring: 0.42, roll: 1.7, ringLife: 0.30,
+    arcs: 4, arcLife: 0.16, thread: 5, threadW: 0.16, threadLife: 0.55, vents: 2, sparks: 5,
+    light: 22, reach: 14, charge: 0.68, ionize: 0.12, field: 2, kick: 0 },
+  { size: 1.2, lance: 4.0, lanceLife: 0.13, rings: 2, ring: 0.48, roll: 2.0, ringLife: 0.38,
+    arcs: 6, arcLife: 0.24, thread: 5.5, threadW: 0.17, threadLife: 0.75, vents: 2, sparks: 8,
+    light: 34, reach: 18, charge: 0.84, ionize: 0.15, field: 3, kick: 0 },
+  { size: 3.0, lance: 3.8, lanceLife: 0.18, rings: 3, ring: 0.52, roll: 2.1, ringLife: 0.62,
+    arcs: 9, arcLife: 0.42, thread: 5, threadW: 0.15, threadLife: 1.3, vents: 4, sparks: 14,
+    light: 60, reach: 28, charge: 1.04, ionize: 0.18, field: 5, kick: 1.5 },
+  { size: 4.0, lance: 4.4, lanceLife: 0.24, rings: 4, ring: 0.60, roll: 2.5, ringLife: 0.85,
+    arcs: 13, arcLife: 0.62, thread: 5.5, threadW: 0.15, threadLife: 1.7, vents: 4, sparks: 20,
+    light: 90, reach: 36, charge: 1.28, ionize: 0.24, field: 7, kick: 1.8 }
 ];
 
 /** Maximum pre-fire coil charge lookahead (s) across all gun classes. */
 export const MUZZLE_CHARGE_MAX = Math.max(...MUZZLE_LOOK.map(look => look.charge));
 export const COIL_AFTERGLOW = 0.36;
+/** What the three sleeves and the bore still hold the instant after a shot. */
+export const AFTERGLOW = [0.26, 0.36, 0.5, 0.86];
 
 const smooth = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
 // A moving peak leaves each sleeve holding a dimmer charge. All three
@@ -54,7 +69,7 @@ export function coilCharge(age, duration, out) {
   if (!(duration > 0) || !(age > -duration && age < COIL_AFTERGLOW)) return out.set(0, 0, 0, 0);
   if (age >= 0) {
     const tail = (1 - age / COIL_AFTERGLOW) ** 3;
-    return out.set(0.26 * tail, 0.36 * tail, 0.5 * tail, 0.86 * tail);
+    return out.fromArray(AFTERGLOW).multiplyScalar(tail);
   }
   const t = 1 + age / duration;
   const surge = 0.47 * smooth((t - 0.77) / 0.23);
@@ -87,19 +102,23 @@ export function muzzleCharge(age, chargeDur) {
 }
 
 /**
- * Unit decelerating drift factor (1 - exp(-age * drag)) / drag for `age > 0`,
- * shared across all puffs of a shot that share the same age and drag.
+ * Metal of a barrel after its shot, 0..1: hot the instant the slug leaves,
+ * then through orange to a dull red over a couple of seconds (Coilgun.js
+ * turns this into colour). The bigger the gun, the longer it holds.
  */
-export function plasmaDriftFactor(age, drag = 2.6) {
-  if (!(age > 0)) return 0;
-  return (1 - Math.exp(-age * drag)) / drag;
+export function barrelHeat(age, cls = 0) {
+  if (!(age >= 0)) return 0;
+  const life = BARREL_COOL[cls] ?? BARREL_COOL[0];
+  return age >= life ? 0 : (1 - age / life) ** 1.7;
 }
+export const BARREL_COOL = [1.1, 1.5, 2.4, 3.2];
 
-/**
- * Smooth decelerating plasma exhaust displacement (kit-scaled distance) over
- * `age` seconds: bursts fast out of the bore/vents then billows and slows.
- */
-export function plasmaDrift(age, speed, drag = 2.6) {
-  if (!(age > 0) || !(speed > 0)) return 0;
-  return speed * plasmaDriftFactor(age, drag);
+/** Last instant (s after the shot) at which a gun of class `cls` still shows anything. */
+export const muzzleEnd = MUZZLE_LOOK.map((look, cls) =>
+  Math.max(look.threadLife, look.ringLife, look.arcLife, BARREL_COOL[cls], COIL_AFTERGLOW));
+
+/** Fast out, slow to stop: share 0..1 of its run a thrown thing has covered at `f` 0..1 of its life. */
+export function thrown(f, drag = 3.2) {
+  if (!(f > 0)) return 0;
+  return (1 - Math.exp(-Math.min(1, f) * drag)) / (1 - Math.exp(-drag));
 }

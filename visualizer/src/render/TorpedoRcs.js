@@ -45,7 +45,10 @@ export const ENGINE = { pivot: -0.675, bell: 0.27, exitRadius: 0.104 };
 export const PULSE = {
   period: 0.2,     // PWM period of a translation trim
   minOn: 0.04,     // shortest valve opening
-  puffLife: 0.35   // an exhaust puff outlives its pulse by this long
+  puffLife: 0.35,  // a closed pulse stays listed this long (pulsesAt)
+  snap: 0.035,     // the lance reaches full length
+  shot: 0.12,      // a long burn is drawn as shots this far apart
+  collapse: 0.13   // and lets go of the nozzle after the valve shuts
 };
 
 export const SLEW = {
