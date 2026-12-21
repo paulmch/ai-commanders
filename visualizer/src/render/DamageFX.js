@@ -3,12 +3,16 @@ import { projectileImpactTime } from '../BattleLoader.js';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   buildDamageTimeline, shipStateAt, marksUpTo, damageStateAt, ventLife, localBasis,
-  hash01, SPALL_LIFE, impactScale, hullWearAt, washAt, worldToLocalDir
+  hash01, SPALL_LIFE, impactScale, hullWearAt, washAt, worldToLocalDir, reactorPulseAt
 } from '../DamageTimeline.js';
 import { getNoiseTexture, getPuffTexture, getGlowTexture, getStarTexture, mulberry32 } from './Textures.js';
 import { VENT_TYPE, ventGeometry, ventMaterial, writeVentFlow, setVentDrawRange } from './VentPlume.js';
 import { buildDebrisChunks } from './Hulls.js';
 import { HullWear, createWearMaterial } from './HullWear.js';
+import { HEAT_GLSL, damageClock, disposeDamageTextures, shardTexture } from './DamageLook.js';
+import {
+  alongAngle, craterMaterial, craterTier, decalFrame, packWounds, petalCount, tornPetals, woundGeometry, woundLook, woundVertices, WOUND
+} from './Craters.js';
 import { bakeScale, FREE_TRUE_K, trueK } from './Scale.js';
 import { hullQuat } from '../HullFrame.js';
 import { torpedoEntry } from './TorpedoContact.js';
@@ -71,31 +75,6 @@ const ADDITIVE = {
   blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation
 };
 
-const HEAT_GLSL = /* glsl */`
-  vec3 heatRamp(float h) {
-    vec3 c1 = vec3(0.65, 0.04, 0.008);
-    vec3 c2 = vec3(1.95, 0.42, 0.05);
-    vec3 c3 = vec3(2.85, 1.65, 0.55);
-    vec3 c4 = vec3(3.8, 3.4, 2.9);
-    if (h < 0.2) return c1 * (h / 0.2);
-    if (h < 0.55) return mix(c1, c2, (h - 0.2) / 0.35);
-    if (h < 1.0) return mix(c2, c3, (h - 0.55) / 0.45);
-    return mix(c3, c4, clamp((h - 1.0) / 0.5, 0.0, 1.0));
-  }
-  float craterHeatF(float age, float sev) {
-    float k = 0.75 + 0.35 * min(sev, 1.6);
-    float peak = 0.55 + 0.45 * min(sev, 1.35);
-    float h = 1.15 * exp(-age / (1.4 * k)) + 0.45 * exp(-age / (8.0 * k));
-    h *= peak * min(1.0, age / 0.05 + 0.2);
-    return (age < 0.0 || age > 24.0 * k) ? 0.0 : h;
-  }
-  float dmgHash(float n) { return fract(sin(n * 12.9898 + 4.1414) * 43758.5453); }
-  // x * x: never pow(x, 2.0) on a base that can go negative - GLSL leaves
-  // pow(x < 0, y) undefined: NaN on desktop GPUs (|x|^y on SwiftShader), and
-  // one NaN pixel in the HDR target is smeared into black squares by bloom
-  float dmgSq(float x) { return x * x; }
-`;
-
 // Axial offset (lengths from the core), azimuth, fraction of fuse elapsed.
 // The inner seals fail first. Leave dark gaps between the larger ruptures.
 const REACTOR_PORTS = [
@@ -138,81 +117,6 @@ const _basis = { x: [0, 0, 0], y: [0, 0, 0], z: [0, 0, 0] };
 // ---------------------------------------------------------------------------
 // Materials (shared across ships: one program each, compiled at warm-up)
 // ---------------------------------------------------------------------------
-function craterMaterial(uNow, { instanced = true } = {}) {
-  const mvExpr = instanced
-    ? 'modelViewMatrix * instanceMatrix * vec4(position, 1.0)'
-    : 'modelViewMatrix * vec4(position, 1.0)';
-  return new THREE.ShaderMaterial({
-    uniforms: { uNow, uNoise: { value: getNoiseTexture() } },
-    vertexShader: /* glsl */`
-      attribute vec4 aCrater;   // t0, severity, seed, breached
-      uniform float uNow;
-      varying vec2 vUv;
-      varying vec4 vInfo;
-      varying float vAge;
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      void main() {
-        vUv = uv;
-        vInfo = aCrater;
-        vAge = uNow - aCrater.x;
-        vec4 mv = ${mvExpr};
-        gl_Position = projectionMatrix * mv;
-        if (vAge < 0.0) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: /* glsl */`
-      uniform sampler2D uNoise;
-      varying vec2 vUv;
-      varying vec4 vInfo;
-      varying float vAge;
-      #include <logdepthbuf_pars_fragment>
-      ${HEAT_GLSL}
-      void main() {
-        #include <logdepthbuf_fragment>
-        vec2 p = vUv * 2.0 - 1.0;
-        float seed = vInfo.z;
-        vec4 n = texture2D(uNoise, vUv * 0.55 + vec2(seed * 0.137, seed * 0.291));
-        vec4 m = texture2D(uNoise, vUv * 1.7 + vec2(seed * 0.071, -seed * 0.113));
-        float r = length(p);
-        float ang = atan(p.y, p.x);
-        // splash lobes: radius perturbed per direction (tileable noise wraps at +-pi)
-        float lobes = texture2D(uNoise, vec2(ang * 0.15915 + seed * 0.131, seed * 0.293)).r;
-        float lobes2 = texture2D(uNoise, vec2(ang * 0.31831 - seed * 0.07, 0.5 + seed * 0.11)).g;
-        float rr = r / (0.45 + 0.35 * n.r + 0.45 * lobes * lobes2);
-        if (rr > 1.0) discard;
-        float breached = step(0.5, vInfo.w);
-        // soot flung out in radial streaks, ragged at the edge
-        float streak = 0.55 + 0.45 * sin(ang * (5.0 + floor(seed * 5.0)) + m.g * 7.0);
-        float soot = (1.0 - smoothstep(0.05, 1.0, rr)) * (0.6 + 0.4 * m.b) * mix(1.0, streak, smoothstep(0.3, 0.85, rr));
-        float bowl = 1.0 - smoothstep(0.2, 0.42, rr);
-        float hole = breached * (1.0 - smoothstep(0.14, 0.22, rr + (n.g - 0.5) * 0.12));
-        float a = clamp(soot * 0.92 + bowl * 0.25 + hole, 0.0, 0.98);
-        // molten splash that shrinks back into the bowl as it cools, a
-        // glowing lip, and a white-hot rim round a breach
-        float heat = craterHeatF(vAge, vInfo.y);
-        float spread = 0.3 + 0.45 * clamp(heat, 0.0, 1.2);
-        float core = 1.0 - smoothstep(0.0, spread, rr);
-        float lip = exp(-dmgSq((rr - 0.38) / 0.1)) * smoothstep(0.25, 0.7, m.r + 0.25 * m.g);
-        // the breach rim glows in torn molten segments with radial slag veins
-        float rim = breached * exp(-dmgSq((rr - 0.22) / 0.065)) * smoothstep(0.26, 0.62, m.g * 0.8 + n.b * 0.5);
-        float veins = breached * exp(-dmgSq((rr - 0.34) / 0.14)) * smoothstep(0.66, 0.86, abs(sin(ang * 7.0 + m.r * 5.0)) * m.b);
-        float mask = max(core * (0.58 + 0.72 * m.r) * (1.0 - hole * 0.85), max(lip * (0.55 + 0.95 * m.r), max(rim * 1.45, veins * 0.9)));
-        float h = heat * mask;
-        vec3 glow = heatRamp(h) * smoothstep(0.015, 0.1, h);
-        // gouged bare metal round the bowl catches a little light
-        float gouge = exp(-dmgSq((rr - 0.5) / 0.12)) * (0.4 + 0.6 * m.g) * (1.0 - hole);
-        glow += vec3(0.07, 0.07, 0.078) * gouge;
-        gl_FragColor = vec4(glow, a * (1.0 - 0.5 * gouge));
-      }`,
-    side: instanced ? THREE.DoubleSide : THREE.FrontSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-    ...PREMULT
-  });
-}
-
 function sparkMaterial(uNow) {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -633,18 +537,7 @@ function clipPolyPlane(poly, axis, sign, limit) {
  * and pointy prows and never float past sharp edges into empty space.
  */
 export function projectCraterTriangles(parts, center, normal, angle, radius, depth, eps, { allowFallback = false } = {}) {
-  let nx = normal.x, ny = normal.y, nz = normal.z;
-  const nl = Math.hypot(nx, ny, nz) || 1;
-  nx /= nl; ny /= nl; nz /= nl;
-  // Build orthonormal tangent frame (T, B, N) rotated by `angle`
-  const rx = Math.abs(nx) < 0.85 ? 1 : 0, ry = Math.abs(nx) < 0.85 ? 0 : 1, rz = 0;
-  let t0x = ry * nz - rz * ny, t0y = rz * nx - rx * nz, t0z = rx * ny - ry * nx;
-  const t0l = Math.hypot(t0x, t0y, t0z) || 1;
-  t0x /= t0l; t0y /= t0l; t0z /= t0l;
-  const b0x = ny * t0z - nz * t0y, b0y = nz * t0x - nx * t0z, b0z = nx * t0y - ny * t0x;
-  const ca = Math.cos(angle), sa = Math.sin(angle);
-  const tx = t0x * ca + b0x * sa, ty = t0y * ca + b0y * sa, tz = t0z * ca + b0z * sa;
-  const bx = -t0x * sa + b0x * ca, by = -t0y * sa + b0y * ca, bz = -t0z * sa + b0z * ca;
+  const { T: [tx, ty, tz], B: [bx, by, bz], N: [nx, ny, nz] } = decalFrame(normal, angle);
 
   const cx = center.x, cy = center.y, cz = center.z;
   const hx = Math.abs(tx) * radius + Math.abs(bx) * radius + Math.abs(nx) * depth;
@@ -763,18 +656,15 @@ class ShipView {
     this.ventMarks = sd.marks.filter(m => ventLife(m) > 0);
     this._buildPartIndex();
 
-    // Craters: single conformal hull-projected decal mesh per ship
+    // Craters: single conformal hull-projected decal mesh per ship. The
+    // material is this ship's own (its reactor lights the holes from
+    // inside), the program is shared by all of them.
     const cap = Math.max(1, Math.min(CRATER_CAP, sd.marks.length));
     this.craterCap = cap;
     this.craterSlots = new Array(cap).fill(null);
-    this.craterVertCap = 256;
     this.craterVertCount = 0;
-    const cg = new THREE.BufferGeometry();
-    cg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.craterVertCap * 3), 3));
-    cg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(this.craterVertCap * 2), 2));
-    cg.setAttribute('aCrater', new THREE.BufferAttribute(new Float32Array(this.craterVertCap * 4), 4));
-    cg.setDrawRange(0, 0);
-    this.craters = new THREE.Mesh(cg, fx.craterDecalMat || fx.craterMat);
+    this.craterMat = fx.uNow ? fx.newCraterMaterial() : fx.craterMat;   // (no clock: tests without a renderer)
+    this.craters = new THREE.Mesh(woundGeometry(256), this.craterMat);
     this.craters.frustumCulled = false;
     this.craters.renderOrder = 6;
     this.craters.visible = false;
@@ -1060,72 +950,38 @@ class ShipView {
   _writeCrater(m, res) {
     const slot = m.index % this.craterCap;
     const W = this.W;
-    // ~1.6x the first-pass size so wounds still read once the ship is a few
-    // dozen pixels long; a torpedo strike gouges wider than a slug
-    const radius = W * (m.kind === 'torpedo' ? 0.15 : m.kind === 'scorch' ? 0.2 :
-      m.kind === 'cookoff' ? 0.19 : 0.095) * (0.7 + 0.9 * m.severity);
-    let decal = m._decal && m._decalGroup === this.group ? m._decal : null;
-    if (!decal) {
-      const angle = hash01(m.seed, 11) * Math.PI * 2;
-      const depth = Math.max(radius * 0.85, W * 0.08);
-      const eps = Math.max(W * 0.0018, 1e-4);
-      decal = projectCraterTriangles(this.parts, res.p, res.n, angle, radius, depth, eps, { allowFallback: !!m.fitting });
-      m._decal = decal;
-      m._decalGroup = this.group;
+    const detail = this.fx.sm?.gfx?.preset;
+    let wound = m._wound && m._woundGroup === this.group && m._woundTier === detail ? m._wound : null;
+    if (!wound) {
+      const N = res.n;
+      const dir = Array.isArray(m.hitDir) ? m.hitDir : null;
+      const dl = dir ? Math.hypot(...dir) : 0;
+      const cosI = dl > 1e-6 ? Math.abs(N.x * dir[0] + N.y * dir[1] + N.z * dir[2]) / dl : Math.cos((m.angle || 0) * Math.PI / 180);
+      const look = woundLook(m, cosI, W);
+      // The long axis of an oblique hit lies along its direction of travel
+      const along = dl > 1e-6 ? alongAngle(N, dir.map(x => x / dl)) : null;
+      wound = this._wound(res.p, N, along ?? hash01(m.seed, 11) * Math.PI * 2, look,
+        { t: m.t, sev: m.severity, seed: hash01(m.seed, 12) * 97.0 }, m.seed, !!m.fitting);
+      m._wound = wound;
+      m._woundGroup = this.group;
+      m._woundTier = detail;
     }
-    this.craterSlots[slot] = {
-      pos: decal.pos,
-      uv: decal.uv,
-      t: m.t,
-      sev: m.severity,
-      seed: hash01(m.seed, 12) * 97.0,
-      breached: m.penetrated ? 1 : 0
-    };
+    this.craterSlots[slot] = wound;
+  }
+
+  /** Decal + bent plate of one wound at a hull-local point. */
+  _wound(p, n, angle, look, info, seed, allowFallback) {
+    const W = this.W;
+    const decal = projectCraterTriangles(this.parts, p, n, angle, look.radius,
+      Math.max(look.radius * 0.7, W * 0.08), Math.max(W * 0.0018, 1e-4), { allowFallback });
+    const frame = decalFrame(n, angle);
+    const petals = look.kind === WOUND.breach && decal.pos.length
+      ? tornPetals(decal, frame, look, seed, petalCount(this.fx.sm?.gfx?.preset)) : null;
+    return woundVertices(decal, frame, look, info, petals);
   }
 
   _rebuildCraterGeometry() {
-    let total = 0;
-    for (let i = 0; i < this.craterSlots.length; i++) {
-      const s = this.craterSlots[i];
-      if (s) total += s.pos.length / 3;
-    }
-    this.craterVertCount = total;
-    const cg = this.craters.geometry;
-    if (total === 0) {
-      cg.setDrawRange(0, 0);
-      return;
-    }
-    if (total > this.craterVertCap) {
-      let cap = this.craterVertCap;
-      while (cap < total) cap *= 2;
-      this.craterVertCap = cap;
-      cg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(cap * 3), 3));
-      cg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cap * 2), 2));
-      cg.setAttribute('aCrater', new THREE.BufferAttribute(new Float32Array(cap * 4), 4));
-    }
-    const posArr = cg.attributes.position.array;
-    const uvArr = cg.attributes.uv.array;
-    const infoArr = cg.attributes.aCrater.array;
-    let vOff = 0;
-    for (let i = 0; i < this.craterSlots.length; i++) {
-      const s = this.craterSlots[i];
-      if (!s) continue;
-      const n = s.pos.length / 3;
-      posArr.set(s.pos, vOff * 3);
-      uvArr.set(s.uv, vOff * 2);
-      for (let k = 0; k < n; k++) {
-        const o = (vOff + k) * 4;
-        infoArr[o] = s.t;
-        infoArr[o + 1] = s.sev;
-        infoArr[o + 2] = s.seed;
-        infoArr[o + 3] = s.breached;
-      }
-      vOff += n;
-    }
-    cg.attributes.position.needsUpdate = true;
-    cg.attributes.uv.needsUpdate = true;
-    cg.attributes.aCrater.needsUpdate = true;
-    cg.setDrawRange(0, total);
+    this.craterVertCount = packWounds(this.craters.geometry, this.craterSlots);
   }
 
   _writeVent(slot, m, res) {
@@ -1675,38 +1531,17 @@ class ShipView {
     const decals = this.wrecks.filter(e => e.local);
     if (decals.length) {
       const n = Math.min(WRECK_CAP, decals.length);
-      const eps = Math.max(this.W * 0.002, 1e-4);
-      const chunks = [];
-      let totalVerts = 0;
+      const wounds = [];
       for (let i = 0; i < n; i++) {
         const e = decals[i];
-        const angle = hash01(this.seed, 1450 + i) * Math.PI * 2;
-        const depth = Math.max(e.size * 0.85, this.W * 0.08);
-        const dec = projectCraterTriangles(this.parts, e.local, e.normal, angle, e.size, depth, eps, { allowFallback: !!e.onRig });
-        if (!dec.pos.length) continue;
-        chunks.push({ pos: dec.pos, uv: dec.uv, t: e.t, seed: hash01(this.seed, 1400 + i) * 97 });
-        totalVerts += dec.pos.length / 3;
+        const look = { kind: WOUND.breach, radius: e.size * 1.35, hole: 0.3, stretch: 1 };
+        const w = this._wound(e.local, e.normal, hash01(this.seed, 1450 + i) * Math.PI * 2, look,
+          { t: e.t, sev: 1.5, seed: hash01(this.seed, 1400 + i) * 97 }, e.seed, !!e.onRig);
+        if (w.pos.length) wounds.push(w);
       }
-      if (totalVerts > 0) {
-        const pos = new Float32Array(totalVerts * 3);
-        const uv = new Float32Array(totalVerts * 2);
-        const info = new Float32Array(totalVerts * 4);
-        let vOff = 0;
-        for (const ch of chunks) {
-          const vn = ch.pos.length / 3;
-          pos.set(ch.pos, vOff * 3);
-          uv.set(ch.uv, vOff * 2);
-          for (let k = 0; k < vn; k++) {
-            const o = (vOff + k) * 4;
-            info[o] = ch.t; info[o + 1] = 1.5; info[o + 2] = ch.seed; info[o + 3] = 1;
-          }
-          vOff += vn;
-        }
-        const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-        g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-        g.setAttribute('aCrater', new THREE.BufferAttribute(info, 4));
-        this.scorch = new THREE.Mesh(g, this.fx.craterDecalMat || this.fx.craterMat);
+      if (wounds.length) {
+        this.scorch = new THREE.Mesh(woundGeometry(256), this.craterMat);
+        packWounds(this.scorch.geometry, wounds);
         this.scorch.frustumCulled = false;
         this.scorch.renderOrder = 6;
         this.scorch.userData.damageFx = true;
@@ -1775,8 +1610,14 @@ class ShipView {
     this._applyRadiators(st.radiator, now);
     this._applyWash(now);
 
-    const w = hullWearAt(fx.timeline, this.id, now, st, this.wearIn, fx.sm?.deathInfo?.[this.id]);
-    this.wear.update(w.armor, w.soot, w.heat, w.reach);
+    const death = fx.sm?.deathInfo?.[this.id];
+    const w = hullWearAt(fx.timeline, this.id, now, st, this.wearIn, death);
+    const pulse = w.heat ? reactorPulseAt(this.sd, now, death) : 0;
+    this.wear.update(w.armor, w.soot, w.heat, w.reach, pulse);
+    if (this.craterMat.uniforms) {
+      craterTier(this.craterMat.uniforms, fx.sm?.gfx?.preset);
+      this.craterMat.uniforms.uFail.value = w.heat * (0.8 + 0.2 * pulse);
+    }
     this._updateReactorVents(w);
   }
 
@@ -1784,6 +1625,7 @@ class ShipView {
     if (this.washGroup) { this.group.remove(this.washGroup); this.washMat.dispose(); this.washGroup = null; }
     this.group.remove(this.craters);
     this.craters.geometry.dispose();
+    if (this.craterMat !== this.fx.craterMat) this.craterMat.dispose();
     for (const mesh of [this.vents, this.reactorVents]) {
       if (!mesh) continue;
       this.group.remove(mesh);
@@ -1849,13 +1691,13 @@ export class DamageFX {
     this.views = new Map();
     this._keptWear = new Map();   // ship id -> HullWear kept across setRecording
     this.shipIds = [];
-    this.uNow = { value: 0 };
+    this.uNow = damageClock;
+    this.uNow.value = 0;
     this.lastNow = -Infinity;
 
     this.planeGeom = new THREE.PlaneGeometry(1, 1);
     this.chunkGeom = chunkGeometry();
-    this.craterMat = craterMaterial(this.uNow, { instanced: true });
-    this.craterDecalMat = craterMaterial(this.uNow, { instanced: false });
+    this.craterMat = this.newCraterMaterial();   // keeps the program alive between ships
     this.ventMat = ventMaterial();
     this.sparkMat = sparkMaterial(this.uNow);
     this.smokeMat = smokeMaterial(this.uNow);
@@ -1882,22 +1724,17 @@ export class DamageFX {
     this.scene.userData.damageFX = this;
   }
 
+  /** Wound material for one ship: own uniforms, one shared program. */
+  newCraterMaterial() {
+    return craterMaterial({ now: this.uNow, sun: this.scene?.userData?.sun });
+  }
+
   /** Visible dummies so SceneManager.warmUp() compiles every program once. */
   _addWarmObjects() {
     const far = new THREE.Vector3(0, -40000, 0);
     const warm = new THREE.Group();
     warm.position.copy(far);
-    const cg = new THREE.InstancedBufferGeometry();
-    cg.index = this.planeGeom.index;
-    cg.setAttribute('position', this.planeGeom.attributes.position);
-    cg.setAttribute('uv', this.planeGeom.attributes.uv);
-    cg.setAttribute('aCrater', new THREE.InstancedBufferAttribute(new Float32Array(4), 4));
-    warm.add(new THREE.InstancedMesh(cg, this.craterMat, 1));
-    const cdg = new THREE.BufferGeometry();
-    cdg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
-    cdg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2));
-    cdg.setAttribute('aCrater', new THREE.BufferAttribute(new Float32Array(12), 4));
-    warm.add(new THREE.Mesh(cdg, this.craterDecalMat));
+    warm.add(new THREE.Mesh(woundGeometry(3), this.craterMat));
     const vg = ventGeometry(1);
     warm.add(new THREE.InstancedMesh(vg, this.ventMat, 1));
     const sg = new THREE.BufferGeometry();
@@ -1908,7 +1745,7 @@ export class DamageFX {
     warm.add(new THREE.Mesh(billboardGeometry(1, ['aS0', 'aS1', 'aS2']), this.smokeMat));
     warm.add(new THREE.Mesh(this.planeGeom, this.edgeMat));
     this._warmWear = createWearMaterial(new HullWear(warm).uniforms);
-    this.planeGeom.setAttribute('aConduct', new THREE.BufferAttribute(new Uint8Array(this.planeGeom.attributes.position.count), 1, true));
+    this.planeGeom.setAttribute('aConduct', new THREE.BufferAttribute(new Uint8Array(this.planeGeom.attributes.position.count * 4), 4, true));
     warm.add(new THREE.Mesh(this.planeGeom, this._warmWear));
     const ag = new THREE.BufferGeometry();
     ag.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
@@ -2282,8 +2119,9 @@ export class DamageFX {
     this.spall.mesh.dispose();
     this.spall.dispose();
     if (this._warm) { this.scene.remove(this._warm); this._warm = null; }
-    for (const m of [this.craterMat, this.craterDecalMat, this.ventMat, this.sparkMat, this.smokeMat, this.debrisMat, this.edgeMat, this.probe.material, this._warmWear]) m.dispose();
+    for (const m of [this.craterMat, this.ventMat, this.sparkMat, this.smokeMat, this.debrisMat, this.edgeMat, this.probe.material, this._warmWear]) m.dispose();
     for (const g of [this.planeGeom, this.chunkGeom]) g.dispose();
+    disposeDamageTextures();
     if (this.scene.userData.damageFX === this) delete this.scene.userData.damageFX;
     this.timeline = null;
   }

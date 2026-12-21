@@ -1,0 +1,237 @@
+import * as THREE from 'three';
+import { mulberry32 } from './Textures.js';
+import { isMobileDevice } from './Quality.js';
+
+/**
+ * Shared look of everything that is hot, torn or burnt (craters, hull wear,
+ * reactor casing, plume wash, radiators, fire):
+ *
+ *  - HEAT_GLSL       one black-body ramp, so every glowing piece of metal in
+ *                    the viewer cools through the same colours
+ *  - shardTexture()  crisp cellular detail. The fbm noise of Textures.js has
+ *                    no edges in it, which is why damage drawn from it alone
+ *                    reads as a smudge; torn plate needs corners
+ *  - plateField()    where the drawn hull's own plates and joints are, read
+ *                    back from its normal maps, so soot, stripped armour and
+ *                    heat follow the plating instead of floating over it
+ *  - damageClock     battle time as one shared uniform
+ */
+
+/** Battle time for damage shaders (DamageFX.update): scrubbing moves it, nothing else does. */
+export const damageClock = { value: 0 };
+
+/**
+ * heatRamp: 0 cold, 0.15 the first dull red, 0.35 cherry, 0.6 orange,
+ * 0.9 yellow, 1.4 white. HDR: bloom picks it up from about 0.6 on.
+ * craterHeatF mirrors DamageTimeline.craterHeat, breachBurnF its breachBurn.
+ */
+export const HEAT_GLSL = /* glsl */`
+  vec3 heatRamp(float h) {
+    vec3 c = vec3(0.16, 0.006, 0.0012) * clamp(h * 6.667, 0.0, 1.0);
+    c = mix(c, vec3(0.86, 0.066, 0.008), clamp((h - 0.15) * 5.0, 0.0, 1.0));
+    c = mix(c, vec3(1.95, 0.47, 0.045), clamp((h - 0.35) * 4.0, 0.0, 1.0));
+    c = mix(c, vec3(2.85, 1.48, 0.34), clamp((h - 0.6) * 3.333, 0.0, 1.0));
+    return mix(c, vec3(3.7, 3.2, 2.45), clamp((h - 0.9) * 2.0, 0.0, 1.0));
+  }
+  float craterHeatF(float age, float sev) {
+    float k = 0.75 + 0.35 * min(sev, 1.6);
+    float peak = 0.55 + 0.45 * min(sev, 1.35);
+    float h = 1.15 * exp(-age / (1.4 * k)) + 0.45 * exp(-age / (8.0 * k));
+    h *= peak * min(1.0, age / 0.05 + 0.2);
+    return (age < 0.0 || age > 24.0 * k) ? 0.0 : h;
+  }
+  float dmgHash(float n) { return fract(sin(n * 12.9898 + 4.1414) * 43758.5453); }
+  // x * x: never pow(x, 2.0) on a base that can go negative - GLSL leaves
+  // pow(x < 0, y) undefined: NaN on desktop GPUs (|x|^y on SwiftShader), and
+  // one NaN pixel in the HDR target is smeared into black squares by bloom
+  float dmgSq(float x) { return x * x; }
+  // unit vector, or the fallback axis where the input has no length
+  vec3 dmgDir(vec3 v) {
+    float l = dot(v, v);
+    return l > 1e-20 ? v * inversesqrt(max(l, 1e-20)) : vec3(0.0, 0.0, 1.0);
+  }
+  // Firelight: two incommensurate beats and a hard drop now and then
+  float dmgFlicker(float t, float seed) {
+    float a = sin(t * 11.3 + seed * 5.1) * sin(t * 7.1 + seed * 2.3);
+    float b = dmgHash(floor(t * 9.0) + seed * 17.0);
+    return 0.72 + 0.28 * a - 0.34 * step(0.86, b);
+  }
+`;
+
+// ---------------------------------------------------------------------------
+// Shards: tileable cellular texture
+// ---------------------------------------------------------------------------
+const CELLS = 12;
+
+/** Smooth tileable value noise in 0..1 on an n x n lattice. */
+function lattice(n, rnd) {
+  const g = new Float32Array(n * n);
+  for (let i = 0; i < g.length; i++) g[i] = rnd();
+  const s = (t) => t * t * (3 - 2 * t);
+  return (u, v) => {
+    const x = u * n, y = v * n;
+    const x0 = Math.floor(x), y0 = Math.floor(y);
+    const fx = s(x - x0), fy = s(y - y0);
+    const at = (a, b) => g[(((b % n) + n) % n) * n + (((a % n) + n) % n)];
+    const a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * fx;
+    const b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * fx;
+    return a + (b - a) * fy;
+  };
+}
+
+/**
+ * RGBA8 pixels of the shard field, size x size, tileable:
+ *   R  distance to the nearest cell border (0 = on the crack)
+ *   G  one random value per cell: angular flakes, torn teeth
+ *   B  metal grit (fine, high contrast)
+ *   A  ridged filaments, bright on the ridge: scratches, crackle, threads
+ */
+export function shardPixels(size, seed = 90210) {
+  const rnd = mulberry32(seed);
+  const px = [], py = [], id = [];
+  for (let i = 0; i < CELLS * CELLS; i++) {
+    px.push((i % CELLS) + 0.12 + 0.76 * rnd());
+    py.push(Math.floor(i / CELLS) + 0.12 + 0.76 * rnd());
+    id.push(rnd());
+  }
+  const grit = [lattice(64, rnd), lattice(28, rnd)];
+  const warp = [lattice(5, rnd), lattice(5, rnd)];
+  const ridge = [lattice(6, rnd), lattice(13, rnd), lattice(29, rnd)];
+  const out = new Uint8Array(size * size * 4);
+  const byte = (x) => Math.max(0, Math.min(255, Math.round(x * 255)));
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size, v = (y + 0.5) / size;
+      const cx = u * CELLS, cy = v * CELLS;
+      const ix = Math.floor(cx), iy = Math.floor(cy);
+      let f1 = 1e9, f2 = 1e9, best = 0;
+      for (let j = -1; j <= 1; j++) {
+        for (let i = -1; i <= 1; i++) {
+          const wx = ((ix + i) % CELLS + CELLS) % CELLS, wy = ((iy + j) % CELLS + CELLS) % CELLS;
+          const k = wy * CELLS + wx;
+          const dx = px[k] + (ix + i - wx) - cx, dy = py[k] + (iy + j - wy) - cy;
+          const d = dx * dx + dy * dy;
+          if (d < f1) { f2 = f1; f1 = d; best = id[k]; } else if (d < f2) f2 = d;
+        }
+      }
+      const g = grit[0](u, v) * 0.6 + grit[1](u, v) * 0.4;
+      const wu = u + (warp[0](u, v) - 0.5) * 0.11, wv = v + (warp[1](u, v) - 0.5) * 0.11;
+      let r = 0;
+      for (let k = 0; k < 3; k++) {
+        const n = 1 - Math.abs(2 * ridge[k](wu, wv) - 1);
+        r += n * n * [0.55, 0.3, 0.15][k];
+      }
+      const o = (y * size + x) * 4;
+      out[o] = byte((Math.sqrt(f2) - Math.sqrt(f1)) * 1.5);
+      out[o + 1] = byte(best);
+      out[o + 2] = byte(0.5 + (g - 0.5) * 1.7);
+      out[o + 3] = byte(r);
+    }
+  }
+  return out;
+}
+
+function dataTexture(pixels, size) {
+  const t = new THREE.DataTexture(pixels, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
+
+let _shards = null;
+export function shardTexture() {
+  if (!_shards) {
+    const size = isMobileDevice() ? 256 : 512;
+    _shards = dataTexture(shardPixels(size), size);
+  }
+  return _shards;
+}
+
+// ---------------------------------------------------------------------------
+// Plate field: seams and a value per plate, for hull / trim / livery at once
+// ---------------------------------------------------------------------------
+const FIELD = 256;
+
+/**
+ * Label the plates of one tile. `slope(x, y)` is how far the drawn normal
+ * leans at a texel; joints lean, plate does not. Every connected flat area
+ * gets one value in 0.36..1, joints are 0. Tileable: labels wrap.
+ */
+export function labelPlates(slope, n, seed = 7) {
+  const out = new Float32Array(n * n);
+  const seen = new Uint8Array(n * n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (slope(x, y) > 0.2) seen[y * n + x] = 2;
+  const rnd = mulberry32(seed);
+  const stack = [];
+  for (let i = 0; i < n * n; i++) {
+    if (seen[i]) continue;
+    const v = 0.36 + 0.64 * rnd();
+    stack.push(i);
+    seen[i] = 1;
+    while (stack.length) {
+      const k = stack.pop();
+      out[k] = v;
+      const x = k % n, y = (k / n) | 0;
+      for (const j of [y * n + (x + 1) % n, y * n + (x + n - 1) % n, ((y + 1) % n) * n + x, ((y + n - 1) % n) * n + x]) {
+        if (!seen[j]) { seen[j] = 1; stack.push(j); }
+      }
+    }
+  }
+  return out;
+}
+
+/** Normal-map pixels of a drawn material at n x n, bottom row first (as the UVs read it), or null. */
+function normalPixels(tex, n) {
+  const img = tex?.image;
+  if (!img || typeof document === 'undefined' || !img.width) return null;
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = n;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, n, n);
+    return ctx.getImageData(0, 0, n, n).data;
+  } catch {
+    return null;
+  }
+}
+
+const _fields = new Map();
+let _flat = null;
+
+/**
+ * Plate field of a ship's materials: R armour, G mechanical trim, B livery.
+ * One small texture per faction, read back once from the maps the hull kit
+ * draws with, so a change of the plating layout is followed by itself.
+ * Without a canvas (tests) everything is one neutral plate.
+ */
+export function plateField(materials) {
+  const maps = ['hull', 'trim', 'paint'].map(k => materials?.[k]?.normalMap);
+  const key = maps[0];
+  if (key && _fields.has(key)) return _fields.get(key);
+  const px = maps.map(t => normalPixels(t, FIELD));
+  if (!px[0]) return _flat ||= dataTexture(new Uint8Array([168, 168, 168, 255]), 1);
+  const n = FIELD, data = new Uint8Array(n * n * 4).fill(255);
+  px.forEach((p, ch) => {
+    if (!p) p = px[0];
+    const flip = maps[ch]?.flipY !== false;
+    const at = (x, y) => ((flip ? n - 1 - y : y) * n + x) * 4;
+    const f = labelPlates((x, y) => {
+      const o = at(x, y);
+      return Math.hypot(p[o] - 128, p[o + 1] - 128) / 127;
+    }, n, 40 + ch);
+    for (let i = 0; i < n * n; i++) data[i * 4 + ch] = Math.round(f[i] * 255);
+  });
+  const t = dataTexture(data, n);
+  _fields.set(key, t);
+  return t;
+}
+
+/** Release the GPU copies (the CPU data stays for the next upload). */
+export function disposeDamageTextures() {
+  _shards?.dispose();
+  _flat?.dispose();
+  for (const t of _fields.values()) t.dispose();
+}

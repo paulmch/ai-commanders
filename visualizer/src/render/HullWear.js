@@ -1,18 +1,29 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import { getNoiseTexture } from './Textures.js';
+import { HEAT_GLSL, damageClock, plateField, shardTexture } from './DamageLook.js';
+import { hullLights } from './Hulls.js';
 
 /**
  * Cumulative hull wear, drawn as an overlay skin on the ship group (the
  * hull kit and its shared materials stay untouched):
  *
  *  - armour ablation per recorded section (nose / lateral / tail, as a
- *    fraction of the as-built thickness): paint and plating strip away in
- *    noise-shaped patches that grow with the loss, exposing pitted, dull
- *    bare structure ringed with soot
- *  - soot and scorching that spreads with lost hull integrity, so a beaten
- *    ship reads darker even at fleet range
- *  - local heat conduction through the plating over a failing reactor
+ *    fraction of the as-built thickness): paint and plating flake away in
+ *    angular patches that grow with the loss and prefer whole plates,
+ *    exposing pitted, scratched steel with a bright chipped edge
+ *  - soot drawn out along the hull and caught in the plate joints, which
+ *    spreads with lost hull integrity, so a beaten ship reads darker even
+ *    at fleet range
+ *  - the casing of a failing reactor: frames and joints glow first, then
+ *    plate after plate at its own temperature, with a crackling flow in the
+ *    hot metal, paint that chars and blisters ahead of the glow, and a beat
+ *    that quickens toward the end
+ *
+ * The plates are the drawn ones (DamageLook.plateField, sampled with the
+ * hull's own UVs). Lookups use the face's dominant axis instead of three
+ * blended projections: hull facets are flat, so nothing is lost, and the
+ * whole skin costs six fetches instead of nine.
  *
  * The overlay is the hull's own geometry (ship-local `userData.parts`),
  * inflated a hair along the normal and depth-tested LessEqual, lit by the
@@ -50,6 +61,8 @@ export function wearSectionWeights(nz, zf, out = [0, 0, 0]) {
 // Vary the thermal response across the kit's actual plates, stiffeners and
 // recessed machinery. One constant byte per vertex keeps edges on the joints.
 const CONDUCTION = { hull: 235, trim: 152, dark: 182, paint: 255 };
+// Which channel of the plate field a material's joints are in (DamageLook.plateField)
+const PLATE_CHANNEL = { hull: 1, trim: 2, dark: 2, paint: 3 };
 
 /** Merge the wear-covered hull parts into one overlay geometry. */
 export function wearGeometry(parts, beam) {
@@ -62,6 +75,7 @@ export function wearGeometry(parts, beam) {
     let b = new THREE.BufferGeometry();
     b.setAttribute('position', pos);
     b.setAttribute('normal', nor);
+    b.setAttribute('uv', g.attributes.uv || new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2));
     // Tiny external fittings and mast rods have little contact with the casing.
     const box = g.boundingBox;
     let transfer = CONDUCTION[p.mat] ?? CONDUCTION.hull;
@@ -69,8 +83,10 @@ export function wearGeometry(parts, beam) {
       const area = (box.max.x - box.min.x) * (box.max.y - box.min.y);
       transfer *= 0.18 + 0.82 * Math.min(1, area / (0.008 * beam * beam));
     }
-    const conduct = new Uint8Array(pos.count).fill(transfer);
-    b.setAttribute('aConduct', new THREE.BufferAttribute(conduct, 1, true));
+    const conduct = new Uint8Array(pos.count * 4);
+    const channel = PLATE_CHANNEL[p.mat] ?? 1;
+    for (let i = 0; i < pos.count; i++) { conduct[i * 4] = transfer; conduct[i * 4 + channel] = 255; }
+    b.setAttribute('aConduct', new THREE.BufferAttribute(conduct, 4, true));
     if (g.index) { b.setIndex(g.index); b = b.toNonIndexed(); }
     list.push(b);
   }
@@ -80,33 +96,34 @@ export function wearGeometry(parts, beam) {
 }
 
 const WEAR_VERTEX_PARS = /* glsl */`
-  attribute float aConduct;
+  attribute vec4 aConduct;   // contact with the casing, plate field channel
   uniform float uInflate;
   uniform vec3 uOrigin;
   varying vec3 vWearPos;
   varying vec3 vWearNor;
-  varying float vConduct;
+  varying vec2 vPlateUv;
+  varying vec4 vConduct;
 `;
 
 const WEAR_FRAGMENT_PARS = /* glsl */`
   uniform sampler2D uWearNoise;
+  uniform sampler2D uShard;
+  uniform sampler2D uPlates;
   uniform vec3 uLoss;
   uniform float uSoot;
   uniform float uHeat;
+  uniform float uPulse;
   uniform float uReactorZ;
   uniform float uReach;
   uniform float uHalfL;
   uniform float uFreq;
   uniform float uSeed;
+  uniform float uClock;
   varying vec3 vWearPos;
   varying vec3 vWearNor;
-  varying float vConduct;
-  vec4 wearTri(vec3 p, vec3 n) {
-    vec3 w = abs(n);
-    w = w * w;
-    w /= (w.x + w.y + w.z + 1e-5);
-    return texture2D(uWearNoise, p.yz) * w.x + texture2D(uWearNoise, p.xz) * w.y + texture2D(uWearNoise, p.xy) * w.z;
-  }
+  varying vec2 vPlateUv;
+  varying vec4 vConduct;
+  ${HEAT_GLSL}
 `;
 
 // Runs after <color_fragment>: decides coverage and albedo of the skin
@@ -117,52 +134,83 @@ const WEAR_FRAGMENT_MAIN = /* glsl */`
   float wTail = smoothstep(0.35, 0.8, -wn.z + 0.3 * smoothstep(0.55, 0.95, -zf));
   float wLat = max(0.0, 1.0 - wNose - wTail);
   float loss = (uLoss.x * wNose + uLoss.y * wLat + uLoss.z * wTail) / max(1e-3, wNose + wLat + wTail);
-  vec3 wp = vWearPos * uFreq;
-  vec4 n1 = wearTri(wp + uSeed, wn);                 // big patches (hull-width blobs)
-  vec4 n2 = wearTri(wp * 4.0 - uSeed * 1.3, wn);     // ragged edges, pitting
-  vec4 n3 = wearTri(wp * 1.7 + uSeed * 0.7, wn);     // soot blotches
-  // patch field, remapped so the stripped area tracks the section's loss;
-  // the plating strips where the field falls under it
-  float field = smoothstep(0.28, 0.72, n1.b * 0.6 + n1.r * 0.4 + (n2.g - 0.5) * 0.22);
+
+  // In-plane coordinates of the facet; x runs along the hull on every flank
+  vec3 an = abs(wn);
+  vec2 wq = (an.x >= an.y && an.x >= an.z) ? vWearPos.zy : an.y >= an.z ? vWearPos.zx : vWearPos.xy;
+  wq *= uFreq;
+  vec4 n1 = texture2D(uWearNoise, wq + uSeed);                       // hull-width patches
+  vec4 n2 = texture2D(uWearNoise, wq * 4.3 - uSeed * 1.3);           // ragged edges, pitting
+  vec4 streak = texture2D(uWearNoise, wq * vec2(0.62, 5.4) + uSeed * 0.7);
+  vec4 shard = texture2D(uShard, wq * 2.3 + uSeed * 1.9);
+  float plate = dot(texture2D(uPlates, vPlateUv).rgb, vConduct.yzw);
+  float seam = 1.0 - smoothstep(0.10, 0.33, plate);
+  float id = clamp((plate - 0.36) * 1.5625, 0.0, 1.0);
+
+  // Patch field: the plating goes where the field falls under the loss.
+  // Whole plates lean one way, cells give the edge its corners.
+  float raw = 0.95 * (n1.b - 0.5) + 0.6 * (n1.r - 0.5) + 0.30 * (id - 0.5) + 0.42 * (n2.g - 0.5) + 0.15 * (shard.g - 0.5);
+  float field = smoothstep(-0.27, 0.27, raw);
   // Thickness lost is not area lost: even a section ablated to nothing
   // keeps islands of plating and paint
   float target = pow(loss, 1.3) * 0.86;
-  float strip = smoothstep(field - 0.04, field + 0.02, target);
-  float rim = smoothstep(field - 0.16, field - 0.03, target) * (1.0 - strip);
-  float soot = uSoot * smoothstep(0.42, 0.7, n3.b * 0.8 + n2.r * 0.35);
-  // ablated armour: heat-darkened, pitted steel; the patch edges carry
-  // bronze-to-blue temper colours and soot
-  vec3 bare = mix(vec3(0.05, 0.048, 0.046), vec3(0.15, 0.14, 0.13), smoothstep(0.4, 0.8, n2.b)) * (0.85 + 0.3 * n1.g);
-  // burn blotches and bright gouged metal break up a fully stripped flank
-  bare = mix(bare, vec3(0.022, 0.019, 0.017), smoothstep(0.55, 0.8, n3.b) * 0.75);
-  float gouge = (1.0 - smoothstep(0.0, 0.025, abs(n2.a - 0.5))) * smoothstep(0.4, 0.6, n1.r);
-  bare += vec3(0.16, 0.155, 0.15) * gouge;
-  vec3 temper = mix(vec3(0.2, 0.11, 0.045), vec3(0.06, 0.07, 0.15), smoothstep(0.3, 0.7, n2.r));
-  vec3 sootC = vec3(0.025, 0.022, 0.02);
+  float over = target - field;
+  float strip = smoothstep(-0.008, 0.012, over);
+  float rim = smoothstep(-0.15, -0.012, over) * (1.0 - strip);
+  float chip = strip * (1.0 - smoothstep(0.012, 0.055, over));       // bright broken edge of the coat
+  // Soot: long smears down the hull, thicker in the joints
+  float smear = streak.b * 0.55 + n1.g * 0.45;
+  float soot = uSoot * smoothstep(0.40, 0.66, smear + 0.16 * seam + 0.10 * (id - 0.5)) * (0.72 + 0.4 * n2.b);
+  // ablated armour: heat-darkened, pitted steel, scratched, joints still open
+  float grit = shard.b;
+  vec3 bare = mix(vec3(0.030, 0.0295, 0.030), vec3(0.155, 0.148, 0.14), clamp(grit * grit * 1.25 + 0.25 * (id - 0.5), 0.0, 1.0));
+  bare = mix(bare, vec3(0.020, 0.018, 0.017), smoothstep(0.54, 0.74, streak.b * 0.6 + n2.r * 0.4) * 0.8);
+  bare += vec3(0.17, 0.165, 0.16) * smoothstep(0.62, 0.74, shard.a) * smoothstep(0.42, 0.62, n1.r);
+  bare = mix(bare, vec3(0.30, 0.29, 0.275), chip * 0.75);
+  bare *= 1.0 - 0.72 * seam;
+  vec3 temper = mix(vec3(0.17, 0.095, 0.042), vec3(0.055, 0.065, 0.14), smoothstep(0.3, 0.7, n2.r));
+  vec3 sootC = vec3(0.021, 0.0185, 0.017);
   wearStrip = strip;
-  float a = clamp(strip * 0.94 + (rim * 0.7 + soot * 0.78) * (1.0 - strip), 0.0, 0.96);
-  // Heat soaks into metal from the casing out. The leading edge follows
-  // broad variations in plate thickness. Distance imposes a hard limit
-  // even on completely stripped plating and on the smallest hulls.
+  float a = clamp(strip * 0.95 + (rim * 0.6 + soot * 0.80) * (1.0 - strip), 0.0, 0.96);
+  vec3 skin = mix(mix(sootC, temper, rim / max(1e-3, rim + soot)), bare, strip);
+
+  // Heat soaks into metal from the casing out. Distance imposes a hard
+  // limit even on stripped plating and on the smallest hulls.
   float dz = abs(vWearPos.z - uReactorZ);
   if (dz < uReach) {
-    float depth = length(wp.xy);
-    float stock = vConduct * (1.0 - 0.46 * smoothstep(0.18, 0.35, depth));
-    float thickness = (n1.r - 0.5) * 0.86 + (n3.b - 0.5) * 0.48 + (n2.g - 0.5) * 0.18;
-    float front = clamp(0.94 + thickness * 0.74, 0.55, 1.0);
-    float band = 1.0 - smoothstep(0.045, front, dz / max(0.0001, uReach));
-    float hot = stock * max(0.0, 0.93 + thickness * 1.65 + strip * 0.08);
-    float temp = clamp(uHeat * hot * band, 0.0, 1.0);
-    // Tempered red steel, cherry, amber, then white at the hottest points.
-    vec3 glow = vec3(1.05, 0.043, 0.009) * smoothstep(0.06, 0.52, temp);
-    glow += vec3(2.15, 0.57, 0.043) * smoothstep(0.40, 0.84, temp);
-    glow += vec3(3.30, 2.45, 0.90) * smoothstep(0.78, 1.0, temp);
-    wearEmission = glow * (0.57 + 0.78 * n2.b);
-    a = max(a, 0.79 * smoothstep(0.04, 0.44, temp));
+    float x = dz / max(0.0001, uReach);
+    float away = vWearPos.z > uReactorZ ? 1.0 : -1.0;
+    float stock = vConduct.x * (1.0 - 0.46 * smoothstep(0.18, 0.35, length(vWearPos.xy) * uFreq));
+    // Hot metal flows outward from the core in two layers that never line up
+    vec4 flow = texture2D(uShard, wq * 1.7 + vec2(-away * uClock * 0.034, uClock * 0.006));
+    vec4 flow2 = texture2D(uShard, wq * 3.9 + vec2(-away * uClock * 0.071, -uClock * 0.011) + 0.37);
+    float vein = flow.a * 0.6 + flow2.a * 0.4;
+    // Each plate takes the heat its own way: thick ones lag, thin ones lead
+    float lag = (id - 0.5) * 0.62 + (n1.r - 0.5) * 0.75 + (shard.g - 0.5) * 0.10;
+    float front = clamp(0.84 + lag, 0.38, 1.0);
+    float y = x / front;
+    float temp = max(0.0, 1.0 - y * (0.62 + 0.38 * y)) * (0.97 + 0.42 * lag);
+    // Joints and the frames under the skin carry it further and sooner
+    float hoop = abs(fract((vWearPos.z - uReactorZ) * uFreq * 5.2 + 0.5) - 0.5);
+    float frame = max(seam, 0.8 * (1.0 - smoothstep(0.03, 0.075, hoop)));
+    float lead = max(0.0, 1.0 - x * (0.35 + 0.65 * x));
+    temp = max(temp, frame * lead * (0.80 + 0.3 * n2.g));
+    temp *= 0.80 + 0.46 * vein;
+    // Fine cracks open in the scale where the plate is about to go
+    temp += 0.16 * temp * (1.0 - smoothstep(0.0, 0.13, shard.r)) * smoothstep(0.35, 0.8, temp);
+    temp *= uHeat * stock * (1.0 + 0.20 * uPulse * (1.0 - x * x)) * 1.22 * (1.0 - smoothstep(0.90, 1.0, x));
+    wearEmission = heatRamp(temp) * smoothstep(0.05, 0.2, temp);
+    // Ahead of the glow the paint, numbers and all, chars and lifts in blisters
+    float scale = smoothstep(0.045, 0.13, temp);
+    float blister = scale * (1.0 - smoothstep(0.24, 0.44, temp));
+    float dome = smoothstep(0.06, 0.34, shard.r);
+    vec3 charC = mix(vec3(0.010, 0.009, 0.0085), vec3(0.075, 0.066, 0.058), blister * dome * (0.35 + 0.65 * shard.g));
+    wearEmission += vec3(1.5, 0.24, 0.028) * blister * (1.0 - smoothstep(0.0, 0.10, shard.r)) * step(0.52, shard.g) * (0.4 + 0.6 * uPulse);
+    skin = mix(skin, charC, scale * 0.94);
+    a = max(a, scale * (0.88 - 0.2 * smoothstep(0.5, 1.0, temp)));
   }
   if (a < 0.004) discard;
-  vec3 skin = mix(sootC, temper, rim / max(1e-3, rim + soot));
-  diffuseColor = vec4(mix(skin, bare, strip), a * diffuseColor.a);   // .a = material opacity
+  diffuseColor = vec4(skin, a * diffuseColor.a);   // .a = material opacity
 `;
 
 /**
@@ -184,6 +232,10 @@ export class HullWear {
     this.failed = false;
     this.uniforms = {
       uWearNoise: { value: null },     // shared noise, fetched on first build
+      uShard: { value: shardTexture() },
+      uPlates: { value: plateField(ud.materials) },
+      uClock: damageClock,             // battle time, one object for every skin
+      uPulse: { value: 0 },
       uLoss: { value: new THREE.Vector3() },
       uSoot: { value: 0 },
       uHeat: { value: 0 },
@@ -215,9 +267,10 @@ export class HullWear {
    * @param {number} soot  0..1
    * @param {number} heat  0..1 temperature over the reactor
    * @param {number} reach  distance from the reactor as a fraction of length
+   * @param {number} pulse  0..1 beat of the failing reactor (reactorPulseAt)
    * @returns {boolean} whether the overlay is drawn this frame
    */
-  update(armor, soot, heat, reach) {
+  update(armor, soot, heat, reach, pulse = 0) {
     // Every uniform stays finite whatever the caller passes: GLSL ES leaves
     // NaN undefined, and a driver that propagates it would paint the skin
     // black or NaN (which bloom then smears across the frame)
@@ -226,6 +279,7 @@ export class HullWear {
     u.uSoot.value = unit(soot);
     u.uHeat.value = unit(heat);
     u.uReach.value = unit(reach) * this.L;
+    u.uPulse.value = unit(pulse);
     const L = u.uLoss.value;
     const any = Math.max(L.x, L.y, L.z, u.uSoot.value, u.uHeat.value) > WEAR_EPS;
     if (!any) { if (this.mesh) this.mesh.visible = false; return false; }
@@ -253,7 +307,7 @@ export class HullWear {
     geom.translate(-origin.x, -origin.y, -origin.z);
     const u = {};
     // own vectors, shared noise texture (a cloned Texture would re-upload)
-    for (const [k, v] of Object.entries(this.uniforms)) u[k] = { value: v.value?.isVector3 ? v.value.clone() : v.value };
+    for (const [k, v] of Object.entries(this.uniforms)) u[k] = v === damageClock ? v : { value: v.value?.isVector3 ? v.value.clone() : v.value };
     u.uLoss.value.set(...loss);
     u.uSoot.value = soot;
     u.uHeat.value = unit(wear.heat);
@@ -290,6 +344,7 @@ export function createWearMaterial(uniforms) {
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vWearPos = position + uOrigin;
         vWearNor = normal;
+        vPlateUv = uv;
         vConduct = aConduct;
         transformed += normal * uInflate;`);
     sh.fragmentShader = sh.fragmentShader
@@ -301,12 +356,13 @@ export function createWearMaterial(uniforms) {
           ${WEAR_FRAGMENT_MAIN}
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(0.95, 0.58, wearStrip);`)
+        roughnessFactor = mix(0.95, 0.52, wearStrip);`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
         metalnessFactor = mix(0.12, 0.7, wearStrip);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        totalEmissiveRadiance += wearEmission;`);
+        totalEmissiveRadiance += wearEmission;`)
+      .replace('#include <lights_fragment_begin>', hullLights);
   };
-  mat.customProgramCacheKey = () => 'hull-wear-v3';
+  mat.customProgramCacheKey = () => 'hull-wear-v4';
   return mat;
 }
