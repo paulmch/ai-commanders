@@ -116,7 +116,7 @@ export const ribbonVertex = /* glsl */`
       : slug ? 3.0 + 1.5 * aAge.x : kind > 13.5 ? 7.0 : 3.0;
     float width = max(pixel * floorPx, min(aStyle.x, pixel * capPx));
     // Thin effects retain a controlled subpixel contribution at fleet scale.
-    float minCover = slug ? 0.5 : kind < 1.5 ? 0.07 : beam ? 0.2 : engage ? 1.0 : shaped || jet ? 0.1 : 0.3;
+    float minCover = slug ? 0.5 : kind < 1.5 ? 0.07 : beam ? 0.5 : engage ? 1.0 : shaped || jet ? 0.1 : 0.3;
     vCover = max(minCover, min(1.0, aStyle.x / width));
     // Let the round bell marker take over as the strip turns end-on.
     if (plume) vCover *= smoothstep(0.0, 1.0, spanPx);
@@ -215,9 +215,11 @@ export const ribbonFragment = /* glsl */`
       float packet = wave * wave;
       packet *= packet * seen;
       float live = 1.0 + seen * 0.10 * sin(vAge * 0.31 - uTime * 74.0);
-      // (a core under a pixel wide beads along its run without MSAA)
+      // At the pixel floor the core is an antialiased line of constant
+      // width: its two edge pixels always add up to the same light, where a
+      // soft profile swells and shrinks along the run like a string of beads.
       float dpx = y * vPx, w = max(1.05, 0.13 * vPx);
-      float thin = exp(-dpx*dpx/(w*w));
+      float thin = mix(1.0 - smoothstep(0.1, 1.3, dpx), exp(-dpx*dpx/(w*w)), smoothstep(1.7, 3.5, vPx));
       float skirt = exp(-y*y*4.2) * (1.0 - y) * smoothstep(1.0, 3.0, vPx);
       color = (vec3(1.35,2.75,1.75) * thin * (0.72 + 0.85 * packet)
         + vec3(0.03,0.62,0.26) * skirt * (0.34 + 0.5 * packet)) * live;
