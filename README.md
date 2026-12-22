@@ -146,14 +146,14 @@ Each class has its own design with its real armament. Gun turrets and point-defe
 
 *A destroyer six kilometres astern of a battleship, inside its exhaust jet.*
 
-### Magnetic guns
+### Plasma-driven guns
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/readme/siege-coiler.webp">
-  <img src="docs/images/readme/clip-guns.webp" width="100%" alt="Slow motion of three coilguns: blue charge climbs the coils, the round leaves with a white flash and rings of plasma, and the barrel cools from orange">
+  <img src="docs/images/readme/clip-guns.webp" width="100%" alt="Slow motion of three coilguns: blue light climbs the coils, the round leaves with a white-hot burst of plasma that opens up and fades through blue to violet, and the barrel cools from orange">
 </picture>
 
-*A spinal coiler, two heavy batteries and a siege coiler in slow motion. The coils charge from breech to muzzle, arcs crawl along the barrel, and the bore glows after the shot ([MP4](docs/images/readme/clip-guns.mp4)).*
+*A spinal coiler, two heavy batteries and a siege coiler in slow motion. The coils push a pulse of plasma from breech to muzzle, and the plasma throws the slug. When the round is out, the gas bursts free behind it and thins out in the vacuum while the barrel is still glowing ([MP4](docs/images/readme/clip-guns.mp4)).*
 
 To see it in the viewer, follow TIS Broadside in the [coilgun duel](https://paulmch.github.io/ai-commanders/?demo=duel&ship=alpha&t=39&director=0) and slow playback as you approach T+41 s.
 

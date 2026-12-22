@@ -6,6 +6,7 @@ import { plumeVertex, plumeFragment, PLUME_STEPS } from './MotorPlume.js';
 import {
   RIBBON_NEAR_K, ribbonVertex, ribbonFragment, flashVertex, flashFragment, markerVertex, markerFragment
 } from './WeaponShaders.js';
+import { shardTexture } from './DamageLook.js';
 import { torpedoGeometry, farTorpedoGeometry, bellGeometry, shadeBody, shadeBell } from './TorpedoModel.js';
 
 export { RIBBON_NEAR_K };
@@ -151,6 +152,7 @@ export class WeaponRibbons extends EffectBatch {
 export class WeaponFlashes extends EffectBatch {
   constructor(scene) {
     super(scene, { aCenter: 3, aAxis: 3, aStyle: 4 }, flashVertex, flashFragment, 128);
+    this.material.uniforms.uShards = { value: shardTexture() };
     this.mesh.renderOrder = 25;
   }
   add(center, axis, radius, intensity, kind = 1, seed = 0) {

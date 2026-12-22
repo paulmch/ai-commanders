@@ -436,6 +436,10 @@ hashed by the perf harness) is unchanged.
   heat ramp and shard texture of `DamageLook.js`, and soot/heat follow the drawn plates
   (`plateField`). Lines at the pixel floor need a flat antialiased profile: a soft
   one beads along its run without MSAA.
+  Guns drive the slug with PLASMA (`GunLooks.js`, `Discharge.js`): light climbs the coils
+  and fills the bore, then torn gas bursts free behind the slug and flies on at constant
+  speed, white to blue to violet. Never hoops, lightning or star glints on a gun: they
+  read as a spell (`tests/projectiles.test.js`).
 - `--trace` recordings carry optional per-ship frame fields: `acc`, `omega`,
   `alpha`, `turn` ("tv"|"rcs"), `evade`, `tgt`, and `plan` {t_cp, dt, path,
   sigma, fwd, mode, stale?} (predicted path to the next checkpoint; sigma is

@@ -16,39 +16,34 @@ export const SLUG_LOOK = [
 ];
 
 /**
- * Coil discharge, drawn by render/Discharge.js. No smoke: there is no powder.
- * A pulse of field throws the slug out, the bore spits a needle of plasma,
- * rings of trapped field roll away down range and what is left is a thin
- * ionised thread that shears apart. Lengths are multiples of `size` (kit
- * units, times the hull factor); times are battle seconds.
+ * The guns drive their slug with plasma: it is lit at the breech, the coils
+ * push it up the barrel, and when the slug is out it bursts free behind it.
+ * Drawn by render/Discharge.js. In vacuum nothing holds that gas together or
+ * slows it down: it opens up at a steady rate, white, blue, then violet, the
+ * fast part gone in a blink and the slow part hanging off the muzzle longest.
+ * Lengths are multiples of `size` (kit units, times the hull factor); times
+ * are battle seconds.
  *
  *   size    the discharge's unit length
- *   lance   length and life of the needle down the firing axis
- *   rings   how many magnetic rings leave the bore; `ring` their final
- *           radius, `roll` how far they travel, `ringLife` how long
- *   arcs    bolts forking off the crown; `arcLife` how long they crawl
- *   thread  length and life of the ionised channel, `threadW` its half-width
+ *   jet     length and life of the jet that leaves the bore behind the slug
+ *   puffs   bodies of gas in the cloud, `speed` of a middling one (per s),
+ *           `cloudLife` until the slowest is gone
  *   vents   side jets out of the muzzle brake (2 port/starboard, 4 all round)
- *   sparks  cold sparks thrown forward
+ *   sparks  flecks of bore lining thrown forward
  *   light / reach  peak intensity and range of the light it throws
- *   charge  build-up along the barrel; `ionize` the glint at the crown
- *   field   bolts crawling between the sleeves while it charges
+ *   charge  build-up along the barrel; `ionize` the plasma reaching the crown
  *   kick    recoil stroke of a spinal barrel in bore radii (turret barrels
  *           run back in HullRigs)
  */
 export const MUZZLE_LOOK = [
-  { size: 0.9, lance: 3.6, lanceLife: 0.11, rings: 1, ring: 0.42, roll: 1.7, ringLife: 0.30,
-    arcs: 4, arcLife: 0.16, thread: 5, threadW: 0.16, threadLife: 0.55, vents: 2, sparks: 5,
-    light: 22, reach: 14, charge: 0.68, ionize: 0.12, field: 2, kick: 0 },
-  { size: 1.2, lance: 4.0, lanceLife: 0.13, rings: 2, ring: 0.48, roll: 2.0, ringLife: 0.38,
-    arcs: 6, arcLife: 0.24, thread: 5.5, threadW: 0.17, threadLife: 0.75, vents: 2, sparks: 8,
-    light: 34, reach: 18, charge: 0.84, ionize: 0.15, field: 3, kick: 0 },
-  { size: 3.0, lance: 3.8, lanceLife: 0.18, rings: 3, ring: 0.52, roll: 2.1, ringLife: 0.62,
-    arcs: 9, arcLife: 0.42, thread: 5, threadW: 0.15, threadLife: 1.3, vents: 4, sparks: 14,
-    light: 60, reach: 28, charge: 1.04, ionize: 0.18, field: 5, kick: 1.5 },
-  { size: 4.0, lance: 4.4, lanceLife: 0.24, rings: 4, ring: 0.60, roll: 2.5, ringLife: 0.85,
-    arcs: 13, arcLife: 0.62, thread: 5.5, threadW: 0.15, threadLife: 1.7, vents: 4, sparks: 20,
-    light: 90, reach: 36, charge: 1.28, ionize: 0.24, field: 7, kick: 1.8 }
+  { size: 0.9, jet: 4.2, jetLife: 0.16, puffs: 6, speed: 4.6, cloudLife: 0.80, vents: 2, sparks: 5,
+    light: 22, reach: 14, charge: 0.68, ionize: 0.12, kick: 0 },
+  { size: 1.2, jet: 4.6, jetLife: 0.19, puffs: 7, speed: 4.6, cloudLife: 1.10, vents: 2, sparks: 8,
+    light: 34, reach: 18, charge: 0.84, ionize: 0.15, kick: 0 },
+  { size: 3.0, jet: 4.6, jetLife: 0.26, puffs: 9, speed: 4.4, cloudLife: 1.60, vents: 4, sparks: 14,
+    light: 60, reach: 28, charge: 1.04, ionize: 0.18, kick: 1.5 },
+  { size: 4.0, jet: 5.0, jetLife: 0.34, puffs: 11, speed: 4.4, cloudLife: 2.10, vents: 4, sparks: 20,
+    light: 90, reach: 36, charge: 1.28, ionize: 0.24, kick: 1.8 }
 ];
 
 /** Maximum pre-fire coil charge lookahead (s) across all gun classes. */
@@ -115,10 +110,22 @@ export const BARREL_COOL = [1.1, 1.5, 2.4, 3.2];
 
 /** Last instant (s after the shot) at which a gun of class `cls` still shows anything. */
 export const muzzleEnd = MUZZLE_LOOK.map((look, cls) =>
-  Math.max(look.threadLife, look.ringLife, look.arcLife, BARREL_COOL[cls], COIL_AFTERGLOW));
+  Math.max(look.cloudLife, look.jetLife, BARREL_COOL[cls], COIL_AFTERGLOW));
 
-/** Fast out, slow to stop: share 0..1 of its run a thrown thing has covered at `f` 0..1 of its life. */
-export function thrown(f, drag = 3.2) {
-  if (!(f > 0)) return 0;
-  return (1 - Math.exp(-Math.min(1, f) * drag)) / (1 - Math.exp(-drag));
+/**
+ * Body `u` (0 slowest .. 1 fastest) of the cloud a shot leaves, `age` seconds
+ * after it: how far it has flown, how wide it has opened, both in units of
+ * `size`, how much of its light is left and how far it has cooled (0..1).
+ * Free flight: distance and width grow in proportion to time, and what is
+ * twice as wide shines through twice the volume.
+ */
+export function plasmaPuff(u, age, look, out = {}) {
+  const v = look.speed * (0.16 + 1.7 * u * u);
+  out.along = 0.10 + v * age;
+  out.radius = 0.17 + (0.10 * look.speed + 0.27 * v) * age;
+  const open = out.radius / 0.17, life = look.cloudLife * (1 - 0.45 * u);
+  const left = Math.max(0, 1 - age / life);
+  out.gain = age >= 0 ? Math.min(1, 0.35 + age / 0.03) * left * open ** -0.5 : 0;
+  out.cool = Math.min(0.98, 1 - open ** -0.30 * Math.sqrt(left));
+  return out;
 }

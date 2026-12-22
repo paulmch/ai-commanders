@@ -68,7 +68,8 @@ test('torch shader keeps the renderer contracts', () => {
 // Gun classes: tracer / muzzle looks and the light pop
 // ---------------------------------------------------------------------------
 import { shotClass, GUN_CLASSES } from '../src/render/WeaponTimeline.js';
-import { SLUG_LOOK, MUZZLE_LOOK, MUZZLE_CHARGE_MAX, muzzlePop, muzzleCharge, barrelHeat, muzzleEnd, thrown, POP_LIGHTS } from '../src/render/GunLooks.js';
+import { thrown } from '../src/render/LaunchFX.js';
+import { SLUG_LOOK, MUZZLE_LOOK, MUZZLE_CHARGE_MAX, muzzlePop, muzzleCharge, barrelHeat, muzzleEnd, plasmaPuff, POP_LIGHTS } from '../src/render/GunLooks.js';
 
 test('gun class comes from the weapon name and defaults to battery', () => {
   assert.equal(shotClass({ weapon_name: 'Coilgun Battery Mk3' }), 0);
@@ -86,10 +87,10 @@ test('bigger guns throw bigger tracers and flashes; the pop is a pure envelope',
   assert.equal(MUZZLE_LOOK.length, 4);
   for (let c = 1; c < 4; c++) {
     for (const k of ['width', 'length', 'gain', 'head', 'headPx']) assert.ok(SLUG_LOOK[c][k] > SLUG_LOOK[c - 1][k], `slug ${k}`);
-    for (const k of ['size', 'lanceLife', 'rings', 'ringLife', 'arcs', 'arcLife', 'threadLife', 'field', 'sparks', 'light', 'reach', 'charge']) {
+    for (const k of ['size', 'jetLife', 'puffs', 'cloudLife', 'sparks', 'light', 'reach', 'charge']) {
       assert.ok(MUZZLE_LOOK[c][k] > MUZZLE_LOOK[c - 1][k], `muzzle ${k}`);
     }
-    assert.ok(MUZZLE_LOOK[c].size * MUZZLE_LOOK[c].lance > MUZZLE_LOOK[c - 1].size * MUZZLE_LOOK[c - 1].lance);
+    assert.ok(MUZZLE_LOOK[c].size * MUZZLE_LOOK[c].jet > MUZZLE_LOOK[c - 1].size * MUZZLE_LOOK[c - 1].jet);
     assert.ok(barrelHeat(0.8, c) > barrelHeat(0.8, c - 1), 'the bigger barrel holds its heat longer');
     assert.ok(muzzleEnd[c] >= muzzleEnd[c - 1]);
     assert.ok(MUZZLE_LOOK[c].vents >= MUZZLE_LOOK[c - 1].vents);
@@ -101,7 +102,7 @@ test('bigger guns throw bigger tracers and flashes; the pop is a pure envelope',
   assert.equal(muzzleCharge(0.05, 0.2), 0);
   assert.ok(muzzleCharge(-0.02, 0.2) > muzzleCharge(-0.1, 0.2));
   assert.ok(muzzleCharge(-0.1, 0.2) > 0 && muzzleCharge(-0.001, 0.2) < 1);
-  // rings leave fast, slow down and arrive; the metal only cools
+  // what a launch throws off leaves fast, slows down and arrives; the metal only cools
   assert.equal(thrown(0), 0);
   assert.ok(thrown(0.4) - thrown(0.2) < thrown(0.2) && thrown(0.4) > thrown(0.2));
   assert.equal(thrown(1), 1);
@@ -122,6 +123,24 @@ test('bigger guns throw bigger tracers and flashes; the pop is a pure envelope',
   let prev = 1;
   for (let a = 0.02; a < 0.3; a += 0.02) { const v = muzzlePop(a, 0.3); assert.ok(v < prev && v >= 0); prev = v; }
   assert.equal(muzzlePop(0.1, 0.3), muzzlePop(0.1, 0.3));
+});
+
+test('the plasma a gun lets go flies free: it never slows down, only opens up, dims and cools', () => {
+  for (const look of MUZZLE_LOOK) {
+    for (const u of [0, 0.5, 1]) {
+      const a = plasmaPuff(u, 0.1, look, {}), b = plasmaPuff(u, 0.2, look, {}), c = plasmaPuff(u, 0.3, look, {});
+      for (const k of ['along', 'radius']) {
+        assert.ok(b[k] > a[k]);
+        assert.ok(Math.abs((c[k] - b[k]) - (b[k] - a[k])) < 1e-9, `${k}: the same step every time, there is no air`);
+      }
+      assert.ok(a.gain > b.gain && b.gain > c.gain && a.cool < b.cool && b.cool < c.cool);
+      assert.equal(plasmaPuff(u, look.cloudLife + 1e-6, look, {}).gain, 0);
+      assert.equal(plasmaPuff(u, -0.01, look, {}).gain, 0, 'nothing before the shot');
+      assert.ok(plasmaPuff(u, 50, look, {}).cool < 1, 'stays inside its shader kind');
+    }
+    const slow = plasmaPuff(0, 0.4, look, {}), fast = plasmaPuff(1, 0.4, look, {});
+    assert.ok(fast.along > 5 * slow.along && fast.gain < slow.gain, 'the fast part is gone first');
+  }
 });
 
 test('the plume is a rigid lance: no sweep, no breathing, streaks fast enough that none can be followed', () => {

@@ -6,11 +6,12 @@
  *
  * House style. Everything electric is drawn THIN: a core a pixel or two wide
  * that is far brighter than the bloom threshold, a narrow coloured sheath and
- * black space right beside it. Big soft quads are avoided on purpose. They
- * read as cotton wool, and stacked transparent area is what a phone pays for.
- * The palette is one family from the coils to the thrusters: cyan-white where
- * it is hottest, blue, then violet as it thins out. Torpedo motors are the
- * exception, they burn hydrogen rose (MotorPlume.js).
+ * black space right beside it. The guns are the exception: they drive the slug
+ * with plasma, and that plasma leaves the bore as a body of gas (JET, PLASMA).
+ * It is torn into filaments and opens up without ever slowing down, because
+ * nothing out there stops it. The palette is one family from the coils to the
+ * thrusters: cyan-white where it is hottest, blue, then violet as it thins
+ * out. Torpedo motors burn hydrogen rose instead (MotorPlume.js).
  */
 import { FAN_GLSL } from './MotorPlume.js';
 
@@ -24,14 +25,13 @@ export const RIBBON = {
   RETARGET: 5,  // retarget dash
   THRUSTER: 7,  // plasma thruster pulse; age = 0..1 snapping out, 1..2 collapsing
   ENGAGE: 8,    // fleet-range engagement line; age = dash count
-  LANCE: 9,     // coil discharge down the firing axis; age = 0..1 through its life
+  JET: 9,       // plasma out of a gun's bore (seed + 2: out of a vent), fanning out; age = 0..1 through its life
   ARC: 10,      // electrical bolt; age = 0 bridges two points, 1 free end
-  SHEATH: 11,   // ionised channel shearing into filaments; age = 0..1
   FROST: 12,    // tumbling ice flake / cold spark; age = cooling 0..1
   GAS: 13       // cold-gas streamer; age = 0..1 through its life
 };
 
-/** Flash kinds (aStyle.z of WeaponFlashes). Rings and vapour add their age fraction. */
+/** Flash kinds (aStyle.z of WeaponFlashes). Rings, vapour and plasma add their age fraction. */
 export const FLASH = {
   WELL: -1,       // lit interior of an open launch cell (oriented disc)
   RING: 0,        // magnetic ring seen in perspective: 0 fresh .. 0.45 breaking up
@@ -40,7 +40,8 @@ export const FLASH = {
   COIL: 4,        // induction glow; seed fraction = charge (violet -> blue-white)
   GLOW: 5,        // soft glow: cold blue (drive wash on plating), or seed MOTOR_GLOW: a lit motor's bell from afar
   LENS: 6,        // point-defence emitter
-  VAPOUR: 7       // cold gas: 7 fresh .. 7.98 gone
+  VAPOUR: 7,      // cold gas: 7 fresh .. 7.98 gone
+  PLASMA: 8       // a gun's plasma set free: 8 white-hot .. 8.98 gone
 };
 
 /** `seed` offsets of a GLINT: the side code of factionSeed, plus sunlight. */
@@ -108,9 +109,9 @@ export const ribbonVertex = /* glsl */`
     bool plume = kind > 2.5 && kind < 3.5;
     bool jet = kind > 6.5 && kind < 7.5;
     bool engage = kind > 7.5 && kind < 8.5;
-    // Shapes with their own profile: lance, arc, sheath, gas. The strip is
+    // Shapes with their own profile: jet, arc, gas. The strip is
     // only the canvas, so it may be as wide as they need.
-    bool shaped = kind > 8.5 && kind < 11.5 || kind > 12.5 && kind < 13.5;
+    bool shaped = kind > 8.5 && kind < 10.5 || kind > 12.5 && kind < 13.5;
     // Half-width floor >= 1 px: a narrower strip rasterises as beads.
     // Slug tracers carry their gun class in aAge: heavier rounds keep a
     // fatter streak at the pixel floor (battery 1.1 px .. siege 2.15 px
@@ -124,6 +125,8 @@ export const ribbonVertex = /* glsl */`
     vCover = max(minCover, min(1.0, aStyle.x / width));
     // Let the round bell marker take over as the strip turns end-on.
     if (plume) vCover *= smoothstep(0.0, 1.0, spanPx);
+    // So do a gun's puffs for its jet, which would turn into a bar.
+    if (kind > 8.5 && kind < 9.5) vCover *= smoothstep(0.5, 1.8, spanPx * pixel / width);
     // Half-width in pixels: the fragment keeps the bright core >= ~1.5 px
     // wide so a thin line never alternates hit/miss (beading) along its run.
     vPx = width / pixel;
@@ -264,18 +267,24 @@ export const ribbonFragment = /* glsl */`
       vec3 tint = side < 1.5 ? vec3(0.16,0.82,1.0) : vec3(1.0,0.54,0.24);
       color = tint * core * (0.35 + 0.65 * dash) * smoothstep(0.0, 0.04, x) * (1.0 - smoothstep(0.9, 1.0, x));
     } else if (kind < 9.5) {
-      // Coil discharge: a needle, broad only where it leaves the bore, with
-      // standing knots of compressed field. It thins to a hair as it dies.
+      // Plasma jet. Every filament runs dead straight out of the bore, so it
+      // is drawn in the streamline a, not across the strip. Where the fan is
+      // narrow the gas is dense and white; spreading alone thins and cools it.
+      // The pulse is short: its end leaves the bore as the front runs away.
       float f = clamp(vAge, 0.0, 1.0);
-      float needle = (0.10 + 0.55*exp(-x*13.0)) * (1.0 - 0.72*f) * (1.0 - x*0.7);
-      float a = y / max(needle, 1.0/vPx);
-      float b = y / max(needle*2.7, 1.8/vPx);
-      float knots = 1.0 + 0.8*cos(x*58.0 + 0.6)*exp(-x*4.5);
-      float reach = 1.0 - smoothstep(0.55, 1.0, x);
-      color = vec3(4.4,5.0,5.8) * exp(-a*a*1.6) * knots * (0.35 + 0.65*exp(-x*3.0))
-        + vec3(0.3,0.62,3.0) * exp(-b*b*1.5) * 0.62 * exp(-x*1.6)
-        + vec3(0.42,0.12,1.7) * exp(-y*y*7.0) * 0.32 * exp(-x*4.5);
-      color *= reach * smoothstep(0.0, 0.01, x) * (1.0 - smoothstep(0.88, 1.0, y));
+      float cone = 0.12 + 0.88*x;
+      float a = v / max(cone, 1.6/vPx);
+      float s = floor(seed*331.0);
+      float strands = 0.18 + 2.1*soft(a*6.0 + 20.0, s)*soft(a*17.0 + 60.0, s + 11.0);
+      float thin = 0.12/cone;
+      float hot = side > 0.5 ? 0.0 : exp(-a*a*(9.0 + 40.0*x));
+      float body = exp(-a*a*2.6)*(1.0 - smoothstep(0.72, 1.0, abs(a)));
+      float dense = sqrt(thin);
+      float free = smoothstep(1.15*f - 0.22, 1.15*f + 0.02, x);
+      float front = 1.0 - smoothstep(0.1, 1.0, x);
+      color = vec3(3.6,4.4,5.2)*hot*mix(1.0, strands, 0.7)*dense
+        + mix(vec3(0.34,0.16,1.3), vec3(0.16,0.72,2.6), smoothstep(0.22, 0.6, dense))*body*strands*dense*1.5;
+      color *= front*free*(1.0 - f)*sqrt(1.0 - f);
     } else if (kind < 10.5) {
       // Electrical bolt with one fork, drawn in the strip: one quad a bolt
       float s = floor(seed * 997.0);
@@ -291,26 +300,6 @@ export const ribbonFragment = /* glsl */`
       float twig = exp(-e*e) * smoothstep(0.0, 0.015, fx) * (1.0 - smoothstep(0.1, 0.4, fx));
       color = vec3(3.0,3.5,4.6) * (hot + 0.55*twig) + vec3(0.36,0.3,2.1) * glow * 0.42;
       color *= (1.0 - smoothstep(0.8, 1.0, y)) * smoothstep(0.0, 0.01, x) * (1.0 - (1.0 - vAge)*smoothstep(0.99, 1.0, x));
-    } else if (kind < 11.5) {
-      // The channel the shot leaves behind: one tight thread that shears off
-      // into strands, each strand breaking into dashes as it goes.
-      float f = clamp(vAge, 0.0, 1.0);
-      float open = smoothstep(0.02, 0.7, f) * smoothstep(0.0, 0.3, x);
-      float w = max(0.016 + 0.045*open, 0.8/vPx);
-      float sum = 0.0, deep = 0.0;
-      for (int i = 0; i < 4; i++) {
-        float s = floor(seed*611.0) + float(i)*17.0;   // whole numbers: a varying's rounding must not reach the hash
-        float lane = (hash1(s) * 2.0 - 1.0) * 0.72 * open;
-        float curl = (0.03 + 0.17*open) * (soft(x*(5.0 + 3.0*hash1(s + 1.0)) - f*1.3, s + 2.0) * 2.0 - 1.0);
-        float q = (v - lane - curl) / w;
-        float holes = smoothstep(1.25*f - 0.42, 1.25*f, soft(x*9.0 + f*2.0, s + 40.0));
-        float line = exp(-q*q) * holes * (0.45 + 0.55*hash1(s + 3.0));
-        sum += line;
-        deep += exp(-q*q*0.10) * holes * 0.12;
-      }
-      vec3 tint = mix(vec3(0.75,1.5,3.2), vec3(0.36,0.36,1.35), smoothstep(0.05, 0.6, f));
-      color = tint * (sum + deep) * (1.0 - f)*(1.0 - f);
-      color *= smoothstep(0.0, 0.03, x) * (1.0 - smoothstep(0.45, 1.0, x)) * (1.0 - smoothstep(0.8, 1.0, y));
     } else if (kind < 12.5) {
       // Ice flake or cold spark: blue-white, dimming to blue
       color = mix(vec3(2.2,2.7,3.4), vec3(0.2,0.42,1.3), vAge)*core*ends;
@@ -365,15 +354,30 @@ export const flashVertex = /* glsl */`
       minor = m > 1e-8 ? minor * inversesqrt(max(m, 1e-8)) : vec2(0.0, 1.0);
       corner.y *= min(1.0, vTilt + 0.22);
       p.xy += (vec2(minor.y, -minor.x)*corner.x + minor*corner.y) * r;
+    } else if (kind > 7.5) {
+      // Freed plasma is drawn out along its flight, and so are its threads
+      vec3 n = mat3(viewMatrix) * aAxis;
+      n *= inversesqrt(max(dot(n, n), 1e-12));
+      float m = length(n.xy);
+      vec2 along = m > 1e-4 ? n.xy / m : vec2(0.0, 1.0);
+      p.xy += (vec2(along.y, -along.x)*corner.x + along*corner.y*(1.0 + 0.7*m)) * r;
     } else {
       p.xy += corner * r;
+    }
+    if (kind > 7.5) {
+      // Hull and barrel would cut the flat quad along a hard line: draw it
+      // from a little nearer (same place on screen). It clears away from a
+      // camera inside it.
+      float away = max(-p.z, 1e-6);
+      vCover *= smoothstep(0.5, 1.7, away/r);
+      p *= 1.0 - min(0.3, 0.45*r/away);
     }
     gl_Position = projectionMatrix * vec4(p,1.0);
     vUv = corner;
     vStyle = aStyle;
     // A vapour puff turns as it spreads. Rotate its sampling coordinates
     // here, once per corner.
-    if (kind > 6.5) {
+    if (kind > 6.5 && kind < 7.5) {
       float ang = aStyle.w * 6.28318 + (kind - 7.0) * 0.7;
       float ca = cos(ang), sa = sin(ang);
       vUv = mat2(ca, -sa, sa, ca) * vUv;
@@ -383,6 +387,7 @@ export const flashVertex = /* glsl */`
 `;
 
 export const flashFragment = /* glsl */`
+  uniform sampler2D uShards;   // DamageLook.shardTexture: ridged threads in alpha
   varying vec2 vUv;
   varying vec4 vStyle;
   varying float vCover;
@@ -424,6 +429,22 @@ export const flashFragment = /* glsl */`
       vec3 hot = mix(vec3(2.4,3.3,4.2), vec3(0.5,0.42,2.0), f);
       col = (hot*(0.26 + 0.46*min(1.0, fine))*exp(-tube*tube) + mix(vec3(0.14,0.5,1.9), vec3(0.3,0.1,1.0), f)*exp(-skirt*skirt)*0.26)
         * threads * limb * (1.0 - smoothstep(0.92, 1.0, r));
+    } else if (kind > 7.5) {
+      // Plasma set free by a gun. A ball of light first; as it opens up, the
+      // threads it is made of come apart and the thin ones go dark first.
+      float f = clamp(kind - 8.0, 0.0, 1.0), s = vStyle.w;
+      vec2 o = vec2(s*7.13, s*3.71);
+      vec2 q = p*vec2(1.0, 0.72);
+      float big = texture2D(uShards, q*0.10 + o).a;
+      float fine = texture2D(uShards, q*0.25 + (big - 0.45)*vec2(0.11, -0.08) + o.yx).a;
+      float ball = max(1.0 - r*r, 0.0);
+      ball *= sqrt(ball);
+      float threads = 0.62*big + 0.62*fine;
+      float torn = smoothstep(-0.12, 0.40, f);
+      float gas = ball*mix(1.0, smoothstep(0.16 + 0.36*f, 1.05, threads + 0.36*ball*(1.0 - f)), torn);
+      float heat = gas*(1.0 - f);
+      vec3 tint = mix(vec3(0.40,0.20,1.35), vec3(0.18,0.74,2.4), smoothstep(0.02, 0.34, heat));
+      col = tint*gas*1.3 + vec3(2.3,2.9,3.4)*heat*heat*(0.35 + 1.5*heat);
     } else if (kind > 6.5) {
       // Cold gas: thin, torn vapour in sunlight. It opens up and is gone.
       float f = clamp(kind - 7.0, 0.0, 1.0), s = vStyle.w;

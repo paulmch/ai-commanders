@@ -2,8 +2,13 @@ import * as THREE from 'three';
 import { RIBBON, FLASH, GLINT_TINT } from './WeaponShaders.js';
 import { ENGINE } from './TorpedoRcs.js';
 import { TORPEDO_R } from './TorpedoModel.js';
-import { thrown } from './GunLooks.js';
 import { random, coastOffset } from './Discharge.js';
+
+/** Fast out, slow to stop: share 0..1 of its run a thrown thing has covered at `f` 0..1 of its life. */
+export function thrown(f, drag = 3.2) {
+  if (!(f > 0)) return 0;
+  return (1 - Math.exp(-Math.min(1, f) * drag)) / (1 - Math.exp(-drag));
+}
 
 /**
  * The launch as a small ballet, drawn over what the recording says the unit

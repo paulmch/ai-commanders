@@ -79,12 +79,15 @@ this module only.
   unpacks it. `gatherBarrels` sorts the merged index so `barrelDetail` still
   switches all of them to half the sides. A spinal barrel is a single draw
   anyway and keeps plain uniforms.
-- A discharge has no smoke, there is no powder: field bolts between the
-  sleeves, a ring running up the barrel, then a needle (kind 9), magnetic
-  rings (flash 0), forked bolts (kind 10) and a thin channel that shears into
-  filaments (kind 11). What leaves the bore coasts on with the ship's velocity
-  at the shot (`coastOffset`). Bolts hop to a new path 30 times a second of
-  battle time, so a paused frame holds them and a seek finds them again.
+- The guns drive the slug with plasma. It is lit at the breech, the coils push
+  it up the barrel until the bore is full of light, and when the slug is out it
+  bursts free behind it: a jet down the firing axis and out of the muzzle brake
+  (kind 9) and a cloud of torn gas (flash 8). `GunLooks.plasmaPuff` flies the
+  cloud as free gas in vacuum: distance and width grow in proportion to time,
+  it dims and cools from white through blue to violet as it opens up, and the
+  fast part is gone first. The cloud coasts on with the ship's velocity at the
+  shot (`coastOffset`). No hoops, lightning or star glints: they read as a
+  spell, not as a gun (`tests/projectiles.test.js` pins it).
 - Shader noise must hash whole numbers. A seed arrives as a varying and is
   rounded differently from pixel to pixel; hashed raw it turns a filament into
   dots. Use `floor(seed * N)`.

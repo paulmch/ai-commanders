@@ -387,7 +387,7 @@ test('distant exhaust samples stay inside the ribbon at partially covered pixels
   } finally { ribbons.dispose(); }
 });
 
-test('a coil gun charges, spits a needle, rings and bolts, leaves a thread and no cloud, and seeks exactly', () => {
+test('a gun lights its bore, lets the plasma go behind the slug, the cloud thins out, and seeks exactly', () => {
   const loader = recording();
   // Shift the spinal shot to t = 2.0 so the charge window is cleanly testable
   loader.events[0] = { timestamp: 2.0, event_type: 'shot_fired', ship_id: 'alpha',
@@ -400,28 +400,32 @@ test('a coil gun charges, spits a needle, rings and bolts, leaves a thread and n
     return Array.from({ length: batch.count }, (_, i) => [a.getZ(i), a.getX(i), a.getY(i)]);
   };
   const ribbons = kind => styles(fx.ribbons).filter(([k]) => Math.round(k) === kind).length;
-  const rings = () => styles(fx.flashes).filter(([k]) => k >= 0 && k < 0.5).length;
-  const clouds = () => styles(fx.flashes).filter(([k]) => k > 6.5).length;
+  const gas = () => styles(fx.flashes).filter(([k]) => k > 7.5);
+  // no spell effects: hoops, lightning and a four-pointed star were tried here
+  const glints = () => styles(fx.flashes).filter(([k]) => k === FLASH.GLINT).length;
+  let others = 0;   // (running lights and thrusters of the rest of the scene)
+  const plain = () => ribbons(RIBBON.ARC) === 0 && !styles(fx.flashes).some(([k]) => k >= 0 && k < 0.5)
+    && glints() <= others + 1;   // + the slug on its way
+  const width = () => Math.max(...gas().map(([, r]) => r));
   try {
     fx.update(loader, 1.70); // coils are winding up
-    assert.equal(ribbons(RIBBON.LANCE) + ribbons(RIBBON.SHEATH) + rings(), 0);
-    fx.update(loader, 1.94); // light gathers in the bore
-    assert.ok(styles(fx.flashes).some(([k]) => k === FLASH.GLINT));
-    assert.equal(ribbons(RIBBON.LANCE), 0, 'nothing leaves the barrel early');
+    assert.equal(ribbons(RIBBON.JET) + gas().length, 0);
+    others = glints();
+    assert.ok(plain());
+    fx.update(loader, 1.94);
+    assert.equal(ribbons(RIBBON.JET), 0, 'nothing leaves the barrel early');
     fx.update(loader, 2.05); // the discharge
     const early = snapshot(fx);
-    assert.equal(ribbons(RIBBON.LANCE), 1);
-    assert.ok(ribbons(RIBBON.ARC) > 0 && rings() > 0 && ribbons(RIBBON.SHEATH) > 0);
-    assert.equal(clouds(), 0, 'no smoke: there is no powder');
-    fx.update(loader, 2.20);
-    assert.equal(ribbons(RIBBON.LANCE), 0, 'the needle is gone within a few frames');
-    assert.ok(rings() > 0, 'the rings are still rolling away');
-    fx.update(loader, 2.90);
-    assert.equal(rings() + ribbons(RIBBON.ARC), 0);
-    assert.ok(ribbons(RIBBON.SHEATH) > 0, 'a thin channel is all that is left');
+    assert.equal(ribbons(RIBBON.JET), 1 + 4, 'down the firing axis, and out of the four vents');
+    assert.ok(gas().length > 6 && plain());
+    const w0 = width(), cool0 = Math.max(...gas().map(([k]) => k));
+    fx.update(loader, 2.36);
+    assert.equal(ribbons(RIBBON.JET), 0, 'the pulse is short');
+    assert.ok(width() > 1.5 * w0 && plain(), 'the cloud keeps opening up');
+    assert.ok(Math.max(...gas().map(([k]) => k)) > cool0 && gas().every(([k]) => k < 9), 'and cools');
     fx.update(loader, 2 + muzzleEnd[2] + 0.01);
-    assert.equal(ribbons(RIBBON.SHEATH) + rings() + clouds(), 0);
-    fx.update(loader, 2.05); // seek back: the same bolts on the same paths
+    assert.equal(gas().length + ribbons(RIBBON.JET), 0);
+    fx.update(loader, 2.05); // seek back: the same gas in the same places
     assert.deepEqual(snapshot(fx), early);
   } finally { fx.dispose(); }
 });
