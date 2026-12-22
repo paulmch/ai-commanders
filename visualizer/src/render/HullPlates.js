@@ -593,3 +593,8 @@ export function getHullDetailTexture() {
   _detail = dataTexture(data, n, { anisotropy: 4 });
   return _detail;
 }
+
+/** The detail tile hangs on a shader hook, out of disposeTree's sight. */
+export function disposeHullDetail() {
+  _detail?.dispose();
+}

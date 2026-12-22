@@ -34,6 +34,7 @@ import { wreckDriftS } from './DamageTimeline.js';
 import { DamageFX } from './render/DamageFX.js';
 import { getGlowTexture, disposeEffectTextures } from './render/Textures.js';
 import { disposeDamageTextures } from './render/DamageLook.js';
+import { disposeHullDetail } from './render/HullPlates.js';
 import { RcsSystem } from './render/Rcs.js';
 import { Projectiles } from './render/Projectiles.js';
 import { HeatFX } from './render/Heat.js';
@@ -272,6 +273,7 @@ export class SceneManager {
     disposeEffectTextures();
     disposeBlastGeometries();
     disposeDamageTextures();
+    disposeHullDetail();
   }
 
   // Detach Three's GPU disposal listeners while the old context is still

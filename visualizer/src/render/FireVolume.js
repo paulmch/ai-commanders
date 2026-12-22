@@ -536,17 +536,17 @@ const bakeFragment = /* glsl */`
     gl_FragColor = vec4(sum.xy, 0.0, 1.0 - through);
   }`;
 
-let _atlas = null;       // { rt, renderer, stale }
+let _atlas = null;       // { rt, renderer }
 let _atlasTex = { value: null };
 
 /**
  * The flip-book, baked on first use (SceneManager.warmUp at load). Also after
- * a lost WebGL context: disposeFire() marks it stale, the next blast rebakes.
+ * a lost WebGL context: disposeFire() drops it, the next blast rebakes.
  */
 export function fireAtlas(gfx) {
   const renderer = gfx?.renderer;
   if (!renderer?.setRenderTarget || !renderer.capabilities) return _atlasTex;
-  if (_atlas && _atlas.renderer === renderer && !_atlas.stale) return _atlasTex;
+  if (_atlas?.renderer === renderer) return _atlasTex;
   // A CPU rasteriser bakes a quarter of the texels: still finer than it draws.
   const size = gfx.software ? 512 : 1024;
   _atlas?.rt.dispose();
@@ -591,7 +591,7 @@ export function fireAtlas(gfx) {
   renderer.autoClear = auto;
   quad.geometry.dispose();
   material.dispose();
-  _atlas = { rt, renderer, stale: false };
+  _atlas = { rt, renderer };
   _atlasTex.value = rt.texture;
   return _atlasTex;
 }
@@ -600,7 +600,9 @@ export function fireAtlas(gfx) {
 export function disposeFire() {
   _ballGeom?.dispose();
   _vol?.dispose();
-  if (_atlas) { _atlas.rt.dispose(); _atlas.stale = true; }
+  // Let go of the renderer too: a closed battle must be collectible.
+  _atlas?.rt.dispose();
+  _atlas = _atlasTex.value = null;
 }
 
 // ---------------------------------------------------------------------------

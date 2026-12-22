@@ -271,7 +271,10 @@ def check(page, base, out, chromium):
     shot("archive")
     page.locator('a[href*="demo=duel"]').tap()
     pause(35)
-    assert page.evaluate("__gfx.mobile && __gfx.level === 'low' && __gfx.renderer.getPixelRatio() === 1")
+    # Phones start on the low tier at 1.25; the frame governor moves the
+    # render scale between 0.6 of that and 2 (render/Quality.js).
+    gfx = page.evaluate("[__gfx.mobile, __gfx.level, __gfx.renderer.getPixelRatio()]")
+    assert gfx[0] and gfx[1] == "low" and 0.74 <= gfx[2] <= 2, gfx
     tap('.ship-contact[data-ship-id="alpha"] .contact-label')
     page.evaluate(CHECK_VIEW, "alpha")
     shot("tracking")
@@ -414,7 +417,7 @@ def check(page, base, out, chromium):
     assert page.locator("#focusStatus").text_content() == "Destroyed"
     assert reactor_bay() is None
     exposure = "visualizer.scene.postfx.compositeMat.uniforms.uReactorFlash.value.z"
-    assert page.evaluate(exposure) > 0.9
+    assert page.evaluate(exposure) > 0.7   # 0.1 s in, past the 50 ms peak (reactorFlash)
     shot("ignition")
     pause(172.15)
     assert page.evaluate(exposure) == 0
