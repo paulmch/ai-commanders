@@ -18,7 +18,7 @@ const {
   jetAxial, jetWidth, jetColumn, jetCap, driveRadius
 } = await import('../src/render/PlumeProfile.js');
 const { DriveJets, jetPose, NOZZLE_AFT } = await import('../src/render/DriveJet.js');
-const { createTorch, torchCentreline, torchBodyCentreline, torchCoreEnd, plumeIgnition } = await import('../src/render/Torch.js');
+const { createTorch, torchCentreline, torchBodyCentreline, plumeIgnition } = await import('../src/render/Torch.js');
 const { SceneManager } = await import('../src/SceneManager.js');
 const { hullSize, HULL_CLASSES } = await import('../src/render/Hulls.js');
 const { shipScale, trueK, trueLengthM } = await import('../src/render/Scale.js');
@@ -99,7 +99,7 @@ test('the spear lies inside the engine\'s wash, starts at the nozzle and only fa
   const constant = (name) => Number(new RegExp(`^${name} = ([0-9.]+)`, 'm').exec(py)[1]);
   assert.equal(JET_CORE_DEG, constant('PLUME_CORE_HALF_ANGLE_DEG'));
   assert.equal(JET_MAX_DEG, constant('PLUME_MAX_HALF_ANGLE_DEG'));
-  assert.ok(JET_REACH_KM <= constant('PLUME_MAX_RANGE_KM'));
+  assert.equal(JET_REACH_KM, constant('PLUME_MAX_RANGE_KM'));   // drawn as far as it burns
   // no fade-in: full brightness at the bells (the old jet rose from zero over
   // 0.6 km and peaked ~8 km astern - the hole and the cloud)
   assert.equal(jetAxial(0), JET_LEVEL);
@@ -286,7 +286,7 @@ test('a camera sitting in the beam (dead astern) sees no veil of its own surroun
 
 // ------------------------------------------------- one plume: torch + spear
 
-test('torch + spear: continuous from the bell, only fading past the shock diamonds, in every scale mode', () => {
+test('torch + spear: continuous from the bell, only fading from there, in every scale mode', () => {
   for (const type of HULL_CLASSES) {
     const d = drive(type);
     const Lt = trueLengthM(type) / 1000;
@@ -298,28 +298,26 @@ test('torch + spear: continuous from the bell, only fading past the shock diamon
       for (const [mode, k] of scales) {
         const jets = mode !== 'cinematic';
         const tag = `${type} ${mode} k=${k.toFixed(4)} throttle ${thr}`;
-        const zCore = torchCoreEnd(p) * k, zEnd = jets ? 0.9 * JET_REACH_KM : p.reach * k;
-        // fine over the flame (4000 samples), then on to the spear's fade
+        const zOpen = Math.max(p.onset, p.body?.onset ?? 0) * k, zEnd = jets ? 0.9 * JET_REACH_KM : p.reach * k;
+        // fine over the flame (8000 samples), then on to the spear's fade
         const zFlame = Math.min(zEnd, 1.2 * p.reach * k);
         const zs = [];
-        for (let i = 1; i <= 4000; i++) zs.push(zFlame * i / 4000);
+        for (let i = 1; i <= 8000; i++) zs.push(zFlame * i / 8000);
         for (let i = 1; i <= 2000 && zFlame < zEnd; i++) zs.push(zFlame + (zEnd - zFlame) * i / 2000);
         let prev = plumeAt(0, d, p, k, jets, thr), peak = prev, maxJump = 0;
-        const atCore = plumeAt(zCore, d, p, k, jets, thr);
         for (const z of zs) {
           const v = plumeAt(z, d, p, k, jets, thr);
           peak = Math.max(peak, v);
           maxJump = Math.max(maxJump, Math.abs(v - prev));
-          if (z > zCore) assert.ok(v <= prev + 1e-9, `${tag}: brightens at ${z.toFixed(3)} km`);
-          else if (z > p.r0 * k) assert.ok(v >= atCore - 1e-9, `${tag}: a hole inside the flame at ${z.toFixed(3)} km`);
+          // vacuum: no second maximum anywhere (the merged lance takes over from the bells within its onset)
+          if (z > zOpen) assert.ok(v <= prev + 1e-9, `${tag}: brightens at ${z.toFixed(3)} km`);
           if (jets) assert.ok(v > 0, `${tag}: dark gap at ${z.toFixed(3)} km`);
           prev = v;
         }
         // continuous: no step anywhere at this resolution
         assert.ok(maxJump < 0.06 * peak, `${tag}: step of ${maxJump.toFixed(3)} (peak ${peak.toFixed(2)})`);
-        // at full burn the shock train (TORCH_CORE_CELLS cells) is the start of the plume,
-        // not all of it (an idling torch is a short flicker of diamonds)
-        if (thr === 1) assert.ok(zCore < 0.65 * p.reach * k, `${tag}: diamonds cover ${(zCore / (p.reach * k)).toFixed(2)} of the flame`);
+        // the takeover is over close behind the bells
+        assert.ok(zOpen < 0.6 * d.size.length * k, `${tag}: merged ${(zOpen / (d.size.length * k)).toFixed(2)} lengths aft`);
       }
     }
     d.torch.dispose();

@@ -5,11 +5,12 @@
  * milliseconds, so to the eye it is a rigid, steady lance along the thrust
  * axis. The viewer draws it as two layers that both start AT THE NOZZLE and
  * both only fade from there, so their sum - the plume - is one continuous
- * function of the distance aft that never rises again past the shock train:
+ * function of the distance aft that never rises again behind the nozzle. (No
+ * shock diamonds: those need an atmosphere to squeeze the jet.)
  *
  *   torch  (render/Torch.js, one instanced draw per ship) - the blinding
- *          near field: the light in the bells, standing shock train,
- *          streaming sheath, merged body. Authored in kit units on the
+ *          near field: the light in the bells, the white core, the
+ *          streaming sheath, the merged lance. Authored in kit units on the
  *          hull's group, so it is drawn at the hull's scale k
  *          (render/Scale.js) and ends a few DRAWN hull lengths aft.
  *   jet    (render/DriveJet.js, one instanced draw for the fleet) - the
@@ -54,8 +55,8 @@ export const JET_SPEAR_DEG = 0.5;
 /** The spear necks down from the drive's drawn radius to this share of it, over JET_NECK root radii. */
 export const JET_WAIST = 0.38;
 export const JET_NECK = 14;
-/** Drawn reach (km); the engine washes out to 100 km, under 0.4 GJ/s past 60. Fades over its last 40%. */
-export const JET_REACH_KM = 60;
+/** Drawn reach (km): as far as the engine's wash burns a ship (PLUME_MAX_RANGE_KM). Fades over its last 40%. */
+export const JET_REACH_KM = 100;
 /** Side-on centreline radiance of the jet at the nozzle, full throttle (scene HDR, additive). */
 export const JET_LEVEL = 0.42;
 /** Near-field length (km, true scale): the bright root's side-on brightness halves over the first one. */
@@ -73,7 +74,7 @@ export const JET_FALL = 1.15;
  * of a kilometre there) it is the line that shows who is burning and which
  * way. Exponential, so the far half stays a few percent of the root.
  */
-export const JET_FAR_KM = 8;
+export const JET_FAR_KM = 12;
 export const JET_FAR_SHARE = 0.2;
 /** Soft ceiling of the jet's integrated radiance looking down its axis (scene HDR). */
 export const JET_CAP = 2.0;

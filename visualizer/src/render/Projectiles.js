@@ -9,11 +9,12 @@ import {
   spinalMuzzleInto, dudSkims, TERMINAL_BEND_S, torpedoMissOpacity
 } from './WeaponTimeline.js';
 import { SLUG_LOOK, MUZZLE_LOOK, MUZZLE_CHARGE_MAX, muzzleEnd, POP_LIGHTS } from './GunLooks.js';
-import { RIBBON, FLASH, GLINT_TINT } from './WeaponShaders.js';
+import { RIBBON, FLASH, GLINT_TINT, MOTOR_GLOW } from './WeaponShaders.js';
+import { FAN } from './MotorPlume.js';
 import { drawCharge, drawDischarge, random } from './Discharge.js';
 import {
   CELL_LEAD_S, FROST_S, SPARK_LEAD_S, runningLight, drawCell, drawRelease, drawSunGlint, drawLamps,
-  drawCrackle, drawIgnition, drawTrail
+  drawCrackle, drawIgnition
 } from './LaunchFX.js';
 import { washAt, worldToLocalDir } from '../DamageTimeline.js';
 import {
@@ -738,10 +739,10 @@ export class Projectiles {
       if (terminal && tr.terminalAt === undefined) this.indexBurns(tr);
       const kick = terminal ? time - tr.terminalAt : Infinity;
       const surge = kick >= 0 ? 1 - THREE.MathUtils.smoothstep(kick, 0, TERMINAL_KICK_S) : 0;
-      const length = (terminal ? 11 : 5.4) * size * (1 + 0.17 * surge) * (0.12 + 0.88 * ramp);
-      // The soft sheath spreads far beyond the bright centre. Keep the
-      // opening angle steady even while the plume is growing at ignition.
-      const radius = ENGINE.exitRadius + length * 0.24;
+      const length = (terminal ? 9.5 : 6) * size * (1 + 0.17 * surge) * (0.12 + 0.88 * ramp);
+      // The gas fans out round the lip at one angle, whatever the thrust
+      // (render/MotorPlume.js).
+      const radius = ENGINE.exitRadius + length * FAN;
       const pixel = this.pixelAt(this.b);
       const gain = (terminal ? 1.34 : 1) * (0.5 + 0.5 * size) * mf * (1 + 0.2 * surge);
       // Resolve the volume even if the projected axis is a single point.
@@ -754,7 +755,7 @@ export class Projectiles {
         this.ribbons.add(this.b, this.c, radius * tk, gain * (1 - volume), RIBBON.PLUME, tr.seed, neck, neck);
       }
       const marker = bellMarker(tk, pixel) * Math.max(size, 0.6) * mf;
-      this.flashes.add(this.b, this.bellAxis, pixel * (terminal ? 3.6 : 2.6), (terminal ? 1.25 : 0.95) * marker, FLASH.GLOW);
+      this.flashes.add(this.b, this.bellAxis, pixel * (terminal ? 3.6 : 2.6), (terminal ? 1.25 : 0.95) * marker, FLASH.GLOW, MOTOR_GLOW);
     }
     if (near > 0.01) {
       this.rcsJets(tr, time, near, tk);
@@ -769,7 +770,6 @@ export class Projectiles {
       this.nozzle(tk);
       const lead = tr.ignitionAt - time;
       if (lead > 0 && lead < SPARK_LEAD_S && !disabled) drawCrackle(this, tr, this.b, this.axis, tk, lead, near);
-      if (lead <= 0) drawTrail(this, tr, time, power > 0 ? tr.nozzle : this.b, tk, mf * (disabled ? 0.5 : 1));
     }
     // Small seeker glint keeps an unpowered body readable at mid range.
     this.b.copy(this.a).addScaledVector(this.dir, 1.02 * tk);

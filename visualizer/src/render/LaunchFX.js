@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { sampleTrack } from './WeaponTimeline.js';
 import { RIBBON, FLASH, GLINT_TINT } from './WeaponShaders.js';
 import { ENGINE } from './TorpedoRcs.js';
 import { TORPEDO_R } from './TorpedoModel.js';
@@ -14,8 +13,8 @@ import { random, coastOffset } from './Discharge.js';
  *      in a burst of cold gas and frost - grey, sunlit, the one soft moment
  *   2. it drifts and turns on hard little plasma jets, its running lights
  *      blinking in turn down the salvo, the sun sliding along its flank
- *   3. the bell crackles, a star and a ring, and the torch snaps out; a thin
- *      violet trail hangs in the launcher's frame as it pulls away
+ *   3. the bell crackles, a star, and the exhaust fans out at once. Nothing
+ *      hangs behind: in vacuum the gas is gone as fast as it left
  *
  * Pure functions of battle time and the round's seed; no state.
  */
@@ -29,14 +28,10 @@ const smoothstep = THREE.MathUtils.smoothstep;
 export const CELL_LEAD_S = 2.1;
 /** Frost hangs around this long after the push. */
 export const FROST_S = 2.6;
-/** The bell crackles this long before the torch lights. */
+/** The igniter crackles this long before the motor lights. */
 export const SPARK_LEAD_S = 0.45;
 /** The unit's running lights go dark this long after ignition. */
 export const LAMPS_OFF_S = 5;
-/** The trail is drawn while the unit is this close to its light-off (s), and is this old at its end. */
-export const TRAIL_S = 16;
-const TRAIL_LIFE_S = 3.4;
-
 function frame(dir) {
   _u.crossVectors(Math.abs(dir.y) < 0.9 ? Y : X, dir).normalize();
   _v.crossVectors(dir, _u);
@@ -199,50 +194,9 @@ export function drawCrackle(fx, tr, nozzle, axis, scale, lead, vis) {
   fx.flashes.add(nozzle, axis, (0.12 + 0.34 * u * u) * scale, 0.9 * u * vis, FLASH.GLINT, GLINT_TINT.plasma);
 }
 
-/** Light-off at the bell: a star, two rings blown down the exhaust, cold sparks. */
+/** Light-off at the bell: a hard star and cold sparks. */
 export function drawIgnition(fx, tr, nozzle, axis, scale, age, vis) {
   if (vis <= 0) return;
-  const star = Math.exp(-age * 13);
-  fx.flashes.add(nozzle, axis, (0.9 + 2.2 * age) * scale, 2.4 * star * vis, FLASH.GLINT, GLINT_TINT.plasma);
-  for (let i = 0; i < 2; i++) {
-    const f = (age - 0.03 - 0.06 * i) / (0.4 - 0.08 * i);
-    if (f <= 0 || f >= 1) continue;
-    const out = thrown(f), g = 1 - f;
-    _p.copy(nozzle).addScaledVector(axis, (0.15 + (1.5 - 0.7 * i) * out) * scale);
-    fx.flashes.add(_p, axis, (0.16 + (0.62 - 0.16 * i) * out) * scale / 0.76, 1.2 * g * Math.sqrt(g) * vis,
-      FLASH.RING + 0.45 * f, random(tr.seed, 7 + i));
-  }
+  fx.flashes.add(nozzle, axis, (0.9 + 2.2 * age) * scale, 2.4 * Math.exp(-age * 13) * vis, FLASH.GLINT, GLINT_TINT.sun);
   fx.sparks(nozzle, axis, _still, age, 0.42, 0.42 * scale, tr.seed + 0.7, Math.ceil(12 * fx.fxScale), 0.8 * vis, 2.4, RIBBON.FROST);
-}
-
-/**
- * Thin trail from light-off: the path it has burned, seen from the frame of
- * the ship it left (so a launcher moving sideways at km/s does not smear it),
- * drawn off the same stretched points as the unit itself.
- */
-export function drawTrail(fx, tr, time, nozzle, scale, vis) {
-  const since = time - tr.ignitionAt;
-  if (!(since > 0.05) || since > TRAIL_S || vis <= 0) return;
-  const track = fx.timeline.ships.get(tr.launch.ship);
-  if (!track) return;
-  if (!tr.driftVel) {
-    if (!sampleTrack(track, tr.ignitionAt, fx.shipSample)) return;
-    tr.driftVel = new THREE.Vector3().fromArray(fx.shipSample.vel).multiplyScalar(0.001);
-  }
-  const life = Math.min(TRAIL_LIFE_S, since), segments = fx.fxScale < 0.6 ? 6 : 12;
-  const strength = 0.8 * vis * smoothstep(since, 0, 0.6) * smoothstep(TRAIL_S - since, 0, 5);
-  _p.copy(nozzle);
-  let prev = 0;
-  for (let i = 1; i <= segments; i++) {
-    // closer together near the unit, where the bend of the first turn shows
-    const back = life * (i / segments) ** 1.5, t = time - back;
-    fx.timeline.sample(tr, t, fx.history);
-    fx.point(_q, fx.history);
-    fx.torpPoint(tr, t, _q, fx.history);
-    fx.noseAt(tr, t, fx.history, _w);
-    _q.addScaledVector(_w, (ENGINE.pivot - ENGINE.bell) * scale).addScaledVector(tr.driftVel, back);
-    fx.ribbons.add(_p, _q, 0.11 * scale, strength, RIBBON.TRAIL, tr.seed, prev / TRAIL_LIFE_S, back / TRAIL_LIFE_S);
-    _p.copy(_q);
-    prev = back;
-  }
 }

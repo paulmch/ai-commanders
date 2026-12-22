@@ -35,7 +35,7 @@ import { hullBasis, validUp } from '../HullFrame.js';
  *
  * What fires is a small magnetic plasma thruster, the little sibling of the
  * main torch: a hard cyan-white emitter glint in the nozzle, a slim
- * blue-violet lance with two standing shock nodes, a thin ionised cone
+ * blue-violet lance that only fades on its way out, a thin ionised cone
  * around it that snaps open within a frame and collapses with the valve, and
  * a shimmer of ions that is gone in a quarter of a second. No gas, no smoke.
  *
@@ -1196,13 +1196,9 @@ const jetFragment = /* glsl */`
     float w = max(${JET_BLOCKS.lance.toFixed(4)} * (1.0 + 0.6 * z), 0.75 * px);
     float beat = 0.86 + 0.14 * cos(6.28318 * (z * 9.0 - uTime * 13.0 + vJet.z));
     float lance = exp(-r * r / (w * w)) * exp(-2.4 * z) * tip * beat;
-    // two standing shock nodes: hard upstream edge, decaying wake
-    float c1 = z - 0.17, c2 = z - 0.37;
-    float n1 = smoothstep(-0.018, 0.0, c1) * exp(-30.0 * max(c1, 0.0));
-    float n2 = smoothstep(-0.018, 0.0, c2) * exp(-26.0 * max(c2, 0.0));
-    // each a lozenge: widest at the shock, drawn to a point behind it
-    float wn = max(${(JET_BLOCKS.lance * 2.2).toFixed(4)} * sqrt(clamp(n1 + n2, 0.0, 1.0)), 0.9 * px);
-    float node = exp(-r * r / (wn * wn)) * (n1 + 0.65 * n2);
+    // the root: white where the beam leaves the emitter, gone a block or two out
+    float wn = max(${(JET_BLOCKS.lance * 1.7).toFixed(4)}, 0.9 * px);
+    float root = exp(-r * r / (wn * wn) - 11.0 * z);
     // the ionised cone: a thin shell, so its edge is brighter than its face
     float open = ${JET_BLOCKS.cone.toFixed(4)} * vJet.y * vJet.w;
     float rc = ${JET_BLOCKS.mouth.toFixed(4)} + open * z * (2.0 - z);
@@ -1210,7 +1206,7 @@ const jetFragment = /* glsl */`
     float ion = (exp(-e * e) + 0.3 * exp(-1.5 * r * r / (rc * rc))) * exp(-4.2 * z) * tip;
 
     vec3 col = mix(uLance, uCore, exp(-9.0 * z)) * (2.4 * lance)
-      + uCore * (2.2 * node) + uIon * (0.5 * ion);
+      + uCore * (1.6 * root) + uIon * (0.5 * ion);
     gl_FragColor = vec4(col * (vJet.x * gain * smoothstep(0.0, 0.12, s + 0.06)), 1.0);
   }
 `;

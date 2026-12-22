@@ -129,9 +129,9 @@ Everything on screen is reconstructed from the recording, destruction included, 
 
 Each class has its own design with its real armament. Gun turrets and point-defense mounts have one physical size on every hull, torpedo cells empty round by round, and radiators telescope out and glow with the heat they reject.
 
-![The stern of a dreadnought at full thrust: magnetic nozzles, white-hot jets with evenly spaced bright shocks, and the ringed planet behind](docs/images/readme/drives.webp)
+![The stern of a dreadnought at full thrust: magnetic nozzles, white-hot beams that merge into one smooth blue lance, and the ringed planet behind](docs/images/readme/drives.webp)
 
-*Fusion torches at full burn. Magnetic nozzles hold the plasma, and standing shocks line up in the exhaust. A damaged drive burns a dirty orange instead.*
+*Fusion torches at full burn. The exhaust leaves the magnetic nozzles at 10,256 km/s, about 3% of the speed of light, and nothing in vacuum slows or squeezes it. It flies on as a straight lance that is still dangerous 100 km astern. A damaged drive burns a dirty orange instead.*
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/readme/rcs-jets.webp">
@@ -161,21 +161,21 @@ To see it in the viewer, follow TIS Broadside in the [coilgun duel](https://paul
 
 | Ejection | Separation | Ignition |
 | --- | --- | --- |
-| ![A hatch stands open on a torpedo cruiser's flank as cold gas pushes the torpedo out](docs/images/readme/launch-cells.webp) | ![A torpedo in free flight, turning on eight thin blue plasma jets](docs/images/readme/launch-separation.webp) | ![The torpedo's torch lights with a white flash and two expanding rings](docs/images/readme/launch-ignition.webp) |
-| Cold gas pushes the round out of its own cell. | It clears the hull on its thrusters and turns onto its target. | It lights its torch once it is clear, typically 4 to 5 s after launch. |
+| ![A hatch stands open on a torpedo cruiser's flank as cold gas pushes the torpedo out](docs/images/readme/launch-cells.webp) | ![A torpedo in free flight, turning on eight thin blue plasma jets](docs/images/readme/launch-separation.webp) | ![The torpedo's motor lights with a white star and its exhaust opens into a wide rose-colored fan](docs/images/readme/launch-ignition.webp) |
+| Cold gas pushes the round out of its own cell. | It clears the hull on its thrusters and turns onto its target. | It lights its motor once it is clear, typically 4 to 5 s after launch. |
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/readme/launch-ignition.webp">
-  <img src="docs/images/readme/clip-launch.webp" width="100%" alt="A torpedo is pushed out of its cell in a puff of cold gas, turns on blue plasma jets and lights its torch">
+  <img src="docs/images/readme/clip-launch.webp" width="100%" alt="A torpedo is pushed out of its cell in a puff of cold gas, turns on blue plasma jets and lights its motor">
 </picture>
 
 *The whole launch in one shot ([MP4](docs/images/readme/clip-launch.mp4)).*
 
 [Open the launch in the viewer](https://paulmch.github.io/ai-commanders/?demo=launch&ship=alpha&t=28&director=0). The round from a cell facing away from the target turns about first and lights later.
 
-[![A torpedo in its terminal burn: a white-hot nozzle and a long blue-violet plume](docs/images/readme/terminal-burn.webp)](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal)
+[![A torpedo in its terminal burn: a white-hot nozzle and a wide rose-colored fan of gas thinning into space](docs/images/readme/terminal-burn.webp)](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal)
 
-*[The terminal burn](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal): a round spends its last propellant on the way in. The replay opens paused just after T+57 s. Choose ¼× speed, press **Space**, and use **H** for a clean shot.*
+*[The terminal burn](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal): a round spends its last propellant on the way in. Its engine is chemical, if an exotic one: glowing gas at 8 km/s that spreads wide the moment it leaves the bell, because nothing outside holds it together. The replay opens paused just after T+57 s. Choose ¼× speed, press **Space**, and use **H** for a clean shot.*
 
 The bell reddens during a burn and cools between pulses, and a point-defense laser heats a small patch on the nose. Look at [the heated metal](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=body&hud=0), [down the plume](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=rear&hud=0) or [at a thruster port](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=rcs&hud=0). These colours illustrate recorded activity and do not represent measured temperatures. Recordings without throttle data show **EST. TERMINAL** when the viewer infers the burn from the flight.
 
@@ -430,7 +430,7 @@ These compressed examples exercise different generations of the replay format. T
 | **100-Point Fleet Showcase** | Mixed-fleet tactical engagement (battleship, destroyer, frigates, corvettes): sectioned 8- and 12-panel lateral armor breaches, magazine cook-offs, gas vents, command net, and consecutive reactor blasts | [Watch](https://paulmch.github.io/ai-commanders/?demo=fleet) · [File](data/recordings/showcase_fleet_battle.json.gz) |
 | **Torpedo Strike Duel** | Torpedo cruiser vs corvette at 500 km ending in mutual destruction: 4-cell torpedo launches, aft torpedo magazine cook-off, bridge citadel breach, and stern reactor kill | [Watch](https://paulmch.github.io/ai-commanders/?demo=strike) · [File](data/recordings/p5_launch_sequence_demo.json.gz) |
 | **Destroyer Gun Duel** | Close-range coilgun exchange showing ballistic lead, conformal hull craters, impact momentum, and flank ablation | [Watch](https://paulmch.github.io/ai-commanders/?demo=duel) · [File](data/recordings/showcase_gun_duel.json.gz) |
-| **Torpedo Launch Showcase** | Four-cell torpedo cruiser salvo: cold ejection, thruster separation, orientation swing, and staggered torch ignition | [Watch](https://paulmch.github.io/ai-commanders/?demo=launch) · [File](data/recordings/p5_plume2_launch_showcase.json.gz) |
+| **Torpedo Launch Showcase** | Four-cell torpedo cruiser salvo: cold ejection, thruster separation, orientation swing, and staggered motor ignition | [Watch](https://paulmch.github.io/ai-commanders/?demo=launch) · [File](data/recordings/p5_plume2_launch_showcase.json.gz) |
 
 For historical model trials and commander dialogue from earlier passes, see [battle stories](docs/battle-stories.md) and [pass-4 findings](docs/pass-4-findings.md).
 

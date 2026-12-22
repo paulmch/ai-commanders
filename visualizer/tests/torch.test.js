@@ -18,6 +18,7 @@ const {
   createTorch, plumeAfterglow, plumeIgnition, damagedNozzle
 } = await import('../src/render/Torch.js');
 import { Interpolator } from '../src/Interpolator.js';
+import { FAN, FAN_WIDTH, FAN_FALL } from '../src/render/MotorPlume.js';
 
 test('plume shape follows the throttle: idle is short and dim, full burn long and hot', () => {
   let prev = plumeShape(0);
@@ -45,9 +46,9 @@ test('a drive cluster keeps one plume worth of light', () => {
     assert.ok(n * k.wide >= 1, 'more bells never get dimmer as a whole');
     assert.ok(k.core < 1 && k.core >= 1 / n);
   }
-  // only the light in the bells and the standing shocks are meant to cross
-  // the bloom threshold: a core over it along its whole length was a white bar
-  assert.ok(TORCH_LEVELS.flare > 1.35 && TORCH_LEVELS.shocks > 1.35);
+  // only the light in the bells is meant to cross the bloom threshold:
+  // a core over it along its whole length was a white bar
+  assert.ok(TORCH_LEVELS.flare > 1.35);
   assert.ok(TORCH_LEVELS.core <= 1.35 && TORCH_LEVELS.sheath < 1 && TORCH_LEVELS.halo < 0.3);
   assert.ok(BODY_LEVELS.core + BODY_LEVELS.sheath + BODY_LEVELS.halo < 1.35, 'the merged body alone never blooms');
 });
@@ -230,33 +231,49 @@ test('cutoff: the plume is gone on the step, only the light in the bell fades', 
   let prev = 1.0001;
   for (let a = 0; a < 2; a += 0.05) { const v = plumeAfterglow(1, 0, a); assert.ok(v < prev && v >= 0); prev = v; }
   assert.ok(plumeAfterglow(1, 0, 4 * AFTERGLOW_S) < 0.02);
-  // an ember is light inside the bell: no plume, no shocks, no merged body
+  // an ember is light inside the bell: no plume, no merged body
   const { torches } = cluster(2);
   torches.forEach(t => t.update(0, 0, 0, 0, 0, PILOT_LEVEL));
   const p = torches[0].profile();
   assert.equal(p.len, 0);
   assert.equal(p.body, null);
-  assert.ok(p.glow > 0 && p.shocks === 0 && p.I.every(v => v === 0));
+  assert.ok(p.glow > 0 && p.I.every(v => v === 0));
   assert.ok(torches[0].draw.aGeo.array[3] < 4 * torches[0].mouth, 'nothing reaches out of the bell');
   torches[0].dispose();
 });
 
-test('ignition is one ring for the drive and one flash, both spent within a second', () => {
+test('ignition is one flash, spent within a second, and the whole lance is there on the step', () => {
   const { torches } = cluster(3);
   const at = (age) => {
-    const s = plumeIgnition(0, 1, age);
-    torches.forEach(t => t.update(1, 0, 0, age, s));
-    return { p: torches[0].profile(), bells: torches.map(t => t.column.ring) };
+    torches.forEach(t => t.update(1, 0, 0, age, plumeIgnition(0, 1, age)));
+    return torches[0].profile();
   };
   const a = at(0.02), b = at(0.2), c = at(0.9);
-  assert.ok(a.p.body.ring > 0 && b.p.body.ring > a.p.body.ring, 'the ring runs outward');
-  assert.ok(a.bells.every(r => r === 0), 'one ring, not one per bell');
-  assert.equal(c.p.body.ring, 0);
-  assert.ok(a.p.glow > 1.5 * c.p.glow);
-  // the shock cells snap out to their stations; the plume's reach is there at once
-  assert.ok(a.p.lam < b.p.lam && b.p.lam < c.p.lam);
-  assert.equal(a.p.len, c.p.len);
+  assert.ok(a.glow > 1.5 * c.glow && a.I[0] > b.I[0] && b.I[0] > c.I[0]);
+  // nothing creeps or runs outward: a 10,000 km/s front is gone before a frame is over
+  for (const p of [a, b]) {
+    assert.equal(p.len, c.len); assert.equal(p.lam, c.lam); assert.equal(p.body.len, c.body.len);
+  }
   torches[0].dispose();
+});
+
+test('vacuum: no engine in the viewer draws shock diamonds', () => {
+  // a jet is only pinched into cells where an atmosphere pushes back
+  for (const file of ['Torch', 'FleetHull', 'MotorPlume', 'DriveJet']) {
+    const src = readFileSync(new URL(`../src/render/${file}.js`, import.meta.url), 'utf8');
+    const shader = [...src.matchAll(/`([^`]*)`/g)].map(m => m[1]).join('\n').replace(/\/\/.*/g, '');
+    assert.ok(!/shock|knot|bead|lozenge/i.test(shader), `${file}: a shock train`);
+    assert.ok(!/cos\([^)]*\bx\b/.test(shader), `${file}: a wave along the axis`);
+  }
+  // the torpedo's fan: every streamline only fades on its way out, the axis is
+  // brightest, and the far strip and the volume share one definition
+  const side = (u, s) => FAN_WIDTH.map((w, i) => Math.exp(-(u * u) / (w * w)) * s ** -FAN_FALL[i]);
+  for (const u of [0, 0.2, 0.5, 0.8]) for (let s = 1; s < 60; s *= 1.2) {
+    side(u, s * 1.2).forEach((v, i) => assert.ok(v < side(u, s)[i]));
+    side(u + 0.1, s).forEach((v, i) => assert.ok(v < side(u, s)[i]));
+  }
+  // far wider than any fusion lance, which lies inside the engine's 3 degree core
+  assert.ok(FAN > 8 * Math.tan(3 * Math.PI / 180));
 });
 
 test('the stern light stands beside the plume on the camera\'s side, and on the axis when there is none', () => {

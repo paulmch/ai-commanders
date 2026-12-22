@@ -245,12 +245,12 @@ export function shadeBody(shader) {
         float ringAt = (iris - 0.52) * 9.0;
         totalEmissiveRadiance += lampColor * (0.34 * exp(-ringAt * ringAt) + 0.03);
       }
-      // Its own torch lights the aft hull, facing plates first.
+      // Its own motor lights the aft hull, facing plates first.
       if (vUnit.z > 0.0) {
         vec3 toFlame = vec3(0.0, 0.0, -1.12) - vSkin;
         float dd = dot(toFlame, toFlame);
         float facing = max(0.0, 0.12 + dot(vSkinN, toFlame) * inversesqrt(max(dd, 1e-6)));
-        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.62, 0.95, 1.9) * (vUnit.z * facing / (0.05 + dd));
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(1.55, 0.95, 1.05) * (vUnit.z * facing / (0.05 + dd));
       }
       totalEmissiveRadiance += max(scorch(vScorchA), scorch(vScorchB));
     `);

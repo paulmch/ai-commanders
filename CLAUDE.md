@@ -424,8 +424,13 @@ hashed by the perf harness) is unchanged.
   exports a dispose function that `SceneManager.disposeResources()` calls; a texture reached
   only through `onBeforeCompile` uniforms is not found by `disposeTree`. The phone check
   (`scripts/check_mobile_viewer.py`, needs `npm run build:pages`) fails on a leaked battle.
-- Look: ships are fusion torches (magnetic nozzles, standing shock train - no chemical
-  flames), RCS are thin blue plasma jets, everything electric is drawn thin and bright
+- Look: ships are fusion torches in VACUUM: magnetic nozzles and one smooth, straight, very
+  long lance that only fades behind the lip (`Torch.js` + `DriveJet.js`, drawn as far as the
+  engine's wash burns, 100 km). Never shock diamonds, pressure rings, billowing or hanging
+  trails: those need an atmosphere (`tests/torch.test.js` pins it for every engine).
+  Torpedoes are NOT small torches: exotic chemical motors at 8 km/s exhaust, a wide free
+  fan of glowing hydrogen round the bell (`MotorPlume.js`; `FAN_GLSL` is shared with the far
+  strip). RCS are thin blue plasma jets, everything electric is drawn thin and bright
   instead of as big soft quads. Fire is one baked cloud (`FireVolume`: ray-marched ball on
   medium/high, flip-book cards of the same cloud on low). All hot or torn metal uses the
   heat ramp and shard texture of `DamageLook.js`, and soot/heat follow the drawn plates

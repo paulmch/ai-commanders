@@ -1,15 +1,42 @@
 /**
- * Small fusion torch of a launched unit: the big drives' look at toy size
- * (render/Torch.js), a blue-white needle pinched into standing shock cells
- * inside a violet sheath.
+ * Exhaust of a torpedo's motor in vacuum. The round is no small fusion torch:
+ * 12 g at 8 km/s exhaust (data/fleet_ships.json) is tens of kilograms of gas a
+ * second, hotter and lighter than any propellant flown today - an exotic
+ * chemical engine burning to glowing hydrogen.
+ *
+ * With nothing outside to hold it, that gas does not stay in a needle and
+ * does not pinch into shock cells: it turns outward round the lip of the bell
+ * and flies on in straight lines for good. So the plume is a fan. Everything
+ * is written in the two coordinates of such a flow: `u`, which streamline
+ * (0 on the axis, 1 the last one round the lip; constant along the way), and
+ * `s`, how far the fan has opened since the lip (1 there). Density falls as
+ * 1/s^2: a small hot root, a clear cone, and a thin veil that is soon only a
+ * tint in front of the stars. No second maximum, no clock.
  *
  * The mesh bounds the exhaust. Only its far faces are drawn, so each ray
  * contributes once, including when the camera orbits INTO the plume. `uSteps`
  * (WeaponBatches.MotorPlumes.setDetail) spends fewer samples on a phone; the
  * field is smooth enough that the picture stays the same.
  */
-/** Standing shock cells along the core: spacing (plume lengths) and where they have faded out. */
-export const SHOCK = { cell: 0.082, reach: 0.42 };
+/** Half-opening of the last streamline round the lip (tangent of ~31 degrees). */
+export const FAN = 0.6;
+/** Share of the fan's opening filled by the hot heart, the cone and the veil (1/e). */
+export const FAN_WIDTH = [0.14, 0.36, 0.72];
+/** Side-on fall of the three with the opening s: s^-FAN_FALL. */
+export const FAN_FALL = [0.92, 1.05, 1.0];
+/** Colours: white-hot at the lip, hydrogen rose, and a mauve veil. */
+export const FAN_HOT = [3.9, 3.5, 3.4], FAN_WARM = [2.4, 1.35, 1.5], FAN_CONE = [1.1, 0.50, 0.78], FAN_VEIL = [0.36, 0.20, 0.52];
+/** Shared by the volume and the far strip (WeaponShaders.js): light per layer on streamline u at opening s, side on. */
+export const FAN_GLSL = /* glsl */`
+  vec3 fanLayers(float u, float s) {
+    vec3 w = vec3(${FAN_WIDTH.map(x => (1 / (x * x)).toFixed(3)).join(', ')});
+    return exp(-w * (u * u) - log(max(s, 1.0)) * vec3(${FAN_FALL.map(x => x.toFixed(3)).join(', ')}));
+  }
+  vec3 fanColor(vec3 l, float s) {
+    vec3 hot = mix(vec3(${FAN_HOT.map(x => x.toFixed(3)).join(', ')}), vec3(${FAN_WARM.map(x => x.toFixed(3)).join(', ')}), smoothstep(1.0, 7.0, s));
+    return hot * l.x + vec3(${FAN_CONE.map(x => x.toFixed(3)).join(', ')}) * l.y + vec3(${FAN_VEIL.map(x => x.toFixed(3)).join(', ')}) * l.z;
+  }
+`;
 /** Samples along a ray at plumeDetail 0 / 1 / 2. */
 export const PLUME_STEPS = [7, 11, 16];
 export const plumeVertex = /* glsl */`
@@ -17,7 +44,6 @@ export const plumeVertex = /* glsl */`
   attribute vec3 aAxis;
   attribute vec3 aSize; // length, radius at bell, radius at tail
   attribute vec2 aLight;
-  uniform float uTime;
   varying vec3 vEye, vExit;
   varying vec4 vProfile;
   #include <common>
@@ -30,7 +56,7 @@ export const plumeVertex = /* glsl */`
     mat3 basis = mat3(side, cross(aAxis, side), aAxis);
     float r0 = aSize.y / aSize.x;
     float slope = (aSize.z - aSize.y) / aSize.x;
-    vProfile = vec4(r0, slope, aLight.x, 1.0 + 0.025*sin(uTime*6.0 + aLight.y*37.0));
+    vProfile = vec4(r0, slope, aLight.x, aLight.y * 6.28318);
     // The polygon circumscribes the analytic cone, including between vertices.
     vExit = vec3(position.xy * (r0 + position.z*slope), position.z);
     vEye = ((cameraPosition - aFrom) * basis) / aSize.x;
@@ -46,7 +72,7 @@ export const plumeFragment = /* glsl */`
   varying vec4 vProfile;
   #include <common>
   #include <logdepthbuf_pars_fragment>
-
+  ${FAN_GLSL}
   // Clip the segment from the back face toward the eye to the two end
   // planes. Dividing by the local radius maps the cone to a unit cylinder.
   // Intersect in that space and undo the perspective divide. This also
@@ -70,20 +96,17 @@ export const plumeFragment = /* glsl */`
 
   vec3 emission(vec3 p) {
     float x = clamp(p.z, 0.0, 1.0);
-    float spread = vProfile.y * x;
-    // Shock cells: the core necks down and flares up again a few times
-    // before the exhaust is too thin to hold a shape. They stand still.
-    float cell = cos(6.28318 * x / ${SHOCK.cell}) * (1.0 - smoothstep(0.05, ${SHOCK.reach}, x));
-    vec3 w = vProfile.x * vec3(0.92 + 0.26*cell, 1.0, 1.0) + spread * vec3(0.13, 0.40, 1.0);
-    vec3 rr = dot(p.xy,p.xy) / (w*w);
-    // Normalise each Gaussian by its width. Integrating across it keeps the
-    // side-on brightness of the white core, blue mist and violet skirt.
-    vec3 density = vec3(0.837, 0.91, 1.07) / w
-      * exp(-vec3(2.2, 2.6, 3.6)*rr - vec3(6.6, 5.0, 4.1)*x);
-    vec3 hot = mix(vec3(2.4,3.0,3.7), vec3(0.34,1.1,3.1), smoothstep(0.0,0.30,x));
-    vec3 light = hot*density.x*vProfile.w*(1.0 - 0.52*cell)
-      + vec3(0.16,0.42,1.25)*density.y + vec3(0.25,0.09,0.72)*density.z;
-    return light * (1.0 - smoothstep(0.40, 1.0, x)) * (1.0 - smoothstep(0.46, 1.0, rr.z));
+    float edge = vProfile.x + vProfile.y * x;     // the last streamline round the lip
+    float s = edge / vProfile.x, rho = length(p.xy);
+    float u = rho / edge;
+    // Streaks: the bell feeds the fan unevenly round its rim, and what leaves
+    // together stays together. Straight rays, standing still.
+    vec2 d = p.xy / max(rho, 1e-6);
+    float ray = sin(d.x * 9.0 + vProfile.w) * sin(d.y * 11.0 - 2.0 * vProfile.w);
+    // (each layer divided by its own width: the levels are side-on light)
+    vec3 l = fanLayers(u, s) / (edge * vec3(${FAN_WIDTH.map(x => x.toFixed(3)).join(', ')}) * 1.77245);
+    l.yz *= 1.0 + 0.55 * ray * smoothstep(0.12, 0.5, u);
+    return fanColor(l, s) * (1.0 - smoothstep(0.35, 1.0, x)) * (1.0 - smoothstep(0.8, 1.0, u));
   }
 
   void main() {
@@ -111,7 +134,7 @@ export const plumeFragment = /* glsl */`
       float weight = mix(1.0, 0.35*smoothstep(0.06, 0.75, toEye/eyeDist), inside);
       sum += emission(start + s*stepVec) * (1.0 + bias*(2.0*u-1.0)) * weight;
     }
-    // Compress the longer optical path when looking directly into the jet.
+    // Compress the longer optical path when looking directly into the fan.
     float gain = inversesqrt(1.0 + 9.0*ray.z*ray.z*ray.z*ray.z);
     gl_FragColor = vec4(sum * (vProfile.z * span * gain / uSteps), 1.0);
     #if defined(USE_LOGDEPTHBUF) && defined(USE_LOGDEPTHBUF_EXT)

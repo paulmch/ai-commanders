@@ -8,9 +8,11 @@
  * that is far brighter than the bloom threshold, a narrow coloured sheath and
  * black space right beside it. Big soft quads are avoided on purpose. They
  * read as cotton wool, and stacked transparent area is what a phone pays for.
- * The palette is one family from the coils to the exhaust: cyan-white where
- * it is hottest, blue, then violet as it thins out.
+ * The palette is one family from the coils to the thrusters: cyan-white where
+ * it is hottest, blue, then violet as it thins out. Torpedo motors are the
+ * exception, they burn hydrogen rose (MotorPlume.js).
  */
+import { FAN_GLSL } from './MotorPlume.js';
 
 /** Ribbon kinds (aStyle.z of WeaponRibbons). `aAge` means what the note says. */
 export const RIBBON = {
@@ -26,8 +28,7 @@ export const RIBBON = {
   ARC: 10,      // electrical bolt; age = 0 bridges two points, 1 free end
   SHEATH: 11,   // ionised channel shearing into filaments; age = 0..1
   FROST: 12,    // tumbling ice flake / cold spark; age = cooling 0..1
-  GAS: 13,      // cold-gas streamer; age = 0..1 through its life
-  TRAIL: 14     // thin exhaust trail of a unit pulling away; age = age at each end
+  GAS: 13       // cold-gas streamer; age = 0..1 through its life
 };
 
 /** Flash kinds (aStyle.z of WeaponFlashes). Rings and vapour add their age fraction. */
@@ -37,13 +38,16 @@ export const FLASH = {
   FLASH: 1, HIT: 2,
   GLINT: 3,       // hard little star; seed carries the tint (GLINT_TINT)
   COIL: 4,        // induction glow; seed fraction = charge (violet -> blue-white)
-  GLOW: 5,        // soft cold-blue glow (drive wash on plating)
+  GLOW: 5,        // soft glow: cold blue (drive wash on plating), or seed MOTOR_GLOW: a lit motor's bell from afar
   LENS: 6,        // point-defence emitter
   VAPOUR: 7       // cold gas: 7 fresh .. 7.98 gone
 };
 
 /** `seed` offsets of a GLINT: the side code of factionSeed, plus sunlight. */
 export const GLINT_TINT = { plasma: 0, alpha: 2, beta: 4, sun: 6 };
+
+/** `seed` of a GLOW that stands for a burning torpedo motor (above every side code). */
+export const MOTOR_GLOW = 8;
 
 /** Near-plane margin of the ribbon clip (ribbonVertex: zc = -RIBBON_NEAR_K * near). */
 export const RIBBON_NEAR_K = 1.02;
@@ -113,7 +117,7 @@ export const ribbonVertex = /* glsl */`
     // half-width) and are allowed a fatter one up close (3 .. 7.5 px).
     float floorPx = slug ? 1.1 + 0.35 * aAge.x : beam ? 1.6 : plume ? 1.2 : engage ? 0.75 : jet || shaped ? 1.3 : 1.0;
     float capPx = plume || shaped || jet ? 4096.0 : engage ? 2.2 : beam ? 6.0
-      : slug ? 3.0 + 1.5 * aAge.x : kind > 13.5 ? 7.0 : 3.0;
+      : slug ? 3.0 + 1.5 * aAge.x : 3.0;
     float width = max(pixel * floorPx, min(aStyle.x, pixel * capPx));
     // Thin effects retain a controlled subpixel contribution at fleet scale.
     float minCover = slug ? 0.5 : kind < 1.5 ? 0.07 : beam ? 0.5 : engage ? 1.0 : shaped || jet ? 0.1 : 0.3;
@@ -147,6 +151,7 @@ export const ribbonFragment = /* glsl */`
   #include <logdepthbuf_pars_fragment>
 
   float hash1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+  ${FAN_GLSL}
   // Value noise in one dimension: straight runs between random points for a
   // bolt, eased ones for gas.
   float jag(float x, float s) {
@@ -224,20 +229,13 @@ export const ribbonFragment = /* glsl */`
       color = (vec3(1.35,2.75,1.75) * thin * (0.72 + 0.85 * packet)
         + vec3(0.03,0.62,0.26) * skirt * (0.34 + 0.5 * packet)) * live;
     } else if (kind < 3.5) {
-      // Small torch, seen from too far for the volume. Each layer expands
-      // from the same aperture; the hot centre fades first.
-      float spread = (1.0 - vAge) * x;
-      float fan = vAge + spread;
-      float r = y / max(fan, 1.6/vPx);
-      float a = y / max(vAge + 0.17*spread, 1.1/vPx);
-      float b = y / max(vAge + 0.43*spread, 1.4/vPx);
-      float hot = exp(-2.2*a*a - 7.0*x);
-      float mist = exp(-2.6*b*b - 4.6*x);
-      float veil = exp(-3.6*r*r - 4.1*x);
-      hot *= 1.0 + 0.025*sin(uTime*6.0 + seed*37.0 - 2.0*x);
-      vec3 light = mix(vec3(2.4,2.9,3.5), vec3(0.34,1.1,3.0), smoothstep(0.0,0.27,x));
-      color = hot*light + mist*vec3(0.2,0.42,1.25) + veil*vec3(0.34,0.14,0.92)*0.6;
-      color *= (1.0 - smoothstep(0.40, 1.0, x)) * (1.0 - smoothstep(0.68, 1.0, r));
+      // Motor exhaust seen from too far for the volume: the same fan
+      // (render/MotorPlume.js), a strip across it. vAge = neck / tail width.
+      float fan = vAge + (1.0 - vAge) * x;
+      float u = y / max(fan, 1.6/vPx);
+      vec3 l = fanLayers(u, fan / max(vAge, 1e-3));
+      color = fanColor(l, fan / max(vAge, 1e-3));
+      color *= (1.0 - smoothstep(0.35, 1.0, x)) * (1.0 - smoothstep(0.8, 1.0, u));
     } else if (kind < 4.5) {
       color = mix(vec3(2.5,2.15,1.65),vec3(1.0,0.16,0.015),vAge)*core*ends;
     } else if (kind < 5.5) {
@@ -245,15 +243,13 @@ export const ribbonFragment = /* glsl */`
       color = vec3(0.08,0.55,0.5)*halo*dash;
     } else if (kind < 7.5) {
       // Plasma thruster pulse. It snaps out of the nozzle to full length
-      // (age 0..1), stands there as a lance with two or three knots inside
-      // a thin violet cone, then lets go of the nozzle and collapses
+      // (age 0..1), stands there as a smooth lance inside a thin violet cone, then lets go of the nozzle and collapses
       // outward (age 1..2). Never a puff: nothing here drifts.
       float reach = min(vAge, 1.0), gone = clamp(vAge - 1.0, 0.0, 1.0);
       float front = 1.0 - smoothstep(0.72*reach, reach + 0.001, x);
       float root = gone > 0.0 ? smoothstep(gone*0.85 - 0.12, gone*0.85, x) * (1.0 - gone) : 1.0;
-      float knots = 1.0 + 0.75*cos(x*34.0)*exp(-x*3.4);
       float lw = max(0.075 + 0.05*x - 0.05*gone, 1.0/vPx);
-      float lance = exp(-y*y/(lw*lw)) * exp(-x*2.6) * knots;
+      float lance = exp(-y*y/(lw*lw)) * exp(-x*2.6) * (1.0 + 0.4*exp(-x*9.0));
       float sw = max(0.17 + 0.2*x, 1.3/vPx);
       float sheath = exp(-y*y/(sw*sw)) * exp(-x*2.9);
       float cone = 0.16 + 0.8*x, r = y / cone, rim = (r - 0.84) * 6.0;
@@ -329,14 +325,6 @@ export const ribbonFragment = /* glsl */`
       float body = exp(-r*r*2.6) * (1.0 - smoothstep(0.7, 1.0, r));
       float along = exp(-x*2.6) * (1.0 - smoothstep(0.55, 1.0, x)) * smoothstep(f*0.9 - 0.25, f*0.9, x);
       color = vec3(0.62,0.74,0.92) * body * streak * along * (1.0 - f);
-    } else {
-      // Thin trail of a unit pulling away: spent plasma, violet as it cools
-      float cooling = max(0.0, 1.0 - vAge);
-      cooling *= cooling;
-      float braid = 0.72 + 0.28*sin(vAge*41.0 + seed*70.0);
-      // (hidden in the plume's own light at first, clear of it later)
-      color = (mix(vec3(0.22,0.12,0.9), vec3(0.4,0.8,2.1), cooling)*core*0.5
-        + vec3(0.2,0.16,0.9)*exp(-y*y*3.4)*(1.0 - smoothstep(0.8, 1.0, y))*0.42) * cooling * braid * smoothstep(0.02, 0.22, vAge);
     }
     gl_FragColor = vec4(color * vStyle.y * vCover, 1.0);
   }
@@ -450,9 +438,10 @@ export const flashFragment = /* glsl */`
       col = vec3(3.0,3.9,3.2)*exp(-r*r*95.0) + (vec3(0.5,2.3,1.0)*cross4*0.75
         + vec3(0.04,0.7,0.26)*exp(-r*r*13.0)*0.4) * edge;
     } else if (kind > 4.5) {
-      // Soft cold-blue glow (exhaust wash piling up on plating)
-      col = vec3(1.9,2.1,2.5)*exp(-r*r*10.0)
-        + vec3(0.3,0.55,1.1)*exp(-r*r*3.2)*(1.0-smoothstep(0.55,1.0,r))*0.75;
+      // Soft glow: exhaust wash piling up on plating, or a motor's bell
+      float hot = step(7.5, vStyle.w);
+      col = mix(vec3(1.9,2.1,2.5), vec3(2.5,2.1,2.0), hot)*exp(-r*r*10.0)
+        + mix(vec3(0.3,0.55,1.1), vec3(1.0,0.36,0.62), hot)*exp(-r*r*3.2)*(1.0-smoothstep(0.55,1.0,r))*0.75;
     } else if (kind > 3.5) {
       // Induction field round a charging coil: violet, blue, then blue-white
       float c = fract(vStyle.w);
