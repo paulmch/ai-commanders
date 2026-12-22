@@ -1,19 +1,22 @@
 import * as THREE from 'three';
 
+/** Longest gap (kit units) between contact points along an edge. */
+const CONTACT_STEP = 0.05;
+
 // The same hull can receive a volley in one frame. Share the unduplicated
 // contact points of the rendered penetrator, thrusters and bell across rounds.
 function torpedoSkin(bodies) {
   if (bodies.contactSkin) return bodies.contactSkin;
   const seen = new Set(), cells = new Map();
   let radius = 0, half = 0;
+  const p = new THREE.Vector3(), q = new THREE.Vector3();
   for (const [mesh, dz] of [[bodies.geometry, 0], [bodies.bellGeometry, bodies.pivot.z]]) {
     const pos = mesh.getAttribute('position');
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i) + dz;
+    const add = (x, y, z) => {
       // The non-indexed triangles repeat each vertex. Pack three coordinates
       // rounded to 0.0001 kit units into an exact integer for deduplication.
       const key = (Math.round(x * 1e4) * 1e4 + Math.round(y * 1e4)) * 1e5 + Math.round(z * 1e4);
-      if (seen.has(key)) continue;
+      if (seen.has(key)) return;
       seen.add(key);
       // Partition the casing into short axial slices and quadrants. A
       // triangle landing near the seeker can skip the whole aft section.
@@ -22,6 +25,17 @@ function torpedoSkin(bodies) {
       cells.get(bin).push(x, y, z);
       radius = Math.max(radius, Math.hypot(x, y));
       half = Math.max(half, Math.abs(z));
+    };
+    // The tank walls are single long quads: points along their edges stand
+    // in for the vertices they do not have, or a strut would pass between.
+    for (let i = 0; i < pos.count; i++) {
+      p.fromBufferAttribute(pos, i);
+      q.fromBufferAttribute(pos, i % 3 === 2 ? i - 2 : i + 1);
+      const steps = Math.ceil(p.distanceTo(q) / CONTACT_STEP);
+      for (let s = 0; s < steps; s++) {
+        const f = s / steps;
+        add(p.x + (q.x - p.x) * f, p.y + (q.y - p.y) * f, p.z + (q.z - p.z) * f + dz);
+      }
     }
   }
   const groups = [];
