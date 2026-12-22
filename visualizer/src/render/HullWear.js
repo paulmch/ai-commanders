@@ -203,8 +203,9 @@ const WEAR_FRAGMENT_MAIN = /* glsl */`
   vec4 streak = texture2D(uWearNoise, wq * vec2(0.62, 5.4) + uSeed * 0.7);
   vec4 shard = texture2D(uShard, wq * 2.3 + uSeed * 1.9);
   float plate = dot(texture2D(uPlates, vPlateUv).rgb, vConduct.yzw);
-  float seam = 1.0 - smoothstep(0.10, 0.33, plate);
-  float id = clamp((plate - 0.36) * 1.5625, 0.0, 1.0);
+  float seam = 1.0 - smoothstep(0.06, 0.26, plate);
+  // a joint belongs to no plate: neutral, or the seams would strip first everywhere
+  float id = mix(0.5, clamp((plate - 0.36) * 1.5625, 0.0, 1.0), smoothstep(0.20, 0.45, plate));
 
   // Patch field: the plating goes where the field falls under the loss.
   // Whole plates lean one way, cells give the edge its corners.
@@ -229,7 +230,7 @@ const WEAR_FRAGMENT_MAIN = /* glsl */`
   bare *= 1.0 - 0.45 * smoothstep(0.48, 0.70, streak.b);
   bare += vec3(0.17, 0.165, 0.16) * smoothstep(0.62, 0.74, shard.a) * smoothstep(0.42, 0.62, n1.r);
   bare = mix(bare, vec3(0.265, 0.285, 0.33), chip * 0.75);
-  bare *= 1.0 - 0.72 * seam;
+  bare *= 1.0 - 0.55 * seam;
   vec3 temper = mix(vec3(0.060, 0.062, 0.070), vec3(0.046, 0.057, 0.105), smoothstep(0.3, 0.7, n2.r));
   vec3 sootC = vec3(0.0140, 0.0155, 0.0195);
   wearStrip = strip;

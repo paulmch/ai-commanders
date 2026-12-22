@@ -153,6 +153,10 @@ test('plates are labelled from the drawn joints, across the tile border', () => 
   assert.equal(f[2], f[30 + 9 * n], 'the plate wraps');
   assert.notEqual(f[2], f[12]);
   for (const v of f) assert.ok(v === 0 || (v >= 0.36 && v <= 1));
+  // a row of rivets beside a seam is not part of it
+  const g = labelPlates((x, y) => (x === 8 || (x === 9 && y % 6 === 0) || (x === 20 && y === 5) ? 1 : 0), n);
+  for (let y = 0; y < n; y++) { assert.equal(g[y * n + 8], 0); assert.ok(g[y * n + 9] > 0.3); }
+  assert.ok(g[5 * n + 20] > 0.3);
   assert.ok(plateField(null).image.data[0] > 0, 'without maps: one neutral plate');
   const a = shardPixels(48, 3);
   assert.deepEqual(a, shardPixels(48, 3));

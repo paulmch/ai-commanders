@@ -156,31 +156,55 @@ export function shardTexture() {
 const FIELD = 256;
 /** A surface that leans more than this belongs to a joint (HullPlates bevels: 0.15 up). */
 const JOINT = 0.1;
+const RUN = 12;
 
 /**
  * Label the plates of one tile. `slope(x, y)` is how far the drawn normal
  * leans at a texel; joints lean, plate does not. Every connected flat area
  * gets one value in 0.36..1, joints are 0. Tileable: labels wrap.
+ * Fasteners lean too, and a row of them beside a seam would give it teeth:
+ * only a straight run of RUN texels is a joint, the rest joins the plate.
  */
 export function labelPlates(slope, n, seed = 7) {
-  const out = new Float32Array(n * n);
-  const seen = new Uint8Array(n * n);
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (slope(x, y) > JOINT) seen[y * n + x] = 2;
+  const out = new Float32Array(n * n), lean = new Uint8Array(n * n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (slope(x, y) > JOINT) lean[y * n + x] = 1;
+  const near = (k, j) => {
+    const x = k % n, y = (k / n) | 0;
+    return j === 0 ? y * n + (x + 1) % n : j === 1 ? y * n + (x + n - 1) % n : j === 2 ? ((y + 1) % n) * n + x : ((y + n - 1) % n) * n + x;
+  };
   const rnd = mulberry32(seed);
   const stack = [];
   for (let i = 0; i < n * n; i++) {
-    if (seen[i]) continue;
-    const v = 0.36 + 0.64 * rnd();
+    if (lean[i] || out[i]) continue;
+    const v = Math.fround(0.36 + 0.64 * rnd());
     stack.push(i);
-    seen[i] = 1;
+    out[i] = v;
     while (stack.length) {
       const k = stack.pop();
-      out[k] = v;
-      const x = k % n, y = (k / n) | 0;
-      for (const j of [y * n + (x + 1) % n, y * n + (x + n - 1) % n, ((y + 1) % n) * n + x, ((y + n - 1) % n) * n + x]) {
-        if (!seen[j]) { seen[j] = 1; stack.push(j); }
+      for (let j = 0; j < 4; j++) {
+        const o = near(k, j);
+        if (!lean[o] && !out[o]) { out[o] = v; stack.push(o); }
       }
     }
+  }
+  // the long straight runs, across the tile's edge as well
+  const joint = new Uint8Array(n * n);
+  for (let line = 0; line < n; line++) for (const [first, step] of [[line * n, 1], [line, n]]) {
+    for (let from = 0, i = 0; i <= 2 * n; i++) {
+      if (i < 2 * n && lean[first + (i % n) * step]) continue;
+      if (i - from >= RUN) for (let k = from; k < i; k++) joint[first + (k % n) * step] = 1;
+      from = i + 1;
+    }
+  }
+  // and what leans without being one takes the value of the plate it sits on
+  let todo = [];
+  for (let i = 0; i < n * n; i++) if (lean[i] && !joint[i]) todo.push(i);
+  while (todo.length) {
+    const found = [];
+    for (const i of todo) for (let j = 0; j < 4; j++) if (out[near(i, j)]) { found.push(i, out[near(i, j)]); break; }
+    if (!found.length) break;                // (closed in by joints: stays 0)
+    for (let k = 0; k < found.length; k += 2) out[found[k]] = found[k + 1];
+    todo = todo.filter(i => !out[i]);
   }
   return out;
 }
@@ -197,9 +221,10 @@ export function plateLean(tex, n) {
   const kx = w / n, ky = h / n, out = new Float32Array(n * n);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const o = (y * w + x) * 4, k = ((y / ky) | 0) * n + ((x / kx) | 0);
-    const lean = Math.hypot(data[o] - 128, data[o + 1] - 128) / 127;
+    const a = data[o] - 128, b = data[o + 1] - 128, lean = a * a + b * b;
     if (lean > out[k]) out[k] = lean;
   }
+  for (let k = 0; k < out.length; k++) out[k] = Math.sqrt(out[k]) / 127;
   return out;
 }
 
