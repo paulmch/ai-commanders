@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { uploadPrefix } from './DynamicBuffer.js';
-import { getPuffTexture, getGlowTexture, getNoiseTexture } from './Textures.js';
+import { getGlowTexture } from './Textures.js';
 import { RCS_S, fitScale } from './Hulls.js';
+import { PLUME_RAY_GLSL } from './PlumeProfile.js';
+import { Ribbon } from './Trails.js';
 import { hullBasis, validUp } from '../HullFrame.js';
 
 /**
@@ -31,9 +33,15 @@ import { hullBasis, validUp } from '../HullFrame.js';
  * The recorded dorsal axis supplies roll independently of nose movement.
  * The longitudinal jets settle the ship at ignition and cutoff.
  *
+ * What fires is a small magnetic plasma thruster, the little sibling of the
+ * main torch: a hard cyan-white emitter glint in the nozzle, a slim
+ * blue-violet lance with two standing shock nodes, a thin ionised cone
+ * around it that snaps open within a frame and collapses with the valve, and
+ * a shimmer of ions that is gone in a quarter of a second. No gas, no smoke.
+ *
  * Everything visible at battle time t is a pure function of the recording
- * around t (pulse timing is hashed from battle-time cells, puffs are
- * re-derived from their emission slot), so scrubbing and seeking are
+ * around t (pulse timing is hashed from battle-time cells, the shimmer is
+ * re-derived from its emission slot), so scrubbing and seeking are
  * deterministic and nothing replays from a stale spawn time.
  *
  * Body frame (matches Object3D.lookAt with world +Y up): +Z nose, +X right,
@@ -103,42 +111,33 @@ export const RCS_TIMING = {
   kick: 0.4,          // full-strength pulse that opens a vectored turn / its braking
   rollPulse: 0.34,    // leave a visible gap even on a long, steady roll
   tvGain: 0.3,        // steady RCS level while the torch does the turning
-  puffSlot: 1 / 30,   // puff emission grid
-  puffLife: 0.6
+  ionSlot: 1 / 30,    // ion shimmer emission grid
+  ionLife: 0.26
 };
 
 /**
- * Exhaust-puff scale for a jet of length jetLen: sub-linear in hull size,
- * so a dreadnought's jets still vent small directional puffs instead of
- * the cotton-wool clouds a linear scale gave (~0.6 = a corvette jet).
+ * Jet size in thruster-block units (block = RCS_S * fitScale(L), about the
+ * same physical size on every hull). `len` is the run every nozzle needs
+ * clear of the hull (jetClearance); the lance reaches further where it can,
+ * JET_REACH of the hull's length, so a pair firing on a dreadnought still
+ * shows which way she turns when the whole ship is in the frame. `lance`,
+ * `mouth` and `cone` are radii: of the lance, of the ionised cone at the
+ * nozzle (about the bell mouth, 0.13 block) and of the cone at its widest.
  */
-export const PUFF_BASE = 0.6;
-export function puffScale(jetLen) {
-  return jetLen > 0 ? PUFF_BASE * Math.sqrt(jetLen / PUFF_BASE) : PUFF_BASE;
-}
-
-/**
- * Jet plume size in thruster-block units (block = RCS_S * fitScale(L), the
- * same physical size on every hull): plume length at full intensity, the
- * radius parameter of the sheath and core cones (the cone root is JET_ROOT
- * of it, so the sheath leaves the nozzle at about the bell mouth, 0.13
- * block) and the nozzle flash sprite.
- */
-export const JET_BLOCKS = { len: 4.5, sheath: 0.5, core: 0.24, flash: 2.2 };
-/** Plume radius at the nozzle, as a share of the cone's radius parameter. */
-export const JET_ROOT = 0.3;
+export const JET_BLOCKS = { len: 4.5, lance: 0.06, mouth: 0.13, cone: 0.62, flash: 2.6 };
+export const JET_REACH = 0.12;
 
 /** Jet dimensions (scene units) for a hull of length L. */
 export function jetDims(L) {
   const s = RCS_S * fitScale(L);
-  const len = JET_BLOCKS.len * s;
   return {
     block: s,
-    len,
-    sheath: JET_BLOCKS.sheath * s,
-    core: JET_BLOCKS.core * s,
-    flash: JET_BLOCKS.flash * s,
-    puff: puffScale(len)
+    len: JET_BLOCKS.len * s,
+    reach: Math.max(1.3 * JET_BLOCKS.len * s, JET_REACH * L),
+    lance: JET_BLOCKS.lance * s,
+    mouth: JET_BLOCKS.mouth * s,
+    cone: JET_BLOCKS.cone * s,
+    flash: JET_BLOCKS.flash * s
   };
 }
 
@@ -1115,87 +1114,111 @@ const ADDITIVE = {
   blendEquation: THREE.AddEquation
 };
 
-/** Jet plume profile along +Z: narrow at the nozzle, flaring, soft tip. */
+/** Unit bounding cone of one jet, capped, z 0 (nozzle) .. 1; the vertex shader shapes it. */
 function jetGeometry() {
-  const pts = [];
-  const along = 9;
-  for (let i = 0; i <= along; i++) {
-    const t = i / along;
-    // Let the gas spread into the puff trail. Opacity, not a closed
-    // geometric tip, ends the plume.
-    const flare = JET_ROOT + (1 - JET_ROOT) * smooth(0, 0.85, t);
-    pts.push(new THREE.Vector2(flare, t));
-  }
-  const g = new THREE.LatheGeometry(pts, 12);
-  g.rotateX(Math.PI / 2);   // nozzle at z=0, tip at z=+1
+  const g = new THREE.CylinderGeometry(1, 1, 1, 8, 1, false);
+  g.rotateX(Math.PI / 2);
+  g.translate(0, 0, 0.5);
+  g.deleteAttribute('normal');
+  g.deleteAttribute('uv');
   return g;
 }
 
+// The instance frame is one thruster block across and the jet's reach long.
+// Shading happens in blocks, with the plume axis down -Z like the torch's,
+// so both share the chord and depth code (PlumeProfile.PLUME_RAY_GLSL).
 const jetVertex = /* glsl */`
-  attribute vec4 aJet;          // intensity, layer (0 core / 1 sheath), seed, spread
-  varying vec2 vUv;
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-  varying vec3 vAxis;
-  varying vec3 vJet;
+  attribute vec4 aJet;          // intensity, spread of the cone, seed, opening 0..1
+  uniform float uPixelWorld;
+  varying vec3 vPos;
+  varying vec3 vCam;
+  varying vec4 vCone;           // bounding radius at the nozzle, slope, length (blocks); camera inside
+  varying vec4 vJet;
+  varying float vBlock;         // scene units per block
   #include <common>
   #include <logdepthbuf_pars_vertex>
   void main() {
-    vUv = uv;
-    mat4 m = modelViewMatrix * instanceMatrix;
-    // Same mouth size on all five valves. Jets parallel to the plating
-    // stay narrow enough to clear the hull even at full pressure.
-    vec3 p = position;
-    p.xy *= mix(1.0, aJet.w, smoothstep(0.0, 0.5, uv.y));
-    vec4 mv = m * vec4(p, 1.0);
-    // Each plume's axes are orthogonal with different lengths. Divide
-    // the columns by their squared lengths for the normal transform.
-    mat3 nm = mat3(m);
-    nm[0] /= max(dot(nm[0], nm[0]), 1e-20);
-    nm[1] /= max(dot(nm[1], nm[1]), 1e-20);
-    nm[2] /= max(dot(nm[2], nm[2]), 1e-20);
-    vNormal = normalize(nm * normal);
-    vViewDir = normalize(mv.xyz);
-    vAxis = normalize(m[2].xyz);
-    vJet = aJet.xyz;
-    gl_Position = projectionMatrix * mv;
+    vec3 X = instanceMatrix[0].xyz, Y = instanceMatrix[1].xyz, Z = instanceMatrix[2].xyz;
+    float b = max(length(X), 1e-9), L = max(length(Z), 1e-9), len = L / b;
+    vec3 d = cameraPosition - modelMatrix[3].xyz - instanceMatrix[3].xyz;
+    vCam = vec3(dot(d, X) / (b * b), dot(d, Y) / (b * b), -dot(d, Z) / (L * b));
+    float px = 2.0 * uPixelWorld;
+    float R0 = ${(JET_BLOCKS.mouth * 1.25).toFixed(4)} + px * length(vCam);
+    float TB = ${(JET_BLOCKS.cone * 1.45).toFixed(4)} * aJet.y / len + px;
+    float s = position.z * len;
+    vec2 q = position.xy * (1.09 * (R0 + TB * s));     // the octagon circumscribes the cone
+    vPos = vec3(q, -s);
+    vJet = aJet;
+    vBlock = b;
+    float sc = -vCam.z;
+    float inside = (sc > -0.3 && sc < len + 0.3 && length(vCam.xy) < 1.09 * (R0 + TB * clamp(sc, 0.0, len)) + 0.3) ? 1.0 : 0.0;
+    vCone = vec4(R0, TB, len, inside);
+    gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(q, position.z, 1.0);
     #include <logdepthbuf_vertex>
   }
 `;
 
 const jetFragment = /* glsl */`
-  uniform sampler2D uNoise;
-  uniform float uTime;
+  uniform float uTime;          // battle time
+  uniform float uPixelWorld;
   uniform vec3 uCore;
-  uniform vec3 uSheath;
-  uniform vec3 uEdge;
-  varying vec2 vUv;
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-  varying vec3 vAxis;
-  varying vec3 vJet;
+  uniform vec3 uLance;
+  uniform vec3 uIon;
+  varying vec3 vPos;
+  varying vec3 vCam;
+  varying vec4 vCone;
+  varying vec4 vJet;
+  varying float vBlock;
+  #include <common>
   #include <logdepthbuf_pars_fragment>
+  ${PLUME_RAY_GLSL}
   void main() {
+    if (gl_FrontFacing == (vCone.w > 0.5)) discard;
     #include <logdepthbuf_fragment>
-    float t = vUv.y;
-    bool sheath = vJet.y > 0.5;
-    float n1 = texture2D(uNoise, vec2(vUv.x * 2.0 + vJet.z, t * 1.4 - uTime * 0.8)).r;
-    float turb = 0.55 + 0.9 * n1;
-    float axial = exp(-t * (sheath ? 2.2 : 3.4)) * (1.0 - smoothstep(0.38, 0.82 + n1 * 0.18, t)) * smoothstep(0.0, 0.04, t);
-    float ndv = abs(dot(normalize(vNormal), normalize(vViewDir)));
-    float thick = pow(ndv, sheath ? 1.2 : 2.2);
-    float endOn = abs(dot(normalize(vViewDir), vAxis));
-    thick *= mix(0.1, 1.0, sqrt(max(0.0, 1.0 - endOn * endOn)));
-    float a = axial * turb * thick * vJet.x;
-    vec3 col = sheath ? mix(uEdge, uSheath, clamp(axial * 1.3, 0.0, 1.0))
-                      : mix(uSheath, uCore, clamp(axial * 1.6, 0.0, 1.0));
-    gl_FragColor = vec4(col * a * (sheath ? 0.8 : 3.4), 1.0);
+    vec3 toFrag = vPos - vCam;
+    float reach = max(length(toFrag), 1e-9);
+    vec3 rd = toFrag / reach;
+    float t0, t1;
+    plumeChord(vCam, rd, vCone.x, vCone.y, vCone.z, t0, t1);
+    plumeDepth(t0, reach);
+    float dd = max(dot(rd.xy, rd.xy), 1e-6);
+    float sinT = sqrt(dd);
+    float tm = clamp(-dot(vCam.xy, rd.xy) / dd, t0, t1);
+    vec3 q = vCam + rd * tm;
+    float s = max(-q.z, 0.0), z = s / vCone.z, r = length(q.xy);
+    float px = uPixelWorld * tm;
+    // toward an end-on view the ray runs along the jet: a little deeper, never a wash
+    float gain = min(1.0 / sinT, 2.2);
+    float tip = 1.0 - smoothstep(0.55, 1.0, z);
+
+    // The lance: a slim confined beam. The packets running down it are the
+    // emitter's own pulsing, on battle time.
+    float w = max(${JET_BLOCKS.lance.toFixed(4)} * (1.0 + 0.6 * z), 0.75 * px);
+    float beat = 0.86 + 0.14 * cos(6.28318 * (z * 9.0 - uTime * 13.0 + vJet.z));
+    float lance = exp(-r * r / (w * w)) * exp(-2.4 * z) * tip * beat;
+    // two standing shock nodes: hard upstream edge, decaying wake
+    float c1 = z - 0.17, c2 = z - 0.37;
+    float n1 = smoothstep(-0.018, 0.0, c1) * exp(-30.0 * max(c1, 0.0));
+    float n2 = smoothstep(-0.018, 0.0, c2) * exp(-26.0 * max(c2, 0.0));
+    // each a lozenge: widest at the shock, drawn to a point behind it
+    float wn = max(${(JET_BLOCKS.lance * 2.2).toFixed(4)} * sqrt(clamp(n1 + n2, 0.0, 1.0)), 0.9 * px);
+    float node = exp(-r * r / (wn * wn)) * (n1 + 0.65 * n2);
+    // the ionised cone: a thin shell, so its edge is brighter than its face
+    float open = ${JET_BLOCKS.cone.toFixed(4)} * vJet.y * vJet.w;
+    float rc = ${JET_BLOCKS.mouth.toFixed(4)} + open * z * (2.0 - z);
+    float e = (r - rc) / (0.035 + 0.12 * rc + 0.7 * px);
+    float ion = (exp(-e * e) + 0.3 * exp(-1.5 * r * r / (rc * rc))) * exp(-4.2 * z) * tip;
+
+    vec3 col = mix(uLance, uCore, exp(-9.0 * z)) * (2.4 * lance)
+      + uCore * (2.2 * node) + uIon * (0.5 * ion);
+    gl_FragColor = vec4(col * (vJet.x * gain * smoothstep(0.0, 0.12, s + 0.06)), 1.0);
   }
 `;
 
-const puffVertex = /* glsl */`
-  attribute vec4 aPos;          // xyz offset from the mesh origin, w size (<0: nozzle glow)
+const ionVertex = /* glsl */`
+  attribute vec4 aPos;          // xyz offset from the mesh origin, w size (<0: emitter glint)
   attribute vec4 aCol;          // rgb premultiplied, w rotation
+  uniform float uPixelWorld;
   varying vec2 vUv;
   varying vec3 vCol;
   varying float vKind;
@@ -1204,6 +1227,8 @@ const puffVertex = /* glsl */`
   void main() {
     vec4 mv = modelViewMatrix * vec4(aPos.xyz, 1.0);
     float s = abs(aPos.w);
+    // a glint is never lost between pixels: the pair that fires stays readable
+    if (aPos.w < 0.0) s = max(s, 7.0 * uPixelWorld * length(mv.xyz));
     float c = cos(aCol.w), sn = sin(aCol.w);
     mv.xy += vec2(c * position.x - sn * position.y, sn * position.x + c * position.y) * s;
     gl_Position = projectionMatrix * mv;
@@ -1214,8 +1239,7 @@ const puffVertex = /* glsl */`
   }
 `;
 
-const puffFragment = /* glsl */`
-  uniform sampler2D uPuff;
+const ionFragment = /* glsl */`
   uniform sampler2D uGlow;
   varying vec2 vUv;
   varying vec3 vCol;
@@ -1223,20 +1247,34 @@ const puffFragment = /* glsl */`
   #include <logdepthbuf_pars_fragment>
   void main() {
     #include <logdepthbuf_fragment>
-    float a = vKind > 0.5 ? texture2D(uGlow, vUv).a : texture2D(uPuff, vUv).a;
+    float a;
+    if (vKind > 0.5) {
+      // hard emitter point with a small cross, like light off a machined edge
+      vec2 p = abs(vUv * 2.0 - 1.0);
+      float r2 = dot(p, p);
+      float fade = max(1.0 - r2, 0.0);
+      a = 2.4 * exp(-70.0 * r2) + 0.22 * exp(-9.0 * r2)
+        + 0.55 * (exp(-46.0 * p.y - 4.5 * p.x) + 0.6 * exp(-46.0 * p.x - 6.5 * p.y));
+      a *= fade * fade;
+    } else a = texture2D(uGlow, vUv).a;
     gl_FragColor = vec4(vCol * a, 1.0);
   }
 `;
 
-const MAX_JETS = 512;      // cone instances (2 per firing jet)
-const MAX_PUFFS = 4096;    // puffs + nozzle glows
+const MAX_JETS = 256;      // one instance per firing jet
+const MAX_IONS = 2048;     // ion shimmer + emitter glints
 const _zAxis = new THREE.Vector3(0, 0, 1);
+
+/** The emitter's own fast stepping, 1 at rest: three hard levels on a 40 Hz grid of battle time. */
+export function emitterStep(t, seed, k) {
+  return 1 - 0.13 * Math.floor(3 * hash01(seed, Math.floor(t * 40), k));
+}
 
 /**
  * Per-jet frames: hull-local nozzle exit `pos`, outward axis `dir`, the
  * rotation `q` taking the plume's +Z onto it and a lateral basis u, v.
- * A plume instance is compose(pos, q, (r, r, len)) in hull space, so it
- * starts on the nozzle mouth and streams out along the mount's axis.
+ * A jet instance is compose(pos, q, (block, block, len)) in hull space, so
+ * it starts on the nozzle mouth and streams out along the mount's axis.
  */
 export function jetFrames(mounts) {
   return mounts.map(m => {
@@ -1249,21 +1287,22 @@ export function jetFrames(mounts) {
   });
 }
 
-/**
- * Hull-space plume instance of one jet (layer 0 core, 1 sheath) at
- * effective intensity Ie: length and radius from the block-sized dims.
- */
-export function jetInstanceMatrix(frame, dims, layer, Ie, out, _s = new THREE.Vector3()) {
-  const len = dims.len * (layer ? 1.0 : 0.75) * (0.55 + 0.45 * Ie);
-  const rad = layer ? dims.sheath : dims.core;
-  return out.compose(frame.pos, frame.q, _s.set(rad, rad, len));
+/** Hull-space instance of one jet `len` long: a block across, its origin on the nozzle mouth. */
+export function jetInstanceMatrix(frame, dims, len, out, _s = new THREE.Vector3()) {
+  return out.compose(frame.pos, frame.q, _s.set(dims.block, dims.block, len));
+}
+
+/** Drawn length of a jet at level I (0..1) with `run` clear ahead of the nozzle: it retracts as the valve closes. */
+export function jetLength(dims, I, run = Infinity) {
+  return Math.min(dims.reach, 0.94 * run) * (0.3 + 0.7 * Math.sqrt(Math.max(0, Math.min(1, I))));
 }
 
 /**
- * Scene-side RCS renderer. One instanced cone mesh for every jet in the
- * battle and one instanced billboard mesh for puffs and nozzle flashes,
- * both positioned relative to the camera so float32 stays precise at
- * battle distances. No lights.
+ * Scene-side RCS renderer. One instanced draw for every jet in the battle
+ * (a small bounding cone each, shaded analytically) and one instanced
+ * billboard draw for the ion shimmer and the emitter glints, both
+ * positioned relative to the camera so float32 stays precise at battle
+ * distances. No lights.
  */
 export class RcsSystem {
   constructor(ctx) {
@@ -1274,19 +1313,18 @@ export class RcsSystem {
 
     const jetMat = new THREE.ShaderMaterial({
       uniforms: {
-        uNoise: { value: getNoiseTexture() },
         uTime: { value: 0 },
-        uCore: { value: new THREE.Color(1.0, 0.98, 1.0) },
-        uSheath: { value: new THREE.Color(0.55, 0.75, 1.0) },
-        uEdge: { value: new THREE.Color(0.25, 0.4, 0.95) }
+        uPixelWorld: Ribbon.pixelWorld,
+        uCore: { value: new THREE.Color(0.72, 0.95, 1.0) },
+        uLance: { value: new THREE.Color(0.20, 0.36, 1.0) },
+        uIon: { value: new THREE.Color(0.34, 0.22, 1.0) }
       },
       vertexShader: jetVertex,
       fragmentShader: jetFragment,
       side: THREE.DoubleSide,
       ...ADDITIVE
     });
-    // Both layers add light. Drawing the two faces together gives the
-    // same sum and avoids a second pass for every valve.
+    // One pass for both faces: the shader keeps exactly one of them
     jetMat.forceSinglePass = true;
     const jetGeom = jetGeometry();
     this.jetAttr = new THREE.InstancedBufferAttribute(new Float32Array(MAX_JETS * 4), 4);
@@ -1304,31 +1342,31 @@ export class RcsSystem {
     pg.index = base.index;
     pg.setAttribute('position', base.attributes.position);
     pg.setAttribute('uv', base.attributes.uv);
-    this.puffPos = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PUFFS * 4), 4);
-    this.puffCol = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PUFFS * 4), 4);
-    this.puffPos.setUsage(THREE.DynamicDrawUsage);
-    this.puffCol.setUsage(THREE.DynamicDrawUsage);
-    pg.setAttribute('aPos', this.puffPos);
-    pg.setAttribute('aCol', this.puffCol);
+    this.ionPos = new THREE.InstancedBufferAttribute(new Float32Array(MAX_IONS * 4), 4);
+    this.ionCol = new THREE.InstancedBufferAttribute(new Float32Array(MAX_IONS * 4), 4);
+    this.ionPos.setUsage(THREE.DynamicDrawUsage);
+    this.ionCol.setUsage(THREE.DynamicDrawUsage);
+    pg.setAttribute('aPos', this.ionPos);
+    pg.setAttribute('aCol', this.ionCol);
     pg.instanceCount = 0;
-    const puffMat = new THREE.ShaderMaterial({
+    const ionMat = new THREE.ShaderMaterial({
       uniforms: {
-        uPuff: { value: getPuffTexture(1) },
-        uGlow: { value: getGlowTexture() }
+        uGlow: { value: getGlowTexture() },
+        uPixelWorld: Ribbon.pixelWorld
       },
-      vertexShader: puffVertex,
-      fragmentShader: puffFragment,
+      vertexShader: ionVertex,
+      fragmentShader: ionFragment,
       side: THREE.FrontSide,
       ...ADDITIVE
     });
-    this.puffs = new THREE.Mesh(pg, puffMat);
-    this.puffs.frustumCulled = false;
-    this.puffs.renderOrder = 26;
-    this.puffs.name = 'rcsPuffs';
+    this.ions = new THREE.Mesh(pg, ionMat);
+    this.ions.frustumCulled = false;
+    this.ions.renderOrder = 26;
+    this.ions.name = 'rcsIons';
 
     // Visible at construction so SceneManager.warmUp compiles both programs
     ctx.scene.add(this.jets);
-    ctx.scene.add(this.puffs);
+    ctx.scene.add(this.ions);
 
     this._origin = new THREE.Vector3();
     this._m = new THREE.Matrix4();
@@ -1416,9 +1454,13 @@ export class RcsSystem {
     // plume would run into the hull's own fittings never fire
     const dims = jetDims(ship.userData.size?.length || 8);
     const roles = jetRoles(mounts, jetClearance(mounts, ship.userData.parts, dims.len), dims.len);
+    // how far the longer lance may reach is its own question: the answer
+    // must never change which nozzles the planner has to fire with
+    const run = jetClearance(mounts, ship.userData.parts, dims.reach);
     p = new RcsPlanner({ shipId, shipType: ship.userData.shipType, mounts, roles, source: this.sources.get(shipId) });
     p.group = ship;
     p.dims = dims;
+    p.run = run;
     p.jetFrames = jetFrames(mounts);
     this.planners.set(shipId, p);
     return p;
@@ -1434,7 +1476,7 @@ export class RcsSystem {
     const cam = this.ctx.camera;
     this._origin.copy(cam.position);
     this.jets.position.copy(this._origin);
-    this.puffs.position.copy(this._origin);
+    this.ions.position.copy(this._origin);
     this.jets.material.uniforms.uTime.value = time;
 
     if (this.enabled && ships) {
@@ -1443,7 +1485,7 @@ export class RcsSystem {
         const px = (this.ctx.pixelsPerKm?.(ship.position) ?? Infinity) * (ship.userData.k ?? 1);
         const length = ship.userData.size?.length ?? 8;
         // A subpixel pod in the fleet overview needs neither a trace
-        // rebuild nor a plume history. Both reconstruct on zooming in.
+        // rebuild nor an ion history. Both reconstruct on zooming in.
         if (px * length < 32) continue;
         const planner = this._plannerFor(shipId, ship);
         if (!planner.source) {
@@ -1461,11 +1503,11 @@ export class RcsSystem {
       uploadPrefix(this.jets.instanceMatrix, nj);
       uploadPrefix(this.jetAttr, nj);
     }
-    this.puffs.geometry.instanceCount = np;
-    this.puffs.visible = np > 0;
+    this.ions.geometry.instanceCount = np;
+    this.ions.visible = np > 0;
     if (np > 0) {
-      uploadPrefix(this.puffPos, np);
-      uploadPrefix(this.puffCol, np);
+      uploadPrefix(this.ionPos, np);
+      uploadPrefix(this.ionCol, np);
     }
   }
 
@@ -1480,13 +1522,11 @@ export class RcsSystem {
     return out.setFromRotationMatrix(this._basis);
   }
 
-  /** Write a ship's plumes from instance nj and puffs from np; the new counts land in _nj/_np. */
+  /** Write a ship's jets from instance nj and billboards from np; the new counts land in _nj/_np. */
   _updateShip(planner, ship, time, nj, np, blockPx = Infinity) {
     const frames = planner.jetFrames;
     const dims = planner.dims;
-    const jl = dims.len;
-    const pj = dims.puff;
-    // Mounts and plume sizes are hull-kit units: drawn at the hull's draw
+    // Mounts and jet sizes are hull-kit units: drawn at the hull's draw
     // scale for this frame (render/Scale.js), like the hull itself
     const hk = ship.userData.k ?? 1;
     this._shipM.compose(ship.position, ship.quaternion, this._scl.setScalar(hk));
@@ -1495,47 +1535,46 @@ export class RcsSystem {
       ship.position.y - this._origin.y,
       ship.position.z - this._origin.z);
 
-    // --- live jets: cones + nozzle flashes ---------------------------------
+    // --- live jets: lances + emitter glints --------------------------------
     const jm = this.jets.instanceMatrix.array;
     const ja = this.jetAttr.array;
-    const pp = this.puffPos.array;
-    const pc = this.puffCol.array;
+    const pp = this.ionPos.array;
+    const pc = this.ionCol.array;
     const levels = planner.sampleJets(time);
     const live = !ship.userData.dyingNow && !ship.userData.destroyed;
+    // under a handful of pixels the glint alone says it all
+    const drawn = blockPx * dims.reach > 5 * dims.block;
     for (let i = 0; live && i < planner.firingCount; i++) {
       const k = planner.firing[i];
       const I = levels[k];
       if (I < 0.01) continue;
-      const fl = planner.flicker(time, k);
       // Lift quarter-power valves while preserving the sharp cutoff.
-      const Ie = I * (1.9 - 0.9 * I) * fl;
+      const Ie = I * (1.9 - 0.9 * I) * emitterStep(time, planner.seed, k);
       const fr = frames[k];
-      const layers = blockPx < 0.85 ? 0 : blockPx < 2.5 || I < 0.15 ? 1 : 2;
-      for (let layer = 0; layer < layers && nj < MAX_JETS; layer++) {
-        jetInstanceMatrix(fr, dims, layer, Ie, this._m, this._v);
+      if (drawn && nj < MAX_JETS) {
+        jetInstanceMatrix(fr, dims, jetLength(dims, I, planner.run?.[k]), this._m, this._v);
         this._m2.multiplyMatrices(this._shipM, this._m);
         this._m2.toArray(jm, nj * 16);
         ja[nj * 4] = Ie;
-        ja[nj * 4 + 1] = layer;
+        ja[nj * 4 + 1] = planner.roles[k] === ROLE_RADIAL ? 1 : 0.55;   // jets along the plating stay slim enough to clear it
         ja[nj * 4 + 2] = (k * 0.37 + planner.seed * 0.001) % 1;
-        ja[nj * 4 + 3] = (planner.roles[k] === ROLE_RADIAL ? 1 : 0.53) * (0.76 + 0.24 * Ie);
+        ja[nj * 4 + 3] = Math.min(1, 1.6 * I);
         nj++;
       }
-      if (np < MAX_PUFFS) {
-        // nozzle flash (negative size = glow texture)
-        this._p.copy(fr.dir).multiplyScalar(dims.block * 0.15).add(fr.pos).applyMatrix4(this._shipM);
+      if (np < MAX_IONS) {
+        this._p.copy(fr.dir).multiplyScalar(dims.block * 0.05).add(fr.pos).applyMatrix4(this._shipM);
         pp[np * 4] = this._p.x; pp[np * 4 + 1] = this._p.y; pp[np * 4 + 2] = this._p.z;
-        pp[np * 4 + 3] = -dims.flash * hk * (0.5 + 0.5 * Ie);
-        const g = 1.4 * Ie;
-        pc[np * 4] = 0.75 * g; pc[np * 4 + 1] = 0.85 * g; pc[np * 4 + 2] = 1.0 * g;
+        pp[np * 4 + 3] = -dims.flash * hk * (0.55 + 0.45 * Ie);
+        const g = 1.7 * Ie;
+        pc[np * 4] = 0.62 * g; pc[np * 4 + 1] = 0.92 * g; pc[np * 4 + 2] = 1.0 * g;
         pc[np * 4 + 3] = 0;
         np++;
       }
     }
 
-    // --- puffs: re-derived from every emission slot still alive ------------
-    const dt = RCS_TIMING.puffSlot;
-    const life = RCS_TIMING.puffLife;
+    // --- ion shimmer: re-derived from every emission slot still alive ------
+    const dt = RCS_TIMING.ionSlot;
+    const life = RCS_TIMING.ionLife;
     const j0 = Math.ceil((time - life) / dt);
     const j1 = Math.floor(time / dt);
     this._nj = nj;
@@ -1545,21 +1584,21 @@ export class RcsSystem {
     // only if the interpolator smooths differently); applied to past poses
     this._traceQuat(planner, time, this._qc);
     this._qc.invert().premultiply(ship.quaternion);
-    // Half-rate puffs on small pods, still anchored to battle-time slots.
+    // Half-rate shimmer on small pods, still anchored to battle-time slots.
     const stride = blockPx < 3.5 ? 2 : 1;
-    for (let j = Math.floor(j1 / stride) * stride; j >= j0 && np < MAX_PUFFS; j -= stride) {
+    for (let j = Math.floor(j1 / stride) * stride; j >= j0 && np < MAX_IONS; j -= stride) {
       const te = j * dt;
       const age = time - te;
       let qReady = false;
       const past = planner.sampleJets(te);
-      for (let i = 0; i < planner.firingCount && np < MAX_PUFFS; i++) {
+      for (let i = 0; i < planner.firingCount && np < MAX_IONS; i++) {
         const k = planner.firing[i];
         const I = past[k];
         if (I < 0.06) continue;
-        // faint pulses (trims, the vectored-turn assist) vent fewer puffs
+        // faint pulses (trims, the vectored-turn assist) shed fewer ions
         if (I < 0.5 && hash01(planner.seed, j, k * 5) > 2 * I) continue;
         const h1 = hash01(planner.seed, j, k * 5 + 1);
-        const lifeK = life * (0.55 + 0.45 * h1);
+        const lifeK = life * (0.5 + 0.5 * h1);
         if (age > lifeK) continue;
         if (!qReady) {
           this._traceQuat(planner, te, this._qe);
@@ -1570,28 +1609,24 @@ export class RcsSystem {
         const h3 = hash01(planner.seed, j, k * 5 + 3);
         const h4 = hash01(planner.seed, j, k * 5 + 4);
         const fr = frames[k];
-        // drag-slowed exhaust streaming down the nozzle axis, little scatter
-        const kd = 3.0;
-        const v0 = pj * (4.2 + 1.8 * h2);
-        const s = v0 * (1 - Math.exp(-kd * age)) / kd;
-        const ang = h3 * Math.PI * 2;
-        const spread = 0.12 * h4;
-        this._w.copy(fr.dir)
-          .addScaledVector(fr.u, Math.cos(ang) * spread)
-          .addScaledVector(fr.v, Math.sin(ang) * spread);
-        this._p.copy(fr.pos).addScaledVector(this._w, s + jl * 0.1).applyQuaternion(this._qe).multiplyScalar(hk);
-        const x = this._p.x + ship.position.x - this._origin.x;
-        const y = this._p.y + ship.position.y - this._origin.y;
-        const z = this._p.z + ship.position.z - this._origin.z;
+        // shed along the lance, streaming on down the axis as it spreads
         const f = age / lifeK;
-        const size = hk * pj * (0.16 + 0.6 * (1 - Math.exp(-3.2 * age))) * (0.8 + 0.4 * h2);
-        const env = Math.min(1, age / 0.04) * Math.pow(1 - f, 1.8);
-        const a = I * env * 0.22 * stride;
-        pp[np * 4] = x; pp[np * 4 + 1] = y; pp[np * 4 + 2] = z; pp[np * 4 + 3] = size;
-        pc[np * 4] = a * (0.95 - 0.4 * f);
-        pc[np * 4 + 1] = a * (0.97 - 0.33 * f);
-        pc[np * 4 + 2] = a * (1.0 - 0.2 * f);
-        pc[np * 4 + 3] = h1 * 6.283 + age * (h3 - 0.5) * 1.5;
+        const out = Math.min(dims.reach, 0.94 * (planner.run?.[k] ?? Infinity)) * (0.3 + 0.55 * h2 + 0.5 * f);
+        const ang = h3 * Math.PI * 2;
+        const off = dims.cone * (0.15 + 1.1 * f) * h4;
+        this._p.copy(fr.pos).addScaledVector(fr.dir, out)
+          .addScaledVector(fr.u, Math.cos(ang) * off)
+          .addScaledVector(fr.v, Math.sin(ang) * off)
+          .applyQuaternion(this._qe).multiplyScalar(hk);
+        pp[np * 4] = this._p.x + ship.position.x - this._origin.x;
+        pp[np * 4 + 1] = this._p.y + ship.position.y - this._origin.y;
+        pp[np * 4 + 2] = this._p.z + ship.position.z - this._origin.z;
+        pp[np * 4 + 3] = hk * dims.block * (0.7 + 2.0 * f);
+        const a = I * (1 - f) * (1 - f) * 0.26 * stride;
+        pc[np * 4] = a * 0.34;
+        pc[np * 4 + 1] = a * (0.5 - 0.22 * f);
+        pc[np * 4 + 2] = a;
+        pc[np * 4 + 3] = 0;
         np++;
       }
     }
@@ -1600,10 +1635,10 @@ export class RcsSystem {
 
   dispose() {
     this.ctx.scene.remove(this.jets);
-    this.ctx.scene.remove(this.puffs);
+    this.ctx.scene.remove(this.ions);
     this.jets.geometry.dispose();
     this.jets.material.dispose();
-    this.puffs.geometry.dispose();
-    this.puffs.material.dispose();
+    this.ions.geometry.dispose();
+    this.ions.material.dispose();
   }
 }

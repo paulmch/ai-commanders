@@ -23,6 +23,10 @@ Examples:
     uv run python scripts/viewer_snapshot.py --recording torpedo.json \
         --time 60 --camera -40,25,80 --target 0,0,0 --out /tmp/wide.png
 
+    # the high tier on the real GPU (WSL2: the Windows GPU through Mesa d3d12)
+    uv run python scripts/viewer_snapshot.py --recording showcase_fleet_battle.json.gz \
+        --time 60 --focus beta_1 --gfx high --gpu --out /tmp/beauty.png
+
     # a 2x close crop of the HUD (CSS-pixel clip at device scale 2 -> 1600x900),
     # with extra viewer URL parameters
     uv run python scripts/viewer_snapshot.py --recording intent_qwen_gptoss.json.gz \
@@ -67,6 +71,56 @@ CHROME_ARGS = [
     "--enable-unsafe-swiftshader",
     "--disable-gpu-sandbox",
 ]
+
+# A real GPU: headless Chromium always falls back to SwiftShader here, so run
+# a normal window on a private virtual display. On WSL2 the Direct3D 12 Mesa
+# driver reaches the Windows GPU (10-100x faster frames, high tier usable).
+GPU_ARGS = [
+    "--use-gl=angle",
+    "--use-angle=gl",
+    "--ignore-gpu-blocklist",
+    "--enable-gpu",
+    "--disable-gpu-sandbox",
+    "--ozone-platform=x11",
+    "--disable-gpu-vsync",
+    "--disable-frame-rate-limit",
+]
+
+
+def start_xvfb() -> tuple[subprocess.Popen, str]:
+    """A private X display on a free number.
+
+    (`-displayfd` would pick one, but it insists on the /tmp/.X11-unix
+    socket, which WSLg owns; a named display falls back to the abstract one.)
+    """
+    for number in range(90, 130):
+        if Path(f"/tmp/.X{number}-lock").exists():
+            continue
+        proc = subprocess.Popen(
+            ["Xvfb", f":{number}", "-screen", "0", "2560x1600x24", "-nolisten", "tcp"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        path = f"/tmp/.X11-unix/X{number}"
+        while proc.poll() is None:
+            for address in ("\0" + path, path):
+                with socket.socket(socket.AF_UNIX) as s:
+                    try:
+                        s.connect(address)
+                        return proc, f":{number}"
+                    except OSError:
+                        pass
+            time.sleep(0.05)
+    raise RuntimeError("Xvfb did not start (install xvfb, or drop --gpu)")
+
+
+def gpu_env(display: str) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DISPLAY"}
+    env["DISPLAY"] = display
+    if Path("/usr/lib/wsl/lib").is_dir():
+        env.setdefault("GALLIUM_DRIVER", "d3d12")
+        env.setdefault("MESA_LOADER_DRIVER_OVERRIDE", "d3d12")
+        env["LD_LIBRARY_PATH"] = "/usr/lib/wsl/lib:" + env.get("LD_LIBRARY_PATH", "")
+    return env
+
 
 FRAME_JS = """
 ({ focus, dist, az, el, camera, target, director }) => {
@@ -124,6 +178,7 @@ def start_vite(port: int) -> subprocess.Popen | None:
     proc = subprocess.Popen(
         ["npx", "vite", "--port", str(port), "--strictPort", "--host", "127.0.0.1"],
         cwd=VIS_DIR, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={**os.environ, "BROWSER": "none"},  # vite.config.js opens a tab for people, not for us
         start_new_session=True,  # own process group: stop npx AND its vite child
     )
     for _ in range(100):
@@ -187,8 +242,18 @@ class ViewerSession:
     """
 
     def __init__(self, pw, page_url: str, width: int, height: int, scale: float = 1.0,
-                 init_timeout_s: float = 120.0):
-        self.browser = pw.chromium.launch(headless=True, args=CHROME_ARGS)
+                 init_timeout_s: float = 120.0, gpu: bool = False):
+        self.xvfb = None
+        if gpu:
+            self.xvfb, display = start_xvfb()
+            try:
+                self.browser = pw.chromium.launch(channel="chromium", headless=False,
+                                                  args=GPU_ARGS, env=gpu_env(display))
+            except Exception:
+                self.xvfb.terminate()
+                raise
+        else:
+            self.browser = pw.chromium.launch(headless=True, args=CHROME_ARGS)
         self.page = self.browser.new_page(viewport={"width": width, "height": height},
                                           device_scale_factor=scale)
         self.errors: list[str] = []
@@ -201,7 +266,7 @@ class ViewerSession:
                                         timeout=init_timeout_s * 1000)
         except Exception:
             self.print_errors()   # a page error, or just a loaded machine
-            self.browser.close()
+            self.close()
             raise
         # Step even a very slow software renderer without idle throttling.
         self.page.evaluate("window.visualizer.slowFrameOk = true")
@@ -255,6 +320,9 @@ class ViewerSession:
 
     def close(self) -> None:
         self.browser.close()
+        if self.xvfb:
+            self.xvfb.terminate()
+            self.xvfb.wait()
 
 
 def main() -> int:
@@ -282,8 +350,11 @@ def main() -> int:
     p.add_argument("--width", type=int, default=1280)
     p.add_argument("--height", type=int, default=720)
     p.add_argument("--port", type=int, default=5173)
-    p.add_argument("--gfx", choices=["low", "high", "auto"],
+    p.add_argument("--gfx", choices=["low", "medium", "high", "auto"],
                    help="graphics quality (default: viewer auto-detect; software GL -> low)")
+    p.add_argument("--gpu", action="store_true",
+                   help="render on the real GPU (a window on a private Xvfb display) instead of "
+                        "software GL")
     p.add_argument("--init-timeout", type=float, default=120.0,
                    help="seconds to wait for the viewer to initialise (raise on a loaded "
                         "machine: software GL bakes the sky and compiles shaders at load)")
@@ -307,7 +378,7 @@ def main() -> int:
     try:
         with sync_playwright() as pw:
             session = ViewerSession(pw, page_url, args.width, args.height, args.scale,
-                                    init_timeout_s=args.init_timeout)
+                                    init_timeout_s=args.init_timeout, gpu=args.gpu)
             page = session.page
             wait_frames = session.wait_frames
             seek = session.seek

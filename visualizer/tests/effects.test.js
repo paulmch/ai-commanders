@@ -25,6 +25,7 @@ import { torchCough } from '../src/render/Torch.js';
 import { HULL_CLASSES, assembleHull, hullSize } from '../src/render/Hulls.js';
 import { SceneManager } from '../src/SceneManager.js';
 import { wearSectionWeights, HullWear } from '../src/render/HullWear.js';
+import { FIRE_CAP } from '../src/render/HullFire.js';
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 
@@ -46,12 +47,11 @@ test('the warhead fireball is chosen only for a recorded explosive yield', () =>
     assert.ok(kinds[k], k);
     assert.ok(kinds[k].duration <= 6, `${k} outlives the strike window`);
   }
-  // a stopped penetrator has no fireball and no glass-bubble shell
+  // a stopped penetrator has no fireball
   assert.equal(kinds.kineticStrike.fireR, 0);
-  assert.equal(kinds.kineticStrike.shellR, 0);
-  // nor do cook-offs (death-spiral secondaries, wrecked mounts): at their
-  // size the shock front read as a hard glass bubble around white bars
-  assert.equal(kinds.secondary.shellR, 0);
+  // no plasma front on cook-offs (death-spiral secondaries, wrecked mounts):
+  // at their size it read as a hard glass bubble around white bars
+  assert.ok(!kinds.secondary.ringR && !kinds.cookoff.ringR);
   for (const k of ['secondary', 'reactor', 'meltdown', 'warhead']) {
     assert.ok(kinds[k].streakW <= 0.024, `${k} streaks are bars`);
   }
@@ -443,6 +443,41 @@ test('all hull classes open their coolant ports on the heated skin, in order, an
     view.dispose();
     assert.equal(mesh.parent, null);
   }
+});
+
+test('breach fire: freshest holes first, bounded, relit by the failing reactor, same after a seek', () => {
+  const events = Array.from({ length: 30 }, (_, i) => ({
+    timestamp: i + 1, ship_id: 'beta_1', event_type: 'hit',
+    data: { projectile_id: 'p' + i, hit_location: 'nose', penetrated: true, vent_kind: 'atmo', vent_size: 0.6 }
+  }));
+  const { fx } = stubFx({ events }, new Map([['beta_1', boxShip(8, 2)]]));
+  let pixels = 200;
+  fx.sm.fxCtx = { pixelsPerKm: () => pixels };
+  const view = fx.view('beta_1');
+  const cold = { heat: 0 }, failing = { heat: 0.95 };
+  const draw = (t, w = cold) => {
+    view._rewind(t);
+    view.resolveUpTo(t);
+    view._updateFire(t, w);
+    const g = view.fire?.geometry, n = view.fire?.visible ? g.instanceCount : 0;
+    return { n, root: g?.attributes.aRoot.array.slice(0, n * 4), up: g?.attributes.aUp.array.slice(0, n * 4), range: g?.drawRange.count };
+  };
+  draw(1.5);
+  assert.equal(view.fire, undefined, 'no material (or no hole in view): nothing is built');
+  fx.fireMat = new THREE.MeshBasicMaterial();
+  assert.equal(draw(0.5).n, 0);
+  const one = draw(1.9);
+  assert.equal(one.n, 1);
+  assert.ok(one.root[3] > 0 && one.up[3] > 0 && one.up[3] <= 1);
+  const many = draw(30.5);
+  assert.ok(many.n > 3 && many.n <= FIRE_CAP);
+  assert.ok(many.up[3] > many.up[(many.n - 1) * 4 + 3], 'the last hole burns hardest');
+  assert.equal(draw(200).n, 0, 'burnt out');
+  assert.equal(draw(200, failing).n, FIRE_CAP);
+  assert.deepEqual(draw(1.9), one);
+  assert.deepEqual(draw(30.5), many);
+  pixels = 1;
+  assert.equal(draw(30.5).n, 0, 'nothing drawn on a dot');
 });
 
 test('vent batches shrink with distance and age, skip sealed slots and rebuild on rewind', () => {

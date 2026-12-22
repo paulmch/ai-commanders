@@ -110,7 +110,6 @@ test('the smoke ring keeps no expired puff, and its buffers do not depend on the
 // --------------------------------------------------------------------------
 const REVIEWED = new Map(Object.entries({
   // pow() bases
-  'render/BlastShell.js|pow|ndv': 'abs(dot(...))',
   'render/DamageFX.js|pow|1.0 - fl': 'smoke: fl = clamp(f, 0.0, 1.0)',
   'render/DamageFX.js|pow|facing': 'plume wash: facing < 0.03 is discarded first',
   'render/Environment.js|pow|clouds': 'fbm() clamps to 0..1',
@@ -120,21 +119,22 @@ const REVIEWED = new Map(Object.entries({
   'render/Environment.js|pow|ci': 'fbm() clamps to 0..1',
   'render/Environment.js|pow|mu': 'sqrt(max(...)) / max(dot(...), 0.0)',
   'render/HullWear.js|pow|loss': 'lossOf() clamps to 0..1',
+  'render/Craters.js|sqrt|disc': 'disc = max(..., 0.0)',
   'render/Particles.js|pow|1.0 - f': 'f = clamp(age / aLife, 0.0, 1.0)',
   'render/PostFX.js|pow|abs(sin(ang * 3.0 + 0.35)) * w': 'w = r / 0.0028, r = length(...)',
   'render/PostFX.js|pow|abs(sin(ang * 3.0 + 0.35 + 0.5236)) * w * 1.4': 'w = r / 0.0028, r = length(...)',
-  'render/Rcs.js|pow|ndv': 'abs(dot(...))',
-  'render/Torch.js|pow|t': 't = clamp(s / uLen, 0.0, 1.0)',
   // sqrt / inversesqrt / log2 arguments
   'render/MotorPlume.js|inversesqrt|1.0 + 9.0*ray.z*ray.z*ray.z*ray.z': '1 plus a nonnegative fourth power',
   'render/MotorPlume.js|log2|1.0 + depth': 'vFragDepth = 1 + clip w and the segment fraction is nonnegative',
+  'render/FireVolume.js|log2|1.0 + max(vFragDepth - 1.0, 0.0) * where / max(cover * lens, 1e-6)': '1 plus a product of nonnegative terms',
   'render/DamageFX.js|inversesqrt|c2': 'c2 = dot(c, c) > 1e-30 (smaller is discarded)',
   'render/PostFX.js|sqrt|(fi + 0.5) / 16.0': 'loop index fi >= 0',
   'render/PostFX.js|sqrt|(fi + 0.5) / float(TAPS)': 'loop index fi >= 0',
   'render/PostFX.js|sqrt|vv': 'vv = dot(v, v)',
+  'render/Rcs.js|sqrt|dd': 'dd = max(dot(rd.xy, rd.xy), 1e-6)',
   'render/Torch.js|sqrt|dd': 'dd = max(dot(rd.xy, rd.xy), 1e-6)',
   'render/Tracks.js|log2|uDashPx * fw / uDashBase': 'fw = max(fwidth(...), 1e-6); only under uDashBase > 0',
-  'render/WeaponBatches.js|sqrt|u': 'u = mix(u0, u1, uv.x), clip parameters in 0..1'
+  'render/WeaponShaders.js|sqrt|x': 'x = clamp(vUv.x, 0.0, 1.0)'
 }));
 
 // normalize(): zero only in the listed degenerate case (flagged, not fixed)
@@ -143,7 +143,6 @@ const NORMALIZE = new Map(Object.entries({
   'render/BlastShell.js|position': 'sphere vertex, never the centre',
   'render/BlastShell.js|vNormal': 'interpolated normal (zero only between opposite vertex normals)',
   'render/BlastShell.js|vView': 'view vector (zero only at the camera)',
-  'render/DamageFX.js|aNorm * 1.15 + rnd': 'spark direction: zero only if the random kick exactly cancels the normal',
   'render/Environment.js|cameraPosition - vWorld': 'view vector (zero only at the camera)',
   'render/Environment.js|closest - uCenter': 'planet: ray closest point vs centre (zero only through the exact centre)',
   'render/Environment.js|d + w * 0.084 + nz4(d * 6.4 + w * 0.5).yzx * 0.018': 'unit direction plus two bounded noise vectors, total length <= sqrt(3) * .102 < 1',
@@ -151,22 +150,13 @@ const NORMALIZE = new Map(Object.entries({
   'render/Environment.js|vDir': 'interpolated sky direction',
   'render/Environment.js|vNormal': 'interpolated normal (sphere)',
   'render/Environment.js|vWorld - cameraPosition': 'view vector (zero only at the camera)',
-  'render/Explosion.js|normalMatrix * normal': 'normal attribute',
-  'render/Explosion.js|position': 'sphere vertex, never the centre',
-  'render/Explosion.js|vLocal': 'interpolated sphere position',
-  'render/Explosion.js|vNormal': 'interpolated normal (sphere)',
-  'render/Explosion.js|vView': 'view vector (zero only at the camera)',
   'render/Heat.js|normalMatrix * normal': 'normal attribute',
   'render/Heat.js|vN': 'interpolated normal (zero only between opposite vertex normals)',
   'render/Heat.js|vV': 'view vector (zero only at the camera)',
   'render/HullWear.js|vWearNor': 'interpolated normal (flat-shaded hull parts)',
+  'render/Hulls.js|tbn * vec3(plateSlope, 1.0)': 'orthonormal frame, z = 1 (three zeroes T and B, never N, when the UVs are degenerate)',
   'render/PostFX.js|p + 1e-5': 'flare: screen offset from the optical centre (zero on one exact texel)',
   'render/PostFX.js|s + 1e-5': 'flare: sun offset from the optical centre (zero on one exact texel)',
-  'render/Rcs.js|m[2].xyz': 'plume axis with positive length',
-  'render/Rcs.js|nm * normal': 'normal attribute transformed by the plume frame',
-  'render/Rcs.js|mv.xyz': 'view vector (zero only at the camera)',
-  'render/Rcs.js|vNormal': 'interpolated normal (zero only between opposite vertex normals)',
-  'render/Rcs.js|vViewDir': 'view vector (zero only at the camera)',
   'render/Tracks.js|aTangent': 'zero for coincident samples: NaN side vector falls back (length test)',
   'render/Tracks.js|cameraPosition - wp': 'view vector (zero only at the camera)',
   'render/Tracks.js|normalMatrix * normal': 'normal attribute',
@@ -174,10 +164,8 @@ const NORMALIZE = new Map(Object.entries({
   'render/Tracks.js|vV': 'view vector (zero only at the camera)',
   'render/Trails.js|aTangent': 'zero for coincident samples: NaN side vector falls back (length test)',
   'render/Trails.js|cameraPosition - wp': 'view vector (zero only at the camera)',
-  'render/WeaponBatches.js|aAxis': 'flash axis: a normalised firing direction',
-  'render/WeaponBatches.js|d': 'ribbon: only when length(d) > 1e-7 (ternary)',
-  'render/WeaponBatches.js|ax.xy': 'torpedo marker: only when length(ax.xy) > 1e-6 (ternary)',
-  'render/WeaponBatches.js|cross(n, abs(n.y) < 0.9 ? vec3(0.0,1.0,0.0) : vec3(1.0,0.0,0.0))': 'unit n crossed with an axis it is not parallel to'
+  'render/WeaponShaders.js|d': 'ribbon: only when length(d) > 1e-7 (ternary)',
+  'render/WeaponShaders.js|ax.xy': 'torpedo marker: only when length(ax.xy) > 1e-6 (ternary)'
 }));
 
 const SRC = new URL('../src/', import.meta.url);

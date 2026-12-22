@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { AFTERGLOW } from './GunLooks.js';
 
 // Linear albedos for the machined edge, heat-stained jacket and ferrite.
 const EDGE = [0.45, 0.53, 0.62];
@@ -96,28 +97,105 @@ export function barrelDetail(geometry, pixelsPerUnit) {
 }
 
 /**
- * Per-barrel drive, shared shader program. Select the band's brightness
+ * One draw for all turret barrels of a ship (RigidBatch merges what shares a
+ * material), so a barrel's state must fit the single number the batch hands
+ * each part's shader. It is an exact integer below 2^24: negative while the
+ * coils charge (four levels of 6 bits), positive after the shot (12 bits of
+ * afterglow, 12 of heat). The recoil needs no room: the whole barrel moves.
+ */
+const LEVEL_MAX = 1.3;
+export function packCharge(drive, after) {
+  const q = (v, steps) => Math.round(Math.min(1, Math.max(0, v)) * steps);
+  if (after.x > 0) return q(drive.w / AFTERGLOW[3], 4095) * 4096 + q(after.x, 4095);
+  let n = 0;
+  for (let i = 0; i < 4; i++) n = n * 64 + q(drive.getComponent(i) / LEVEL_MAX, 63);
+  return n > 0 ? -n : 0;
+}
+const unpackCharge = /* glsl */`
+  vec4 chargeBands(float n) {
+    if (n >= 0.0) return floor(n / 4096.0) / 4095.0 * vec4(${AFTERGLOW.map(v => v.toFixed(3)).join(', ')});
+    vec4 high = floor(-n / vec4(262144.0, 4096.0, 64.0, 1.0));
+    return (high - 64.0 * vec4(0.0, high.xyz)) * ${(LEVEL_MAX / 63).toFixed(7)};
+  }
+`;
+
+// Turret barrels of one ship, keyed by its material set
+const shared = new WeakMap();
+
+/**
+ * After RigidBatch has merged a ship's barrels: put the full index of every
+ * barrel first and the coarse one behind, so barrelDetail can switch all of
+ * them at once by draw range.
+ */
+export function gatherBarrels(ship) {
+  const batch = ship.userData.rigidBatch;
+  if (!batch) return;
+  for (const mesh of batch.meshes) {
+    if (!mesh.material.userData.barrels) continue;
+    const { geometry } = mesh, all = geometry.index.array;
+    const sorted = new all.constructor(all.length);
+    let full = 0, at = 0, radius = 0;
+    const parts = batch.parts.filter(p => p.material === mesh.material).map(p => p.geometry);
+    for (const g of parts) { full += g.userData.fullCount; radius = Math.max(radius, g.userData.coils.radius); }
+    let near = 0, far = full;
+    for (const g of parts) {
+      const n = g.userData.fullCount, m = g.index.count - n;
+      sorted.set(all.subarray(at, at + n), near);
+      sorted.set(all.subarray(at + n, at + n + m), far);
+      near += n; far += m; at += n + m;
+    }
+    geometry.setIndex(new THREE.BufferAttribute(sorted, 1));
+    geometry.userData = { coils: { radius }, fullCount: full };
+    geometry.setDrawRange(0, full);
+    ship.userData.barrelModels = [geometry];
+  }
+}
+
+/**
+ * Per-barrel drive, shared shader program. With `ship` (its material set)
+ * the barrel shares one material with the ship's others. Select the band's brightness
  * once per vertex. Shade the recess after environment reflections and the
  * hull's edge light so even a sunlit muzzle has a dark, legible opening.
  */
-export function coilgunMesh(geometry, shadeHull) {
+export function coilgunMesh(geometry, shadeHull, ship = null) {
   const drive = new THREE.Vector4(0, 0, 0, 0);
-  const material = new THREE.MeshStandardMaterial({
+  // x: heat left in the metal by the last shot, y: recoil stroke (kit units)
+  const after = new THREE.Vector2(0, 0);
+  const material = shared.get(ship) ?? new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 0.41, metalness: 0.88, envMapIntensity: 1.14
   });
-  material.onBeforeCompile = shader => {
+  if (ship) {
+    shared.set(ship, material);
+    material.userData.barrels = true;
+  }
+  if (!Object.hasOwn(material, 'onBeforeCompile')) material.onBeforeCompile = shader => {
     shadeHull(shader);
     shader.uniforms.uCoils = { value: drive };
+    shader.uniforms.uAfter = { value: after };
     shader.vertexShader = /* glsl */`
       uniform vec4 uCoils;
+      uniform vec2 uAfter;
       varying vec4 vCoil;
+      varying float vHeat;
+      ${unpackCharge}
     ` + shader.vertexShader.replace('#include <begin_vertex>', /* glsl */`
       #include <begin_vertex>
       vec4 band = max(vec4(0.), 1. - abs(uv.x - vec4(1., 2., 3., 4.)));
-      vCoil = vec4(dot(band, uCoils), uv.x, uv.y, normal.y);
+      #ifdef USE_SKINNING
+        float shot = rigMatrix[0][3];   // packCharge
+        vec4 levels = chargeBands(shot);
+        vHeat = shot > 0.0 ? mod(shot, 4096.0) / 4095.0 : 0.0;
+      #else
+        vec4 levels = uCoils;
+        vHeat = uAfter.x;
+        transformed.z -= uAfter.y;
+      #endif
+      vCoil = vec4(dot(band, levels), uv.x, uv.y, normal.y);
     `);
-    shader.fragmentShader = 'varying vec4 vCoil;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', /* glsl */`
+    shader.fragmentShader = 'varying vec4 vCoil;\nvarying float vHeat;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', /* glsl */`
       float glow = vCoil.x, finishId = floor(vCoil.y + 0.5), u = vCoil.z;
+      // The windings hold the shot's heat, the crown a little of it
+      float hot = vHeat * (finishId > 0.0 ? 1.0 : finishId == -1.0 || finishId == -3.0 ? 0.32 : 0.0);
       // Fade the small machined features out before they are subpixel.
       float detail = 1.0 - smoothstep(0.09, 0.32, fwidth(u));
       outgoingLight += 0.13 * diffuseColor.rgb;
@@ -137,16 +215,20 @@ export function coilgunMesh(geometry, shadeHull) {
         float gasket = smoothstep(0.30, 0.42, abs(u - 0.5)) * detail;
         outgoingLight *= (1.0 - 0.87 * gasket) * (1.0 - 0.75 * glow);
         glow *= 1.0 - 0.94 * gasket;
+        hot *= 1.0 - 0.8 * gasket;
       }
-      outgoingLight += vec3(0.006, 0.64, 2.45) * glow
-                     + vec3(0.14, 0.5, 0.65) * glow * glow * glow;
+      // Violet as the field builds, blue, then blue-white at the surge
+      vec3 field = mix(vec3(0.62, 0.10, 2.2), vec3(0.03, 0.70, 2.6), smoothstep(0.10, 0.55, glow));
+      outgoingLight += field * glow + vec3(0.45, 0.75, 0.75) * glow * glow * glow;
+      outgoingLight += mix(vec3(0.75, 0.05, 0.01), vec3(2.3, 0.72, 0.12), hot) * hot * hot;
       #include <opaque_fragment>
     `);
   };
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'hull_barrel';
   mesh.userData.kitSurface = true;
-  mesh.userData.coils = { ...geometry.userData.coils, drive };
+  mesh.userData.coils = { ...geometry.userData.coils, drive, after };
+  if (ship) mesh.userData.rigValue = () => packCharge(drive, after);
   mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
 }

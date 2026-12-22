@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { uploadPrefix } from './DynamicBuffer.js';
 import { Ribbon } from './Trails.js';
+import { fleetGeometry } from './FleetHull.js';
 import { LOCUS_CAP } from '../TrajectoryPredictor.js';
 import {
   hullExaggeration, magnifyRadius, magnifyOffset, formatCheckpointLabel, isReactiveMode,
@@ -78,15 +78,27 @@ const ribbonVertex = /* glsl */`
   attribute float aAlong;
   attribute float aU;
   attribute vec3 aTangent;
-  uniform float uHalfPx;
+  attribute float aSlot;
+  uniform highp sampler2D uLooks;
   uniform float uPixelWorld;
   varying float vSide;
   varying float vAlong;
   varying float vU;
   varying float vDepth;
+  flat varying vec4 vP0;
+  flat varying vec4 vP1;
+  flat varying vec4 vP2;
+  flat varying vec4 vP3;
   #include <common>
   #include <logdepthbuf_pars_vertex>
   void main() {
+    int row = int(aSlot + 0.5);
+    vP3 = texelFetch(uLooks, ivec2(3, row), 0);
+    if (vP3.w < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }   // hidden track
+    vP0 = texelFetch(uLooks, ivec2(0, row), 0);
+    vP1 = texelFetch(uLooks, ivec2(1, row), 0);
+    vP2 = texelFetch(uLooks, ivec2(2, row), 0);
+    float uHalfPx = vP1.z;
     vec3 wp = (modelMatrix * vec4(position, 1.0)).xyz;
     vec3 view = normalize(cameraPosition - wp);
     vec3 side = cross(normalize(aTangent), view);
@@ -110,23 +122,27 @@ const ribbonVertex = /* glsl */`
 // nearest levels cross-fade, like mip levels), and dashes stay pinned to
 // absolute battle time, sliding toward the hull as the clock runs.
 const ribbonFragment = /* glsl */`
-  uniform vec3 uColor;
-  uniform float uIntensity;
-  uniform float uFadeEnd;
-  uniform float uHalo;
-  uniform float uHalfPx;
-  uniform float uLinePx;
-  uniform float uTickPeriod;
-  uniform float uTick;
-  uniform float uDashBase;
-  uniform float uDashPx;
-  uniform float uDuty;
-  uniform float uRound;
-  uniform float uNear;
   varying float vSide;
   varying float vAlong;
   varying float vU;
   varying float vDepth;
+  flat varying vec4 vP0;
+  flat varying vec4 vP1;
+  flat varying vec4 vP2;
+  flat varying vec4 vP3;
+  #define uColor vP0.rgb
+  #define uIntensity vP0.a
+  #define uFadeEnd vP1.x
+  #define uHalo vP1.y
+  #define uHalfPx vP1.z
+  #define uLinePx vP1.w
+  #define uTickPeriod vP2.x
+  #define uTick vP2.y
+  #define uDashBase vP2.z
+  #define uDashPx vP2.w
+  #define uDuty vP3.x
+  #define uRound vP3.y
+  #define uNear vP3.z
   #include <logdepthbuf_pars_fragment>
   float pattern(float period, float fw, float xpx) {
     float spacing = period / fw;                   // px between dash starts
@@ -170,37 +186,133 @@ const ribbonFragment = /* glsl */`
   }
 `;
 
+const FLOATS = 9;   // per vertex: position 3, tangent 3, along, u, slot
+const LOOKS = 4;    // texels per track: the uniforms of the shader above
+
+/**
+ * All tracks of the battle in one draw call. Each ship has up to four
+ * (predicted, actual, miss, drift); as separate meshes they cost a phone
+ * more than the ships they belong to. The look of a track is a row of a
+ * small texture, its points a slice of one interleaved buffer.
+ */
+class RibbonBatch {
+  constructor(parent) {
+    this.ribbons = [];
+    this.layoutDirty = true;
+    this.material = new THREE.ShaderMaterial({
+      uniforms: { uLooks: { value: null }, uPixelWorld: Ribbon.pixelWorld },
+      vertexShader: ribbonVertex,
+      fragmentShader: ribbonFragment,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      forceSinglePass: true,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneFactor,
+      blendEquation: THREE.AddEquation
+    });
+    this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.material);
+    this.mesh.name = 'trackRibbons';
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 21;
+    this.mesh.visible = false;
+    parent.add(this.mesh);
+  }
+
+  add(ribbon) { this.ribbons.push(ribbon); this.layoutDirty = true; }
+
+  remove(ribbon) {
+    const i = this.ribbons.indexOf(ribbon);
+    if (i >= 0) { this.ribbons.splice(i, 1); this.layoutDirty = true; }
+  }
+
+  _layout() {
+    this.layoutDirty = false;
+    let verts = 0, segs = 0;
+    for (const r of this.ribbons) { r.first = verts; verts += r.cap * 2; segs += r.cap - 1; }
+    const index = new (verts > 65535 ? Uint32Array : Uint16Array)(segs * 6);
+    this.data = new Float32Array(verts * FLOATS);
+    let k = 0;
+    this.ribbons.forEach((r, slot) => {
+      for (let i = 0; i < r.cap - 1; i++) {
+        const a = r.first + i * 2, b = a + 1, c = a + 2, d = a + 3;
+        index.set([a, b, c, b, d, c], k);
+        k += 6;
+      }
+      for (let i = 0; i < r.cap * 2; i++) r.data[i * FLOATS + 8] = slot;
+      r.dirty = true;
+    });
+    const geom = new THREE.BufferGeometry();
+    const buf = this.buffer = new THREE.InterleavedBuffer(this.data, FLOATS).setUsage(THREE.DynamicDrawUsage);
+    const at = (name, size, offset) => geom.setAttribute(name, new THREE.InterleavedBufferAttribute(buf, size, offset));
+    at('position', 3, 0); at('aTangent', 3, 3); at('aAlong', 1, 6); at('aU', 1, 7); at('aSlot', 1, 8);
+    geom.setIndex(new THREE.BufferAttribute(index, 1));
+    // which side of the line a vertex is on: even one way, odd the other
+    const side = new Int8Array(verts);
+    for (let i = 0; i < verts; i++) side[i] = i % 2 ? 1 : -1;
+    geom.setAttribute('aSide', new THREE.BufferAttribute(side, 1));
+    this.mesh.geometry.dispose();
+    this.mesh.geometry = geom;
+    this.looks?.dispose();
+    this.looks = new THREE.DataTexture(new Float32Array(Math.max(1, this.ribbons.length) * LOOKS * 4),
+      LOOKS, Math.max(1, this.ribbons.length), THREE.RGBAFormat, THREE.FloatType);
+    this.material.uniforms.uLooks.value = this.looks;
+  }
+
+  /** Once per frame, after the tracks are set: at most one buffer and one texture upload. */
+  flush() {
+    if (this.layoutDirty) this._layout();
+    let any = false, lo = Infinity, hi = 0;
+    const look = this.looks.image.data;
+    let changed = false, o = 0;
+    const put = (v) => { v = Math.fround(v); if (look[o] !== v) { look[o] = v; changed = true; } o++; };
+    for (const r of this.ribbons) {
+      const u = r.material.uniforms, c = u.uColor.value, shown = r.mesh.visible;
+      any ||= shown;
+      put(c.r); put(c.g); put(c.b); put(u.uIntensity.value);
+      put(u.uFadeEnd.value); put(u.uHalo.value); put(u.uHalfPx.value); put(u.uLinePx.value);
+      put(u.uTickPeriod.value); put(u.uTick.value); put(u.uDashBase.value); put(u.uDashPx.value);
+      put(u.uDuty.value); put(u.uRound.value); put(u.uNear.value); put(shown ? 1 : 0);
+      if (!shown || !r.dirty) continue;
+      r.dirty = false;
+      this.data.set(r.data, r.first * FLOATS);
+      lo = Math.min(lo, r.first * FLOATS);
+      hi = Math.max(hi, r.first * FLOATS + r.data.length);
+    }
+    if (hi > lo) {
+      this.buffer.clearUpdateRanges();
+      this.buffer.addUpdateRange(lo, hi - lo);
+      this.buffer.needsUpdate = true;
+    }
+    if (changed) this.looks.needsUpdate = true;
+    this.mesh.visible = any;
+  }
+
+  dispose() {
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    this.looks?.dispose();
+    this.material.dispose();
+  }
+}
+
+/** One path in a RibbonBatch. `mesh.visible` and `material.uniforms` steer its look. */
 class TrackRibbon {
   /**
+   * @param {RibbonBatch} batch
    * @param {number} capacity - max points
    * @param {Object} o - halfPx (geometry), linePx (line core), color [r,g,b],
    *   intensity, fadeEnd, halo, tickPeriod, tick, dashBase, dashPx, duty,
    *   round (1 = dots instead of dashes)
    */
-  constructor(capacity, o) {
-    const n = capacity;
-    this.cap = n;
-    this.pos = new Float32Array(n * 2 * 3);
-    this.tan = new Float32Array(n * 2 * 3);
-    this.along = new Float32Array(n * 2);
-    this.u = new Float32Array(n * 2);
-    const side = new Float32Array(n * 2);
-    for (let i = 0; i < n; i++) { side[i * 2] = -1; side[i * 2 + 1] = 1; }
-    const index = [];
-    for (let i = 0; i < n - 1; i++) {
-      const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
-      index.push(a, b, c, b, d, c);
-    }
-    const geom = new THREE.BufferGeometry();
-    geom.setIndex(index);
-    geom.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
-    geom.setAttribute('aTangent', new THREE.BufferAttribute(this.tan, 3).setUsage(THREE.DynamicDrawUsage));
-    geom.setAttribute('aAlong', new THREE.BufferAttribute(this.along, 1).setUsage(THREE.DynamicDrawUsage));
-    geom.setAttribute('aU', new THREE.BufferAttribute(this.u, 1).setUsage(THREE.DynamicDrawUsage));
-    geom.setAttribute('aSide', new THREE.BufferAttribute(side, 1));
-    geom.setDrawRange(0, 0);
-    this.geom = geom;
-    this.material = new THREE.ShaderMaterial({
+  constructor(batch, capacity, o) {
+    this.batch = batch;
+    this.cap = capacity;
+    this.data = new Float32Array(capacity * 2 * FLOATS);
+    this.dirty = false;
+    this.mesh = { visible: false };
+    this.material = {
       uniforms: {
         uColor: { value: new THREE.Color(...o.color) },
         uIntensity: { value: o.intensity ?? 1 },
@@ -214,24 +326,10 @@ class TrackRibbon {
         uDashPx: { value: o.dashPx ?? 16 },
         uDuty: { value: o.duty ?? 0.55 },
         uRound: { value: o.round ?? 0 },
-        uNear: { value: 0 },
-        uPixelWorld: Ribbon.pixelWorld
-      },
-      vertexShader: ribbonVertex,
-      fragmentShader: ribbonFragment,
-      extensions: { derivatives: true },
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.CustomBlending,
-      blendSrc: THREE.OneFactor,
-      blendDst: THREE.OneFactor,
-      blendEquation: THREE.AddEquation
-    });
-    this.mesh = new THREE.Mesh(geom, this.material);
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = o.renderOrder ?? 21;
-    this.mesh.visible = false;
+        uNear: { value: 0 }
+      }
+    };
+    batch.add(this);
   }
 
   /**
@@ -244,9 +342,16 @@ class TrackRibbon {
   set(pts, along, n, scale) {
     n = Math.min(n, this.cap);
     if (n < 2) { this.hide(); return; }
-    const P = this.pos, T = this.tan, A = this.along, U = this.u;
+    const D = this.data;
     let dist = 0;
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < this.cap; i++) {
+      const at = i * 2 * FLOATS;
+      if (i >= n) {
+        // unused points fold onto the last one (no area, nothing drawn)
+        const from = (n - 1) * 2 * FLOATS;
+        for (let k = 0; k < FLOATS * 2; k++) D[at + k] = D[from + k];
+        continue;
+      }
       const x = pts[i * 3] * scale, y = pts[i * 3 + 1] * scale, z = pts[i * 3 + 2] * scale;
       const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
       let tx = (pts[b * 3] - pts[a * 3]) * scale;
@@ -255,24 +360,17 @@ class TrackRibbon {
       const tl = Math.hypot(tx, ty, tz);
       if (tl < 1e-9) { tx = 0; ty = 0; tz = 1; } else { tx /= tl; ty /= tl; tz /= tl; }
       if (i > 0 && !along) {
-        dist += Math.hypot(x - P[(i - 1) * 6], y - P[(i - 1) * 6 + 1], z - P[(i - 1) * 6 + 2]);
+        const p = at - 2 * FLOATS;
+        dist += Math.hypot(x - D[p], y - D[p + 1], z - D[p + 2]);
       }
-      const al = along ? along[i] : dist;
-      const u = i / (n - 1);
-      for (let k = 0; k < 2; k++) {
-        const v = (i * 2 + k) * 3;
-        P[v] = x; P[v + 1] = y; P[v + 2] = z;
-        T[v] = tx; T[v + 1] = ty; T[v + 2] = tz;
-        A[i * 2 + k] = al;
-        U[i * 2 + k] = u;
+      for (let v = at; v <= at + FLOATS; v += FLOATS) {
+        D[v] = x; D[v + 1] = y; D[v + 2] = z;
+        D[v + 3] = tx; D[v + 4] = ty; D[v + 5] = tz;
+        D[v + 6] = along ? along[i] : dist;
+        D[v + 7] = i / (n - 1);
       }
     }
-    const g = this.geom.attributes;
-    uploadPrefix(g.position, 2 * n);
-    uploadPrefix(g.aTangent, 2 * n);
-    uploadPrefix(g.aAlong, 2 * n);
-    uploadPrefix(g.aU, 2 * n);
-    this.geom.setDrawRange(0, (n - 1) * 6);
+    this.dirty = true;
     this.mesh.visible = true;
     this.length = dist;
   }
@@ -282,8 +380,7 @@ class TrackRibbon {
   }
 
   dispose() {
-    this.geom.dispose();
-    this.material.dispose();
+    this.batch.remove(this);
   }
 }
 
@@ -489,26 +586,26 @@ function drawLabel(label, text) {
 // Per-ship bundle
 // ---------------------------------------------------------------------------
 class ShipTrack {
-  constructor(root, faction, samples) {
+  constructor(root, batch, faction, samples) {
     const col = FACTION_COLOR[faction] || FACTION_COLOR.alpha;
     const pale = col.map(c => c * 0.45 + 0.5);
     this.faction = faction;
     this.color = col;
-    this.pred = new TrackRibbon(samples, {
+    this.pred = new TrackRibbon(batch, samples, {
       color: col, halfPx: 4.5, linePx: PRED_LINE_PX, halo: 0.1, intensity: PRED_INTENSITY, fadeEnd: 0.22,
       tickPeriod: TICK_PERIOD_S, tick: 0.9, dashBase: TICK_PERIOD_S / 16, dashPx: 15, duty: 0.55
     });
-    this.actual = new TrackRibbon(samples, {
+    this.actual = new TrackRibbon(batch, samples, {
       color: pale, halfPx: 3, linePx: 1.0, intensity: ACTUAL_INTENSITY, fadeEnd: 0.7,
-      dashBase: TICK_PERIOD_S / 16, dashPx: 8, round: 1, renderOrder: 20
+      dashBase: TICK_PERIOD_S / 16, dashPx: 8, round: 1
     });
-    this.error = new TrackRibbon(2, {
-      color: [0.95, 0.9, 0.85], halfPx: 3, linePx: 0.9, intensity: 0.5, dashPx: 7, round: 1, renderOrder: 20
+    this.error = new TrackRibbon(batch, 2, {
+      color: [0.95, 0.9, 0.85], halfPx: 3, linePx: 0.9, intensity: 0.5, dashPx: 7, round: 1
     });
     // Drift locus: one dot per earlier prediction, newest bright, oldest faint
-    this.locus = new TrackRibbon(LOCUS_CAP, {
+    this.locus = new TrackRibbon(batch, LOCUS_CAP, {
       color: pale, halfPx: 3.5, linePx: 1.15, halo: 0.22, intensity: LOCUS_INTENSITY, fadeEnd: 0.3,
-      dashBase: 1, dashPx: 6, duty: 0.5, round: 1, renderOrder: 20
+      dashBase: 1, dashPx: 6, duty: 0.5, round: 1
     });
     this.marker = makeMarker(col, { diamondPx: MARKER_DIAMOND_PX, intensity: 1.0 });
     // provisional (stale plan) markers are desaturated toward grey
@@ -519,7 +616,7 @@ class ShipTrack {
     this.label = makeLabel(col);
     this.ghost = null;
     this.ghostMaterial = null;
-    root.add(this.pred.mesh, this.actual.mesh, this.error.mesh, this.locus.mesh, this.marker, this.actualMarker, this.label.sprite);
+    root.add(this.marker, this.actualMarker, this.label.sprite);
   }
 
   hide() {
@@ -555,21 +652,13 @@ class ShipTrack {
       blendDst: THREE.OneFactor,
       blendEquation: THREE.AddEquation
     });
-    const ghost = new THREE.Group();
+    // The big plates of the kit in one draw (render/FleetHull.js): a ghost
+    // is an outline, the hundreds of fittings only made it noisy
+    const ud = shipGroup.userData;
+    const ghost = new THREE.Mesh(fleetGeometry(ud.parts || [], ud.size, ud.faction), this.ghostMaterial);
     ghost.name = `ghost:${shipGroup.name}`;
-    shipGroup.updateMatrixWorld(true);
-    const inv = new THREE.Matrix4().copy(shipGroup.matrixWorld).invert();
-    shipGroup.traverse(o => {
-      if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || !o.geometry?.attributes?.normal) return;
-      const m = Array.isArray(o.material) ? o.material[0] : o.material;
-      if (!m || m.isShaderMaterial || m.transparent) return;
-      const g = new THREE.Mesh(o.geometry, this.ghostMaterial);
-      g.matrixAutoUpdate = false;
-      g.matrix.multiplyMatrices(inv, o.matrixWorld);
-      g.frustumCulled = false;
-      g.renderOrder = 19;
-      ghost.add(g);
-    });
+    ghost.frustumCulled = false;
+    ghost.renderOrder = 19;
     ghost.visible = false;
     root.add(ghost);
     this.ghost = ghost;
@@ -585,6 +674,7 @@ class ShipTrack {
     this.actualMarker.material.dispose();
     this.label.sprite.material.dispose();
     this.label.texture.dispose();
+    this.ghost?.geometry.dispose();
     this.ghostMaterial?.dispose();
   }
 }
@@ -604,6 +694,7 @@ export class Tracks {
     this.root = new THREE.Group();
     this.root.name = 'trajectoryTracks';
     this.root.visible = false;
+    this.batch = new RibbonBatch(this.root);
     sceneManager.scene.add(this.root);
     // SceneManager.updatePredictedPaths(null) clears through this
     sceneManager.tracks = this;
@@ -685,7 +776,7 @@ export class Tracks {
         continue;
       }
       if (!v) {
-        v = new ShipTrack(this.root, tr.faction, this.predictor.samples);
+        v = new ShipTrack(this.root, this.batch, tr.faction, this.predictor.samples);
         this.visuals.set(id, v);
       }
       const isFocus = id === this.focusId;
@@ -778,6 +869,7 @@ export class Tracks {
     for (const [id, v] of this.visuals) {
       if (!tracks.has(id)) v.hide();
     }
+    this.batch.flush();
     if (this.hud) {
       const h = this._hud;
       h.visible = true;
@@ -923,6 +1015,7 @@ export class Tracks {
   dispose() {
     for (const v of this.visuals.values()) v.dispose();
     this.visuals.clear();
+    this.batch.dispose();
     this.sm.scene.remove(this.root);
     this.hud?.hide();
   }

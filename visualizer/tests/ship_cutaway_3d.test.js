@@ -324,7 +324,7 @@ test('reactor heat widens in place and the white flash starts at the same point 
     view._drawReactorBlast(ctx, pos, age, 248, 172);
     return gradients.find(g => g.stops.includes('rgba(255,255,255,1)'));
   };
-  assert.deepEqual(center(flash(0.10)), center(late));
+  assert.deepEqual(center(flash(0.04)), center(late));
   assert.equal(flash(0.6), undefined);
   assert.deepEqual(center(flash(0)), center(late));
 });

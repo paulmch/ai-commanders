@@ -1,7 +1,16 @@
 import * as THREE from 'three';
 import { hash01, ventStrength, VENT_OPEN_S } from '../DamageTimeline.js';
 import { getNoiseTexture } from './Textures.js';
+import { shardTexture } from './DamageLook.js';
 
+/**
+ * Gas leaving a breach at speed: a bright needle at the metal, a fan of fine
+ * threads that spreads from it, thin streaks torn off the fan, and frost that
+ * drifts on, glinting, long after the gas has thinned out. By contents: air
+ * is white ice, coolant a slower cyan mist, fuel nearly invisible until it
+ * catches a little way out, a burning compartment orange, reactor seals white
+ * hot at the metal.
+ */
 export const VENT_TYPE = { atmo: 0, fuel: 1, coolant: 2, fire: 3, reactor: 4 };
 
 // Only the initial rupture casts a wide front of mist and ice.
@@ -26,13 +35,13 @@ export function writeVentFlow(attr, slot, mark, age) {
     densityAt(mark, Math.max(VENT_OPEN_S, age - 2 * FLOW_STEP_S)));
 }
 
-// One instance per hole. A few tapered ribbons fill the gap between the
-// metal and the first visible wisps. The rest are separate 3D trajectories.
+// One instance per hole. The first ribbon is the needle, the others carry the
+// thread fan. The rest are separate 3D trajectories: streaks and frost.
 // Keep the short-lived families last so they can be dropped as a group.
 export function ventGeometry(capacity, mobile = false) {
   const pos = [], uv = [], index = [];
   // Ribbons, wisps, the initial cloud and its faster ice grains.
-  const counts = mobile ? [3, 7, 10, 8] : [4, 14, 18, 18];
+  const counts = mobile ? [3, 9, 7, 8] : [4, 24, 12, 20];
   for (const [family, count] of counts.entries()) {
     for (let i = 0; i < count; i++) {
       const k = pos.length / 3;
@@ -99,30 +108,34 @@ const vertexShader = /* glsl */`
 
     // Different holes and different parcels have different flight times.
     // Stratify the starts so a thin stream stays continuous at low detail.
-    float period = 0.42 + 0.21 * fract(uv.x + seed);
+    // Two wisps in five are frost: slow, small and long-lived.
+    bool frost = !core && !surge && fract(uv.y * 7.31 + f * 3.7) > 0.6;
+    float period = (0.42 + 0.21 * fract(uv.x + seed)) * (frost ? 3.4 : 1.0);
     float phase = age / period + f;
     vec4 rnd = launch((core || surge) ? 0.0 : floor(phase));
-    // A few of the continuing rays carry individual grains of frost.
-    bool ice = tag >= 2.0 || (!core && !surge && !steam && rnd.w > 0.86);
+    bool ice = tag >= 2.0 || frost;
     float angle = 6.283185 * rnd.x;
     float power = 0.44 + 0.74 * peak;
     float distanceScale = power * (tank ? 0.69 : steam ? 0.34 + 0.57 * flow : 1.0);
-    float slope, y, radius, stretch = 0.0, weight;
-    vec3 col = kind < 0.5 ? vec3(0.72, 0.855, 1.0)
-             : kind < 1.5 ? vec3(0.37, 0.81, 1.0)
-             : kind < 2.5 ? vec3(1.0, 0.86, 0.6)
-             : steam ? vec3(0.53, 0.69, 0.84) : vec3(2.1, 0.48, 0.09);
+    float slope, y, radius, stretch = 0.0, weight, shape = 0.0;
+    vec3 col = kind < 0.5 ? vec3(0.74, 0.87, 1.0)
+             : kind < 1.5 ? vec3(0.30, 0.36, 0.52)
+             : kind < 2.5 ? vec3(0.16, 0.86, 0.98)
+             : steam ? vec3(0.62, 0.74, 0.86) : vec3(2.1, 0.52, 0.09);
     vHeat = steam ? flow : 0.0;
     if (core) {
-      // Continuous flow very close to the skin. Individual filaments run
-      // along fixed divergent rays, sampled at the time the gas left.
-      float speed = distanceScale * (1.90 + 1.43 * rnd.y);
+      // Continuous flow very close to the skin, sampled at the time the
+      // gas left. Ribbon 0 is the needle, the others the fan.
+      bool needle = f < 0.17;   // (the first of three or four)
+      float speed = distanceScale * (1.90 + 1.43 * rnd.y) * (needle ? 0.72 : 1.0);
       float u = position.y * 0.5 + 0.5;
       float flight = u * 0.56;
       y = speed * flight;
-      slope = (f - 0.22) * (tank ? 0.17 : 0.26);
-      radius = 0.017 + y * (0.13 + 0.12 * rnd.z);
-      weight = (steam ? flow : supply(flight)) * (tank ? 0.72 : 0.64);
+      slope = needle ? 0.0 : (f - 0.60) * (tank ? 0.30 : 0.42);
+      radius = needle ? 0.011 + y * 0.020 : 0.012 + y * (tank ? 0.23 : 0.19) * (0.8 + 0.5 * rnd.z);
+      weight = (steam ? flow : supply(flight)) * (needle ? 1.6 : tank ? 0.80 : 0.92);
+      if (kind > 0.5 && kind < 1.5) weight *= 0.6;
+      shape = needle ? -2.0 : -1.0;
       vField = vec4(position.x * radius, radius, u, age - flight);
     } else {
       if (surge) {
@@ -138,38 +151,54 @@ const vertexShader = /* glsl */`
         float t = fract(phase);
         float flight = t * period;
         float born = age - flight;
-        y = flight * distanceScale * (1.70 + 1.96 * rnd.y) * (ice ? 1.58 : 1.0);
-        slope = (0.045 + 0.22 * rnd.z) * (tank ? 0.83 : 1.0);
-        float fade = smoothstep(0.0, ${VENT_OPEN_S}, born) * smoothstep(0.0, 0.14, t)
+        y = flight * distanceScale * (1.70 + 1.96 * rnd.y) * (frost ? 0.62 : 1.25);
+        slope = (0.03 + 0.24 * rnd.z) * (frost ? 1.5 : tank ? 0.83 : 1.0);
+        float fade = smoothstep(0.0, ${VENT_OPEN_S}, born) * smoothstep(0.0, frost ? 0.04 : 0.14, t)
                    * (1.0 - smoothstep(0.49, 1.0, t));
         weight = (steam ? flow : supply(flight)) * fade;
-        if (tank) weight *= 1.05;
       }
       // A packet's cross-section grows with distance, diluting the light
-      // from the same amount of vapor. Ice glints survive a little longer.
+      // from the same amount of vapor. Frost keeps its glint: each grain
+      // turns in the sun at its own rate.
       if (ice) {
-        radius = 0.003 + 0.004 * rnd.y;
-        stretch = 0.009 + 0.018 * rnd.w;
-        weight *= (surge ? 1.35 : 0.72) / (1.0 + y * y * 0.53);
+        radius = 0.0034 + 0.0045 * rnd.y;
+        stretch = surge ? 0.012 + 0.03 * rnd.w : 0.0015;
+        float turn = sin(age * (5.0 + 17.0 * rnd.w) + 6.283185 * rnd.z);
+        float glint = turn * turn;
+        glint *= glint; glint *= glint;
+        weight *= (surge ? 1.5 : 1.25) * (surge ? 1.0 : 0.22 + 2.6 * glint) / (1.0 + y * y * 0.32);
         col += vec3(0.39, 0.44, 0.54);
+        shape = 1.0;
+      } else if (surge || tank) {
+        // the first cloud, and coolant mist: soft, torn by the noise
+        float width = 1.0 + y * (surge ? 1.49 : 2.10);
+        radius = min(0.41, 0.021 + y * (surge ? 0.17 : 0.10) * (0.65 + 0.81 * rnd.w));
+        stretch = 0.026 + y * (0.17 + 0.24 * rnd.y);
+        weight *= (surge ? 1.25 : 1.35) * (0.50 + 0.8 * rnd.z) / (width * width);
       } else {
-        float width = 1.0 + y * (surge ? 1.49 : 2.50);
-        radius = min(0.41, 0.021 + y * (surge ? 0.19 : 0.11) * (0.65 + 0.81 * rnd.w));
-        stretch = 0.026 + y * (0.13 + 0.20 * rnd.y);
-        weight *= (surge ? 1.36 : 1.52) * (0.50 + 0.8 * rnd.z) / (width * width);
+        // threads torn off the fan: long, thin and straight
+        float width = 1.0 + y * 1.25;
+        radius = 0.0042 + y * 0.0085 * (0.5 + rnd.w);
+        stretch = 0.05 + y * (0.12 + 0.20 * rnd.y);
+        weight *= 1.05 * (0.35 + 0.9 * rnd.z) / (width * width);
+        shape = 0.5;
       }
       vField = vec4(position.xy, rnd.zw);
+      // Leaking fuel is nearly invisible, then catches: blue, then gold
+      if (kind > 0.5 && kind < 1.5 && !ice) {
+        float lit = smoothstep(0.16, 0.34, y + 0.12 * rnd.y);
+        col = mix(col, mix(vec3(0.24, 0.52, 1.7), vec3(2.2, 0.72, 0.13), smoothstep(0.30, 0.72, y + 0.2 * rnd.w)), lit);
+      }
     }
-    vJet = vec4(rnd.xy, y, core ? -1.0 : ice ? 1.0 : 0.0);
+    vJet = vec4(rnd.xy, y, shape);
 
     if (steam && !core) {
       // Reactor vents stay hot at the metal and throw incandescent flecks.
       if (ice) {
         col = mix(vec3(5.2, 2.5, 0.78), vec3(1.3, 0.17, 0.018), min(1.0, y));
-        weight *= 2.5 * smoothstep(0.38, 0.84, flow);
+        weight *= 2.2 * smoothstep(0.38, 0.84, flow);
       } else {
         col = mix(col, vec3(2.4, 0.66, 0.12), exp(-y * 5.2));
-        weight *= 0.91;
       }
     }
 
@@ -197,6 +226,7 @@ const vertexShader = /* glsl */`
 
 const fragmentShader = /* glsl */`
   uniform sampler2D uNoise;
+  uniform sampler2D uShard;
   varying vec4 vField;
   varying vec4 vTint;
   varying vec4 vJet;
@@ -207,36 +237,50 @@ const fragmentShader = /* glsl */`
     #include <logdepthbuf_fragment>
     vec3 col = vTint.rgb;
     float a = vTint.a;
-    if (vJet.w < 0.0) {
+    if (vJet.w < -0.25) {
       float y = vJet.z;
-      // Measure across the widening cone without a diagonal seam. Both
-      // layers are carried out by the flow, never across it.
+      // Measure across the widening cone without a diagonal seam. The
+      // threads are carried out by the flow, never across it: a parcel
+      // keeps the coordinate it was born with.
       float x = vField.x / max(0.0001, vField.y);
       float born = vField.w;
-      vec3 n = texture2D(uNoise, vJet.xy + vec2(0.71 * x, -1.64 * born)).rgb;
-      float fine = texture2D(uNoise, vJet.yx + vec2(1.65 * x + 0.17 * n.g, -2.63 * born)).g;
-      float thread = smoothstep(0.35, 0.70, 0.46 * n.r + 0.36 * fine + 0.18 * n.b);
-      float width = 1.0 + 2.79 * y;
-      a *= (0.13 + 1.55 * thread) / (width * width);
-      a *= (1.0 - smoothstep(0.0, 0.97, abs(x))) * smoothstep(0.0, ${VENT_OPEN_S}, born)
-         * (1.0 - smoothstep(0.22, 1.0, vField.z));
+      if (vJet.w < -1.5) {
+        // needle: a solid bright core that thins out along its length
+        a *= (1.0 - x * x) * (1.0 - x * x) * (1.0 - smoothstep(0.10, 1.0, vField.z)) * smoothstep(0.0, 0.05, vField.z + 0.012) * smoothstep(0.0, ${VENT_OPEN_S}, born);
+        a *= 0.75 + 0.5 * texture2D(uShard, vec2(vJet.x, -1.9 * born)).a;
+        col += vec3(0.62, 0.60, 0.56);
+      } else {
+        float s1 = texture2D(uShard, vJet.xy + vec2(0.30 * x, -0.46 * born)).a;
+        float s2 = texture2D(uShard, vJet.yx + vec2(0.71 * x, -0.83 * born)).a;
+        float puff = texture2D(uNoise, vec2(0.2 * x + vJet.x, -1.35 * born)).g;
+        float thread = smoothstep(0.30, 0.78, 0.62 * s1 + 0.50 * s2);
+        float width = 1.0 + 2.5 * y;
+        a *= (0.07 + 1.75 * thread * thread) * (0.35 + 1.3 * puff) / (width * width);
+        a *= (1.0 - smoothstep(0.35, 1.0, abs(x) + 0.35 * (s2 - 0.4))) * smoothstep(0.0, ${VENT_OPEN_S}, born)
+           * (1.0 - smoothstep(0.30, 1.0, vField.z + 0.25 * (puff - 0.5)));
+      }
       if (vHeat > 0.0) {
         float runaway = smoothstep(0.69, 0.98, vHeat);
         col = mix(col, vec3(2.4, 0.66, 0.12), exp(-y * 5.2));
         col += mix(vec3(1.8, 1.55, 0.88), vec3(3.2, 3.8, 4.5), runaway)
              * exp(-y * (19.0 - 11.0 * runaway));
       } else {
-        col += vec3(0.86, 0.74, 0.58) * exp(-y * 12.0);
+        col += vec3(0.86, 0.80, 0.70) * exp(-y * 12.0);
       }
     } else {
       vec2 p = vField.xy;
       float r2 = dot(p, p);
-      if (vJet.w > 0.5) {
+      if (vJet.w > 0.75) {
         a *= 1.0 - smoothstep(0.0, 0.87, r2);
+      } else if (vJet.w > 0.25) {
+        // bright at the head, tapering behind
+        float across = 1.0 - p.x * p.x;
+        a *= across * across * (1.0 - p.y * p.y) * (0.55 + 0.45 * p.y);
       } else {
         vec3 n = texture2D(uNoise, vField.zw + p * vec2(0.79, 0.28)).rgb;
-        float fiber = smoothstep(0.29, 0.77, 0.58 * n.r + 0.42 * n.g);
-        a *= (1.0 - smoothstep(0.0, 0.92, r2)) * (0.07 + 1.31 * fiber * fiber);
+        float fine = texture2D(uShard, vField.wz + p * vec2(0.55, 0.12)).a;
+        float fiber = smoothstep(0.30, 0.78, 0.45 * n.r + 0.25 * n.g + 0.42 * fine);
+        a *= (1.0 - smoothstep(0.0, 0.92, r2)) * (0.05 + 1.35 * fiber * fiber);
       }
     }
     gl_FragColor = vec4(col * a, 0.0);
@@ -244,7 +288,7 @@ const fragmentShader = /* glsl */`
 
 export function ventMaterial() {
   return new THREE.ShaderMaterial({
-    uniforms: { uNoise: { value: getNoiseTexture() } },
+    uniforms: { uNoise: { value: getNoiseTexture() }, uShard: { value: shardTexture() } },
     vertexShader, fragmentShader,
     transparent: true, depthWrite: false,
     blending: THREE.AdditiveBlending, premultipliedAlpha: true

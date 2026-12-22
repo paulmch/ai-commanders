@@ -80,7 +80,7 @@ The first torpedo ignites at T+3s. The same round starts spending its terminal r
 - Scrub the timeline or use the ten-second skip buttons. Ticks mark salvos and diamonds mark ship losses. Tap an open tab or the scene to close its drawer.
 - **View** holds graphics settings, the automatic director and live broadcast controls. **Hide HUD** clears the display. Tap **HUD** to restore it.
 
-**Graphics quality** starts at **Low** on touch devices and software renderers. **High** adds shadows and extra lighting effects. Both phone presets limit render resolution while keeping text and controls sharp. Switch with **View → GFX** or **G**. The browser remembers the choice. Add `&gfx=auto` to a replay link to reset it.
+**Graphics quality** starts at **Low** on touch devices and software renderers, **Medium** on integrated desktop graphics and **High** on everything else. Medium adds shadows, volumetric fire and finer hull detail; High adds full antialiasing, sun rays and the close-up finish. At every setting the viewer watches the frame rate and lowers the render resolution before it drops frames, while text and controls stay sharp. Switch with **View → GFX** or **G**. The browser remembers the choice. Add `&gfx=auto` to a replay link to reset it.
 
 To check performance on your device, [open the coilgun duel with the frame meter](https://paulmch.github.io/ai-commanders/?demo=duel&ship=alpha&t=36&director=0&perf=1) or add `&perf=1` to a replay link. Every two seconds it shows average FPS and the 95th percentile of the time between frames. A spike in P95 can reveal a hitch even when average FPS looks good.
 
@@ -103,7 +103,7 @@ To check performance on your device, [open the coilgun duel with the frame meter
 | **[ / ]** | Jump to the previous / next highlight (kills, strikes, salvos, the first gun exchange) |
 | **T** | Cycle trajectory tracks: off, predicted, predicted + actual (replay) |
 | **Shift+T** | Draw tracks for every ship or only the selected ship (also the ALL/SEL button in the track HUD) |
-| **G** | Switch graphics quality between low and high (`?gfx=low\|high\|auto` in the URL) |
+| **G** | Cycle graphics quality: low, medium, high (`?gfx=low\|medium\|high\|auto` in the URL) |
 | **S** | Cycle the hull scale: auto, true, cinematic (`?scale=auto\|true\|cinematic` in the URL; see below) |
 | Click a ship or its registry entry | Track it in orbit. Choose **Follow** for a chase camera or **Free** to move independently. |
 | Drag / scroll | Orbit / zoom |
@@ -573,7 +573,7 @@ uv run python scripts/viewer_clip.py --recording showcase_fleet_battle.json.gz \
   --start 166.5 --duration 5.5 --fps 8 --width 800 --height 450 --director --gif --out /tmp/kill.mp4
 ```
 
-The screenshot helper starts a local viewer if needed, or reuses the running one. Software renderers default to low graphics quality; pass `--gfx high` for full effects. It also supports explicit camera placement, hidden UI, and destruction sequences. [README screenshot sources](docs/images/readme/README.md)
+The screenshot helper starts a local viewer if needed, or reuses the running one. Software renderers default to low graphics quality; pass `--gfx high` for full effects. `--gpu` renders on the real graphics card through a hidden display (Linux and WSL2, needs `xvfb`), which is many times faster. It also supports explicit camera placement, hidden UI, and destruction sequences. [README screenshot sources](docs/images/readme/README.md)
 
 | Location | Contents |
 | --- | --- |

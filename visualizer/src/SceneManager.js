@@ -1,14 +1,16 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Environment, disposeTree } from './render/Environment.js';
+import { batchRigidParts, syncRigidBatch } from './render/RigidBatch.js';
+import { gatherBarrels } from './render/Coilgun.js';
 import { OrbitalRelay } from './render/OrbitalRelay.js';
 import { getGraphicsSettings } from './render/Quality.js';
 import { RangeGrid } from './render/RangeGrid.js';
 import { FleetHulls } from './render/FleetHull.js';
 import { PostFX } from './render/PostFX.js';
-import { buildHull, buildShipMaterials, engineBellLayout, hullSize, ACCENT_GLOW } from './render/Hulls.js';
+import { buildHull, buildShipMaterials, engineBellLayout, hullSize, setHullDetail, ACCENT_GLOW } from './render/Hulls.js';
 import { updateHullDetails } from './render/Hulls.js';
-import { createTorch, damagedNozzle, plumeIgnition } from './render/Torch.js';
+import { createTorch, damagedNozzle, plumeIgnition, plumeAfterglow, PILOT_LEVEL } from './render/Torch.js';
 import { BELL_BORE, NOZZLE_AFT, driveRadius } from './render/PlumeProfile.js';
 
 const _nozzle = { level: 1, sputter: 0 };
@@ -31,6 +33,8 @@ import { Blast, ShipDestruction, blastExtentOver, disposeBlastGeometries } from 
 import { wreckDriftS } from './DamageTimeline.js';
 import { DamageFX } from './render/DamageFX.js';
 import { getGlowTexture, disposeEffectTextures } from './render/Textures.js';
+import { disposeDamageTextures } from './render/DamageLook.js';
+import { disposeHullDetail } from './render/HullPlates.js';
 import { RcsSystem } from './render/Rcs.js';
 import { Projectiles } from './render/Projectiles.js';
 import { HeatFX } from './render/Heat.js';
@@ -135,6 +139,9 @@ export class SceneManager {
     });
     // CSS owns the canvas rectangle, including the space above a phone drawer.
     this.gfx = getGraphicsSettings(this.renderer);
+    // close-up hull finish follows the quality tier (render/Hulls.js)
+    setHullDetail(this.gfx.preset.hullDetail);
+    this.gfx.onChange((_, preset) => setHullDetail(preset.hullDetail));
     this.renderer.setSize(width, height, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
@@ -180,6 +187,7 @@ export class SceneManager {
     // Shared context for effect objects
     this.fxCtx = {
       mobile: this.gfx.mobile,
+      gfx: this.gfx,                  // quality tier: gfx.preset (render/Quality.js)
       scene: this.scene,
       camera: this.camera,
       postfx: this.postfx,
@@ -231,6 +239,7 @@ export class SceneManager {
     this.postfx.dispose();
     for (const ship of this.ships.values()) {
       for (const t of ship.userData.torches || []) t.dispose();
+      ship.userData.rigidBatch?.dispose();
     }
     this.scene.clear();
     this.ships.clear();
@@ -263,6 +272,8 @@ export class SceneManager {
     // or changed detail. Keep the CPU data for the next upload.
     disposeEffectTextures();
     disposeBlastGeometries();
+    disposeDamageTextures();
+    disposeHullDetail();
   }
 
   // Detach Three's GPU disposal listeners while the old context is still
@@ -504,6 +515,8 @@ export class SceneManager {
     let seed = 0;
     for (const c of shipId) seed = (seed * 31 + c.charCodeAt(0)) | 0;
     buildHull(shipType, group, size, mats, engineConfig, seed);
+    batchRigidParts(group);   // one draw per material (render/RigidBatch.js)
+    gatherBarrels(group);
 
     // Fusion torches, one per bell; one budgeted stern bounce light per ship
     const torches = [];
@@ -515,7 +528,7 @@ export class SceneManager {
       const light = e === 0 ? this.tryPointLight(0x5cb8ff, 0, size.length * 5) : null;
       const torch = createTorch({ radius: plumeR, mouth: engineConfig.bellR * BELL_BORE,
         length: plumeLength, light, tint: 'fusion', cluster: engineConfig.count,
-        phase: (e * 0.6180339887) % 1, driveR: shipDriveR, lightOffset: light ? { x: -p.x, y: -p.y } : null });
+        phase: (e * 0.6180339887) % 1, driveR: shipDriveR, lightOffset: light ? { x: -p.x, y: -p.y } : null, host: torches[0] });
       torch.group.position.set(p.x, p.y, -size.length * NOZZLE_AFT);
       // Every plume runs exactly down its bell's axis (the ship's thrust
       // axis): a cluster is a bundle of parallel, collimated jets, rigid
@@ -636,19 +649,21 @@ export class SceneManager {
     ud.plumeThrottle = throttle;
     ud.dyingNow = !!state.dying;   // (this frame's state: a hulk's sputtering torch throws no jet)
     const surge = state.dying ? 0 : plumeIgnition(state.throttleFrom, throttle, state.throttleAge);
+    // a cut drive: plasma dying away in the bells, then a pilot light
+    const ember = state.dying ? 0 : Math.max(plumeAfterglow(state.throttleFrom, throttle, state.throttleAge), PILOT_LEVEL);
     // Drive damage (recorded mount_damaged, kind engine): dark bells, the
     // rest burning rough; the trace's thrust already carries the loss
     const eng = this.damageFX?.engineAt?.(shipId, this.currentTime) || null;
     for (let i = 0; i < ud.torches.length; i++) {
       const dying = state.dying ? 0.7 : 0;
-      if (!eng) { ud.torches[i].update(throttle, this.elapsed, dying, this.currentTime, surge); continue; }
+      if (!eng) { ud.torches[i].update(throttle, this.elapsed, dying, this.currentTime, surge, ember); continue; }
       if (ud.driveSeed === undefined) {
         let h = 0;
         for (const c of shipId) h = (h * 31 + c.charCodeAt(0)) | 0;
         ud.driveSeed = Math.abs(h) % 100000;   // from the id: the same bells die on every load
       }
       const nz = damagedNozzle(eng.health, i, ud.torches.length, ud.driveSeed, _nozzle);
-      ud.torches[i].update(Math.min(1, throttle * nz.level), this.elapsed, Math.max(dying, nz.sputter), this.currentTime, surge);
+      ud.torches[i].update(Math.min(1, throttle * nz.level), this.elapsed, Math.max(dying, nz.sputter), this.currentTime, surge, nz.level > 0 ? ember : 0);
     }
     if (mats) mats.bellHeat.emissiveIntensity = 0.3 + 2.8 * thrust;
     updateHullDetails(ship, state, this);   // hull rigs, doors, nav lamps (render/HullRigs.js)
@@ -684,7 +699,7 @@ export class SceneManager {
       s.pos = ship.position;
       s.r = (ship.userData.drawn?.length || 8) * 0.6;
       const distance = this.camera.position.distanceTo(s.pos) / ship.scale.x;
-      for (const torch of ship.userData.torches) torch.fitBounds(distance);
+      for (const torch of ship.userData.torches) torch.fitBounds(distance, this.camera.position);
       n++;
     }
     return n;
@@ -1024,6 +1039,7 @@ export class SceneManager {
     this.tacticalOverlay.update(this.camera, viewingDistance, this.cleanView);
     this.relay?.update(this.currentTime, this.relayState, this.camera, viewingDistance, this.cleanView);
     if (this.gfx.preset.shadows && this.frameIndex % 20 === 0) this._flagShadowMeshes();
+    for (const ship of this.ships.values()) if (ship.visible) syncRigidBatch(ship);
     const subjectCount = this._collectShadowSubjects();
     this.environment.update(this.camera, this.delta, this.controls.target, viewingDistance,
       this._shadowSubjects, subjectCount);

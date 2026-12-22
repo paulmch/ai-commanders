@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { reactorFlash } from '../DamageTimeline.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
-import { BloomChain } from './Bloom.js';
+import { BloomChain, PACKED_HDR } from './Bloom.js';
 import { getGraphicsSettings } from './Quality.js';
 import { sunScreenInfo } from './sunScreen.js';
 
@@ -229,7 +229,12 @@ const COMPOSITE_FRAG = /* glsl */`
     float lNW = luma(nw), lNE = luma(ne), lSW = luma(sw), lSE = luma(se), lM = luma(m);
     float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
     float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
-    if (lMax - lMin < max(0.02, lMax * 0.125)) return expand(m);
+    if (lMax - lMin < max(0.02, lMax * 0.125)) {
+      // Not an edge: give back the crispness a scaled-down frame loses, from
+      // the taps already in hand (inside their range, so nothing rings)
+      vec3 lo = min(m, min(min(nw, ne), min(sw, se))), up = max(m, max(max(nw, ne), max(sw, se)));
+      return expand(clamp(m + 0.55 * (m - 0.25 * (nw + ne + sw + se)), lo, up));
+    }
     vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));
     float reduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
     float rcpMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
@@ -295,7 +300,9 @@ const COMPOSITE_FRAG = /* glsl */`
     #elif defined(USE_CA)
       // Radial chromatic aberration, stronger toward the corners and
       // during a detonation flash
-      vec2 dir = c * uAberration * (1.0 + uFlash * 6.0) * (0.35 + r2 * 3.0);
+      // (half a pixel at the edge of the frame: a tint on hard edges, not
+      // three coloured copies of every star)
+      vec2 dir = c * uAberration * (1.0 + uFlash * 6.0) * r2 * 3.0;
       col = vec3(texture2D(tScene, uv + dir).r, texture2D(tScene, uv).g, texture2D(tScene, uv - dir).b);
     #else
       col = texture2D(tScene, uv).rgb;
@@ -392,16 +399,17 @@ const COMPOSITE_FRAG = /* glsl */`
     }
     col += g;
 
-    // The sensor clips all three channels together for the first instant
-    // of a reactor breach. Apply after grading so even an LDR phone can
-    // show neutral white. The halo recedes before the hot debris cools.
+    // Reactor breach: the lens stops down instead of the frame going white.
+    // Everything sinks for a moment around one small clipped source with a
+    // blue halo and a thin streak. Applied after grading, so an LDR phone
+    // shows the same picture.
     if (uReactorFlash.z > 0.0) {
       vec2 p = (uv - uReactorFlash.xy) * vec2(uAspect, 1.0) / uReactorFlash.w;
       float d2 = dot(p, p);
-      float halo = exp(-1.75 * d2) * 1.62 + 0.27 * exp(-0.54 * d2);
-      float glare = exp(-p.y * p.y * 620.0 - p.x * p.x * 0.84);
-      float clip = uReactorFlash.z * (halo + 0.55 * glare);
-      col = mix(col, vec3(1.0), min(1.0, clip));
+      float halo = 0.42 / (1.0 + 16.0 * d2) + 0.75 * exp(-p.y * p.y * 1500.0 - p.x * p.x * 1.3);
+      col *= 1.0 - 0.55 * uReactorFlash.z;
+      col += (1.0 - col) * vec3(0.62, 0.80, 1.0) * uReactorFlash.z * halo;
+      col = mix(col, vec3(1.0), min(1.0, uReactorFlash.z * 1.45 * exp(-13.0 * d2)));
     }
     gl_FragColor = vec4(col, 1.0);
   }`;
@@ -445,7 +453,8 @@ export function reactorExposure(camera, blasts, now, reduced, out) {
     const rel = Math.min(1, 3.2 * blast.scale * camera.projectionMatrix.elements[5] / depth);
     const level = flash * (1 - THREE.MathUtils.smoothstep(edge, 0.84, 1.12));
     const exposure = level * Math.min(1, 4 * rel);
-    const radius = (0.024 + 0.91 * rel) * Math.min(1, camera.aspect);
+    // It opens from a pinpoint in the first few hundredths of a second.
+    const radius = (0.024 + 0.91 * rel) * Math.min(1, camera.aspect) * (0.45 + 0.55 * Math.min(1, (now - blast.spawnTime) / 0.05));
     // Two reactors can reach peak white on the same tick. Keep the larger
     // flash in view even if the distant ship occurs first in the recording.
     if (exposure < out.z || (exposure === out.z && radius <= out.w)) continue;
@@ -467,19 +476,25 @@ export class PostFX {
     this.height = size.y;
 
     this.colorType = this.gfx.hdr ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    // R11F_G11F_B10F: the same range in half the bytes, for every buffer
+    // that needs no alpha. three passes unknown constants through as GL
+    // enum names, which is how a packed RGB format is requested.
+    this.packable = this.gfx.hdr && renderer.capabilities.isWebGL2 && renderer.extensions.has('EXT_color_buffer_float');
     this.samples = this._sampleCount();
     this.sceneRT = this._makeSceneTarget();
 
     // Only true emitters bloom - torches, blasts, beams, the sun
     this.bloom = new BloomChain({ mips: preset.bloomMips, type: this.colorType,
+      packed: this.packable,
       threshold: this.gfx.hdr ? BLOOM_THRESHOLD : 0.78, knee: this.gfx.hdr ? 0.45 : 0.14, scatter: 0.62, karis: 0.15 });
     this.bloom.setSize(this.width, this.height);
     this.BLOOM_BASE = BLOOM_STRENGTH;
 
-    const lin = { type: this.colorType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
+    const lin = { type: this.colorType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+      ...(this.packable ? PACKED_HDR : null) };
     // The composite reads one half-float per sample for shafts / visibility.
     const scalar = renderer.capabilities.isWebGL2 && renderer.extensions.has('EXT_color_buffer_float')
-      ? { ...lin, format: THREE.RedFormat } : lin;
+      ? { ...lin, format: THREE.RedFormat, internalFormat: null } : lin;
     this.visRT = new THREE.WebGLRenderTarget(1, 1, scalar);
     this.godRT = new THREE.WebGLRenderTarget(Math.max(1, this.width >> 1), Math.max(1, this.height >> 1), scalar);
     this.streakRT = new THREE.WebGLRenderTarget(Math.max(1, this.width >> 2), Math.max(1, this.height >> 2), lin);
@@ -527,7 +542,7 @@ export class PostFX {
         uFlash: { value: 0 },
         uReactorFlash: { value: new THREE.Vector4(0, 0, 0, 1) },
         uFlashColor: { value: new THREE.Color(1, 0.96, 0.9) },
-        uAberration: { value: 0.0018 },
+        uAberration: { value: 0.0011 },
         uVignette: { value: 0.32 },
         uGrain: { value: 0.025 },
         uBurnFocus: { value: 0 },
@@ -592,8 +607,10 @@ export class PostFX {
   _makeSceneTarget() {
     // God rays and AO need the depth buffer (sky = never written)
     this.hasDepthTex = !!(this.gfx.preset.godRays || this.gfx.preset.ao);
+    this.compact = this.packable && this.gfx.preset.compactHdr;
     return new THREE.WebGLRenderTarget(this.width, this.height, {
       type: this.colorType,
+      ...(this.compact ? PACKED_HDR : null),
       samples: this.samples,
       depthTexture: this.hasDepthTex ? new THREE.DepthTexture(this.width, this.height) : undefined
     });
@@ -614,7 +631,8 @@ export class PostFX {
   applyQuality() {
     const p = this.gfx.preset;
     const samples = this._sampleCount();
-    if (samples !== this.samples || !!(p.godRays || p.ao) !== this.hasDepthTex) {
+    if (samples !== this.samples || !!(p.godRays || p.ao) !== this.hasDepthTex ||
+        (this.packable && p.compactHdr) !== this.compact) {
       this.samples = samples;
       this.sceneRT.dispose();
       this.sceneRT = this._makeSceneTarget();

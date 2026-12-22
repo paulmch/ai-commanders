@@ -88,11 +88,15 @@ CHECK_VENT_MOTION = """
   const source = s.damageFX.views.get('beta_2').vents;
   const g = source.geometry.clone();
   const { position, aFlow } = g.attributes;
-  // The middle wisp launches halfway through the first emission period.
+  // A streak from the middle of the family launches about halfway through
+  // the first emission period. Two wisps in five are frost instead: slow
+  // grains that only glint (same split as the vertex shader).
   const tag = i => position.getZ(g.index.getX(i));
-  let start = 0;
-  for (let i = 6; i < g.index.count; i += 6) {
-    if (Math.abs(tag(i) - 0.5) < Math.abs(tag(start) - 0.5)) start = i;
+  const frost = i => (g.attributes.uv.getY(g.index.getX(i)) * 7.31 + tag(i) * 3.7) % 1 > 0.6;
+  let start = -1;
+  for (let i = 0; i < g.index.count; i += 6) {
+    if (tag(i) < 0 || tag(i) >= 1 || frost(i)) continue;
+    if (start < 0 || Math.abs(tag(i) - 0.5) < Math.abs(tag(start) - 0.5)) start = i;
   }
   g.setDrawRange(start, 6);
   const wisp = new source.constructor(g, source.material, 1);
@@ -271,7 +275,10 @@ def check(page, base, out, chromium):
     shot("archive")
     page.locator('a[href*="demo=duel"]').tap()
     pause(35)
-    assert page.evaluate("__gfx.mobile && __gfx.level === 'low' && __gfx.renderer.getPixelRatio() === 1")
+    # Phones start on the low tier at 1.25; the frame governor moves the
+    # render scale between 0.6 of that and 2 (render/Quality.js).
+    gfx = page.evaluate("[__gfx.mobile, __gfx.level, __gfx.renderer.getPixelRatio()]")
+    assert gfx[0] and gfx[1] == "low" and 0.74 <= gfx[2] <= 2, gfx
     tap('.ship-contact[data-ship-id="alpha"] .contact-label')
     page.evaluate(CHECK_VIEW, "alpha")
     shot("tracking")
@@ -348,7 +355,9 @@ def check(page, base, out, chromium):
           return s.camera.position.distanceTo(s.controls.target) / s.framingLength('alpha');}""")
         assert 0.7 < zoom < 4, (mode, zoom)
     tap("#gfxBtn")
-    assert page.evaluate("__gfx.level === 'high' && __gfx.renderer.getPixelRatio() <= 1.25")
+    assert page.evaluate("__gfx.level === 'medium'")
+    tap("#gfxBtn")
+    assert page.evaluate("__gfx.level === 'high' && __gfx.renderer.getPixelRatio() <= 1.75")
     page.evaluate(CHECK_VIEW, "alpha")
     tap("#gfxBtn")
     tap("#hideHud")
@@ -412,7 +421,7 @@ def check(page, base, out, chromium):
     assert page.locator("#focusStatus").text_content() == "Destroyed"
     assert reactor_bay() is None
     exposure = "visualizer.scene.postfx.compositeMat.uniforms.uReactorFlash.value.z"
-    assert page.evaluate(exposure) > 0.9
+    assert page.evaluate(exposure) > 0.7   # 0.1 s in, past the 50 ms peak (reactorFlash)
     shot("ignition")
     pause(172.15)
     assert page.evaluate(exposure) == 0

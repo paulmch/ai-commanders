@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  getHullTextures, getRadiatorTextures, getAccentTexture, getHazardTexture, getBellHeatTexture, getWindowTexture, mulberry32
+  getRadiatorTextures, getAccentTexture, getHazardTexture, getWindowTexture, mulberry32
 } from './Textures.js';
+import { dressHull } from './HullDressing.js';
+import { addNozzle, revolve, getLinerTexture, LINER_GLOW } from './Nozzle.js';
+import { getHullTextures, getHullDetailTexture, DETAIL_REPEAT } from './HullPlates.js';
 import { buildHullLights } from './HullLights.js';
 import { buildMarkings, buildFloodlights, flankDetails, hullCode, LIVERY_FLOOD, GLASS_GLOW } from './HullMarkings.js';
 import { TWIN_BARREL_X, TURRET_MUZZLE_Z } from './WeaponTimeline.js';
@@ -48,11 +51,13 @@ const SHOULDER = 0.2;
 /** Chamfer width against the old rounded-corner radius. */
 const CHAMFER = 0.8;
 /** Materials that take a per-part tone step / only the drive soot. */
-const TONED_MATS = new Set(['hull', 'trim', 'paint']);
-const SOOTED_MATS = new Set(['dark', 'barrel']);
+const TONED_MATS = new Set(['hull', 'trim', 'paint', 'dark']);
+const SOOTED_MATS = new Set(['barrel']);
 /** Bell alloy tints on the 'barrel' gunmetal: heat-bronzed skin, dark lip. */
-const BELL_TINT = [1.75, 1.35, 1.05];
-const BELL_LIP_TINT = [0.8, 0.78, 0.8];
+/** Untinted 'barrel' metal is dark gunmetal; tints on it are plain multiples of bright steel. */
+const GUNMETAL = 0.115;
+const STEEL_TINT = [0.36, 0.38, 0.42];
+const BRONZE_TINT = [0.95, 0.6, 0.34];
 const BELL_LIP = 0.06;  // rolled rim thickness in bell radii
 /** Hull codes (with their emblem) against the size each class's slot was laid out for. */
 const CODE_SCALE = 1.12;
@@ -176,25 +181,109 @@ export const TRIM_METALNESS = 0.6;
 // getPointLightInfo also flags fragments entirely outside the light's
 // reach. In a fleet view almost every active light belongs to another ship.
 const pointLoop = /(getPointLightInfo\( pointLight,[\s\S]*?)(RE_Direct\([^;]+;)/;
-const hullLights = THREE.ShaderChunk.lights_fragment_begin.replace(pointLoop,
+export const hullLights = THREE.ShaderChunk.lights_fragment_begin.replace(pointLoop,
   'if (pointLight.color != vec3(0.0)) {\n$1if (directLight.visible) { $2 }\n}');
+
+/** Close-up finish of every plated material: 0 maps only, 1 fine layer, 2 full (Quality.hullDetail). */
+let _hullDetail = 0;
+const _plated = new Set();
+/** Bound by reference into every plated program, so a tier change needs no rebuild of the maps. */
+const _detailMap = { value: null };
+
+/**
+ * Switch the fine surface layer for all hulls, built or still to come. The
+ * level is a #define, not a branch: phones never compile or bind it.
+ */
+export function setHullDetail(level) {
+  level = Math.min(2, Math.max(0, level | 0));
+  if (level === _hullDetail) return;
+  _hullDetail = level;
+  if (level && !_detailMap.value) _detailMap.value = getHullDetailTexture();
+  for (const m of _plated) {
+    m.defines.HULL_DETAIL = level;
+    m.needsUpdate = true;
+  }
+}
+export function hullDetailLevel() { return _hullDetail; }
+
+const PLATE_PARS = /* glsl */`
+#if defined(USE_ROUGHNESSMAP) && defined(USE_NORMALMAP_TANGENTSPACE)
+  #define PLATED
+  #if HULL_DETAIL > 0
+    uniform sampler2D uHullDetail;
+  #endif
+#endif
+`;
+
+/**
+ * All plated materials (armour, structure, livery, machinery) share a UV
+ * lattice, so each map is fetched once and everything else is arithmetic:
+ *
+ *  - plate id (ORM map alpha) + the repeat of the tile it sits in give
+ *    every panel its own tone and sheen; a sine keeps that continuous
+ *    through the texture filter, so nothing sparkles at the joints
+ *  - joints go soft with distance: from a few texels per pixel on, the
+ *    albedo is read from a coarser mip, so mid range shows shapes, not lines
+ *  - long streaks: the detail tile's noise stretched thirty times along u,
+ *    which runs along the hull on every flank and deck
+ *  - the fine layer (fasteners, service tiles, brushed grain) at
+ *    DETAIL_REPEAT to the plate tile. Its strength also follows the plate
+ *    id: some panels are tiled over, some are bare metal
+ */
+const PLATE_SURFACE = /* glsl */`
+  #ifdef PLATED
+    vec4 plateORM = texture2D(roughnessMap, vRoughnessMapUv);
+    vec2 plateSlope = (texture2D(normalMap, vNormalMapUv).rg * 2.0 - 1.0) * normalScale;
+    vec2 plateCell = floor(vRoughnessMapUv);
+    vec2 plateHash = fract(sin(vec2(dot(plateCell, vec2(12.71, 31.17)), dot(plateCell, vec2(26.95, 18.33)))) * 437.585);
+    float plateTone = sin(plateORM.a * 23.0 + plateHash.x * 6.2832);
+    float plateSheen = sin(plateORM.a * 31.0 + plateHash.y * 6.2832);
+    // big shapes first: whole stretches of hull differ by a shade, panels
+    // within them by less
+    float plateZone = sin(floor(vRoughnessMapUv.x / 3.0) * 2.4 + 0.7);
+    diffuseColor.rgb *= plateORM.r * (1.0 + 0.05 * plateTone + 0.08 * plateZone);
+    float roughnessFactor = plateORM.g + 0.07 * plateSheen;
+    #if HULL_DETAIL > 0
+      vec3 fine = texture2D(uHullDetail, vRoughnessMapUv * ${DETAIL_REPEAT.toFixed(1)}).rgb;
+      float streak = texture2D(uHullDetail, vRoughnessMapUv * vec2(0.043, 1.31) + 0.37).a;
+      float fineAmount = 0.55 + 0.45 * plateSheen;
+      plateSlope += (fine.rg * 2.0 - 1.0) * fineAmount * 0.85;
+      float cavity = (fine.b - 0.5) * fineAmount;
+      float wash = streak - 0.5;
+      #if HULL_DETAIL > 1
+        float blotch = texture2D(uHullDetail, vRoughnessMapUv * vec2(0.19, 0.27) + 0.11).a;
+        wash += (blotch - 0.5) * 0.7;
+      #endif
+      diffuseColor.rgb *= 1.0 + 0.62 * cavity + 0.26 * wash;
+      roughnessFactor += 0.22 * wash - 0.30 * cavity;
+    #endif
+    roughnessFactor = roughness * clamp(roughnessFactor, 0.14, 1.0);
+    float metalnessFactor = metalness * plateORM.b;
+  #else
+    #include <roughnessmap_fragment>
+    #include <metalnessmap_fragment>
+  #endif`;
 
 export function shadeHull(shader) {
   shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', hullLights);
   // The emissive engine liners use Lambert and have no roughness input.
   if (!shader.fragmentShader.includes('#include <roughnessmap_fragment>')) return;
+  if (shader.uniforms) shader.uniforms.uHullDetail = _detailMap;
   shader.fragmentShader = shader.fragmentShader
-    // All three plated materials share a packed map and one UV set.
-    // Reuse a single fetch for recess shading and the metallic finish.
-    .replace(/#include <roughnessmap_fragment>\s+#include <metalnessmap_fragment>/, /* glsl */`
-      #if defined(USE_ROUGHNESSMAP) && defined(USE_METALNESSMAP)
-        vec3 plateORM = texture2D(roughnessMap, vRoughnessMapUv).rgb;
-        diffuseColor.rgb *= plateORM.r;
-        float roughnessFactor = roughness * plateORM.g;
-        float metalnessFactor = metalness * plateORM.b;
+    .replace('#include <normalmap_pars_fragment>', '#include <normalmap_pars_fragment>\n' + PLATE_PARS)
+    .replace(/#include <roughnessmap_fragment>\s+#include <metalnessmap_fragment>/, PLATE_SURFACE)
+    .replace('#include <map_fragment>', /* glsl */`
+      #ifdef PLATED
+        vec2 platePx = fwidth(vMapUv);
+        diffuseColor *= texture2D(map, vMapUv, 1.8 * smoothstep(0.004, 0.016, max(platePx.x, platePx.y)));
       #else
-        #include <roughnessmap_fragment>
-        #include <metalnessmap_fragment>
+        #include <map_fragment>
+      #endif`)
+    .replace('#include <normal_fragment_maps>', /* glsl */`
+      #ifdef PLATED
+        normal = normalize(tbn * vec3(plateSlope, 1.0));
+      #else
+        #include <normal_fragment_maps>
       #endif`)
     // Broad sky bounce on the upward bevels and a warm reflection off
     // the keel. Fall off toward the camera-facing centre of each plate.
@@ -208,6 +297,38 @@ export function shadeHull(shader) {
       #include <opaque_fragment>`);
 }
 
+/** Engine liner: the hull's light loop, and a glow shaped by the throttle (Nozzle.js). */
+function shadeLiner(shader) {
+  shadeHull(shader);
+  shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', LINER_GLOW);
+}
+
+/** Second armour zone of a hull (HullKit.graphite): multiplies the light coat. */
+export const GRAPHITE = { alpha: [0.3, 0.33, 0.38], beta: [0.34, 0.33, 0.34] };
+
+/** Bare structure and machinery: trim's maps under a darker coat, so pipes, clamps and bay floors carry relief too. */
+export const MACHINERY_COLOR = 0xb9bfc9;
+
+/** A plated material: the three maps of one set + the shared fine layer. */
+function plated(set, params) {
+  return new THREE.MeshStandardMaterial({
+    map: set.map, normalMap: set.normalMap, roughnessMap: set.ormMap, metalnessMap: set.ormMap,
+    roughness: 1, vertexColors: true, ...params
+  });
+}
+
+/**
+ * Hull shading for a finished material. (three's copy() drops both the
+ * defines and the hook, so a per-ship clone has to come through here too.)
+ */
+function finishSurface(mat) {
+  mat.onBeforeCompile = mat.isMeshLambertMaterial ? shadeLiner : shadeHull;
+  if (!mat.roughnessMap || _plated.has(mat)) return;
+  mat.defines.HULL_DETAIL = _hullDetail;
+  _plated.add(mat);
+  mat.addEventListener('dispose', () => _plated.delete(mat));
+}
+
 export function buildShipMaterials(faction) {
   const key = faction;
   if (!_sharedMats.has(key)) {
@@ -215,30 +336,18 @@ export function buildShipMaterials(faction) {
     const trimT = getHullTextures(faction, 'trim');
     const paintT = getHullTextures(faction, 'paint');
     _sharedMats.set(key, {
-      hull: new THREE.MeshStandardMaterial({
-        map: hullT.map, normalMap: hullT.normalMap, normalScale: new THREE.Vector2(0.9, 0.9),
-        roughnessMap: hullT.ormMap, metalnessMap: hullT.ormMap,
-        roughness: 1, metalness: HULL_METALNESS, envMapIntensity: 1.28, vertexColors: true
-      }),
-      trim: new THREE.MeshStandardMaterial({
-        map: trimT.map, normalMap: trimT.normalMap, normalScale: new THREE.Vector2(1.05, 1.05),
-        roughnessMap: trimT.ormMap, metalnessMap: trimT.ormMap,
-        roughness: 1, metalness: TRIM_METALNESS, envMapIntensity: 1.38, vertexColors: true
-      }),
+      hull: plated(hullT, { normalScale: new THREE.Vector2(1, 1), metalness: HULL_METALNESS, envMapIntensity: 1.28 }),
+      trim: plated(trimT, { normalScale: new THREE.Vector2(1, 1), metalness: TRIM_METALNESS, envMapIntensity: 1.38 }),
       // Faction livery: nose rims, drive bands, radiator cassettes, stripes.
       // Floodlit (a faint emissive copy of the albedo) so the livery still
       // names the side on a shadowed or backlit hull.
-      paint: new THREE.MeshStandardMaterial({
-        map: paintT.map, normalMap: paintT.normalMap, normalScale: new THREE.Vector2(0.82, 0.82),
-        roughnessMap: paintT.ormMap, metalnessMap: paintT.ormMap,
-        roughness: 1, metalness: 1, envMapIntensity: 1.08, vertexColors: true,
+      paint: plated(paintT, {
+        normalScale: new THREE.Vector2(0.9, 0.9), metalness: 1, envMapIntensity: 1.08,
         emissive: 0xffffff, emissiveMap: paintT.map, emissiveIntensity: LIVERY_FLOOD
       }),
-      dark: new THREE.MeshStandardMaterial({
-        color: 0x2c3138, roughness: 0.55, metalness: 0.62, envMapIntensity: 1.15, vertexColors: true
-      }),
+      dark: plated(trimT, { color: MACHINERY_COLOR, normalScale: new THREE.Vector2(1, 1), metalness: TRIM_METALNESS, envMapIntensity: 1.15 }),
       barrel: new THREE.MeshStandardMaterial({
-        color: 0x2a2d33, roughness: 0.36, metalness: 0.95, envMapIntensity: 1.45, vertexColors: true
+        color: 0x9a9ea5, roughness: 0.36, metalness: 0.95, envMapIntensity: 1.45, vertexColors: true
       }),
       // Launcher rims and magazine clamps
       hazard: new THREE.MeshStandardMaterial({
@@ -271,16 +380,16 @@ export function buildShipMaterials(faction) {
       color: 0x1a1f26, emissive: WINDOW_EMISSIVE, emissiveMap: getWindowTexture(),
       emissiveIntensity: 2.6, roughness: 0.25, metalness: 0.3
     }),
-    // Bell liners: the emissive map carries the colour (white-hot throat
-    // to dull red lip); SceneManager drives the intensity with thrust
+    // Nozzle liners: SceneManager drives the intensity with thrust, the
+    // shader turns it into plasma light climbing from throat to lip
     // (Lambert on black: glow only - no specular hot-spot to turn the
     // concave liner into a glossy ball)
     bellHeat: new THREE.MeshLambertMaterial({
-      color: 0x000000, emissive: 0xffffff, emissiveMap: getBellHeatTexture(), emissiveIntensity: 0.0,
+      color: 0x000000, emissive: 0xffffff, emissiveMap: getLinerTexture(), emissiveIntensity: 0.0,
       side: THREE.DoubleSide
     })
   };
-  for (const mat of Object.values(mats)) mat.onBeforeCompile = shadeHull;
+  for (const mat of Object.values(mats)) finishSurface(mat);
   // Non-enumerable so code iterating the material set only sees materials
   Object.defineProperty(mats, 'faction', { value: faction, enumerable: false });
   return mats;
@@ -374,66 +483,81 @@ export function taperBoxGeometry(w0, h0, w1, h1, len, rnd = Math.random, texel =
 export function chamferBoxGeometry(w, h, d, t, rnd = Math.random, texel = TEXEL) {
   const H = [w / 2, h / 2, d / 2];
   t = Math.min(t, H[0] * 0.98, H[1] * 0.98, H[2] * 0.98);
-  const pos = [], uv = [];
   const offs = [];
   for (let i = 0; i < 12; i++) offs.push(rnd());
+  // Only lengths differ from box to box, so topology, winding and normals
+  // are worked out once (a big hull has a thousand of these).
+  const T = (_chamferTemplate ||= chamferTemplate());
+  const n = t > 0 ? T.length : 36;
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = new Float32Array(n * 2);
+  const inner = [H[0] - t, H[1] - t, H[2] - t];
+  for (let i = 0; i < n; i++) {
+    const v = T[i];
+    for (let a = 0; a < 3; a++) {
+      pos[i * 3 + a] = v.sign[a] * (v.full[a] ? H[a] : inner[a]);
+      nor[i * 3 + a] = v.normal[a];
+    }
+    const uw = v.u < 0 ? 0 : 2 * inner[v.u], uh = v.v < 0 ? 0 : v.v > 2 ? t * Math.SQRT2 : 2 * inner[v.v];
+    uv[i * 2] = v.cu * uw * texel + offs[v.ox];
+    uv[i * 2 + 1] = v.cv * uh * texel + offs[v.oy];
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  return g;
+}
+
+let _chamferTemplate = null;
+/**
+ * The 132 vertices of a chamfered box: per axis a sign and whether it lies
+ * on the outer face or a chamfer width inside it, the facet normal, and
+ * which edge lengths its uv runs along (u, v: axis, 3 = across the chamfer,
+ * -1 = none). Faces first (36), then edge facets (72), then corners (24).
+ */
+function chamferTemplate() {
+  const out = [];
   const a = new THREE.Vector3(), b = new THREE.Vector3(), n = new THREE.Vector3();
-  const pt = (c) => new THREE.Vector3(c[0], c[1], c[2]);
-  // quad p0..p3 (any winding), turned to face `out`; u runs p0->p1, v p1->p2
-  const quad = (p0, p1, p2, p3, out, ox, oy) => {
-    a.subVectors(p1, p0); b.subVectors(p2, p0); n.crossVectors(a, b);
-    const uw = p0.distanceTo(p1) * texel, uh = p1.distanceTo(p2) * texel;
-    let P = [p0, p1, p2, p3], U = [[0, 0], [uw, 0], [uw, uh], [0, uh]];
-    if (n.dot(out) < 0) { P = [p0, p3, p2, p1]; U = [U[0], U[3], U[2], U[1]]; }
-    for (const i of [0, 1, 2, 0, 2, 3]) { pos.push(P[i].x, P[i].y, P[i].z); uv.push(U[i][0] + ox, U[i][1] + oy); }
+  // any box will do to find the winding
+  const at = (c) => new THREE.Vector3(...c.sign.map((s, i) => s * (c.full[i] ? 1 : 0.8)));
+  const facet = (corners, order, dir) => {
+    const P = corners.map(at);
+    n.crossVectors(a.subVectors(P[1], P[0]), b.subVectors(P[2], P[0]));
+    const flip = n.dot(new THREE.Vector3(...dir)) < 0;
+    const len = Math.hypot(...dir), normal = dir.map(x => x / len);
+    for (const i of order) out.push({ ...corners[flip ? (corners.length - i) % corners.length : i], normal });
   };
-  const tri = (p0, p1, p2, out) => {
-    a.subVectors(p1, p0); b.subVectors(p2, p0); n.crossVectors(a, b);
-    const P = n.dot(out) < 0 ? [p0, p2, p1] : [p0, p1, p2];
-    for (const p of P) { pos.push(p.x, p.y, p.z); uv.push(offs[0], offs[1]); }
-  };
-  const out = new THREE.Vector3();
-  // faces
+  const QUAD = [0, 1, 2, 0, 2, 3], CORNERS = [[0, 0], [1, 0], [1, 1], [0, 1]];
   for (let i = 0; i < 3; i++) {
     const j = (i + 1) % 3, k = (i + 2) % 3;
     for (const s of [1, -1]) {
-      const c = (sj, sk) => { const v = [0, 0, 0]; v[i] = s * H[i]; v[j] = sj * (H[j] - t); v[k] = sk * (H[k] - t); return pt(v); };
       const f = i * 2 + (s > 0 ? 0 : 1);
-      // u along the longer in-plane axis keeps streaks consistent per face
-      out.set(0, 0, 0).setComponent(i, s);
-      quad(c(-1, -1), c(1, -1), c(1, 1), c(-1, 1), out, offs[f * 2], offs[f * 2 + 1]);
+      facet(CORNERS.map(([cu, cv]) => {
+        const sign = [0, 0, 0], full = [false, false, false];
+        sign[i] = s; full[i] = true; sign[j] = cu * 2 - 1; sign[k] = cv * 2 - 1;
+        return { sign, full, cu, cv, u: j, v: k, ox: f * 2, oy: f * 2 + 1 };
+      }), QUAD, [0, 1, 2].map(x => (x === i ? s : 0)));
     }
   }
-  if (t > 0) {
-    // edge facets: along axis i, between the faces of axes j and k
-    let e = 0;
-    for (let i = 0; i < 3; i++) {
-      const j = (i + 1) % 3, k = (i + 2) % 3;
-      for (const sj of [1, -1]) for (const sk of [1, -1]) {
-        const c = (si, onJ) => {
-          const v = [0, 0, 0];
-          v[i] = si * (H[i] - t);
-          v[j] = sj * (onJ ? H[j] : H[j] - t);
-          v[k] = sk * (onJ ? H[k] - t : H[k]);
-          return pt(v);
-        };
-        out.set(0, 0, 0).setComponent(j, sj).setComponent(k, sk);
-        quad(c(-1, true), c(1, true), c(1, false), c(-1, false), out, offs[e % 12], offs[(e + 5) % 12]);
-        e++;
-      }
-    }
-    for (const sx of [1, -1]) for (const sy of [1, -1]) for (const sz of [1, -1]) {
-      out.set(sx, sy, sz);
-      tri(new THREE.Vector3(sx * H[0], sy * (H[1] - t), sz * (H[2] - t)),
-        new THREE.Vector3(sx * (H[0] - t), sy * H[1], sz * (H[2] - t)),
-        new THREE.Vector3(sx * (H[0] - t), sy * (H[1] - t), sz * H[2]), out);
+  let e = 0;
+  for (let i = 0; i < 3; i++) {
+    const j = (i + 1) % 3, k = (i + 2) % 3;
+    for (const sj of [1, -1]) for (const sk of [1, -1]) {
+      const ox = e % 12, oy = (e + 5) % 12;
+      e++;
+      facet(CORNERS.map(([cu, cv]) => {
+        const sign = [0, 0, 0], full = [false, false, false];
+        sign[i] = cu * 2 - 1; sign[j] = sj; sign[k] = sk; full[cv ? k : j] = true;
+        return { sign, full, cu, cv, u: i, v: 3, ox, oy };
+      }), QUAD, [0, 1, 2].map(x => (x === j ? sj : x === k ? sk : 0)));
     }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.computeVertexNormals();
-  return g;
+  for (const sx of [1, -1]) for (const sy of [1, -1]) for (const sz of [1, -1]) {
+    facet([0, 1, 2].map(x => ({
+      sign: [sx, sy, sz], full: [x === 0, x === 1, x === 2], cu: 0, cv: 0, u: -1, v: -1, ox: 0, oy: 1
+    })), [0, 1, 2], [sx, sy, sz]);
+  }
+  return out;
 }
 
 /**
@@ -494,12 +618,16 @@ export class HullKit {
     // a dreadnought's plates come out ~1.8x the size of a frigate's.
     this.texel = TEXEL * Math.min(1, Math.pow(8 / this.L, 0.6));
     this.k = fitScale(this.L);
+    this.seed = seed;
     this.rnd = mulberry32(seed);
     // Own stream for part tones: tinting never shifts the layout stream
     this.tintRnd = mulberry32((seed ^ 0x5bd1e995) >>> 0);
     this.soot = true;         // darken toward the drive (off for sub-kits)
     this.faction = 'alpha';   // livery pattern (buildHull sets it)
     this.parts = [];          // {geom, mat, center}
+    this.detail = 2;          // quality tier the kit is built for (Quality.hullDetail)
+    this.fine = true;         // build the close-up layer (rails, bolts, whiskers)
+    this.fineKit = null;      // its own kit, one bright-steel mesh (HullDressing)
     this.radiators = [];      // {mesh} separate animated meshes
     this.lamps = [];          // nav lamps {pos, color, kind, size, period, phase, level}
     this.bellHeat = [];       // meshes whose emissive follows thrust
@@ -565,18 +693,16 @@ export class HullKit {
     const pos = geom.attributes.position;
     const uv = new Float32Array(pos.count * 2);
     const t = this.texel;
-    const P = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], n = new THREE.Vector3();
-    for (let i = 0; i + 2 < pos.count; i += 3) {
-      for (let j = 0; j < 3; j++) P[j].fromBufferAttribute(pos, i + j);
-      n.crossVectors(P[1].clone().sub(P[0]), P[2].clone().sub(P[0]));
-      const ax = Math.abs(n.x), ay = Math.abs(n.y), az = Math.abs(n.z);
+    const p = pos.array;                        // (non-indexed, tightly packed)
+    for (let i = 0; i + 8 < p.length; i += 9) {
+      const ex = p[i + 3] - p[i], ey = p[i + 4] - p[i + 1], ez = p[i + 5] - p[i + 2];
+      const fx = p[i + 6] - p[i], fy = p[i + 7] - p[i + 1], fz = p[i + 8] - p[i + 2];
+      const ax = Math.abs(ey * fz - ez * fy), ay = Math.abs(ez * fx - ex * fz), az = Math.abs(ex * fy - ey * fx);
+      const face = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2;
       for (let j = 0; j < 3; j++) {
-        const p = P[j];
-        let u, v;
-        if (ax >= ay && ax >= az) { u = p.z; v = p.y + 0.37; }
-        else if (ay >= az) { u = p.z + 0.5; v = p.x + 0.13; }
-        else { u = p.x + 0.21; v = p.y + 0.37; }
-        uv[(i + j) * 2] = u * t; uv[(i + j) * 2 + 1] = v * t;
+        const x = p[i + j * 3], y = p[i + j * 3 + 1], z = p[i + j * 3 + 2], o = (i / 3 + j) * 2;
+        uv[o] = (face === 0 ? z : face === 1 ? z + 0.5 : x + 0.21) * t;
+        uv[o + 1] = (face === 1 ? x + 0.13 : y + 0.37) * t;
       }
     }
     geom.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
@@ -588,17 +714,20 @@ export class HullKit {
    * the hull, or an explicit `tint` [r, g, b] multiplier.
    */
   _colour(mat, geom, tint) {
+    if (geom.attributes.color) return;      // painted by its builder (Nozzle.js)
     const pos = geom.attributes.position;
     const col = new Float32Array(pos.count * 3);
     let r = 1, g = 1, b = 1;
     const plated = TONED_MATS.has(mat);
     if (tint) [r, g, b] = tint;
+    else if (mat === 'barrel') r = g = b = GUNMETAL;
     else if (plated) {
       const t = 1 + (this.tintRnd() - 0.5) * (mat === 'paint' ? 0.16 : 0.31);
       const warm = (this.tintRnd() - 0.5) * 0.04;
       r = t * (1 + warm); g = t; b = t * (1 - warm);
     }
-    const z0 = -this.L * 0.3, z1 = -this.L * 0.5;
+    if (this.finish && mat === 'hull') { r *= this.finish[0]; g *= this.finish[1]; b *= this.finish[2]; }
+    const z0 = -this.L * 0.16, z1 = -this.L * 0.5;
     const sootK = this.soot && !tint ? (plated ? 0.5 : SOOTED_MATS.has(mat) ? 0.25 : 0) : 0;
     for (let i = 0; i < pos.count; i++) {
       let k = 1;
@@ -610,6 +739,17 @@ export class HullKit {
       col[i * 3] = r * k; col[i * 3 + 1] = g * k; col[i * 3 + 2] = b * (k - (1 - k) * 0.12);
     }
     geom.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  }
+
+  /**
+   * Lay the parts added by `build` in the graphite finish: the ship's
+   * second armour zone. Light armour stands on dark structure, so every
+   * class reads as two big values before any detail.
+   */
+  graphite(build) {
+    this.finish = GRAPHITE[this.faction] || GRAPHITE.alpha;
+    build();
+    this.finish = null;
   }
 
   /** Compose translate + euler rotation. */
@@ -626,7 +766,7 @@ export class HullKit {
    * of half the smallest side). `seg` is kept for callers; chamfers have
    * no segments.
    */
-  box(mat, w, h, d, x, y, z, { rot = null, bevel = 0.35, seg = 2, parent = null, tint = null } = {}) {
+  box(mat, w, h, d, x, y, z, { rot = null, bevel = 0.35, seg = 2, parent = null, tint = null, buried = null } = {}) {
     let g;
     if (bevel > 0) g = chamferBoxGeometry(w, h, d, Math.min(w, h, d) * 0.5 * bevel * CHAMFER, this.rnd, this.texel);
     else {
@@ -636,6 +776,13 @@ export class HullKit {
         // window so switching a light doesn't rearrange the fittings.
         for (let i = 0; i < 12; i++) this.rnd();
       } else fitBoxUVs(g, w, h, d, this.rnd, this.texel);
+      // A bar whose two ends sit inside other parts ('y' or 'z': the axis it
+      // runs along) needs four faces, not six. BoxGeometry: x, y, z pairs.
+      if (buried) {
+        const from = buried === 'y' ? 12 : 24, ix = Array.from(g.index.array);
+        ix.splice(from, 12);
+        g.setIndex(ix);
+      }
     }
     const m = this.xf(x, y, z, ...(rot || [0, 0, 0]), parent);
     return this.add(mat, g, m, tint);
@@ -825,10 +972,10 @@ export class HullKit {
     return this.add(mat, g, this.xf(x, y, z, ...(rot || [0, 0, 0]), parent));
   }
 
-  sphere(mat, r, x, y, z, { parent = null, ws = 12, hs = 8 } = {}) {
+  sphere(mat, r, x, y, z, { parent = null, ws = 12, hs = 8, tint = null } = {}) {
     const g = new THREE.SphereGeometry(r, ws, hs);
     scaleUVRange(g, 0, g.attributes.uv.count, 2 * Math.PI * r * this.texel, Math.PI * r * this.texel);
-    return this.add(mat, g, this.xf(x, y, z, 0, 0, 0, parent));
+    return this.add(mat, g, this.xf(x, y, z, 0, 0, 0, parent), tint);
   }
 
   /** Open truss: four longerons, cross frames, diagonal braces. */
@@ -1108,11 +1255,13 @@ export class HullKit {
 
   /** Thin lit accent band hugging a section (w x h, shoulder c) at z. */
   opsBand(w, h, z, t, c = 0) {
+    this.opsZ = z;
     this.frameBand('accent', w, h, z, t, { c });
   }
 
   /** Lit ops-deck band: a thin accent ring with a window ring beside it. */
   opsDeck(r, z, { sides = 8 } = {}) {
+    this.opsZ = z;
     this.rib('accent', r * 1.005, this.winS * 0.5, z + this.winS * 1.2, { sides });
     this.deckRing(r, z, { sides });
   }
@@ -1288,8 +1437,8 @@ export class HullKit {
   }
 
   /**
-   * RCS quad at a station: four thruster blocks around the hull at z,
-   * each with a radial, two tangential and two axial nozzles. rx/ry are
+   * RCS quad at a station: four faceted plasma-emitter blocks around the
+   * hull at z, each with a radial, two tangential and two axial emitters. rx/ry are
    * the skin offsets of the blocks; diag puts them on the corners
    * (X pattern) instead of the faces (+ pattern). Every nozzle exit is
    * recorded in rcsMounts {pos, dir} for the RCS jet effect.
@@ -1308,8 +1457,8 @@ export class HullKit {
         : new THREE.Vector3(nx * rx, ny * ry, z);
       // Block: local +Y outward, +Z along the hull
       const P = new THREE.Matrix4().makeBasis(new THREE.Vector3(ny, -nx, 0), n, new THREE.Vector3(0, 0, 1)).setPosition(base);
-      this.box('hull', s, s * 0.5, s * 1.25, 0, s * 0.25, 0, { bevel: 0.3, seg: 1, parent: P });
-      this.box('trim', s * 1.15, s * 0.12, s * 1.4, 0, s * 0.04, 0, { bevel: 0.2, seg: 1, parent: P });
+      this.box('dark', s, s * 0.5, s * 1.25, 0, s * 0.25, 0, { bevel: 0.6, seg: 1, parent: P });
+      this.box('hull', s * 1.15, s * 0.12, s * 1.4, 0, s * 0.04, 0, { bevel: 0.2, seg: 1, parent: P });
       const nozzles = [
         [n, base.clone().addScaledVector(n, s * 0.5)],
         [tan, base.clone().addScaledVector(n, s * 0.27).addScaledVector(tan, s * 0.5)],
@@ -1318,19 +1467,21 @@ export class HullKit {
         [new THREE.Vector3(0, 0, -1), base.clone().addScaledVector(n, s * 0.27).setZ(z - s * 0.625)]
       ];
       for (const [dir, seat] of nozzles) {
-        // The block face is the base of each bell. Keep the inlet in
-        // shadow and place the visible puff at the open end.
-        const len = s * 0.2;
+        // Plasma emitter: a short hexagonal collar, a lit ring just inside
+        // its mouth and a dark throat. The visible puff starts at the mouth.
+        const len = s * 0.2, r = s * 0.115; //T
         q.setFromUnitVectors(up, dir);
         const m = new THREE.Matrix4().makeRotationFromQuaternion(q).setPosition(seat);
-        const shell = new THREE.CylinderGeometry(s * 0.13, s * 0.055, len, 8, 1, true);
-        this.add('barrel', shell.translate(0, len / 2, 0), m);
-        // Sink the centre of a triangle fan. Its rim shares the shell's
-        // octagon and the inner wall costs just one triangle per facet.
-        const recess = new THREE.CircleGeometry(s * 0.13, 8).rotateX(-Math.PI / 2).translate(0, len, 0);
-        recess.attributes.position.setY(0, 0);
+        this.add('barrel', new THREE.CylinderGeometry(r, s * 0.145, len, 6, 1, true).translate(0, len / 2, 0), m, STEEL_TINT);
+        // (a hair wider at the foot than the arc masks know: not an occluder)
+        this.parts[this.parts.length - 1].seeded = true;
+        this.add('accent', new THREE.CylinderGeometry(r, s * 0.085, s * 0.03, 6, 1, true).scale(-1, 1, 1).translate(0, len - s * 0.015, 0), m);
+        // Sink the centre of a triangle fan: the throat costs one triangle
+        // per facet.
+        const recess = new THREE.CircleGeometry(s * 0.085, 6).rotateX(-Math.PI / 2).rotateY(Math.PI / 6).translate(0, len - s * 0.03, 0);
+        recess.attributes.position.setY(0, len - s * 0.15);
         recess.computeVertexNormals();
-        this.add('barrel', recess, m, [0.09, 0.08, 0.07]);
+        this.add('barrel', recess, m, [0.05, 0.05, 0.06]);
         this.rcsMounts.push({ pos: seat.addScaledVector(dir, len), dir: dir.clone() });
       }
     }
@@ -1394,17 +1545,17 @@ export class HullKit {
       for (const side of [-1, 1]) {
         for (const dz of [-0.3, 0, 0.3]) {
           wing.box('barrel', t * 0.65, span * 0.91, t * 0.65,
-            side * t * 0.65, span * 0.51, bz + dz * bayLen, { bevel: 0 });
+            side * t * 0.65, span * 0.51, bz + dz * bayLen, { bevel: 0, buried: 'y' });
         }
       }
       // (all structure in 'barrel': two draws per wing, panel + frame)
       for (let j = 1; j < 12; j++) {
-        wing.box('barrel', t * 1.5, span * 0.008, bayLen * 0.9,
-          0, span * (0.06 + j * 0.075), bz, { bevel: 0 });
+        wing.box('barrel', t * 1.5, span * 0.008, bayLen,
+          0, span * (0.06 + j * 0.075), bz, { bevel: 0, buried: 'z' });
       }
     }
     for (let b = 0; b <= bays; b++) {
-      wing.box('barrel', rail, span, rail, 0, span / 2, -len / 2 + b * bayLen, { bevel: 0 });
+      wing.box('barrel', rail, span, rail, 0, span / 2, -len / 2 + b * bayLen, { bevel: 0, buried: 'y' });
     }
     for (const sy of [0.035, 0.98]) {
       wing.drum('barrel', rail, len * 1.02, 0, { y: span * sy, sides: 8 });
@@ -1467,7 +1618,7 @@ export class HullKit {
       this.truss('trim', rS * 0.62, zS - (-L * 0.488), (zS - L * 0.488) / 2);
       // Thrust frame plate
       this.drum('trim', rS * 0.95, L * 0.018, -L * 0.488, { sides: 12 });
-      this.annulus('accent', rS * 0.86, rS * 0.95, -L * 0.4975, { sides: 12 });
+      this.annulus('accent', rS * 0.905, rS * 0.945, -L * 0.4975, { sides: 12 });
       this.rcsStation(zS - L * 0.045, rS * 0.6, rS * 0.6, rcsS, { diag: true });
       this.strobe(0, rS * 1.02, zS, 0.5);
       this.strobe(0, -rS * 1.02, zS, 0.55);
@@ -1483,7 +1634,7 @@ export class HullKit {
       this.frameBand('trim', w * 1.01, h * 1.01, -L * 0.478, L * 0.012, { c: c * 1.01 });
       this.livery(-L * 0.441, L * 0.055, (zc, t) => this.paintBand(w, h, zc, t, { c }));
       this.section('trim', w * 0.95, h * 0.95, L * 0.02, 0, 0, -L * 0.49, { ct: c * 0.95 });
-      this.frameBand('accent', w * 0.955, h * 0.955, -L * 0.4985, Math.min(w, h) * 0.02, { d: L * 0.004, c: c * 0.955 });
+      this.frameBand('accent', w * 0.955, h * 0.955, -L * 0.4985, Math.min(w, h) * 0.011, { d: L * 0.004, c: c * 0.955 });
       this.rcsStation(-L * 0.44, w * 0.5 - c * 0.5, h * 0.5 - c * 0.5, rcsS, { diag: true });
       this.strobe(0, h * 0.53, -L * 0.47, 0.5);
       this.strobe(0, -h * 0.53, -L * 0.47, 0.55);
@@ -1499,83 +1650,29 @@ export class HullKit {
       this.rib('trim', r * 1.03, L * 0.012, -L * 0.484, { sides });
       this.livery(-L * 0.44, L * 0.05, (zc, t) => this.rib('paint', r * 1.015, t, zc, { sides }));
       this.drum('trim', r * 0.95, L * 0.02, -L * 0.49, { sides });
-      this.annulus('accent', r * 0.86, r * 0.95, -L * 0.5005, { sides });
+      this.annulus('accent', r * 0.915, r * 0.95, -L * 0.5005, { sides });
       const rr = r * Math.cos(Math.PI / sides) * Math.SQRT1_2;
       this.rcsStation(-L * 0.44, rr, rr, rcsS, { diag: true });
       this.strobe(0, r * 1.04, -L * 0.47, 0.5);
       this.strobe(0, -r * 1.04, -L * 0.47, 0.55);
     }
-    // Bells: a lathed bell contour (steep at the throat, straightening to
-    // the lip) in heat-blued alloy, with a rolled lip, stiffening hoops,
-    // gimbal actuators and a throat collar. The mouth plane and centres are
-    // where SceneManager seats the plumes. The inner liners of all bells
-    // are ONE mesh on the bellHeat material, whose emissive map runs from
-    // a white-hot injector plate at the throat to a dull red lip.
+    // Magnetic nozzles (Nozzle.js). The mouth plane and centres are where
+    // SceneManager seats the plumes; everything that glows is ONE mesh.
     const zT = -L * BELL_THROAT_AFT, bl = L * BELL_LENGTH;
-    const flare = (u) => 0.34 + 0.66 * (1 - Math.pow(1 - u, 1.9));
-    // The first quarter is buried in the thrust plate. Spend the rings on
-    // the exposed curve and keep the same throat for detached wreckage.
-    const contour = [0, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1]
-      .map(u => new THREE.Vector2(bellR * flare(u), u * bl));
     const liners = [];
-    for (const p of seats) {
-      const bell = new THREE.LatheGeometry(contour, 20);
-      bell.rotateX(-Math.PI / 2);
-      this.add('barrel', bell, this.xf(p.x, p.y, zT), BELL_TINT);
-      this.add('barrel', new THREE.TorusGeometry(bellR, bellR * BELL_LIP, 6, 20), this.xf(p.x, p.y, zT - bl), BELL_LIP_TINT);
-      for (const u of [0.3, 0.62]) {
-        this.add('barrel', new THREE.TorusGeometry(bellR * flare(u) * 1.02, bellR * 0.035, 4, 20),
-          this.xf(p.x, p.y, zT - bl * u), BELL_LIP_TINT);
-      }
-      this.drum('trim', bellR * 0.58, L * 0.02, -L * 0.485, { x: p.x, y: p.y, sides: 12 });
-      // gimbal actuators from the thrust plate to the first hoop
-      for (let a = 0; a < 3; a++) {
-        const ang = a / 3 * Math.PI * 2 + Math.PI / 6;
-        const c = Math.cos(ang), sn = Math.sin(ang);
-        this.rod('barrel', bellR * 0.05,
-          new THREE.Vector3(p.x + c * bellR * 0.52, p.y + sn * bellR * 0.52, -L * 0.478),
-          new THREE.Vector3(p.x + c * bellR * flare(0.3) * 1.04, p.y + sn * bellR * flare(0.3) * 1.04, zT - bl * 0.3));
-      }
-      if (d.shape === 'torch') {
-        // Keep the magnetic nozzle coils inside the rolled lip's radius.
-        this.drum('trim', bellR * 1.05, L * 0.006, -L * 0.53, { x: p.x, y: p.y, sides: 18, open: true });
-        this.drum('accent', bellR * 1.03, L * 0.003, -L * 0.536, { x: p.x, y: p.y, sides: 18, open: true });
-      }
-      // inner heat liner (v = 0 at the throat) + injector plate. The
-      // throat is sunk into the thrust plate, so the injector disc sits
-      // just proud of the plate's aft face (-0.5 L on every drive shape):
-      // looking up a bell shows a white-hot core, never the plating
-      // behind it. Its glow runs from v = 0 at the centre to the liner's
-      // own v where they meet.
-      // The liner is its own, thick-walled contour: a narrow throat (0.2 of
-      // the mouth) at the plate face opening out to the lip, so the bell
-      // reads as a deep funnel with a small bright throat far inside.
-      const zI = -L * 0.5012, uI = (zT - zI) / bl;
-      const lpts = Array.from({ length: 11 }, (_, i) => {
-        const sl = i / 10;
-        const r = 0.2 + (BELL_BORE - 0.2) * (1 - Math.pow(1 - sl, 1.6));
-        return new THREE.Vector2(bellR * r, (uI + (1 - uI) * sl) * bl);
-      });
-      const liner = new THREE.LatheGeometry(lpts, 20);
-      liner.rotateX(-Math.PI / 2);
-      liner.translate(p.x, p.y, zT);
-      const plate = new THREE.CircleGeometry(bellR * 0.2, 20);
-      plate.rotateY(Math.PI);
-      plate.translate(p.x, p.y, zI);
-      const puv = plate.attributes.uv;
-      for (let i = 0; i < puv.count; i++) puv.setXY(i, 0.5, 0);
-      liners.push(liner, plate);
-      // feed pipes from the skirt to the bell
+    for (const [i, p] of seats.entries()) {
+      liners.push(...addNozzle(this, { x: p.x, y: p.y, R: bellR, zT, bl, zPlate: -L * 0.5, turn: 0.5 + i * 1.1, lip: BELL_LIP, detail: this.detail }));
+      // power bus from the skirt to the throat
       this.drum('barrel', bellR * 0.12, L * 0.05, -L * 0.465, { x: p.x * 0.9, y: p.y * 0.9, sides: 6 });
     }
-    // Thrust structure between the bells: a coolant manifold linking
-    // neighbouring throats just proud of the thrust plate, a pump pod on
+    // Thrust structure between the bells: a cryogen line linking
+    // neighbouring throats just proud of the thrust plate, a coil driver on
     // each bell, and - where the bells ring an empty centre - the reactor's
     // exhaust plug. What the chase camera looks at is machinery, not a
     // blank plate with cones on it.
     // (pipes stop at the bell's outer wall where their aft edge meets it -
     // any deeper and the pipe end shows through the liner)
-    const zM = zT - bl * 0.36, wall = bellR * flare(0.36 + bellR * 0.11 / bl);
+    const zM = zT - bl * 0.345, wall = bellR * 0.79;
     for (let i = 0; i < seats.length; i++) {
       for (let j = i + 1; j < seats.length; j++) {
         const dx = seats[j].x - seats[i].x, dy = seats[j].y - seats[i].y, dist = Math.hypot(dx, dy);
@@ -1583,7 +1680,7 @@ export class HullKit {
         const ux = dx / dist, uy = dy / dist;
         this.rod('barrel', bellR * 0.11,
           new THREE.Vector3(seats[i].x + ux * wall, seats[i].y + uy * wall, zM),
-          new THREE.Vector3(seats[j].x - ux * wall, seats[j].y - uy * wall, zM), { sides: 8, tint: BELL_LIP_TINT });
+          new THREE.Vector3(seats[j].x - ux * wall, seats[j].y - uy * wall, zM), { sides: 8, tint: STEEL_TINT });
         this.sphere('trim', bellR * 0.17, seats[i].x + dx / 2, seats[i].y + dy / 2, zM, { ws: 6, hs: 4 });
       }
     }
@@ -1605,10 +1702,10 @@ export class HullKit {
       this.drum('accent', rc * 0.66, L * 0.004, -L * 0.511, { x: cx, y: cy, sides: 12 });
       const plug = new THREE.ConeGeometry(rc * 0.62, L * 0.04, 16);
       plug.rotateX(-Math.PI / 2);                 // apex aft
-      this.add('barrel', plug, this.xf(cx, cy, -L * 0.53), BELL_TINT);
+      this.add('barrel', plug, this.xf(cx, cy, -L * 0.53), BRONZE_TINT);
       for (const u of [0.35, 0.7]) {
         this.add('barrel', new THREE.TorusGeometry(rc * 0.62 * (1 - u) * 1.04, rc * 0.03, 4, 16),
-          this.xf(cx, cy, -L * 0.51 - L * 0.04 * u), BELL_LIP_TINT);
+          this.xf(cx, cy, -L * 0.51 - L * 0.04 * u), STEEL_TINT);
       }
     }
     const linerMesh = new THREE.Mesh(BufferGeometryUtils.mergeGeometries(liners, false), null);
@@ -1697,25 +1794,14 @@ export class HullKit {
     mount.add(yaw);
     const yk = new HullKit({ length: this.L, width: this.W }, this.rnd() * 1e6);
     yk.soot = false;
-    yk.box('trim', s * 0.9, s * 0.1, s * 0.62, 0, s * 0.05, -s * 0.1, { bevel: 0.2 });
-    if (heavy) {
-      // armoured gunhouse: sloped glacis, raised rangefinder ears
-      yk.box('hull', s * 0.96, s * 0.4, s * 0.86, 0, s * 0.26, -s * 0.1, { bevel: 0.3 });
-      yk.taperBox('hull', s * 0.96, s * 0.4, s * 0.8, s * 0.22, s * 0.2, 0, s * 0.24, s * 0.33);
-      yk.box('paint', s * 0.5, s * 0.03, s * 0.5, 0, s * 0.47, -s * 0.18, { bevel: 0.2, seg: 1 });
-      for (const ex of [-1, 1]) yk.box('trim', s * 0.14, s * 0.12, s * 0.22, ex * s * 0.52, s * 0.42, -s * 0.2, { bevel: 0.3 });
-    } else {
-      yk.box('hull', s * 0.82, s * 0.42, s * 0.9, 0, s * 0.28, -s * 0.05, { bevel: 0.35 });
-      yk.box('paint', s * 0.4, s * 0.03, s * 0.4, 0, s * 0.5, -s * 0.15, { bevel: 0.2, seg: 1 });
-      yk.box('trim', s * 0.3, s * 0.16, s * 0.3, s * 0.3, s * 0.55, -s * 0.2, { bevel: 0.3 });
-    }
+    this._gunhouse(yk, s, heavy);
     yk._mergeInto(yaw, mats);
     const pitch = new THREE.Group();
     pitch.position.set(0, s * 0.32, s * 0.15);
     yaw.add(pitch);
     const pk = new HullKit({ length: this.L, width: this.W }, this.rnd() * 1e6);
     pk.soot = false;
-    pk.box('dark', s * (heavy ? 0.7 : 0.6), s * (heavy ? 0.34 : 0.3), s * 0.28, 0, 0, s * 0.12, { bevel: 0.25 });   // mantlet
+    this._cradle(pk, s, heavy);
     pk._mergeInto(pitch, mats);
     // Twin barrels, each its own group so the one that fired recoils
     // (HullRigs) and the round leaves its muzzle (Projectiles)
@@ -1728,7 +1814,7 @@ export class HullKit {
       const g = new THREE.Group();
       g.name = 'turret_barrel';
       g.position.x = bx * s;
-      const mesh = coilgunMesh(barrel, shadeHull);
+      const mesh = coilgunMesh(barrel, shadeHull, mats);
       g.userData.coils = mesh.userData.coils;
       g.add(mesh);
       pitch.add(g);
@@ -1737,7 +1823,61 @@ export class HullKit {
     return { mount, yaw, pitch, barrels, s, kind: r.kind, yawAngle: 0, pitchAngle: 0.12, pitchZ: pitch.position.z, slot: r.slot };
   }
 
-  /** PD ball mount: one mesh (sphere, emitter housing, lens barrel). */
+  /**
+   * Gunhouse, in turret-local units of s (y 0 = ring, guns pivot at 0.32,
+   * z 0.15). A faceted armour shell that opens at the front between two
+   * cheeks, so the cradle and the barrels swing in a real slot; capacitor
+   * bustle behind, director head on the roof. Stays inside
+   * MountLimits.GUN_HOUSING.
+   */
+  _gunhouse(yk, s, heavy) {
+    const S = (...v) => v.map(x => x * s);
+    const w = heavy ? 0.98 : 0.86, h = heavy ? 0.42 : 0.38, y = heavy ? 0.29 : 0.28;
+    const upright = (yy) => yk.xf(0, yy * s, 0, Math.PI / 2, 0, 0);
+    // bearing: dark race under a light clamp ring
+    yk.drum('dark', s * 0.5, s * 0.07, 0, { sides: 16, parent: upright(0.035) });
+    // shell: back wall to the slot, then the two cheeks
+    const zb = -0.46, zs = 0.04, slot = heavy ? 0.33 : 0.31, cheek = w / 2 - slot;
+    yk.taper('hull', ...S(w * 0.86, h * 0.88, w, h, zs - zb, 0, y, zb), { c0: s * 0.11, c1: s * 0.12, cb0: s * 0.05, cb1: s * 0.05 });
+    for (const x of [-1, 1]) {
+      yk.taperBox('hull', ...S(cheek, h, cheek * 0.62, h * 0.5, heavy ? 0.42 : 0.38, x * (slot + cheek / 2), y, zs));
+      // applique plate standing off each flank, and a status light on it
+      yk.box('hull', ...S(0.035, h * 0.62, 0.36, x * (w / 2 + 0.005), y - 0.02, -0.17), { bevel: this.detail ? 0.8 : 0 });
+      yk.box('accent', ...S(0.008, 0.018, 0.2, x * (w / 2 + 0.024), y + 0.05, -0.17), { bevel: 0 });
+    }
+    // slot floor
+    yk.box('dark', ...S(slot * 2, 0.05, 0.34, 0, 0.1, 0.19), { bevel: 0 });
+    if (this.detail === 0) return;             // (low: the shell carries the shape)
+    // capacitor bustle with its cooling fins
+    yk.box('trim', ...S(w * 0.66, h * 0.66, 0.16, 0, y, zb - 0.05), { bevel: 0.5 });
+    for (let i = -2; i <= 2; i++) yk.box('dark', ...S(0.026, h * 0.5, 0.05, i * w * 0.12, y, zb - 0.145), { bevel: 0 });
+    // roof: livery panel, then the director with its glass eye
+    const roof = y + h / 2;
+    yk.box('paint', ...S(w * 0.42, 0.022, 0.3, -w * 0.1, roof, -0.2), { bevel: 0.4 });
+    yk.box('dark', ...S(0.17, 0.12, 0.2, w * 0.27, roof + 0.05, -0.12), { bevel: 0.5 });
+    yk.box('glass', ...S(0.1, 0.05, 0.012, w * 0.27, roof + 0.06, -0.015), { bevel: 0 });
+    if (!heavy) return;
+    // rangefinder arms out over the flanks
+    for (const x of [-1, 1]) {
+      yk.box('trim', ...S(0.15, 0.11, 0.2, x * 0.53, roof - 0.04, -0.3), { bevel: 0.5 });
+      yk.box('glass', ...S(0.07, 0.05, 0.012, x * 0.55, roof - 0.035, -0.197), { bevel: 0 });
+    }
+  }
+
+  /** Gun cradle on the trunnions: a cross drum, and a recoil housing round each breech. */
+  _cradle(pk, s, heavy) {
+    const S = (...v) => v.map(x => x * s);
+    const r = heavy ? 0.17 : 0.15;
+    const sides = this.detail ? 12 : 8;
+    pk.drum('dark', s * r, s * 0.6, 0, { sides, rot: [0, Math.PI / 2, 0] });
+    for (const x of TWIN_BARREL_X) {
+      pk.box('trim', ...S(0.235, r * 1.75, 0.26, x, 0, 0.17), { bevel: 0.6 });
+      pk.drum('dark', s * (heavy ? 0.135 : 0.122), s * 0.07, s * 0.33, { sides, x: x * s });
+    }
+    pk.box('hull', ...S(0.13, 0.1, 0.3, 0, r * 0.75, 0.13), { bevel: 0.6 });
+  }
+
+  /** PD ball mount: one mesh (sphere, armoured hood, emitter housing, lens barrel). */
   _buildPdRig(r, mats, name) {
     const s = r.s;
     const mount = new THREE.Group();
@@ -1746,12 +1886,18 @@ export class HullKit {
     const bk = new HullKit({ length: this.L, width: this.W }, this.rnd() * 1e6);
     bk.soot = false;
     const graphite = [0.105, 0.13, 0.17];
-    bk.sphere('hull', s * 0.3, 0, 0, 0, { ws: 20, hs: 14 });
+    // (low: the same ball with two thirds of the segments)
+    const seg = (n) => (this.detail ? n : Math.round(n * 2 / 3));
+    bk.sphere('hull', s * 0.3, 0, 0, 0, { ws: seg(18), hs: seg(12), tint: [0.3, 0.33, 0.38] });
+    // Armoured hood over the back of the ball: facets, with a turned rim
+    const arc = [0, 24, 48, 70, 84].map(a => [Math.sin(a * Math.PI / 180) * s * 0.335, Math.cos(a * Math.PI / 180) * s * 0.335, [1, 1, 1]]);
+    arc.push([s * 0.296, s * 0.035, [0.3, 0.32, 0.36]]);
+    bk.add('hull', revolve(arc, seg(12)), bk.xf(0, 0, 0, -Math.PI * 0.86, 0, 0));
     // The seams and pivot caps turn with the ball, in the same draw.
-    bk.drum('hull', s * 0.301, s * 0.036, 0, { sides: 20, open: true, tint: graphite });
+    bk.drum('hull', s * 0.301, s * 0.036, 0, { sides: seg(20), open: true, tint: graphite });
     for (const sign of [-1, 1]) {
-      bk.drum('hull', s * 0.134, s * 0.046, 0, { sides: 12, x: sign * s * 0.279, rot: [0, Math.PI / 2, 0], tint: graphite });
-      bk.drum('hull', s * 0.084, s * 0.02, 0, { sides: 12, x: sign * s * 0.3, rot: [0, Math.PI / 2, 0] });
+      bk.drum('hull', s * 0.134, s * 0.046, 0, { sides: seg(12), x: sign * s * 0.279, rot: [0, Math.PI / 2, 0], tint: graphite });
+      bk.drum('hull', s * 0.084, s * 0.02, 0, { sides: seg(12), x: sign * s * 0.3, rot: [0, Math.PI / 2, 0] });
     }
     bk.box('hull', s * 0.2, s * 0.2, s * 0.32, 0, 0, s * 0.24, { bevel: 0.55, tint: graphite });
     bk.drum('hull', s * 0.05, s * 0.34, s * 0.49, { sides: 8, open: true, tint: [0.36, 0.42, 0.51] });
@@ -1759,9 +1905,9 @@ export class HullKit {
     // highlight inside the recorded beam origin at 0.72 s.
     const bezel = [[0.048, 0.645], [0.08, 0.659], [0.08, 0.7], [0.073, 0.71],
       [0.059, 0.71], [0.052, 0.701], [0.052, 0.666]].map(([r, z]) => new THREE.Vector2(s * r, s * z));
-    bk.add('hull', new THREE.LatheGeometry(bezel, 12).rotateX(Math.PI / 2), bk.xf(0, 0, 0), graphite);
+    bk.add('hull', new THREE.LatheGeometry(bezel, seg(12)).rotateX(Math.PI / 2), bk.xf(0, 0, 0), graphite);
     const lensBase = s * 0.668, lensDepth = s * 0.018;
-    const glass = new THREE.SphereGeometry(1, 12, 3, 0, Math.PI * 2, 0, Math.PI / 2)
+    const glass = new THREE.SphereGeometry(1, seg(12), 3, 0, Math.PI * 2, 0, Math.PI / 2)
       .scale(s * 0.053, lensDepth, s * 0.053).rotateX(Math.PI / 2);
     const { position, color } = bk.add('hull', glass, bk.xf(0, 0, lensBase), graphite).attributes;
     for (let i = 0; i < position.count; i++) {
@@ -1831,6 +1977,17 @@ export class HullKit {
   build(group, mats) {
     const faction = mats.faction || this.faction || 'alpha';
     this._mergeInto(group, mats, true);
+    if (this.fineKit?.parts.length) {
+      this.fineKit._mergeInto(group, mats);
+      const mesh = group.children[group.children.length - 1];
+      mesh.name = 'hull_fine';
+      // own draw, so it can be left out at range (FleetHulls.begin); not
+      // plating, so hits and scorch marks look through it
+      Object.assign(mesh.userData, { ownDraw: true, damageFx: true, kitSurface: false });
+      mesh.castShadow = false;
+      group.userData.fineDetail = mesh;
+      for (const p of this.fineKit.parts) p.geom.dispose();
+    }
     if (this.radiators.length) {
       const tex = getRadiatorTextures();
       const radiatorMaterial = new THREE.MeshStandardMaterial({
@@ -1996,7 +2153,7 @@ function hullCorvette(k) {
   const deck = R * Math.cos(Math.PI / 6);      // at +-0.866 R
   k.drum('hull', R, L * 0.64, -L * 0.02, { sides: 6 });
   for (const z of [-L * 0.25, -L * 0.07, L * 0.11]) k.rib('trim', R * 1.03, L * 0.012, z, { sides: 6 });
-  k.noseCap({ z0: L * 0.3, len: L * 0.15, r: R, sides: 6, taper: 0.3, layers: 3, step: 0.97 });
+  k.graphite(() => k.noseCap({ z0: L * 0.3, len: L * 0.15, r: R, sides: 6, taper: 0.3, layers: 3, step: 0.97 }));
   // Raised dorsal spine (machinery, PD, sensors) with the livery stripe
   const spineY = deck + W * 0.035;
   k.box('hull', R * 0.92, W * 0.07, L * 0.42, 0, deck, -L * 0.07, { bevel: 0.4 });
@@ -2004,9 +2161,10 @@ function hullCorvette(k) {
   const codeZ = -L * 0.045, codeH = W * 0.09;
   k.spineStripe(spineY, -L * 0.27, codeZ - codeH * 2 - L * 0.008, R * 0.62);
   k.spineStripe(spineY, codeZ + codeH * 2 + L * 0.008, L * 0.12, R * 0.62);
-  k.box('hull', R * 0.8, W * 0.05, L * 0.3, 0, -deck, -L * 0.08, { bevel: 0.4 });
+  k.graphite(() => k.box('hull', R * 0.8, W * 0.05, L * 0.3, 0, -deck, -L * 0.08, { bevel: 0.4 }));
   // ops deck forward, crew decks aft
   k.rib('accent', R * 1.012, L * 0.006, L * 0.26, { sides: 6 });
+  k.opsZ = L * 0.2;
   for (const z of [L * 0.2, L * 0.02, -L * 0.16]) k.deckRing(R, z, { sides: 6 });
   // Torpedo rails: 2 x 2 rounds on each chine (the 8-round magazine of the
   // nose launcher), noses forward in open cradles. Each round
@@ -2092,7 +2250,7 @@ function hullFrigate(k) {
   k.pipe('barrel', W * 0.03, L * 0.16, 0, -W * 0.1, L * 0.165, { clamps: 2 });
   // Ribbed drum body; hull codes on its flank flats
   const R = W * 0.36, ap = R * Math.cos(Math.PI / 8);
-  k.drum('hull', R, L * 0.47, -L * 0.125);
+  k.graphite(() => k.drum('hull', R, L * 0.47, -L * 0.125));
   for (let i = 0; i < 4; i++) k.rib('trim', R * 1.04, L * 0.012, -L * 0.31 + i * L * 0.13);
   for (let i = 0; i < 3; i++) {
     const z = -L * 0.245 + i * L * 0.13;
@@ -2140,7 +2298,7 @@ function hullDestroyer(k) {
   const cf = k.shoulder(fw, fh), ca = k.shoulder(aw, ah), cab = ca * 0.45;
   k.section('hull', fw, fh, L * 0.32, 0, 0, L * 0.2);
   k.wedgeBow({ z0: L * 0.36, len: L * 0.14, w: fw, h: fh, tw: 0.8, th: 0.2 });
-  k.section('hull', aw, ah, L * 0.4, 0, 0, -L * 0.16, { cb: cab });
+  k.graphite(() => k.section('hull', aw, ah, L * 0.4, 0, 0, -L * 0.16, { cb: cab }));
   k.taper('hull', aw, ah, fw, fh, L * 0.032, 0, 0, L * 0.04, { c0: ca, cb0: cab, c1: cf });
   k.section('trim', aw * 1.03, ah * 1.03, L * 0.03, 0, 0, L * 0.04, { ct: ca * 1.03, cb: cab * 1.03 }); // frame band
   // Spinal coilgun: rail + breech housing, muzzle proud of the chisel
@@ -2202,7 +2360,8 @@ function hullCruiser(k, opts = {}) {
   k.opsDeck(Rc, L * 0.215);
   if (torpedo) k.noseCap({ z0: L * 0.36, len: L * 0.09, r: Rc, sides: 8, taper: 0.74, layers: 2, step: 0.96 });
   else k.noseCap({ z0: L * 0.36, len: L * 0.14, r: Rc, sides: 8, taper: 0.42, layers: 3, step: 0.96 });
-  k.drum('hull', R, L * 0.5, -L * 0.02);
+  const body = () => k.drum('hull', R, L * 0.5, -L * 0.02);
+  if (torpedo) k.graphite(body); else body();
   for (let i = 0; i < 5; i++) k.rib('trim', R * 1.035, L * 0.014, -L * 0.24 + i * L * 0.11);
   // Hull codes sit on the flank flats of one deck ring (no windows there)
   const markRing = 1;
@@ -2213,7 +2372,7 @@ function hullCruiser(k, opts = {}) {
   }
   if (!torpedo) k.markings2(ap, 0, -L * 0.185 + markRing * L * 0.11, W * 0.075);
   // Reactor drum with warning ring and coolant manifolds
-  k.drum('hull', W * 0.36, L * 0.14, -L * 0.32);
+  k.graphite(() => k.drum('hull', W * 0.36, L * 0.14, -L * 0.32));
   k.drum('accent', W * 0.375, L * 0.015, -L * 0.32);
   k.rib('trim', W * 0.38, L * 0.02, -L * 0.26);
   k.rib('trim', W * 0.38, L * 0.02, -L * 0.38);
@@ -2356,7 +2515,7 @@ function hullBattlecruiser(k) {
   k.truss('trim', W * 0.17, L * 0.18, -L * 0.07);
   k.pipe('barrel', W * 0.03, L * 0.19, W * 0.08, -W * 0.06, -L * 0.07, { clamps: 2 });
   k.pipe('barrel', W * 0.03, L * 0.19, -W * 0.08, W * 0.06, -L * 0.07, { clamps: 2 });
-  k.section('hull', aw, ah, L * 0.26, 0, 0, -L * 0.29);
+  k.graphite(() => k.section('hull', aw, ah, L * 0.26, 0, 0, -L * 0.29));
   k.section('trim', aw * 1.03, ah * 1.03, L * 0.03, 0, 0, -L * 0.16, { ct: ca * 1.03 });
   // Ops deck forward, crew decks along both sections
   k.opsBand(fw, fh, L * 0.37, W * 0.012, cf);
@@ -2407,7 +2566,7 @@ function hullBattleship(k) {
   k.hasSpinal = true;
   const sw = W * 0.95, sh = W * 0.48;
   const cs = k.shoulder(sw, sh);
-  k.section('hull', sw, sh, L * 0.64, 0, 0, -L * 0.04);
+  k.graphite(() => k.section('hull', sw, sh, L * 0.64, 0, 0, -L * 0.04));
   k.wedgeBow({ z0: L * 0.28, len: L * 0.14, w: sw, h: sh, tw: 0.66, th: 0.22 });
   // Layered applique armour slabs
   const top = W * 0.33;
@@ -2512,7 +2671,7 @@ function hullDreadnought(k, opts = {}) {
   k.drum('hull', W * 0.3, L * 0.78, -L * 0.03);
   for (const a of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
     const P = k.xf(0, 0, 0, 0, 0, a);
-    k.section('hull', W * 0.44, W * 0.36, L * 0.56, 0, W * 0.36, -L * 0.08, { ct: W * 0.07, cb: 0, parent: P });
+    k.graphite(() => k.section('hull', W * 0.44, W * 0.36, L * 0.56, 0, W * 0.36, -L * 0.08, { ct: W * 0.07, cb: 0, parent: P }));
     k.taper('hull', W * 0.44, W * 0.36, W * 0.36, W * 0.14, L * 0.055, 0, W * 0.36, L * 0.2,
       { c0: W * 0.07, cb0: 0, c1: W * 0.04, cb1: 0, dy: -W * 0.11, parent: P });
     k.taper('hull', W * 0.44, W * 0.36, W * 0.34, W * 0.2, L * 0.05, 0, W * 0.36, -L * 0.36,
@@ -2660,12 +2819,17 @@ export const HULL_CLASSES = Object.keys(BUILDERS);
  * Lay out a class hull into a kit (parts, rigs, lamps, magazine...) without
  * building meshes - no materials or canvas needed, so tests run headless.
  */
-export function assembleHull(shipType, size, engineConfig, seed, faction = 'alpha') {
+export function assembleHull(shipType, size, engineConfig, seed, faction = 'alpha', { detail = 2 } = {}) {
   const kit = new HullKit(size, seed);
+  kit.detail = detail;
+  kit.fine = detail > 0;
+  kit.fineKit = new HullKit(size, seed);
+  kit.fineKit.soot = false;
   kit.shipType = shipType;
   kit.faction = faction;
   (BUILDERS[shipType] || hullDestroyer)(kit);
   kit.driveSection(engineConfig);
+  dressHull(kit);
   return kit;
 }
 
@@ -2674,7 +2838,7 @@ export function assembleHull(shipType, size, engineConfig, seed, faction = 'alph
  * anything the caller wants to attach).
  */
 export function buildHull(shipType, group, size, mats, engineConfig, seed) {
-  const kit = assembleHull(shipType, size, engineConfig, seed, mats?.faction || 'alpha');
+  const kit = assembleHull(shipType, size, engineConfig, seed, mats?.faction || 'alpha', { detail: _hullDetail });
   kit.build(group, mats);
   return kit;
 }
@@ -2728,6 +2892,11 @@ export function buildDebrisChunks(shipGroup, chunkCount, rnd = Math.random) {
     for (const p of keep) {
       const g = p.geom.clone();
       g.translate(-centroid.x, -centroid.y, -centroid.z);
+      if (p.spinal) {
+        // the fixed gun is coloured for its own darker material (Coilgun.js)
+        const c = g.attributes.color;
+        for (let i = 0; i < c.array.length; i++) c.array[i] *= GUNMETAL;
+      }
       if (!byMat.has(p.mat)) byMat.set(p.mat, []);
       byMat.get(p.mat).push(g);
     }

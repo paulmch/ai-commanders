@@ -5,7 +5,7 @@ import { assembleHull, HULL_CLASSES, RCS_S, fitScale } from '../src/render/Hulls
 import { SceneManager } from '../src/SceneManager.js';
 import {
   jetDims, jetFrames, jetInstanceMatrix, jetClearance, jetRoles, jetTorqueAxes, jetTrimTable,
-  jetDemands, jetTrims, JET_ROOT, ROLE_RADIAL, ROLE_SIDE, ROLE_AXIAL, ROLE_BLOCKED,
+  jetDemands, jetTrims, jetLength, JET_REACH, ROLE_RADIAL, ROLE_SIDE, ROLE_AXIAL, ROLE_BLOCKED,
   MODE_RCS, RCS_TIMING, RcsPlanner, buildShipKinematics
 } from '../src/render/Rcs.js';
 
@@ -42,22 +42,22 @@ for (const type of Object.keys(BASE)) {
     const M = new THREE.Matrix4();
     const o = new THREE.Vector3(), z = new THREE.Vector3(), x = new THREE.Vector3();
     mounts.forEach((m, k) => {
-      for (const layer of [0, 1]) {
-        for (const Ie of [0.3, 1]) {
-          jetInstanceMatrix(frames[k], dims, layer, Ie, M);
-          // plume origin (the cone root) sits on the nozzle exit
-          o.set(0, 0, 0).applyMatrix4(M);
-          assert.ok(o.distanceTo(m.pos) < 1e-6, `${type} jet ${k} origin ${o.toArray()} vs ${m.pos.toArray()}`);
-          // the cone's +Z axis is the mount's outward nozzle axis
-          z.setFromMatrixColumn(M, 2);
-          const len = z.length();
-          z.normalize();
-          assert.ok(z.dot(m.dir) > 1 - 1e-9, `${type} jet ${k} axis ${z.toArray()} vs ${m.dir.toArray()}`);
-          assert.ok(len > 0 && len <= dims.len + 1e-9);
-          // round cross-section of the layer's radius
-          x.setFromMatrixColumn(M, 0);
-          close(x.length(), layer ? dims.sheath : dims.core, 1e-9, 'radius');
-        }
+      for (const I of [0.3, 1]) {
+        jetInstanceMatrix(frames[k], dims, jetLength(dims, I), M);
+        // plume origin sits on the nozzle exit
+        o.set(0, 0, 0).applyMatrix4(M);
+        assert.ok(o.distanceTo(m.pos) < 1e-6, `${type} jet ${k} origin ${o.toArray()} vs ${m.pos.toArray()}`);
+        // its +Z axis is the mount's outward nozzle axis
+        z.setFromMatrixColumn(M, 2);
+        const len = z.length();
+        z.normalize();
+        assert.ok(z.dot(m.dir) > 1 - 1e-9, `${type} jet ${k} axis ${z.toArray()} vs ${m.dir.toArray()}`);
+        assert.ok(len > 0 && len <= dims.reach + 1e-9);
+        // round: the shader draws it in units of one thruster block
+        x.setFromMatrixColumn(M, 0);
+        close(x.length(), dims.block, 1e-9, 'one block across');
+        x.setFromMatrixColumn(M, 1);
+        close(x.length(), dims.block, 1e-9, 'round');
       }
     });
   });
@@ -67,23 +67,31 @@ for (const type of Object.keys(BASE)) {
     const block = RCS_S * fitScale(size.length);
     close(dims.block, block, 1e-12);
     close(kit.rcsS, block, 1e-12, 'jets and hull agree on the block size');
-    // the sheath leaves the nozzle at about the bell mouth (0.13 block)
-    const root = JET_ROOT * dims.sheath, mouth = 0.13 * block;
-    assert.ok(root >= 0.8 * mouth && root <= 1.6 * mouth, `root ${root} vs mouth ${mouth}`);
-    assert.ok(JET_ROOT * dims.core < root, 'core inside the sheath');
-    // a few blocks long: neither dwarfing the block nor vanishing next to it
+    // the ionised cone leaves the nozzle at the bell mouth (0.13 block), the
+    // lance is a slim beam inside it
+    close(dims.mouth, 0.13 * block, 1e-12, 'cone root');
+    assert.ok(dims.lance < 0.6 * dims.mouth, 'a lance, not a gas plume');
+    assert.ok(dims.cone < 0.2 * dims.len, 'a narrow cone');
+    // the run every nozzle needs clear is a few blocks
     assert.ok(dims.len >= 3 * block && dims.len <= 6 * block, `length ${dims.len / block} blocks`);
     assert.ok(dims.flash <= 3 * block, 'nozzle flash');
     // and the same few blocks on a corvette as on a dreadnought
     close(dims.len / block, jetDims(4).len / jetDims(4).block, 1e-9);
+    // where it is clear the lance reaches further, a set share of the hull,
+    // so the pair that fires is seen with the whole ship in the frame
+    assert.ok(dims.reach >= dims.len && dims.reach >= JET_REACH * size.length - 1e-12);
+    assert.ok(dims.reach < 0.2 * size.length, 'a thruster, not a second drive');
   });
 
   test(`${type}: every nozzle that fires has a clear run for its whole plume`, () => {
     const { kit, dims, free, roles } = hullOf(type);
     const mounts = kit.rcsMounts;
+    const long = jetClearance(mounts, kit.parts, dims.reach);
     mounts.forEach((m, i) => {
       if (roles[i] !== ROLE_BLOCKED) assert.ok(free[i] >= dims.len, `${type} nozzle ${i} hits the hull at ${free[i]}`);
       if (roles[i] === ROLE_BLOCKED) assert.ok(free[i] < dims.len);
+      // and the longer lance stops short of whatever stands beyond that run
+      if (roles[i] !== ROLE_BLOCKED) assert.ok(jetLength(dims, 1, long[i]) <= Math.min(dims.reach, 0.94 * long[i]) + 1e-9);
     });
     // the attitude couples are never blocked: four radial nozzles per station
     const radial = mounts.filter((m, i) => roles[i] === ROLE_RADIAL);

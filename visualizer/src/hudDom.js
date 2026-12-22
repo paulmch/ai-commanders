@@ -19,6 +19,21 @@ export function setText(el, text) {
   if (el && el.textContent !== s) el.textContent = s;
 }
 
+/** Set `hidden` only when it changed: writing the same value again still costs a style pass. */
+export function setHidden(el, hidden) {
+  if (el && el.hidden !== hidden) el.hidden = hidden;
+}
+
+/** Set one inline style only when its text changed since the last call here. */
+const written = new WeakMap();
+export function setStyle(el, prop, value) {
+  let known = written.get(el);
+  if (!known) written.set(el, known = {});
+  if (known[prop] === value) return;
+  known[prop] = value;
+  el.style[prop] = value;
+}
+
 /**
  * Keep a list element showing `desired` row ids (oldest -> newest, newest at
  * the top of the list). When the change is "the window slid forward" (new

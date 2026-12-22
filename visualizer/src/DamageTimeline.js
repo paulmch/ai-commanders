@@ -312,10 +312,47 @@ export function reactorFailureAt(sd, now, death = null, out = {}) {
   return out;
 }
 
-/** Hold peak white for 120 ms, then let the glare clear over ~0.4 s. */
+/**
+ * Beat of the failing reactor, 0..1: the casing brightens with the same
+ * quickening rate as the HUD bracket (reactorPulseRate). The phase is the
+ * closed integral of that rate over the time left, so a seek lands on the
+ * same beat as playback. Without a known end (live) it beats at 0.9 Hz.
+ */
+export function reactorPulseAt(sd, now, death = null) {
+  const end = death ? shipDetonationTime(death, sd?.deathTime) : detonationTime(sd);
+  const start = sd?.dyingStart ?? sd?.dyingEvent?.t ?? death?.time;
+  if (!Number.isFinite(start) || !Number.isFinite(now) || now < start || now >= (end ?? Infinity)) return 0;
+  const left = end - now;
+  const cycles = Number.isFinite(end) ? -(0.5 * left + 3.5 * Math.log(left + 1)) : 0.9 * (now - start);
+  const x = 0.5 - 0.5 * Math.cos(2 * Math.PI * cycles);
+  return x * x * (3 - 2 * x);
+}
+
+/** How long gas keeps burning at a breach (s, e-folding) by what feeds it. */
+const BURN_TAU = { atmo: 5.5, fuel: 15, coolant: 3.5, fire: 12 };
+const BURN_PEAK = { atmo: 0.72, fuel: 1, coolant: 0.4, fire: 1 };
+
+/**
+ * Fire at a breach `age` seconds after the hit, 0..1: it catches a beat
+ * after the plate opens and starves as its compartment empties. In a
+ * failing ship (`fail` = reactor heat 0..1) every old hole takes again and
+ * burns harder toward the end. Pure function of battle time.
+ */
+export function breachBurn(mark, age, fail = 0) {
+  if (!mark.penetrated || !(age > 0)) return 0;
+  const vent = mark.vent || 'atmo';
+  const sev = Math.min(1.6, mark.severity || 0.5);
+  const lit = Math.min(1, age / 0.5);
+  const own = (BURN_PEAK[vent] ?? 0.72) * (0.35 + 0.42 * sev) * Math.exp(-age / ((BURN_TAU[vent] ?? 5.5) * (0.6 + 0.4 * sev)));
+  const again = fail > 0.34 ? Math.min(1, (fail - 0.34) / 0.45) * (0.45 + 0.55 * hash01(mark.seed, 61)) : 0;
+  const burn = Math.min(1, lit * lit * (3 - 2 * lit) * Math.max(own, again));
+  return burn < 0.02 ? 0 : burn;
+}
+
+/** Glare of a reactor breach: a 50 ms peak, half of it gone at 0.14 s, clear by 0.35 s. */
 export function reactorFlash(age) {
-  if (!(age >= 0 && age < 0.56)) return 0;
-  const t = Math.max(0, age - 0.12) / 0.17;
+  if (!(age >= 0 && age < 0.40)) return 0;
+  const t = Math.max(0, age - 0.05) / 0.11;
   return Math.exp(-t * t);
 }
 

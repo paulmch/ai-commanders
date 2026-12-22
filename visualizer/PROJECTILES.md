@@ -3,8 +3,8 @@
 `render/Projectiles.js` owns in-flight weapons and short-lived effects.
 These include coilgun slugs (velocity-aligned tracer, 1 s cooling
 wake, 6 s fading coast for misses), torpedoes (instanced finless body with a
-gimbaled bell, throttle/phase-sized motor plume + exhaust wake, RCS jets and
-puffs, faction arrowhead at fleet range pointing along its travel), continuous PD
+gimbaled bell, throttle/phase-sized motor plume, plasma RCS jets, a faction
+arrowhead at fleet range pointing along its travel), continuous PD
 beams (burn spot on the facing surface of the round, ablation sparks), coil
 muzzle discharge, torpedo ignition/burn-out/seeker-kill/intercept flashes and
 the instant hull-impact flash + spark burst (on the DamageFX crater of the
@@ -12,8 +12,11 @@ round: pierce = spall jet, graze = fan along the plating; duds skip off the
 hull), and the fleet-range engagement lines (`TargetingLines.js`, ribbon kind
 8). `WeaponTimeline.js` indexes the recording (plus `threatsAt` for inbound
 torpedoes and the per-ship fire index); `WeaponBatches.js` holds the shared
-draws (ribbons, flashes, fleet-range markers, torpedo bodies + bells);
-`TorpedoRcs.js` is the torpedo thruster math. Slug and torpedo wakes carry the
+draws (ribbons, flashes, fleet-range markers, torpedo bodies + bells) and
+`WeaponShaders.js` their GLSL with the list of kinds (`RIBBON`, `FLASH`);
+`Discharge.js` draws a gun from charge to cooling barrel (looks per class in
+`GunLooks.js`), `LaunchFX.js` the launch sequence, `TorpedoModel.js` is the
+round's geometry and metal, `TorpedoRcs.js` the torpedo thruster math. Slug and torpedo wakes carry the
 firing side in their seed (`factionSeed`). Sampling battle time keeps effects
 consistent across pauses and seeks. The strongest nearby discharges can
 borrow up to two lights from the scene's existing pool.
@@ -64,11 +67,33 @@ this module only.
   fresh slug from ship centre to that muzzle and blends the offset out over
   ~2 hull lengths of flight.
 - `Coilgun.js` builds the open bore and three sleeves in one mesh. Each
-  barrel has a separate brightness vector. `GunLooks.coilCharge` samples
-  those three bands and the bore from the time until a recorded shot.
-  The glow follows the turning barrel. Only the final glint and flash
-  lock the turret to the launch bearing. Flash kind 4 adds soft blue light
-  even on phones with bloom off. Seeking clears the previously lit barrels.
+  barrel has its own `coils.drive` (three bands and the bore, from
+  `GunLooks.coilCharge`) and `coils.after` (heat left by the last shot,
+  recoil stroke of a spinal gun). The glow follows the turning barrel. Only
+  the final glint and flash lock the turret to the launch bearing. Flash
+  kind 4 adds soft blue light even on phones with bloom off. Seeking clears
+  the previously lit barrels.
+- All turret barrels of a ship share one material, so `RigidBatch` draws them
+  in one call. `packCharge` squeezes a barrel's state into the one number the
+  batch hands each part (`userData.rigValue`), exact in a float; the shader
+  unpacks it. `gatherBarrels` sorts the merged index so `barrelDetail` still
+  switches all of them to half the sides. A spinal barrel is a single draw
+  anyway and keeps plain uniforms.
+- A discharge has no smoke, there is no powder: field bolts between the
+  sleeves, a ring running up the barrel, then a needle (kind 9), magnetic
+  rings (flash 0), forked bolts (kind 10) and a thin channel that shears into
+  filaments (kind 11). What leaves the bore coasts on with the ship's velocity
+  at the shot (`coastOffset`). Bolts hop to a new path 30 times a second of
+  battle time, so a paused frame holds them and a seek finds them again.
+- Shader noise must hash whole numbers. A seed arrives as a varying and is
+  rounded differently from pixel to pixel; hashed raw it turns a filament into
+  dots. Use `floor(seed * N)`.
+- Quality tiers: `applyTier` reads `fxScale` (always the first n of the same
+  seeded list, so a low tier draws a subset of the same shot), `plumeDetail`
+  (samples per ray, a uniform) and `hullDetail` (from which size the full
+  torpedo model is drawn). No tier compiles its own shaders.
+- PD beams ease back once they are finer than a pixel, or the floor width
+  would keep a dwell as bright at fleet range as next to the hull.
 - PD beams start at the lens of the firing ball (`userData.pdMounts` by
   turret name, else by index; seeded hull point on hulls without mounts).
 - Gun rounds and torpedoes share the sub-tick contact in
@@ -122,25 +147,47 @@ throttle, only while it fires). `TorpedoRcs.js` turns that into:
   or the target is gone. Slews follow a trapezoidal rate profile: a spin-up
   couple, coast, a brake couple (`slewProfile`, `pulsesAt`). Engine lit,
   the gimbal takes the torque (the bell deflects up to 6 deg and the plume
-  follows it) and only slews > 4 deg add RCS puffs; engine cold, the quads
+  follows it) and only slews > 4 deg add RCS jets; engine cold, the quads
   do it all.
 - Quads: two rings of four radial nozzles (`RCS_LAYOUT`). `jetLevels` fires
   the quads facing away from a translation thrust on both rings (pure force)
   and opposite sides fore/aft for a couple (pure torque). Trims are pulse-
   width modulated at the recorded throttle (0.2 s period).
-- Rendering: a firing quad draws a short white-blue ribbon (kind 7) plus a
-  cool nozzle glow; every pulse leaves a small puff (flash kind 5) drifting
-  off the nozzle axis for 0.35 s. Sized to the hardware and faded out
+- Rendering: a firing quad is a small plasma thruster like the ships' own
+  (`Rcs.js`): a hard glint in the nozzle and a blue-violet lance (kind 7) that
+  snaps out in 35 ms and lets go of the nozzle in 130 ms when the valve shuts.
+  A long burn is a train of such shots (`PULSE.shot`). Nothing drifts away.
+  A turn during a side burn can ask for opposite nozzles of one ring at once;
+  `netJets` keeps the weaker side shut. Sized to the hardware and faded out
   between ~16 and ~5 px of body length, so fleet range shows only the
   faction diamond.
 - Plume: on/off from `thr` (an RCS trim burns fuel but no longer lights the
-  main plume), length and width scale with throttle.
+  main plume), length and width scale with throttle. A small fusion torch:
+  blue-white core with standing shocks, violet sheath, no orange. At light-off
+  it snaps out past its length and settles within 0.3 s, at a constant opening
+  angle from the bell.
+- Model: ~5300 triangles with the bell, or one ~160-triangle far mesh below
+  `MODEL_PX` of body length (no contact marks, no gimbal). Seams, hazard
+  stripes and soot are drawn in the shader and fade before they alias.
+- `TorpedoContact.js` tests mesh points, so it also samples along long edges:
+  a tank wall is a single quad and a strut would pass between its corners.
 - Old recordings (no `thr`): the body follows velocity as before and a
   trim is inferred only where the velocity turned while the main engine was
   cold (fuel use < 0.03 km/s per s): finite-differenced acceleration minus
   its along-axis part, above 0.5 m/s^2 of rounding noise (`legacyTrim`). On
   the showcase this finds all 11 recorded trims with the right direction,
   plus five 5-7%-throttle lateral main burns.
+
+## Launch sequence
+
+`LaunchFX.js` draws three beats over what the recording says the round does.
+The cell lamps come on 2.1 s before the push (`CELL_LEAD_S`; `HullRigs` cracks
+the hatch at 2.5 s), then cold gas and frost: the one soft moment, on purpose.
+The round drifts and turns on its plasma jets, its running lights blinking one
+beat after its neighbour's (`tr.salvoIndex`), the sun glinting along the flank
+where the mirror angle comes round. The bell crackles for 0.45 s, then a star,
+two rings and the plume, and for 16 s a thin trail that hangs in the frame of
+the ship it left. Old recordings without `launch.state` get none of this.
 
 ## Verification
 
