@@ -8,7 +8,7 @@ import {
 import { getNoiseTexture, getPuffTexture, getGlowTexture, mulberry32 } from './Textures.js';
 import { VENT_TYPE, ventGeometry, ventMaterial, writeVentFlow, setVentDrawRange } from './VentPlume.js';
 import { buildDebrisChunks } from './Hulls.js';
-import { HullWear, createWearMaterial } from './HullWear.js';
+import { HullWear, createWearMaterial, newScars, scarsAt } from './HullWear.js';
 import { HEAT_GLSL, damageClock, disposeDamageTextures, shardTexture } from './DamageLook.js';
 import {
   alongAngle, craterMaterial, craterTier, decalFrame, packWounds, petalCount, tornPetals, woundGeometry, woundLook, woundVertices, WOUND
@@ -502,6 +502,7 @@ export function projectCraterTriangles(parts, center, normal, angle, radius, dep
 
   const posOut = [];
   const uvOut = [];
+  const dropOut = [];
   const invR = 0.5 / Math.max(radius, 1e-6);
 
   for (let pi = 0; pi < (parts?.length || 0); pi++) {
@@ -535,9 +536,11 @@ export function projectCraterTriangles(parts, center, normal, angle, radius, dep
       const tnl = Math.hypot(tnx, tny, tnz);
       if (tnl < 1e-10) continue;
       tnx /= tnl; tny /= tnl; tnz /= tnl;
-      // Skip back-facing or steep grazing facets (> ~56 deg) so craters wrap
-      // cleanly over 45-deg chamfers without stretching along near-parallel faces
-      if (tnx * nx + tny * ny + tnz * nz < 0.55) continue;
+      // Skip back-facing and edge-on facets. Steep ones stay: `drop` tells the
+      // shader how far below the struck plate a point lies, so the mark runs
+      // over the edge and fades there. Left out, they cut the glow off in a
+      // straight line and leave it on every small lip that faces the wound.
+      if (tnx * nx + tny * ny + tnz * nz < 0.1) continue;
 
       // Transform triangle into decal-local coordinates
       const d0x = x0 - cx, d0y = y0 - cy, d0z = z0 - cz;
@@ -564,6 +567,7 @@ export function projectCraterTriangles(parts, center, normal, angle, radius, dep
           cz + tz * v[0] + bz * v[1] + nz * v[2] + oz
         );
         uvOut.push(v[0] * invR + 0.5, v[1] * invR + 0.5);
+        dropOut.push(-v[2] * 2 * invR);
       };
       for (let k = 1; k < poly.length - 1; k++) {
         emit(poly[0]);
@@ -587,8 +591,9 @@ export function projectCraterTriangles(parts, center, normal, angle, radius, dep
     const p00 = q(-1, -1), p10 = q(1, -1), p11 = q(1, 1), p01 = q(-1, 1);
     posOut.push(...p00, ...p10, ...p11, ...p00, ...p11, ...p01);
     uvOut.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1);
+    dropOut.push(0, 0, 0, 0, 0, 0);
   }
-  return { pos: new Float32Array(posOut), uv: new Float32Array(uvOut) };
+  return { pos: new Float32Array(posOut), uv: new Float32Array(uvOut), drop: new Float32Array(dropOut) };
 }
 
 // ---------------------------------------------------------------------------
@@ -924,6 +929,12 @@ class ShipView {
       m._woundTier = detail;
     }
     this.craterSlots[slot] = wound;
+  }
+
+  /** Where the soot comes from at `t`: the ship's worst wounds (HullWear.scarsAt). */
+  _scars(t) {
+    this._scarPoint ||= (m) => this.resolve(m).p;
+    return scarsAt(this.sd.marks, t, this.W, this._scarPoint, this.scars ||= newScars());
   }
 
   /** Decal + bent plate of one wound at a hull-local point. */
@@ -1589,7 +1600,7 @@ class ShipView {
     const death = fx.sm?.deathInfo?.[this.id];
     const w = hullWearAt(fx.timeline, this.id, now, st, this.wearIn, death);
     const pulse = w.heat ? reactorPulseAt(this.sd, now, death) : 0;
-    this.wear.update(w.armor, w.soot, w.heat, w.reach, pulse);
+    this.wear.update(w.armor, w.soot, w.heat, w.reach, pulse, this._scars(now));
     if (this.craterMat.uniforms) {
       craterTier(this.craterMat.uniforms, fx.sm?.gfx?.preset);
       this.craterMat.uniforms.uFail.value = w.heat * (0.8 + 0.2 * pulse);
@@ -2008,7 +2019,10 @@ export class DamageFX {
     if (!sd || !g) return null;
     const w = hullWearAt(this.timeline, shipId, t, null, {}, this.sm.deathInfo?.[shipId]);
     const v = this.views.get(shipId);
-    w.skin = v && v.group === g && v.wear ? v.wear : new HullWear(g, sd.seed);
+    const live = v && v.group === g && v.wear;
+    w.skin = live ? v.wear : new HullWear(g, sd.seed);
+    // its own copy: the sections keep the soot of the detonation
+    w.scars = live ? scarsAt(sd.marks, t, v.W, (m) => v.resolve(m).p, newScars()) : null;
     return w;
   }
 

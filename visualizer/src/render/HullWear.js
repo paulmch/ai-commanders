@@ -12,9 +12,10 @@ import { hullLights } from './Hulls.js';
  *    fraction of the as-built thickness): paint and plating flake away in
  *    angular patches that grow with the loss and prefer whole plates,
  *    exposing pitted, scratched steel with a bright chipped edge
- *  - soot drawn out along the hull and caught in the plate joints, which
- *    spreads with lost hull integrity, so a beaten ship reads darker even
- *    at fleet range
+ *  - blue-black soot thrown out of the worst wounds (scarsAt): dense at the
+ *    hole, breaking up into streaks away from it, plus a few hull-sized soft
+ *    shadows that deepen with lost integrity. Plating goes there first too,
+ *    so an unhurt part of a beaten ship keeps clean paint
  *  - the casing of a failing reactor: frames and joints glow first, then
  *    plate after plate at its own temperature, with a crackling flow in the
  *    hot metal, paint that chars and blisters ahead of the glow, and a beat
@@ -23,7 +24,7 @@ import { hullLights } from './Hulls.js';
  * The plates are the drawn ones (DamageLook.plateField, sampled with the
  * hull's own UVs). Lookups use the face's dominant axis instead of three
  * blended projections: hull facets are flat, so nothing is lost, and the
- * whole skin costs six fetches instead of nine.
+ * whole skin costs seven fetches instead of nine.
  *
  * The overlay is the hull's own geometry (ship-local `userData.parts`),
  * inflated a hair along the normal and depth-tested LessEqual, lit by the
@@ -39,6 +40,42 @@ export const WEAR_EPS = 0.015;
 // sanitised uniform inputs: a missing or non-finite value means "no wear"
 const unit = (x) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0);
 const lossOf = (remaining) => unit(1 - (Number.isFinite(remaining) ? remaining : 1));
+
+/** Wounds the skin draws soot from. */
+export const SCARS = 8;
+export const newScars = () => Array.from({ length: SCARS }, () => new THREE.Vector4());
+/** Seconds a fresh wound takes to blacken the plating round it. */
+const SCAR_GROW = 1.5;
+const scarRank = new Float64Array(SCARS + 1), scarMark = new Int32Array(SCARS + 1);
+
+/**
+ * The worst wounds of a ship at time `t` as soot sources: hull-local point
+ * and radius (0: none). A pure function of the marks and `t`. Radii are
+ * measured against the first wound that did not make the list, so one that
+ * drops out of it has already shrunk to nothing and never pops.
+ * @param {Array} marks  DamageTimeline marks, sorted by time
+ * @param {(m) => {x, y, z}} pointOf  where a mark sits on the drawn hull
+ * @param {THREE.Vector4[]} out  SCARS vectors, written in place
+ */
+export function scarsAt(marks, t, W, pointOf, out) {
+  scarRank.fill(0);
+  for (let i = 0; i < marks.length && marks[i].t <= t; i++) {
+    const m = marks[i];
+    const s = (m.severity || 0) * (m.penetrated ? 1.25 : 1) * (m.vent ? 1.2 : 1) * Math.min(1, (t - m.t) / SCAR_GROW);
+    let k = SCARS;
+    if (!(s > scarRank[k])) continue;
+    for (; k > 0 && s > scarRank[k - 1]; k--) { scarRank[k] = scarRank[k - 1]; scarMark[k] = scarMark[k - 1]; }
+    scarRank[k] = s; scarMark[k] = i;
+  }
+  const floor = scarRank[SCARS];
+  for (let k = 0; k < SCARS; k++) {
+    const s = scarRank[k];
+    if (!(s > floor)) { out[k].set(0, 0, 0, 0); continue; }
+    const p = pointOf(marks[scarMark[k]]);
+    out[k].set(p.x, p.y, p.z, W * (0.14 + 0.17 * Math.min(s, 1.8)) * Math.sqrt(1 - floor / s) * Math.min(1, s * 4));
+  }
+  return out;
+}
 
 /**
  * Section weights for a ship-local surface point: nose / lateral / tail.
@@ -119,6 +156,7 @@ const WEAR_FRAGMENT_PARS = /* glsl */`
   uniform float uFreq;
   uniform float uSeed;
   uniform float uClock;
+  uniform vec4 uScar[${SCARS}];   // worst wounds: hull-local point, soot radius
   varying vec3 vWearPos;
   varying vec3 vWearNor;
   varying vec2 vPlateUv;
@@ -137,9 +175,30 @@ const WEAR_FRAGMENT_MAIN = /* glsl */`
 
   // In-plane coordinates of the facet; x runs along the hull on every flank
   vec3 an = abs(wn);
-  vec2 wq = (an.x >= an.y && an.x >= an.z) ? vWearPos.zy : an.y >= an.z ? vWearPos.zx : vWearPos.xy;
+  bool side = an.x >= an.y && an.x >= an.z, deck = an.y >= an.z;
+  vec2 wq = side ? vWearPos.zy : deck ? vWearPos.zx : vWearPos.xy;
   wq *= uFreq;
-  vec4 n1 = texture2D(uWearNoise, wq + uSeed);                       // hull-width patches
+  vec4 n1 = texture2D(uWearNoise, wq * 0.55 + uSeed);                // hull-sized areas
+
+  // How deep in the soot of the wounds this point is, and which way the
+  // nearest of them lies
+  float near = 0.0, most = 0.0;
+  vec4 from = vec4(0.0, 0.0, 1.0, 1.0);
+  for (int i = 0; i < ${SCARS}; i++) {
+    vec3 d = vWearPos - uScar[i].xyz;
+    float r2 = uScar[i].w * uScar[i].w;
+    float w = r2 / (r2 + dot(d, d) + 1e-6);
+    w *= w;
+    near += w * (1.0 - near);
+    if (w > most) { most = w; from = vec4(d, uScar[i].w); }
+  }
+  // Streaks run outward from that wound. (Explicit level: the direction
+  // jumps where two wounds meet, and an implicit one would draw the seam.)
+  vec2 out2 = side ? from.zy : deck ? from.zx : from.xy;
+  float outR = length(out2);
+  vec2 outD = out2 / max(outR, 1e-4);
+  float pix = length(fwidth(vWearPos)) * 512.0;
+  vec4 ray = texture2DLodEXT(uWearNoise, outD * 0.62 + uSeed + outR * uFreq * 0.10, clamp(log2(max(pix * 0.62 / max(outR, 1e-3), 1e-3)), 0.0, 7.0));
   vec4 n2 = texture2D(uWearNoise, wq * 4.3 - uSeed * 1.3);           // ragged edges, pitting
   vec4 streak = texture2D(uWearNoise, wq * vec2(0.62, 5.4) + uSeed * 0.7);
   vec4 shard = texture2D(uShard, wq * 2.3 + uSeed * 1.9);
@@ -149,30 +208,33 @@ const WEAR_FRAGMENT_MAIN = /* glsl */`
 
   // Patch field: the plating goes where the field falls under the loss.
   // Whole plates lean one way, cells give the edge its corners.
-  float raw = 0.95 * (n1.b - 0.5) + 0.6 * (n1.r - 0.5) + 0.30 * (id - 0.5) + 0.42 * (n2.g - 0.5) + 0.15 * (shard.g - 0.5);
+  float raw = 0.80 * (n1.b - 0.5) + 0.5 * (n1.r - 0.5) + 0.52 * (id - 0.5) + 0.13 * (n2.g - 0.5) + 0.12 * (shard.g - 0.5) - 0.42 * near;
   float field = smoothstep(-0.27, 0.27, raw);
   // Thickness lost is not area lost: even a section ablated to nothing
   // keeps islands of plating and paint
-  float target = pow(loss, 1.3) * 0.86;
+  float target = pow(loss, 1.3) * (0.26 + 0.58 * smoothstep(0.02, 0.35, near));
   float over = target - field;
   float strip = smoothstep(-0.008, 0.012, over);
-  float rim = smoothstep(-0.15, -0.012, over) * (1.0 - strip);
+  float rim = smoothstep(-0.07, -0.008, over) * (1.0 - strip);
   float chip = strip * (1.0 - smoothstep(0.012, 0.055, over));       // bright broken edge of the coat
-  // Soot: long smears down the hull, thicker in the joints
-  float smear = streak.b * 0.55 + n1.g * 0.45;
-  float soot = uSoot * smoothstep(0.40, 0.66, smear + 0.16 * seam + 0.10 * (id - 0.5)) * (0.72 + 0.4 * n2.b);
+  // Soot: solid at the wound, streaks further out, and a few soft shadows
+  // the size of the hull. Joints hold more of it.
+  float thrown = smoothstep(0.13, 0.58, near + (ray.b * 0.5 + ray.g * 0.5 - 0.5) * 5.0 * sqrt(max(near, 0.0)) * (1.0 - near));
+  float haze = smoothstep(0.50, 0.78, n1.g + 0.25 * near) * 0.42;
+  float soot = clamp(thrown * (0.55 + 0.45 * uSoot) + uSoot * haze, 0.0, 1.0) * (0.86 + 0.14 * seam);
   // ablated armour: heat-darkened, pitted steel, scratched, joints still open
   float grit = shard.b;
-  vec3 bare = mix(vec3(0.030, 0.0295, 0.030), vec3(0.155, 0.148, 0.14), clamp(grit * grit * 1.25 + 0.25 * (id - 0.5), 0.0, 1.0));
-  bare = mix(bare, vec3(0.020, 0.018, 0.017), smoothstep(0.54, 0.74, streak.b * 0.6 + n2.r * 0.4) * 0.8);
+  // (bluish on purpose: the warm sun turns a neutral grey olive beside the paint)
+  vec3 bare = mix(vec3(0.058, 0.064, 0.078), vec3(0.150, 0.166, 0.200), clamp(grit * grit * 0.3 + 0.8 * (id - 0.5) + 0.42, 0.0, 1.0));
+  bare *= 1.0 - 0.45 * smoothstep(0.48, 0.70, streak.b);
   bare += vec3(0.17, 0.165, 0.16) * smoothstep(0.62, 0.74, shard.a) * smoothstep(0.42, 0.62, n1.r);
-  bare = mix(bare, vec3(0.30, 0.29, 0.275), chip * 0.75);
+  bare = mix(bare, vec3(0.265, 0.285, 0.33), chip * 0.75);
   bare *= 1.0 - 0.72 * seam;
-  vec3 temper = mix(vec3(0.17, 0.095, 0.042), vec3(0.055, 0.065, 0.14), smoothstep(0.3, 0.7, n2.r));
-  vec3 sootC = vec3(0.021, 0.0185, 0.017);
+  vec3 temper = mix(vec3(0.060, 0.062, 0.070), vec3(0.046, 0.057, 0.105), smoothstep(0.3, 0.7, n2.r));
+  vec3 sootC = vec3(0.0140, 0.0155, 0.0195);
   wearStrip = strip;
-  float a = clamp(strip * 0.95 + (rim * 0.6 + soot * 0.80) * (1.0 - strip), 0.0, 0.96);
-  vec3 skin = mix(mix(sootC, temper, rim / max(1e-3, rim + soot)), bare, strip);
+  float a = clamp(strip * 0.95 + (rim * 0.5 + soot * 0.86) * (1.0 - strip), 0.0, 0.96);
+  vec3 skin = mix(mix(sootC, temper, rim / max(1e-3, rim + 2.0 * soot)), bare * (1.0 - 0.8 * thrown), strip);
 
   // Heat soaks into metal from the casing out. Distance imposes a hard
   // limit even on stripped plating and on the smallest hulls.
@@ -241,6 +303,7 @@ export class HullWear {
       uHeat: { value: 0 },
       uReactorZ: { value: ud.reactorPos?.z ?? -0.3 * this.L },
       uReach: { value: 0 },
+      uScar: { value: newScars() },
       uHalfL: { value: this.L * 0.5 },
       uFreq: { value: 0.45 / this.W },
       uSeed: { value: (seed % 997) * 0.0137 },
@@ -268,9 +331,10 @@ export class HullWear {
    * @param {number} heat  0..1 temperature over the reactor
    * @param {number} reach  distance from the reactor as a fraction of length
    * @param {number} pulse  0..1 beat of the failing reactor (reactorPulseAt)
+   * @param {THREE.Vector4[]} scars  soot sources (scarsAt), copied
    * @returns {boolean} whether the overlay is drawn this frame
    */
-  update(armor, soot, heat, reach, pulse = 0) {
+  update(armor, soot, heat, reach, pulse = 0, scars = null) {
     // Every uniform stays finite whatever the caller passes: GLSL ES leaves
     // NaN undefined, and a driver that propagates it would paint the skin
     // black or NaN (which bloom then smears across the frame)
@@ -280,6 +344,7 @@ export class HullWear {
     u.uHeat.value = unit(heat);
     u.uReach.value = unit(reach) * this.L;
     u.uPulse.value = unit(pulse);
+    setScars(u, scars);
     const L = u.uLoss.value;
     const any = Math.max(L.x, L.y, L.z, u.uSoot.value, u.uHeat.value) > WEAR_EPS;
     if (!any) { if (this.mesh) this.mesh.visible = false; return false; }
@@ -308,6 +373,8 @@ export class HullWear {
     const u = {};
     // own vectors, shared noise texture (a cloned Texture would re-upload)
     for (const [k, v] of Object.entries(this.uniforms)) u[k] = v === damageClock ? v : { value: v.value?.isVector3 ? v.value.clone() : v.value };
+    u.uScar = { value: newScars() };
+    setScars(u, wear.scars);
     u.uLoss.value.set(...loss);
     u.uSoot.value = soot;
     u.uHeat.value = unit(wear.heat);
@@ -327,6 +394,13 @@ export class HullWear {
     this.mesh.geometry.dispose();
     this.material.dispose();
     this.mesh = null;
+  }
+}
+
+function setScars(u, scars) {
+  for (let i = 0; i < SCARS; i++) {
+    const s = scars?.[i], ok = s && Number.isFinite(s.x + s.y + s.z + s.w);
+    if (ok) u.uScar.value[i].copy(s); else u.uScar.value[i].set(0, 0, 0, 0);
   }
 }
 
@@ -363,6 +437,6 @@ export function createWearMaterial(uniforms) {
         totalEmissiveRadiance += wearEmission;`)
       .replace('#include <lights_fragment_begin>', hullLights);
   };
-  mat.customProgramCacheKey = () => 'hull-wear-v4';
+  mat.customProgramCacheKey = () => 'hull-wear-v5';
   return mat;
 }

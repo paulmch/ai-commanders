@@ -75,10 +75,11 @@ export function woundLook(m, cosI, W) {
   };
 }
 
-/** Surface point (and nothing where the decal has no plating) under decal coordinate (x, y) in -1..1. */
+/** Topmost surface point (null where the decal has no plating) under decal coordinate (x, y) in -1..1. */
 function surfaceUnder(decal, x, y, out) {
-  const { pos, uv } = decal;
+  const { pos, uv, drop } = decal;
   const u = x * 0.5 + 0.5, v = y * 0.5 + 0.5;
+  let top = Infinity;
   for (let i = 0; i + 5 < uv.length; i += 6) {
     const ax = uv[i], ay = uv[i + 1], bx = uv[i + 2] - ax, by = uv[i + 3] - ay, cx = uv[i + 4] - ax, cy = uv[i + 5] - ay;
     const d = bx * cy - cx * by;
@@ -86,11 +87,13 @@ function surfaceUnder(decal, x, y, out) {
     const px = u - ax, py = v - ay;
     const s = (px * cy - cx * py) / d, t = (bx * py - px * by) / d;
     if (s < -1e-4 || t < -1e-4 || s + t > 1.0001) continue;
-    const p = i / 2 * 3;
+    const j = i / 2, h = drop[j] + (drop[j + 1] - drop[j]) * s + (drop[j + 2] - drop[j]) * t;
+    if (h >= top) continue;
+    top = h;
+    const p = j * 3;
     for (let k = 0; k < 3; k++) out[k] = pos[p + k] + (pos[p + 3 + k] - pos[p + k]) * s + (pos[p + 6 + k] - pos[p + k]) * t;
-    return out;
   }
-  return null;
+  return top < Infinity ? out : null;
 }
 
 /**
@@ -137,6 +140,8 @@ export function woundVertices(decal, frame, look, { t, sev, seed }, petals = nul
   const n = decal.pos.length / 3, m = petals ? petals.pos.length / 3 : 0;
   const pos = new Float32Array((n + m) * 3), uv = new Float32Array((n + m) * 2);
   const info = new Float32Array((n + m) * 4), tan = new Float32Array((n + m) * 4), nor = new Float32Array((n + m) * 4);
+  const drop = new Float32Array(n + m);   // (petals: 0)
+  drop.set(decal.drop);
   pos.set(decal.pos); uv.set(decal.uv);
   if (m) { pos.set(petals.pos, n * 3); uv.set(petals.uv, n * 2); }
   for (let i = 0; i < n + m; i++) {
@@ -149,11 +154,11 @@ export function woundVertices(decal, frame, look, { t, sev, seed }, petals = nul
       nor[o + k] = petal ? petals.nor[(i - n) * 3 + k] : frame.N[k];
     }
   }
-  return { pos, uv, aCrater: info, aTan: tan, aNor: nor };
+  return { pos, uv, drop, aCrater: info, aTan: tan, aNor: nor };
 }
 
 /** Buffer attributes of a wound mesh: name in the slot, attribute name, item size. */
-export const WOUND_ATTRIBUTES = [['pos', 'position', 3], ['uv', 'uv', 2], ['aCrater', 'aCrater', 4], ['aTan', 'aTan', 4], ['aNor', 'aNor', 4]];
+export const WOUND_ATTRIBUTES = [['pos', 'position', 3], ['uv', 'uv', 2], ['drop', 'aDrop', 1], ['aCrater', 'aCrater', 4], ['aTan', 'aTan', 4], ['aNor', 'aNor', 4]];
 
 export function woundGeometry(capacity) {
   const g = new THREE.BufferGeometry();
@@ -191,6 +196,7 @@ const VERTEX = /* glsl */`
   attribute vec4 aCrater;   // t0, severity, seed, kind (+8: a petal)
   attribute vec4 aTan;      // decal T (travel direction), hole radius / decal radius
   attribute vec4 aNor;      // decal N, or the petal's own normal; stretch along T
+  attribute float aDrop;    // depth below the struck plate, in decal radii
   uniform float uNow;
   uniform vec3 uSun;
   varying vec2 vUv;
@@ -198,6 +204,7 @@ const VERTEX = /* glsl */`
   varying vec3 vShape;      // hole, stretch, age
   varying vec3 vEye;        // toward the camera and the sun, in the wound's frame
   varying vec3 vSun;
+  varying float vDrop;
   varying float vFlick;     // firelight. Hashed here: per pixel, the rounding of
                             // an interpolated seed would flip the hash at random
   #include <common>
@@ -205,6 +212,7 @@ const VERTEX = /* glsl */`
   ${HEAT_GLSL}
   void main() {
     vUv = uv;
+    vDrop = aDrop;
     vFlick = dmgFlicker(uNow, aCrater.z);
     vInfo = aCrater;
     vShape = vec3(aTan.w, aNor.w, uNow - aCrater.x);
@@ -235,10 +243,18 @@ const FRAGMENT = /* glsl */`
   varying vec3 vShape;
   varying vec3 vEye;
   varying vec3 vSun;
+  varying float vDrop;
   varying float vFlick;
   #include <common>
   #include <logdepthbuf_pars_fragment>
   ${HEAT_GLSL}
+
+  // The cool sky light that fills the hulls' shadow side (Environment
+  // ENV_FILL), caught by torn metal: a cold wound keeps its outline.
+  vec3 coolLight(vec3 n, vec3 eye, vec3 sun) {
+    float graze = 1.0 - clamp(dot(n, eye), 0.0, 1.0);
+    return vec3(0.30, 0.42, 0.66) * (0.30 + 1.5 * graze * graze) * (0.65 - 0.35 * dot(n, sun));
+  }
 
   // Lookups below sit in branches, where implicit derivatives are undefined
   // (some GPUs then pick a random mip per pixel: a dot pattern). The level is
@@ -272,6 +288,7 @@ const FRAGMENT = /* glsl */`
       steel = mix(steel, vec3(0.045, 0.062, 0.12), 0.45 * vUv.x);          // tempered blue at the tip
       steel += vec3(0.26, 0.25, 0.24) * smoothstep(0.70, 0.92, edge) * grit.b;
       vec3 col = steel * (uSunColor * lit + uAmbient * (0.9 + 0.5 * side * eye.z));
+      col += (0.05 + 0.22 * smoothstep(0.55, 0.95, edge)) * coolLight(vec3(0.0, 0.0, side), eye, sun);
       float root = 1.0 - vUv.x;
       float h = heat * (0.55 + 0.35 * root + 0.35 * smoothstep(0.5, 1.0, edge)) * (0.7 + 0.6 * grit.b);
       float below = uFail * uFail * vFlick * root * root;
@@ -280,7 +297,11 @@ const FRAGMENT = /* glsl */`
       return;
     }
 
+    // Over an edge of the plate the mark runs on down the next face: the way
+    // down counts as distance from the wound
     vec2 p = vUv * 2.0 - 1.0;
+    float drop = abs(vDrop);
+    p *= 1.0 + 0.9 * drop / max(length(p), 0.08);
     float reach = length(p);
     if (reach > 1.0) discard;
     float stretch = max(vShape.y, 1.0);
@@ -301,7 +322,7 @@ const FRAGMENT = /* glsl */`
     // Fire inside: a breach burns on while its compartment lasts, and takes
     // again in a failing ship (DamageTimeline.breachBurn, in outline)
     float burn = breach * clamp(0.95 * exp(-age / (4.0 + 3.5 * sev)) + uFail * uFail * 1.1, 0.0, 1.0);
-    burn *= vFlick;
+    burn = max(burn * vFlick, 0.05 * breach);   // long after, embers still light the bottom
 
     vec3 sunLight = uSunColor * smoothstep(0.02, 0.12, sun.z);
     vec3 outCol = vec3(0.0);
@@ -322,7 +343,7 @@ const FRAGMENT = /* glsl */`
       float flake = smoothstep(0.35, 0.65, grit.g * 0.6 + n.r * 0.6);
       soot = mix(soot, soot * (0.35 + 0.75 * flake), scorch);
       outA = clamp(soot * 0.74, 0.0, 0.8);
-      outCol = vec3(0.017, 0.0155, 0.0145) * (flatLit * uSunColor + uAmbient) * outA;
+      outCol = vec3(0.0140, 0.0150, 0.0180) * (flatLit * uSunColor + uAmbient) * outA;
 
       // Paint blown off round the hole: bare plate with a chipped border
       float bareR = 1.32 + 0.55 * ray.g + 0.35 * (grit.g - 0.5);
@@ -335,10 +356,10 @@ const FRAGMENT = /* glsl */`
       // Temper colours where the steel was hot: straw, purple, then blue
       float hue = k + (n.g - 0.5) * 0.9 + (grit.g - 0.5) * 0.25;
       vec3 temper = mix(vec3(0.055, 0.085, 0.19), vec3(0.15, 0.055, 0.13), smoothstep(1.35, 1.85, hue));
-      temper = mix(temper, vec3(0.27, 0.165, 0.055), smoothstep(1.8, 2.3, hue));
+      temper = mix(temper, vec3(0.21, 0.150, 0.088), smoothstep(1.8, 2.3, hue));
       float tempered = smoothstep(1.12, 1.4, k) * (1.0 - smoothstep(2.1, 3.0, hue)) * (1.0 - scorch)
                      * (1.0 - 0.75 * soot) * clamp(1.0 - heat, 0.0, 1.0);
-      float ta = 0.5 * tempered;
+      float ta = 0.4 * tempered;
       outCol = mix(outCol, temper * (sunLight * flatLit + uAmbient * 1.2), ta);
       outA = mix(outA, 1.0, ta);
 
@@ -359,7 +380,8 @@ const FRAGMENT = /* glsl */`
       vec3 ln = vec3(d0 * clamp((k - 1.0 - width * 0.42) * 5.0, -0.85, 0.85) + (grit.ga - 0.5) * 0.7, 0.62);
       ln *= inversesqrt(max(dot(ln, ln), 1e-6));
       vec3 lipCol = mix(vec3(0.05, 0.053, 0.066), vec3(0.20, 0.19, 0.185), grit.b * grit.b);
-      lipCol *= uSunColor * max(dot(ln, sun), 0.0) + uAmbient * 1.3;
+      lipCol = lipCol * (uSunColor * max(dot(ln, sun), 0.0) + uAmbient * 1.3)
+             + (0.04 + 0.20 * grit.b * max(ridge, 0.0)) * coolLight(ln, eye, sun);
       float la = clamp(lip * 1.4, 0.0, 1.0);
       outCol = mix(outCol, lipCol, la);
       outA = mix(outA, 1.0, la);
@@ -399,7 +421,7 @@ const FRAGMENT = /* glsl */`
         bn *= inversesqrt(max(dot(bn, bn), 1e-6));
         float lit = max(dot(bn, sun), 0.0) * (1.0 - smoothstep(R0 * 0.88, R0 * 1.04, length(qi + shaft * z)));
         vec3 metal = mix(vec3(0.085, 0.082, 0.082), vec3(0.25, 0.24, 0.23), wallF * ply) * g * mix(0.25, 1.0, joint);
-        col = metal * (sunLight * lit + uAmbient * (1.25 - 0.7 * f));
+        col = metal * (sunLight * lit + uAmbient * (1.25 - 0.7 * f) + coolLight(bn, eye, sun) * (0.9 - 0.5 * f));
         // Cooling crust: plates go dark first, the cracks between them last
         float crack = 1.0 - smoothstep(0.02, 0.20, slag.r);
         float h = heat * (0.52 + 0.50 * f + 0.42 * crack * f + 0.30 * (slag.b - 0.5) - 0.22 * (1.0 - joint));
@@ -443,14 +465,14 @@ const FRAGMENT = /* glsl */`
         vec4 roll = noiseAt(qw * (0.42 / H) + vec2(seed * 0.3 - uNow * 0.05, -uNow * 0.13), 0.42 / H);
         float flame = smoothstep(0.52, 0.80, lick.a * 0.55 + roll.r * 0.75 - 0.24 * (1.0 - deepF)) * (1.0 - 0.8 * strut) * deepF;
         col += heatRamp(0.95 * flame) * burn * smoothstep(0.0, 0.3, flame) * 1.2;
-        float hi = heat * (0.42 + 0.5 * deepF) * (0.55 + 0.9 * roll.g) + 0.34 * exp(-age / 24.0) * smoothstep(0.55, 0.75, roll.r) * deepF;
+        float hi = heat * (0.42 + 0.5 * deepF) * (0.55 + 0.9 * roll.g) + (0.12 * exp(-age / 24.0) + 0.24) * smoothstep(0.50, 0.72, roll.r) * deepF;   // it smoulders on
         col += heatRamp(hi) * smoothstep(0.04, 0.16, hi) * (1.0 - 0.45 * strut);
         // Sheets: dark plate with a sunlit, still hot cut edge
         vec3 ls1 = sunLight * max(sun.z, 0.0) * (1.0 - smoothstep(R0 * 0.88, R0 * 1.02, length(q1 + shaft * z1)));
         vec3 ls2 = sunLight * max(sun.z, 0.0) * (1.0 - smoothstep(R1 * 0.88, R1 * 1.02, length(q2 + shaft * z2)));
         float hs = heat * (0.34 + 0.55 * n.g + 0.40 * (grit.b - 0.3)), he = heat * 1.12;
         vec3 sheetC = vec3(0.12, 0.117, 0.117) * g;
-        vec3 edgeC = vec3(0.34, 0.32, 0.30) * g * (0.4 + 0.9 * n.r) * (sunLight * 0.55 * max(dot(vec3(-d0 * 0.95, 0.3), sun), 0.0) + uAmbient * 1.5)
+        vec3 edgeC = vec3(0.34, 0.32, 0.30) * g * (0.4 + 0.9 * n.r) * (sunLight * 0.55 * max(dot(vec3(-d0 * 0.95, 0.3), sun), 0.0) + uAmbient * 1.5 + coolLight(vec3(-d0 * 0.95, 0.3), eye, sun))
                    + heatRamp(he) * smoothstep(0.03, 0.15, he);
         col = mix(col, sheetC * (ls2 + uAmbient * 0.7 + fire * 0.10) + heatRamp(hs) * smoothstep(0.03, 0.15, hs), on2);
         col = mix(col, edgeC + fire * 0.16 * (0.3 + n.g), cut2);
@@ -462,7 +484,7 @@ const FRAGMENT = /* glsl */`
       outA = mix(outA, 1.0, inside);
     }
     if (outA + outCol.r < 0.004) discard;
-    gl_FragColor = vec4(outCol, outA);
+    gl_FragColor = vec4(outCol, outA) * (1.0 - smoothstep(0.35, 0.68, drop));
   }`;
 
 /**

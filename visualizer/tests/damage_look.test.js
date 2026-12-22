@@ -7,6 +7,7 @@ import {
   WOUND, alongAngle, craterTier, decalFrame, packWounds, petalCount, tornPetals, woundGeometry, woundLook, woundVertices
 } from '../src/render/Craters.js';
 import { projectCraterTriangles } from '../src/render/DamageFX.js';
+import { SCARS, newScars, scarsAt } from '../src/render/HullWear.js';
 import { ARCS, ARC_POINTS, FIRE_CAP, arcGeometry, fireGeometry, sparkGeometry, strikeArcs } from '../src/render/HullFire.js';
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
@@ -155,4 +156,54 @@ test('plates are labelled from the drawn joints, across the tile border', () => 
   const a = shardPixels(48, 3);
   assert.deepEqual(a, shardPixels(48, 3));
   assert.notDeepEqual(a, shardPixels(48, 4));
+});
+
+test('a mark runs over the edge of its plate and knows how far down it is', () => {
+  // a flat deck (z = 0, x < 0.2) with a steep flank falling away from its edge
+  const slope = 2.4;
+  const deck = new THREE.BufferGeometry();
+  deck.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+    -2, -2, 0, 0.2, -2, 0, 0.2, 2, 0, -2, -2, 0, 0.2, 2, 0, -2, 2, 0,
+    0.2, -2, 0, 1.2, -2, -slope, 1.2, 2, -slope, 0.2, -2, 0, 1.2, 2, -slope, 0.2, 2, 0
+  ]), 3));
+  const R = 0.8;
+  const { pos, uv, drop } = projectCraterTriangles([{ geom: deck }], new THREE.Vector3(), new THREE.Vector3(0, 0, 1), 0, R, 2, 0);
+  assert.equal(drop.length, pos.length / 3);
+  assert.equal(uv.length / 2, drop.length);
+  let flank = 0;
+  for (let i = 0; i < drop.length; i++) {
+    assert.ok(Math.abs(drop[i] - Math.max(0, pos[i * 3] - 0.2) * slope / R) < 1e-5, 'depth in decal radii, 0 on the struck plate and at its edge');
+    if (drop[i] > 0.1) flank++;
+  }
+  assert.ok(flank > 0, 'the steep face takes part');
+  // a wall that is edge-on to the wound does not
+  const wall = new THREE.BufferGeometry();
+  wall.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0.2, -1, 0, 0.2, 0, -1, 0.2, 1, 0]), 3));
+  assert.equal(projectCraterTriangles([{ geom: wall }], new THREE.Vector3(), new THREE.Vector3(0, 0, 1), 0, R, 2, 0).pos.length, 0);
+});
+
+test('soot sources: worst wounds first, grown with time, no pop when one drops out', () => {
+  const marks = Array.from({ length: 14 }, (_, i) => ({ t: i * 3, severity: 0.4 + 0.1 * ((i * 5) % 14), penetrated: i % 3 === 0, x: i }));
+  const at = (t, out = newScars()) => scarsAt(marks, t, 4, (m) => ({ x: m.x, y: 0, z: 0 }), out);
+  const byMark = (s) => new Map(s.filter(v => v.w > 0).map(v => [v.x, v.w]));
+  assert.equal(byMark(at(-1)).size, 0);
+  assert.equal(byMark(at(0)).size, 0, 'a wound starts clean');
+  assert.equal(byMark(at(1)).size, 1);
+  assert.ok(at(1)[0].w < at(2.5)[0].w, 'and blackens');
+  // scrubbing: the same time gives the same sources, whatever was asked before
+  const reused = newScars();
+  at(50, reused); at(10, reused);
+  assert.deepEqual(reused, at(10));
+  // continuous in time through every hit, also when the list is full
+  let prev = byMark(at(0));
+  for (let t = 0; t < 45; t += 0.01) {
+    const cur = byMark(at(t));
+    assert.ok(cur.size <= SCARS);
+    for (const k of new Set([...prev.keys(), ...cur.keys()])) {
+      assert.ok(Math.abs((cur.get(k) || 0) - (prev.get(k) || 0)) < 0.25, `mark ${k} jumps at t=${t.toFixed(2)}`);
+    }
+    prev = cur;
+  }
+  // garbage never reaches the shader
+  assert.equal(byMark(scarsAt([{ t: 0, severity: NaN }], 5, 4, () => ({ x: 0, y: 0, z: 0 }), newScars())).size, 0);
 });
