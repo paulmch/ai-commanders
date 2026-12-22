@@ -181,7 +181,7 @@ export const TRIM_METALNESS = 0.6;
 // getPointLightInfo also flags fragments entirely outside the light's
 // reach. In a fleet view almost every active light belongs to another ship.
 const pointLoop = /(getPointLightInfo\( pointLight,[\s\S]*?)(RE_Direct\([^;]+;)/;
-const hullLights = THREE.ShaderChunk.lights_fragment_begin.replace(pointLoop,
+export const hullLights = THREE.ShaderChunk.lights_fragment_begin.replace(pointLoop,
   'if (pointLight.color != vec3(0.0)) {\n$1if (directLight.visible) { $2 }\n}');
 
 /** Close-up finish of every plated material: 0 maps only, 1 fine layer, 2 full (Quality.hullDetail). */

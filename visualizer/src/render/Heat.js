@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getNoiseTexture } from './Textures.js';
+import { HEAT_GLSL, damageClock, plateField, shardTexture } from './DamageLook.js';
 
 /**
  * Heat visuals: radiator deploy/retract, radiator glow, hull overheating.
@@ -322,16 +323,63 @@ export function hullHeatLook(h, t, melt = MELTDOWN_HEAT, out = { level: 0, warn:
   return out;
 }
 
+/**
+ * Radiator panels as hot metal: the coolant enters at the root (v = 1),
+ * gives its heat away on the way to the tip and comes back in the channels
+ * between. The level still arrives through emissive x emissiveIntensity
+ * (radiatorGlow, and DamageFX for a severed wing), so nothing else has to
+ * know: the shader reads it as a temperature and spreads it over the panel.
+ */
+export function radiatorLook(material) {
+  if (material.userData.radiatorLook) return material;
+  material.userData.radiatorLook = true;
+  material.onBeforeCompile = (sh) => {
+    sh.uniforms.uClock = damageClock;
+    sh.uniforms.uShard = { value: shardTexture() };
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uClock;
+        uniform sampler2D uShard;
+        ${HEAT_GLSL}`)
+      .replace('#include <emissivemap_fragment>', `
+        vec2 rp = vEmissiveMapUv;
+        float chan = texture2D(emissiveMap, rp).r;
+        float out1 = 1.0 - rp.y;                      // 0 at the root, 1 at the tip
+        vec4 grain = texture2D(uShard, rp * vec2(0.55, 0.42));
+        float level = max(emissive.r, max(emissive.g, emissive.b)) * 0.30;
+        // cooler toward the tip, and a little by panel edge and grain
+        float drop = 1.12 - 0.46 * out1;
+        // slugs of hotter coolant run out one channel and back down the next
+        float lane = floor(rp.x * 16.0);
+        float back = mod(lane, 2.0);
+        float run = fract(out1 * 1.5 * (1.0 - 2.0 * back) - uClock * (0.16 + 0.05 * dmgHash(lane)) + dmgHash(lane * 3.7));
+        float slug = smoothstep(0.0, 0.10, run) * (1.0 - smoothstep(0.10, 0.62, run));
+        float temp = level * drop * (0.60 + 0.46 * chan) * (0.88 + 0.24 * grain.b) * (1.0 - 0.10 * back);
+        temp += level * chan * chan * 0.17 * slug;
+        totalEmissiveRadiance = heatRamp(temp) * smoothstep(0.02, 0.14, temp);`);
+  };
+  material.customProgramCacheKey = () => 'radiator-heat-v1';
+  material.needsUpdate = true;
+  return material;
+}
+
 // ---------------------------------------------------------------------------
 // Hull overheating overlay: the plating re-drawn additively, hot near the
 // reactor/drive, noise-shimmered on battle time
 // ---------------------------------------------------------------------------
-const OVERLAY_SOURCES = new Set(['hull_hull', 'hull_paint', 'hull_trim']);
+// source mesh -> its channel of the plate field (DamageLook.plateField)
+const OVERLAY_SOURCES = new Map([
+  ['hull_hull', new THREE.Vector3(1, 0, 0)], ['hull_trim', new THREE.Vector3(0, 1, 0)], ['hull_paint', new THREE.Vector3(0, 0, 1)]
+]);
 
-function heatOverlayMaterial() {
+/** @param {Object} [shared]  uniforms of another overlay material of the same ship */
+function heatOverlayMaterial(shared = null) {
   return new THREE.ShaderMaterial({
-    uniforms: {
+    uniforms: shared ? { ...shared, uChannel: { value: null } } : {
+      uChannel: { value: OVERLAY_SOURCES.get('hull_hull') },
+      uPlates: { value: plateField(null) },
       uNoise: { value: getNoiseTexture() },
+      uShard: { value: shardTexture() },
       uTime: { value: 0 },
       uLevel: { value: 0 },
       uWarn: { value: 0 },
@@ -344,11 +392,15 @@ function heatOverlayMaterial() {
       uniform float uPush;
       varying vec3 vLocal;
       varying vec3 vN;
+      varying vec3 vFace;
+      varying vec2 vPlateUv;
       varying vec3 vV;
       #include <common>
       #include <logdepthbuf_pars_vertex>
       void main() {
         vLocal = position;
+        vFace = normal;
+        vPlateUv = uv;
         vec4 mv = modelViewMatrix * vec4(position + normal * uPush, 1.0);
         vN = normalize(normalMatrix * normal);
         vV = -mv.xyz;
@@ -357,27 +409,39 @@ function heatOverlayMaterial() {
       }`,
     fragmentShader: /* glsl */`
       uniform sampler2D uNoise;
+      uniform sampler2D uShard;
+      uniform sampler2D uPlates;
+      uniform vec3 uChannel;
       uniform float uTime, uLevel, uWarn, uZHot, uReach, uL;
       varying vec3 vLocal;
       varying vec3 vN;
+      varying vec3 vFace;
+      varying vec2 vPlateUv;
       varying vec3 vV;
       #include <common>
       #include <logdepthbuf_pars_fragment>
+      ${HEAT_GLSL}
       void main() {
         #include <logdepthbuf_fragment>
         // hot aft of the reactor, falling off toward the bow
         float fwd = max(0.0, vLocal.z - uZHot) / (uL * uReach);
         float w = exp(-fwd * fwd * 2.0);
-        // shimmer: two noise layers drifting on battle time
-        vec2 q = vec2(vLocal.x * 0.7 + vLocal.y, vLocal.z) * (5.0 / uL);
-        float n1 = texture2D(uNoise, q + vec2(0.13, -uTime * 0.22)).r;
-        float n2 = texture2D(uNoise, q * 2.7 + vec2(uTime * 0.09, -uTime * 0.41)).g;
-        float shimmer = 0.15 + 1.7 * smoothstep(0.35, 0.8, n1 * 0.65 + n2 * 0.35);
+        // shimmer: heat haze and crackling scale drifting on battle time
+        vec3 an = abs(vFace);
+        vec2 q = ((an.x >= an.y && an.x >= an.z) ? vLocal.zy : an.y >= an.z ? vLocal.zx : vLocal.xy) * (5.0 / uL);
+        float n1 = texture2D(uNoise, q * 0.8 + vec2(-uTime * 0.05, 0.13)).r;
+        vec4 sh = texture2D(uShard, q * 1.1 + vec2(-uTime * 0.03, uTime * 0.004));
+        // joints glow first, then each plate at its own pace
+        float plate = dot(texture2D(uPlates, vPlateUv).rgb, uChannel);
+        float seam = 1.0 - smoothstep(0.10, 0.33, plate);
+        float id = clamp((plate - 0.36) * 1.5625, 0.0, 1.0);
+        float plates = smoothstep(0.40, 0.72, n1 * 0.62 + 0.38 * id);
         float ndv = abs(dot(normalize(vN), normalize(vV)));
         float rim = (1.0 - ndv) * (1.0 - ndv);   // not pow(): ndv can round past 1
-        vec3 col = mix(vec3(1.0, 0.36, 0.09), vec3(1.0, 0.14, 0.03), uWarn);
-        float a = uLevel * w * (0.35 + 1.1 * rim) * shimmer;
-        gl_FragColor = vec4(col * a, 1.0);
+        float a = uLevel * w * (0.16 + 0.22 * rim + 0.55 * plates + 0.60 * seam) * (0.55 + 0.95 * sh.a);
+        // the ramp gives the colour: a warning stays red, a runaway goes orange
+        vec3 col = heatRamp(a * (0.60 - 0.12 * uWarn)) * smoothstep(0.01, 0.12, a);
+        gl_FragColor = vec4(col, 1.0);
       }`,
     transparent: true,
     depthWrite: false,
@@ -467,6 +531,7 @@ export class HeatFX {
     const mats = ud.radiatorMaterials;
     if (mats) {
       for (let i = 0; i < mats.length; i++) {
+        radiatorLook(mats[i]);
         mats[i].emissive.setRGB(glow.r, glow.g, glow.b);
         mats[i].emissiveIntensity = glow.intensity * e;
       }
@@ -503,16 +568,23 @@ export class HeatFX {
     material.uniforms.uL.value = L;
     material.uniforms.uZHot.value = ud.reactorPos ? ud.reactorPos.z : -0.3 * L;
     material.uniforms.uPush.value = W * 0.004;
+    material.uniforms.uPlates.value = plateField(ud.materials);
+    const materials = [material];
     const sources = ship.children.filter(c => c.isMesh && OVERLAY_SOURCES.has(c.name));
     const meshes = sources.map(src => {
-      const m = new THREE.Mesh(src.geometry, material);   // shares the hull geometry
+      let mat = material;
+      if (src.name !== 'hull_hull') {
+        materials.push(mat = heatOverlayMaterial(material.uniforms));
+        mat.uniforms.uChannel.value = OVERLAY_SOURCES.get(src.name);
+      }
+      const m = new THREE.Mesh(src.geometry, mat);   // shares the hull geometry
       m.name = 'heat_overlay';
       m.renderOrder = 30;
       m.visible = false;
       ship.add(m);
       return m;
     });
-    const ov = { material, meshes };
+    const ov = { material, materials, meshes };
     this.overlays.set(ship, ov);
     return ov;
   }
@@ -527,7 +599,7 @@ export class HeatFX {
   dispose() {
     for (const [ship, ov] of this.overlays) {
       for (const m of ov.meshes) ship.remove(m);
-      ov.material.dispose();
+      for (const m of ov.materials) m.dispose();
     }
     this.overlays.clear();
     this.timelines = null;
