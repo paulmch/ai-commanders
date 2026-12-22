@@ -13,9 +13,10 @@ import { hullLights } from './Hulls.js';
  *    angular patches that grow with the loss and prefer whole plates,
  *    exposing pitted, scratched steel with a bright chipped edge
  *  - blue-black soot thrown out of the worst wounds (scarsAt): dense at the
- *    hole, breaking up into streaks away from it, plus a few hull-sized soft
- *    shadows that deepen with lost integrity. Plating goes there first too,
- *    so an unhurt part of a beaten ship keeps clean paint
+ *    hole, breaking up into streaks away from it, with a soft haze round
+ *    them that deepens with lost integrity. Plating goes there first too,
+ *    so an unhurt part of a beaten ship keeps clean paint: a dark patch
+ *    where nothing hit reads as a shadow that nothing casts
  *  - the casing of a failing reactor: frames and joints glow first, then
  *    plate after plate at its own temperature, with a crackling flow in the
  *    hot metal, paint that chars and blisters ahead of the glow, and a beat
@@ -214,14 +215,17 @@ const WEAR_FRAGMENT_MAIN = /* glsl */`
   // Thickness lost is not area lost: even a section ablated to nothing
   // keeps islands of plating and paint
   float target = pow(loss, 1.3) * (0.26 + 0.58 * smoothstep(0.02, 0.35, near));
+  // (the field is 0 over whole areas: without the wear gate a section with
+  // all of its armour left would strip there, as 0 is not under 0)
   float over = target - field;
-  float strip = smoothstep(-0.008, 0.012, over);
-  float rim = smoothstep(-0.07, -0.008, over) * (1.0 - strip);
+  float worn = smoothstep(0.0, 0.03, target);
+  float strip = smoothstep(-0.008, 0.012, over) * worn;
+  float rim = smoothstep(-0.07, -0.008, over) * (1.0 - strip) * worn;
   float chip = strip * (1.0 - smoothstep(0.012, 0.055, over));       // bright broken edge of the coat
-  // Soot: solid at the wound, streaks further out, and a few soft shadows
-  // the size of the hull. Joints hold more of it.
+  // Soot: solid at the wound, streaks further out, a soft haze round them.
+  // Joints hold more of it.
   float thrown = smoothstep(0.13, 0.58, near + (ray.b * 0.5 + ray.g * 0.5 - 0.5) * 5.0 * sqrt(max(near, 0.0)) * (1.0 - near));
-  float haze = smoothstep(0.50, 0.78, n1.g + 0.25 * near) * 0.42;
+  float haze = smoothstep(0.50, 0.78, n1.g + 0.25 * near) * 0.42 * smoothstep(0.02, 0.22, near);
   float soot = clamp(thrown * (0.55 + 0.45 * uSoot) + uSoot * haze, 0.0, 1.0) * (0.86 + 0.14 * seam);
   // ablated armour: heat-darkened, pitted steel, scratched, joints still open
   float grit = shard.b;

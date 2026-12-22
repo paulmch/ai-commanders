@@ -434,7 +434,12 @@ hashed by the perf harness) is unchanged.
   instead of as big soft quads. Fire is one baked cloud (`FireVolume`: ray-marched ball on
   medium/high, flip-book cards of the same cloud on low). All hot or torn metal uses the
   heat ramp and shard texture of `DamageLook.js`, and soot/heat follow the drawn plates
-  (`plateField`). Lines at the pixel floor need a flat antialiased profile: a soft
+  (`plateField`). Air is one ledger per hull section (`DamageTimeline.assignAirSupply` /
+  `assignFireAir`): vents, flames (`breachBurn`), crater glow and embers all read what is left
+  of it, so a later hole in the same section vents and burns less and nothing burns for ever;
+  fuel leaks run on cold, a magazine brings its own oxidiser, smoke and sparks thin out after
+  the last hit. The wear skin stays off plating with all of its armour: a dark patch where
+  nothing hit reads as a false shadow (`tests/damage_look.test.js`). Lines at the pixel floor need a flat antialiased profile: a soft
   one beads along its run without MSAA.
   Guns drive the slug with PLASMA (`GunLooks.js`, `Discharge.js`): light climbs the coils
   and fills the bore, then torn gas bursts free behind the slug and flies on at constant

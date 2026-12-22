@@ -84,17 +84,19 @@ export const QUALITY_PRESETS = {
 
 // Keep even a manually requested high tier within a phone's buffer budget.
 // In particular, avoid 4x MSAA on an HDR colour + depth target and a 4K
-// shadow map. HUD text is native resolution at either setting.
+// shadow map. (2K is the least that draws a shadow's edge as a line on a
+// real-size hull close up, 1K leaves 15 cm texels; the tier is
+// opt-in.) HUD text is native resolution at either setting.
 // `pixelRatioCap` is where a phone starts; the governor sharpens the picture
 // up to `pixelRatioMax` only while the frame rate holds.
 export const MOBILE_PRESETS = {
   low: { ...QUALITY_PRESETS.low, bloomMips: 4, fleetPixels: 64, pixelRatioCap: 1.25, pixelRatioMax: 2 },
   medium: {
-    ...QUALITY_PRESETS.medium, shadowMapSize: 1024, skySize: 512, bloomMips: 5, fleetPixels: 52,
+    ...QUALITY_PRESETS.medium, shadowMapSize: 1536, skySize: 512, bloomMips: 5, fleetPixels: 52,
     ao: false, pixelRatioMax: 1.75, fireSteps: 10, fxScale: 0.6
   },
   high: {
-    ...QUALITY_PRESETS.high, msaa: 0, fxaa: true, shadowMapSize: 1024,
+    ...QUALITY_PRESETS.high, msaa: 0, fxaa: true, shadowMapSize: 2048,
     skySize: 512, starCount: 13500, pixelRatioCap: 1.25, pixelRatioMax: 1.75, bloomMips: 5, fleetPixels: 44,
     hullDetail: 1, plumeDetail: 1, fireSteps: 14, fxScale: 0.75, compactHdr: true
   }

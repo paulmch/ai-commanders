@@ -135,12 +135,16 @@ export function tornPetals(decal, frame, look, seed, count) {
   return { pos, uv, nor };
 }
 
-/** One wound's vertices in the layout of WOUND_ATTRIBUTES. */
-export function woundVertices(decal, frame, look, { t, sev, seed }, petals = null) {
+// A torn fitting: a short flare, nothing behind it to take again
+const NO_BURN = [0.3, 1.5, 0];
+
+/** One wound's vertices in the layout of WOUND_ATTRIBUTES. `burn`: DamageTimeline.burnFeed. */
+export function woundVertices(decal, frame, look, { t, sev, seed, burn = NO_BURN }, petals = null) {
   const n = decal.pos.length / 3, m = petals ? petals.pos.length / 3 : 0;
   const pos = new Float32Array((n + m) * 3), uv = new Float32Array((n + m) * 2);
   const info = new Float32Array((n + m) * 4), tan = new Float32Array((n + m) * 4), nor = new Float32Array((n + m) * 4);
   const drop = new Float32Array(n + m);   // (petals: 0)
+  const feed = new Float32Array((n + m) * 3);
   drop.set(decal.drop);
   pos.set(decal.pos); uv.set(decal.uv);
   if (m) { pos.set(petals.pos, n * 3); uv.set(petals.uv, n * 2); }
@@ -149,16 +153,17 @@ export function woundVertices(decal, frame, look, { t, sev, seed }, petals = nul
     info[o] = t; info[o + 1] = sev; info[o + 2] = seed; info[o + 3] = look.kind + (petal ? PETAL : 0);
     tan[o + 3] = look.hole;
     nor[o + 3] = look.stretch;
+    feed.set(burn, i * 3);
     for (let k = 0; k < 3; k++) {
       tan[o + k] = frame.T[k];
       nor[o + k] = petal ? petals.nor[(i - n) * 3 + k] : frame.N[k];
     }
   }
-  return { pos, uv, drop, aCrater: info, aTan: tan, aNor: nor };
+  return { pos, uv, drop, aCrater: info, aTan: tan, aNor: nor, aBurn: feed };
 }
 
 /** Buffer attributes of a wound mesh: name in the slot, attribute name, item size. */
-export const WOUND_ATTRIBUTES = [['pos', 'position', 3], ['uv', 'uv', 2], ['drop', 'aDrop', 1], ['aCrater', 'aCrater', 4], ['aTan', 'aTan', 4], ['aNor', 'aNor', 4]];
+export const WOUND_ATTRIBUTES = [['pos', 'position', 3], ['uv', 'uv', 2], ['drop', 'aDrop', 1], ['aCrater', 'aCrater', 4], ['aTan', 'aTan', 4], ['aNor', 'aNor', 4], ['aBurn', 'aBurn', 3]];
 
 export function woundGeometry(capacity) {
   const g = new THREE.BufferGeometry();
@@ -197,7 +202,9 @@ const VERTEX = /* glsl */`
   attribute vec4 aTan;      // decal T (travel direction), hole radius / decal radius
   attribute vec4 aNor;      // decal N, or the petal's own normal; stretch along T
   attribute float aDrop;    // depth below the struck plate, in decal radii
+  attribute vec3 aBurn;     // fire: level at the start, e-folding (s), level in a failing ship
   uniform float uNow;
+  uniform float uFail;
   uniform vec3 uSun;
   varying vec2 vUv;
   varying vec4 vInfo;
@@ -207,6 +214,7 @@ const VERTEX = /* glsl */`
   varying float vDrop;
   varying float vFlick;     // firelight. Hashed here: per pixel, the rounding of
                             // an interpolated seed would flip the hash at random
+  varying vec2 vBurn;       // fire inside now, light from below in a failing ship
   #include <common>
   #include <logdepthbuf_pars_vertex>
   ${HEAT_GLSL}
@@ -216,6 +224,9 @@ const VERTEX = /* glsl */`
     vFlick = dmgFlicker(uNow, aCrater.z);
     vInfo = aCrater;
     vShape = vec3(aTan.w, aNor.w, uNow - aCrater.x);
+    // DamageTimeline.breachBurn, brighter: down here it is seen from close by
+    float again = uFail * uFail * aBurn.z;
+    vBurn = vec2(clamp(max(1.8 * aBurn.x * exp(-max(vShape.z, 0.0) / max(aBurn.y, 0.05)), 1.1 * again), 0.0, 1.0), again);
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     // (v * M is the transpose: view space back into the hull's own axes)
     mat3 toView = mat3(modelViewMatrix);
@@ -235,7 +246,6 @@ const FRAGMENT = /* glsl */`
   uniform float uNow;
   uniform float uParallax;
   uniform float uLayers;
-  uniform float uFail;
   uniform vec3 uSunColor;
   uniform vec3 uAmbient;
   varying vec2 vUv;
@@ -245,6 +255,7 @@ const FRAGMENT = /* glsl */`
   varying vec3 vSun;
   varying float vDrop;
   varying float vFlick;
+  varying vec2 vBurn;
   #include <common>
   #include <logdepthbuf_pars_fragment>
   ${HEAT_GLSL}
@@ -291,7 +302,7 @@ const FRAGMENT = /* glsl */`
       col += (0.05 + 0.22 * smoothstep(0.55, 0.95, edge)) * coolLight(vec3(0.0, 0.0, side), eye, sun);
       float root = 1.0 - vUv.x;
       float h = heat * (0.55 + 0.35 * root + 0.35 * smoothstep(0.5, 1.0, edge)) * (0.7 + 0.6 * grit.b);
-      float below = uFail * uFail * vFlick * root * root;
+      float below = vBurn.y * vFlick * root * root;
       col += heatRamp(h) * smoothstep(0.03, 0.15, h) + steel * vec3(9.0, 2.6, 0.5) * below;
       gl_FragColor = vec4(col, 1.0);
       return;
@@ -319,10 +330,10 @@ const FRAGMENT = /* glsl */`
     float aa = clamp(fwidth(r0), 0.0012, 0.06);
     float inside = 1.0 - smoothstep(R0 - aa, R0 + aa, r0);
 
-    // Fire inside: a breach burns on while its compartment lasts, and takes
-    // again in a failing ship (DamageTimeline.breachBurn, in outline)
-    float burn = breach * clamp(0.95 * exp(-age / (4.0 + 3.5 * sev)) + uFail * uFail * 1.1, 0.0, 1.0);
-    burn = max(burn * vFlick, 0.05 * breach);   // long after, embers still light the bottom
+    // Fire inside: a breach burns while its compartment has air. Embers
+    // light the bottom a little longer, then the hole is dark.
+    float ember = breach * exp(-age / (5.0 + 5.0 * sev));
+    float burn = max(breach * vBurn.x * vFlick, 0.06 * ember);
 
     vec3 sunLight = uSunColor * smoothstep(0.02, 0.12, sun.z);
     vec3 outCol = vec3(0.0);
@@ -465,7 +476,7 @@ const FRAGMENT = /* glsl */`
         vec4 roll = noiseAt(qw * (0.42 / H) + vec2(seed * 0.3 - uNow * 0.05, -uNow * 0.13), 0.42 / H);
         float flame = smoothstep(0.52, 0.80, lick.a * 0.55 + roll.r * 0.75 - 0.24 * (1.0 - deepF)) * (1.0 - 0.8 * strut) * deepF;
         col += heatRamp(0.95 * flame) * burn * smoothstep(0.0, 0.3, flame) * 1.2;
-        float hi = heat * (0.42 + 0.5 * deepF) * (0.55 + 0.9 * roll.g) + (0.12 * exp(-age / 24.0) + 0.24) * smoothstep(0.50, 0.72, roll.r) * deepF;   // it smoulders on
+        float hi = heat * (0.42 + 0.5 * deepF) * (0.55 + 0.9 * roll.g) + 0.36 * ember * smoothstep(0.50, 0.72, roll.r) * deepF;
         col += heatRamp(hi) * smoothstep(0.04, 0.16, hi) * (1.0 - 0.45 * strut);
         // Sheets: dark plate with a sunlit, still hot cut edge
         vec3 ls1 = sunLight * max(sun.z, 0.0) * (1.0 - smoothstep(R0 * 0.88, R0 * 1.02, length(q1 + shaft * z1)));

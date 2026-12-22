@@ -150,7 +150,9 @@ export class SceneManager {
     // shadow map is actually rendered is the sun light's castShadow, which
     // Environment drives from the quality preset (off = zero cost).
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // (soft: the plain filter compares whole texels, and where the sun grazes
+    // a plate each one stretches into a tooth: a comb of dark streaks)
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.controls = new OrbitControls(this.camera, this.canvas);
     this.controls.enableDamping = true;

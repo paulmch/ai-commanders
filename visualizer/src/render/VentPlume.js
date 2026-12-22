@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { hash01, ventStrength, VENT_OPEN_S } from '../DamageTimeline.js';
+import { FLAME_AIR_S, hash01, ventStrength, VENT_OPEN_S } from '../DamageTimeline.js';
 import { getNoiseTexture } from './Textures.js';
 import { shardTexture } from './DamageLook.js';
 
@@ -7,9 +7,10 @@ import { shardTexture } from './DamageLook.js';
  * Gas leaving a breach at speed: a bright needle at the metal, a fan of fine
  * threads that spreads from it, thin streaks torn off the fan, and frost that
  * drifts on, glinting, long after the gas has thinned out. By contents: air
- * is white ice, coolant a slower cyan mist, fuel nearly invisible until it
- * catches a little way out, a burning compartment orange, reactor seals white
- * hot at the metal.
+ * is white ice, coolant a slower cyan mist, fuel a pale blue jet, a burning
+ * magazine orange, reactor seals white hot at the metal. Fuel burns only in
+ * the first seconds, while the section's own air streams out with it: past
+ * that there is no oxygen, and the leak runs on cold.
  */
 export const VENT_TYPE = { atmo: 0, fuel: 1, coolant: 2, fire: 3, reactor: 4 };
 
@@ -41,7 +42,7 @@ export function writeVentFlow(attr, slot, mark, age) {
 export function ventGeometry(capacity, mobile = false) {
   const pos = [], uv = [], index = [];
   // Ribbons, wisps, the initial cloud and its faster ice grains.
-  const counts = mobile ? [3, 9, 7, 8] : [4, 24, 12, 20];
+  const counts = mobile ? [3, 11, 10, 8] : [4, 24, 18, 20];
   for (const [family, count] of counts.entries()) {
     for (let i = 0; i < count; i++) {
       const k = pos.length / 3;
@@ -61,7 +62,7 @@ export function ventGeometry(capacity, mobile = false) {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setAttribute('aFlow', new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
     .setUsage(THREE.DynamicDrawUsage));
-  g.setAttribute('aVent', new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3));
+  g.setAttribute('aVent', new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4));
   return g;
 }
 
@@ -73,7 +74,7 @@ export function setVentDrawRange(g, youngest, beamPixels) {
 
 const vertexShader = /* glsl */`
   attribute vec4 aFlow;  // age, flow now and at two earlier times
-  attribute vec3 aVent;  // seed, opening pressure x area, contents
+  attribute vec4 aVent;  // seed, opening pressure x area, contents, air to burn with
   varying vec4 vField;
   varying vec4 vTint;
   varying vec4 vJet;
@@ -119,7 +120,7 @@ const vertexShader = /* glsl */`
     float distanceScale = power * (tank ? 0.69 : steam ? 0.34 + 0.57 * flow : 1.0);
     float slope, y, radius, stretch = 0.0, weight, shape = 0.0;
     vec3 col = kind < 0.5 ? vec3(0.74, 0.87, 1.0)
-             : kind < 1.5 ? vec3(0.30, 0.36, 0.52)
+             : kind < 1.5 ? vec3(0.44, 0.70, 1.0)
              : kind < 2.5 ? vec3(0.16, 0.86, 0.98)
              : steam ? vec3(0.62, 0.74, 0.86) : vec3(2.1, 0.52, 0.09);
     vHeat = steam ? flow : 0.0;
@@ -134,7 +135,6 @@ const vertexShader = /* glsl */`
       slope = needle ? 0.0 : (f - 0.60) * (tank ? 0.30 : 0.42);
       radius = needle ? 0.011 + y * 0.020 : 0.012 + y * (tank ? 0.23 : 0.19) * (0.8 + 0.5 * rnd.z);
       weight = (steam ? flow : supply(flight)) * (needle ? 1.6 : tank ? 0.80 : 0.92);
-      if (kind > 0.5 && kind < 1.5) weight *= 0.6;
       shape = needle ? -2.0 : -1.0;
       vField = vec4(position.x * radius, radius, u, age - flight);
     } else {
@@ -169,8 +169,9 @@ const vertexShader = /* glsl */`
         weight *= (surge ? 1.5 : 1.25) * (surge ? 1.0 : 0.22 + 2.6 * glint) / (1.0 + y * y * 0.32);
         col += vec3(0.39, 0.44, 0.54);
         shape = 1.0;
-      } else if (surge || tank) {
-        // the first cloud, and coolant mist: soft, torn by the noise
+      } else if (surge || tank || (!steam && fract(uv.x * 5.3 + f * 2.9) > 0.45)) {
+        // the first cloud, tank mist and the body of the stream: soft, torn
+        // by the noise. Threads alone are thinner than a pixel on a phone.
         float width = 1.0 + y * (surge ? 1.49 : 2.10);
         radius = min(0.41, 0.021 + y * (surge ? 0.17 : 0.10) * (0.65 + 0.81 * rnd.w));
         stretch = 0.026 + y * (0.17 + 0.24 * rnd.y);
@@ -184,9 +185,11 @@ const vertexShader = /* glsl */`
         shape = 0.5;
       }
       vField = vec4(position.xy, rnd.zw);
-      // Leaking fuel is nearly invisible, then catches: blue, then gold
+      // Leaking fuel catches a little way out, blue then gold, as long as
+      // air left the section with it
       if (kind > 0.5 && kind < 1.5 && !ice) {
-        float lit = smoothstep(0.16, 0.34, y + 0.12 * rnd.y);
+        float air = aVent.w * exp(-age / ${FLAME_AIR_S.toFixed(1)});
+        float lit = smoothstep(0.16, 0.34, y + 0.12 * rnd.y) * smoothstep(0.08, 0.40, air);
         col = mix(col, mix(vec3(0.24, 0.52, 1.7), vec3(2.2, 0.72, 0.13), smoothstep(0.30, 0.72, y + 0.2 * rnd.w)), lit);
       }
     }
@@ -255,7 +258,7 @@ const fragmentShader = /* glsl */`
         float puff = texture2D(uNoise, vec2(0.2 * x + vJet.x, -1.35 * born)).g;
         float thread = smoothstep(0.30, 0.78, 0.62 * s1 + 0.50 * s2);
         float width = 1.0 + 2.5 * y;
-        a *= (0.07 + 1.75 * thread * thread) * (0.35 + 1.3 * puff) / (width * width);
+        a *= (0.15 + 1.65 * thread * thread) * (0.35 + 1.3 * puff) / (width * width);
         a *= (1.0 - smoothstep(0.35, 1.0, abs(x) + 0.35 * (s2 - 0.4))) * smoothstep(0.0, ${VENT_OPEN_S}, born)
            * (1.0 - smoothstep(0.30, 1.0, vField.z + 0.25 * (puff - 0.5)));
       }

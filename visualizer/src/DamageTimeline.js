@@ -183,7 +183,7 @@ const VENT_TAU = { atmo: 16, fuel: 40, coolant: 26, fire: 9 };
 // depends on which spaces are still pressurised when the plate opens.
 export function ventTau(mark) {
   if (Number.isFinite(mark.ventTau) && mark.ventTau > 0) return mark.ventTau;
-  return (VENT_TAU[mark.vent] || 16) * (0.7 + 0.6 * mark.ventSize);
+  return (VENT_TAU[mark.vent] || 16) * (0.7 + 0.6 * (mark.ventSize || 0));
 }
 
 /** Seconds a vent keeps running (for scheduling / culling). */
@@ -252,6 +252,8 @@ function assignAirSupply(sd, shipType) {
       lostRoom[zone] = Math.min(lostRoom[zone] ?? Infinity, t);
     }
   }
+  const capAt = (z, t) => (lostHull[z] < t ? 0.08 : lostRoom[z] < t ? 0.3 : 1);
+  assignFireAir(sd, capAt);
   const air = { fwd: 1, mid: 1, aft: 1 };
   const vents = sd.marks.filter(m => m.vent === 'atmo');
   for (let i = 0; i < vents.length;) {
@@ -268,7 +270,7 @@ function assignAirSupply(sd, shipType) {
       const m = vents[j], z = m.ventZone;
       // The hit that destroys a compartment releases its air. Only
       // subsequent breaches find a wreck with isolated pockets left.
-      const cap = lostHull[z] < m.eventT ? 0.08 : lostRoom[z] < m.eventT ? 0.3 : 1;
+      const cap = capAt(z, m.eventT);
       m.ventPressure = Math.min(air[z], cap) / Math.max(1, area[z]);
       remaining[z] = Math.min(remaining[z], cap);
     }
@@ -280,6 +282,40 @@ function assignAirSupply(sd, shipType) {
     }
     i = end;
   }
+}
+
+/**
+ * The air a fire at each breach can burn: `fireAir` (0..1) is what its
+ * section still holds when the hole opens, `fireLeft` its share of what is
+ * still there when the ship starts to die. Every hole empties the section,
+ * a leaking tank as well: gas from there takes the air along. Same drain as
+ * the visible air (assignAirSupply), and frozen on the marks like it.
+ */
+function assignFireAir(sd, capAt) {
+  const holes = sd.marks.filter(m => m.penetrated && m.vent && m.ventSize > 0);
+  const dying = sd.dyingStart ?? sd.dyingEvent?.t ?? Infinity;
+  const air = { fwd: 1, mid: 1, aft: 1 }, count = { fwd: 0, mid: 0, aft: 0 };
+  let left = null;
+  const settle = () => {
+    left = {};
+    for (const z in air) left[z] = Math.min(air[z], capAt(z, dying)) / Math.max(1, count[z]);
+  };
+  for (let i = 0; i < holes.length;) {
+    const t = holes[i].t;
+    if (!left && t > dying) settle();
+    const group = [];
+    while (i < holes.length && holes[i].t - t < 1e-6) group.push(holes[i++]);
+    const area = { fwd: 0, mid: 0, aft: 0 };
+    for (const m of group) area[airZone(m)] += m.ventSize;
+    for (const m of group) {
+      const z = airZone(m);
+      m.fireAir = Math.min(air[z], capAt(z, m.eventT)) / Math.max(1, area[z]);
+      count[z]++;
+    }
+    for (const z in air) air[z] *= Math.exp(-(air[z] <= 0.08 ? 2.2 : 1.4) * area[z]);
+  }
+  if (!left) settle();
+  for (const m of holes) m.fireLeft = left[airZone(m)];
 }
 
 /**
@@ -328,24 +364,44 @@ export function reactorPulseAt(sd, now, death = null) {
   return x * x * (3 - 2 * x);
 }
 
-/** How long gas keeps burning at a breach (s, e-folding) by what feeds it. */
-const BURN_TAU = { atmo: 5.5, fuel: 15, coolant: 3.5, fire: 12 };
+/**
+ * There is nothing to burn with outside the hull. A breach burns only while
+ * the ship's own air still streams out past it (e-folding, s, for a full
+ * section). Propellant that goes on leaking after that is a cold jet.
+ */
+export const FLAME_AIR_S = 2.2;
 const BURN_PEAK = { atmo: 0.72, fuel: 1, coolant: 0.4, fire: 1 };
 
 /**
+ * What feeds the fire at a hole: [level as it opens, e-folding time (s),
+ * level it can take again at as the reactor fails]. The one source for the
+ * flames (breachBurn) and the glow inside the crater (render/Craters.js).
+ * Only a burning magazine carries its own oxidiser: it needs no air, and
+ * goes out together with its vent.
+ */
+export function burnFeed(mark) {
+  if (!mark.penetrated) return [0, 1, 0];
+  const vent = mark.vent || 'atmo';
+  const level = (BURN_PEAK[vent] ?? 0.72) * (0.35 + 0.42 * Math.min(1.6, mark.severity || 0.5));
+  const left = (mark.fireLeft ?? 1) * (0.45 + 0.55 * hash01(mark.seed, 61));
+  if (vent === 'fire') return [level, 0.65 * ventTau(mark), left];
+  const air = mark.fireAir ?? 1;
+  return [level * air, FLAME_AIR_S * (0.4 + 0.6 * Math.sqrt(air)), left];
+}
+
+/**
  * Fire at a breach `age` seconds after the hit, 0..1: it catches a beat
- * after the plate opens and starves as its compartment empties. In a
- * failing ship (`fail` = reactor heat 0..1) every old hole takes again and
- * burns harder toward the end. Pure function of battle time.
+ * after the plate opens and starves as its compartment empties, so a hole
+ * into a section that has lost its air hardly burns at all. In a failing
+ * ship (`fail` = reactor heat 0..1) old holes take again where there is air
+ * left. Pure function of battle time.
  */
 export function breachBurn(mark, age, fail = 0) {
   if (!mark.penetrated || !(age > 0)) return 0;
-  const vent = mark.vent || 'atmo';
-  const sev = Math.min(1.6, mark.severity || 0.5);
+  const [level, tau, left] = burnFeed(mark);
   const lit = Math.min(1, age / 0.5);
-  const own = (BURN_PEAK[vent] ?? 0.72) * (0.35 + 0.42 * sev) * Math.exp(-age / ((BURN_TAU[vent] ?? 5.5) * (0.6 + 0.4 * sev)));
-  const again = fail > 0.34 ? Math.min(1, (fail - 0.34) / 0.45) * (0.45 + 0.55 * hash01(mark.seed, 61)) : 0;
-  const burn = Math.min(1, lit * lit * (3 - 2 * lit) * Math.max(own, again));
+  const again = fail > 0.34 ? Math.min(1, (fail - 0.34) / 0.45) * left : 0;
+  const burn = Math.min(1, lit * lit * (3 - 2 * lit) * Math.max(level * Math.exp(-age / tau), again));
   return burn < 0.02 ? 0 : burn;
 }
 
@@ -1250,11 +1306,25 @@ export function damageStateAt(timeline, shipId, now, out = null) {
   const loss = 1 - hull;
   // Smoke and sparks at impact sites still follow those wounds. A reactor
   // warning alone must not light up unrelated parts of the ship.
-  out.smoke = clamp01((0.55 - hull) / 0.35 + 0.06 * out.breaches);
-  out.sparks = clamp01((0.75 - hull) / 0.45 + 0.12 * out.breaches);
+  // In vacuum neither goes on for ever: the section runs out of gas and the
+  // crew cuts the power, so both thin out after the last hit.
+  const quiet = n && !dying ? Math.max(0, now - sd.marks[n - 1].t - TRAIL_HOLD_S) : 0;
+  out.smoke = clamp01((0.55 - hull) / 0.35 + 0.06 * out.breaches) * fadeOut(quiet, 12);
+  out.sparks = clamp01((0.75 - hull) / 0.45 + 0.12 * out.breaches) * fadeOut(quiet, 20);
   out.flicker = dying ? 1 : clamp01((0.6 - hull) / 0.4 + 0.05 * out.breaches);
   out.radiator = clamp01(loss * 1.3 + 0.12 * out.lateralHits - 0.15);
   return out;
+}
+
+/** Smoke and sparks hold this long after the last hit before they thin out. */
+const TRAIL_HOLD_S = 6;
+const fadeOut = (t, tau) => { const f = Math.exp(-t / tau); return f < 0.03 ? 0 : f; };
+
+/** The fiercest fire on a ship's breaches at `now`, 0..1 (its embers fly off with the smoke). */
+export function shipBurnAt(sd, now) {
+  let burn = 0;
+  for (let i = marksUpTo(sd.marks, now) - 1; i >= 0; i--) burn = Math.max(burn, breachBurn(sd.marks[i], now - sd.marks[i].t));
+  return burn;
 }
 
 function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }

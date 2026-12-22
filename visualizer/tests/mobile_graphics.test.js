@@ -25,9 +25,12 @@ test('phones and tablets start light, with bounded presets even on a manual upgr
     assert.equal(preset.msaa, 0);
     assert.ok(preset.fxaa);
     // where a phone starts; the governor goes past it only at a steady 60 fps
-    assert.ok(preset.pixelRatioCap <= 1.25 && preset.pixelRatioMax <= 2 && preset.shadowMapSize <= 1024);
+    assert.ok(preset.pixelRatioCap <= 1.25 && preset.pixelRatioMax <= 2);
     assert.ok(preset.compactHdr);
   }
+  // no shadow map where a phone starts; 1K drew combs of false shadow on a hull close up
+  assert.equal(MOBILE_PRESETS.low.shadows, false);
+  assert.ok(MOBILE_PRESETS.medium.shadowMapSize <= 1536 && MOBILE_PRESETS.high.shadowMapSize <= 2048);
 });
 
 test('half float needs color-buffer support, not just texture sampling', () => {

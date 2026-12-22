@@ -3,7 +3,7 @@ import { projectileImpactTime } from '../BattleLoader.js';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   buildDamageTimeline, shipStateAt, marksUpTo, damageStateAt, ventLife, localBasis,
-  hash01, SPALL_LIFE, impactScale, hullWearAt, washAt, worldToLocalDir, reactorPulseAt, breachBurn
+  hash01, SPALL_LIFE, impactScale, hullWearAt, washAt, worldToLocalDir, reactorPulseAt, breachBurn, burnFeed, shipBurnAt
 } from '../DamageTimeline.js';
 import { getNoiseTexture, getPuffTexture, getGlowTexture, mulberry32 } from './Textures.js';
 import { VENT_TYPE, ventGeometry, ventMaterial, writeVentFlow, setVentDrawRange } from './VentPlume.js';
@@ -923,7 +923,7 @@ class ShipView {
       // The long axis of an oblique hit lies along its direction of travel
       const along = dl > 1e-6 ? alongAngle(N, dir.map(x => x / dl)) : null;
       wound = this._wound(res.p, N, along ?? hash01(m.seed, 11) * Math.PI * 2, look,
-        { t: m.t, sev: m.severity, seed: hash01(m.seed, 12) * 97.0 }, m.seed, !!m.fitting);
+        { t: m.t, sev: m.severity, seed: hash01(m.seed, 12) * 97.0, burn: burnFeed(m) }, m.seed, !!m.fitting);
       m._wound = wound;
       m._woundGroup = this.group;
       m._woundTier = detail;
@@ -982,7 +982,7 @@ class ShipView {
     _v.copy(res.p).addScaledVector(res.n, W * 0.006);
     _m.compose(_v, _q, _s.setScalar(len));
     this.vents.setMatrixAt(slot, _m);
-    this.ventAttr.setXYZ(slot, hash01(m.seed, 24), peak, VENT_TYPE[m.vent] ?? 0);
+    this.ventAttr.setXYZW(slot, hash01(m.seed, 24), peak, VENT_TYPE[m.vent] ?? 0, m.fireAir ?? 1);
   }
 
   _beamPixels() {
@@ -1031,7 +1031,7 @@ class ShipView {
         const len = this.W * (0.42 + 0.48 * seed);
         _m.compose(outlet, _q, _s.setScalar(len));
         mesh.setMatrixAt(start.length, _m);
-        geom.attributes.aVent.setXYZ(start.length, seed, 1, VENT_TYPE.reactor);
+        geom.attributes.aVent.setXYZW(start.length, seed, 1, VENT_TYPE.reactor, 0);
         start.push(threshold);
         break;
       }
@@ -1180,9 +1180,10 @@ class ShipView {
 
   // -- fire ---------------------------------------------------------------
   /**
-   * Burning gas at every hole that still feeds it, freshest first. In a
-   * failing ship the old breaches take again (DamageTimeline.breachBurn),
-   * and at the very end flames break out of the reactor's own seams.
+   * Burning gas at every hole that still has air to feed it, freshest
+   * first. In a failing ship old breaches take again where a section kept
+   * its air (DamageTimeline.breachBurn), and at the very end flames break
+   * out of the reactor's own seams.
    */
   _updateFire(now, w) {
     let n = 0;
@@ -1295,7 +1296,8 @@ class ShipView {
       if (ds.destroyed || ds.smoke <= 0) continue;
       const u = hash01(this.seed, k, 31);
       const ember = hash01(this.seed, k, 32) < 0.28;
-      if (!ember && u > 0.35 + 0.65 * ds.smoke) continue;
+      // glowing embers only while a breach burns
+      if (ember ? hash01(this.seed, k, 40) > 2.5 * shipBurnAt(this.sd, tk) : u > 0.35 + 0.65 * ds.smoke) continue;
       const st = shipStateAt(fx.timeline.trace, this.id, tk, fx._st);
       if (!st) continue;
       // source: a recent breach if any, else a seeded flank spot

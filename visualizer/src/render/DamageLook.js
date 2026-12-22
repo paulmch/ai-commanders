@@ -23,7 +23,7 @@ export const damageClock = { value: 0 };
 /**
  * heatRamp: 0 cold, 0.15 the first dull red, 0.35 cherry, 0.6 orange,
  * 0.9 yellow, 1.4 white. HDR: bloom picks it up from about 0.6 on.
- * craterHeatF mirrors DamageTimeline.craterHeat, breachBurnF its breachBurn.
+ * craterHeatF mirrors DamageTimeline.craterHeat.
  */
 export const HEAT_GLSL = /* glsl */`
   vec3 heatRamp(float h) {

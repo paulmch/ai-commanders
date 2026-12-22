@@ -445,10 +445,11 @@ test('all hull classes open their coolant ports on the heated skin, in order, an
   }
 });
 
-test('breach fire: freshest holes first, bounded, relit by the failing reactor, same after a seek', () => {
+test('breach fire: freshest holes first, bounded, starved with its section, same after a seek', () => {
+  // the first hole empties most of the bow; the magazine holes burn on their own oxidiser
   const events = Array.from({ length: 30 }, (_, i) => ({
     timestamp: i + 1, ship_id: 'beta_1', event_type: 'hit',
-    data: { projectile_id: 'p' + i, hit_location: 'nose', penetrated: true, vent_kind: 'atmo', vent_size: 0.6 }
+    data: { projectile_id: 'p' + i, hit_location: 'nose', penetrated: true, vent_kind: i < 10 ? 'atmo' : 'fire', vent_size: 0.6 }
   }));
   const { fx } = stubFx({ events }, new Map([['beta_1', boxShip(8, 2)]]));
   let pixels = 200;
@@ -469,11 +470,13 @@ test('breach fire: freshest holes first, bounded, relit by the failing reactor, 
   const one = draw(1.9);
   assert.equal(one.n, 1);
   assert.ok(one.root[3] > 0 && one.up[3] > 0 && one.up[3] <= 1);
+  const late = draw(8.9);
+  assert.ok(late.n < 3 && (late.n === 0 || late.up[3] < 0.35 * one.up[3]), 'the eighth hole in the same section has little to burn');
   const many = draw(30.5);
   assert.ok(many.n > 3 && many.n <= FIRE_CAP);
   assert.ok(many.up[3] > many.up[(many.n - 1) * 4 + 3], 'the last hole burns hardest');
   assert.equal(draw(200).n, 0, 'burnt out');
-  assert.equal(draw(200, failing).n, FIRE_CAP);
+  assert.ok(draw(200, failing).n <= FIRE_CAP);
   assert.deepEqual(draw(1.9), one);
   assert.deepEqual(draw(30.5), many);
   pixels = 1;
@@ -499,7 +502,7 @@ test('vent batches shrink with distance and age, skip sealed slots and rebuild o
     return {
       count: mesh.count, visible: mesh.visible, indices: mesh.geometry.drawRange.count,
       matrix: mesh.instanceMatrix.array.slice(0, mesh.count * 16),
-      props: view.ventAttr.array.slice(0, mesh.count * 3),
+      props: view.ventAttr.array.slice(0, mesh.count * view.ventAttr.itemSize),
       flow: view.flowAttr.array.slice(0, mesh.count * view.flowAttr.itemSize)
     };
   }

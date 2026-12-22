@@ -1,7 +1,8 @@
+import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { breachBurn, reactorPulseAt } from '../src/DamageTimeline.js';
+import { breachBurn, buildDamageTimeline, burnFeed, damageStateAt, reactorPulseAt, shipBurnAt, ventStrength } from '../src/DamageTimeline.js';
 import { labelPlates, plateField, plateLean, shardPixels, shardTexture } from '../src/render/DamageLook.js';
 import {
   WOUND, alongAngle, craterTier, decalFrame, packWounds, petalCount, tornPetals, woundGeometry, woundLook, woundVertices
@@ -96,7 +97,69 @@ test('a breach catches fire, starves, and takes again in a failing ship', () => 
   let last = Infinity;
   for (let t = 0.6; t < 60; t += 0.4) { const b = breachBurn(m, t); assert.ok(b <= last && b <= 1); last = b; }
   assert.ok(breachBurn(m, 60, 0.95) > 0.4 && breachBurn(m, 60, 0.95) > breachBurn(m, 60, 0.6));
-  assert.ok(breachBurn({ ...m, vent: 'fuel' }, 12) > breachBurn({ ...m, vent: 'coolant' }, 12));
+  assert.ok(breachBurn({ ...m, vent: 'fuel' }, 3) > breachBurn({ ...m, vent: 'coolant' }, 3));
+  assert.equal(breachBurn({ ...m, vent: 'fuel' }, 30), 0, 'a leak goes on cold: nothing to burn it with in vacuum');
+  assert.ok(breachBurn({ ...m, vent: 'fire', ventSize: 0.5 }, 12) > 0.05, 'a magazine brings its own oxidiser');
+});
+
+test('a fire lives on the air its section has left', () => {
+  const m = { penetrated: true, vent: 'atmo', severity: 0.8, seed: 77 };
+  const peak = (air, vent = 'atmo') => breachBurn({ ...m, vent, fireAir: air }, 0.5);
+  assert.ok(peak(1) > 1.5 * peak(0.5) && peak(0.5) > 1.5 * peak(0.25));
+  assert.equal(peak(0.01), 0);
+  assert.equal(peak(0, 'fuel'), 0, 'no air left: fuel does not catch either');
+  assert.ok(peak(0, 'fire') > 0.3);
+  assert.equal(breachBurn({ ...m, fireLeft: 0 }, 60, 1), 0, 'an empty section cannot take again');
+  const [level, tau, left] = burnFeed({ ...m, fireAir: 0.25, fireLeft: 0.5 });
+  assert.ok(level < 0.3 && tau < 2.2 && left > 0 && left < 0.5);
+});
+
+test('holes into one section share its air: later ones burn less, an empty section stays dark', () => {
+  const hit = (t, vent = 'atmo') => ({
+    timestamp: t, ship_id: 's', event_type: 'hit',
+    data: { projectile_id: 'p' + t, hit_location: 'nose', penetrated: true, vent_kind: vent, vent_size: 0.6 }
+  });
+  const events = [10, 20, 30, 40, 50, 60, 70].map(t => hit(t)).concat(hit(80, 'fuel'),
+    { timestamp: 90, ship_id: 's', event_type: 'ship_dying', data: { fuse_s: 20 } });
+  const marks = buildDamageTimeline({ events, ships: { s: { type: 'cruiser' } } }).ships.get('s').marks;
+  const holes = marks.filter(m => m.penetrated);
+  assert.equal(holes.length, 8);
+  const peak = holes.map(m => breachBurn(m, 0.5));
+  for (let i = 1; i < 7; i++) assert.ok(peak[i] <= peak[i - 1]);
+  assert.ok(peak[0] > 0.15 && peak[2] < 0.4 * peak[0] && peak[6] === 0);
+  // the air that streams out falls with it
+  assert.ok(ventStrength(holes[2], 0.5) < ventStrength(holes[0], 0.5));
+  // fuel into an empty section: it leaks on, but there is nothing to burn it with
+  assert.equal(peak[7], 0);
+  assert.ok(ventStrength(holes[7], 3) > 0);
+  // and the failing reactor finds no air to relight them with
+  for (const m of holes) assert.equal(breachBurn(m, 100 - m.t, 1), 0);
+});
+
+test('smoke and sparks thin out once the hits stop, and come back with the next', () => {
+  const hit = t => ({
+    timestamp: t, ship_id: 's', event_type: 'hit',
+    data: { projectile_id: 'p' + t, hit_location: 'nose', penetrated: true, vent_kind: 'atmo', vent_size: 0.6 }
+  });
+  const sim_trace = [0, 100, 300].map(t => ({ t, ships: { s: { hull: 45, pos: [0, 0, 0], fwd: [1, 0, 0] } } }));
+  const tl = buildDamageTimeline({ events: [10, 11, 12, 13, 14, 15, 200].map(hit), sim_trace, ships: { s: { type: 'cruiser' } } });
+  const at = t => damageStateAt(tl, 's', t, {});
+  assert.ok(at(17).smoke > 0.2 && at(17).sparks > 0.4);
+  assert.ok(at(40).smoke < 0.25 * at(17).smoke && at(40).sparks < 0.4 * at(17).sparks);
+  assert.deepEqual([at(150).smoke, at(150).sparks], [0, 0]);
+  assert.ok(at(201).smoke > 0.2);
+  assert.equal(shipBurnAt(tl.ships.get('s'), 150), 0);
+});
+
+test('the wear skin leaves plating with all of its armour alone', () => {
+  // the coverage lines of the shader, run as they stand
+  const src = fs.readFileSync(new URL('../src/render/HullWear.js', import.meta.url), 'utf8');
+  const lines = ['over', 'worn', 'strip', 'rim'].map(n => src.match(new RegExp(`^  float ${n} = .*;$`, 'm'))[0].replace('float', 'const'));
+  const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const cover = new Function('smoothstep', 'target', 'field', lines.join('\n') + '\nreturn [strip, rim];').bind(null, smoothstep);
+  for (const field of [0, 0.004, 0.02, 0.5, 1]) assert.deepEqual(cover(0, field), [0, 0], 'no loss, no bare steel at ' + field);
+  assert.equal(cover(0.2, 0)[0], 1);
+  assert.equal(cover(0.2, 0.5)[0], 0);
 });
 
 test('the casing beats faster toward the end, on the same beat from any seek', () => {

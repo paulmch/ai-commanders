@@ -127,7 +127,7 @@ const AO_FRAG = /* glsl */`
   uniform float uAspect;
   varying vec2 vUv;
   #define TAPS 12
-  #define AO_GAIN 7.0
+  #define AO_GAIN 5.0
   float viewW(vec2 uv) { return exp2(texture2D(tDepth, uv).x * uLogBase) - 1.0; }
   vec3 viewPos(vec2 uv, float w) { return vec3((uv * 2.0 - 1.0) * uProj * w, -w); }
   void main() {
@@ -327,7 +327,11 @@ const COMPOSITE_FRAG = /* glsl */`
       } else {
         ao = 1.0;
       }
-      float aoKeep = smoothstep(0.35, 1.1, luma(col));
+      // Occlusion takes the light that comes from all round, never the sun:
+      // a plate in direct sun keeps its brightness beside a pipe or a block
+      // (its real shadow is in the shadow map). Sunlit plating starts at
+      // about 0.09, the fill alone stays below 0.05.
+      float aoKeep = smoothstep(0.05, 0.30, luma(col));
       col *= mix(1.0 - uAoStrength * (1.0 - ao), 1.0, aoKeep);
       #ifdef AO_DEBUG
         col = vec3(ao) * 0.35;
@@ -426,9 +430,9 @@ export const GRADE = 0.22;
 export const ADAPT_STRENGTH = 0.55;
 export const ADAPT_FLOOR = 0.3;
 export const ADAPT_MIN = 0.5;
-export const AO_STRENGTH = 0.95;   // how far full occlusion darkens (high tier)
-export const AO_RADIUS = 0.07;    // screen heights
-export const AO_MAX_WORLD = 4.0;   // cap on the radius in kit units (extreme close-ups stay local); x PostFX.worldUnit km
+export const AO_STRENGTH = 0.75;   // how far full occlusion darkens (high tier)
+export const AO_RADIUS = 0.045;   // screen heights
+export const AO_MAX_WORLD = 0.5;   // cap on the radius in kit units (extreme close-ups stay local); x PostFX.worldUnit km
 
 const _flashPos = new THREE.Vector3();
 
