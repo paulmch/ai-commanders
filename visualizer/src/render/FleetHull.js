@@ -2,21 +2,29 @@ import * as THREE from 'three';
 import { plumeShape } from './Torch.js';
 import { NOZZLE_AFT } from './PlumeProfile.js';
 import { barrelDetail } from './Coilgun.js';
+import { hullDetailLevel } from './Hulls.js';
 
 // Below a few dozen pixels projecting the individual lamp cells, hatch
 // hinges, decals and turrets mostly produces shimmer. Keep the actual kit's
 // large plates, including its stepped profile and faction bands, in one draw.
 // The original kit stays intact for posing, hit tests and close-ups.
-const FINISH = { hull: 0x929eaf, trim: 0x636e7b, dark: 0x343e4c, barrel: 0x3e4550, hazard: 0xd99842 };
+// Base colours stand for the average of each plating map (HullPlates.js);
+// the kit's own vertex colours carry the rest - part tones, the graphite
+// zone, stern soot - so the swap changes detail and not the ship.
+const FINISH = {
+  alpha: { hull: 0x7d8898, trim: 0x353d49, dark: 0x262c36, barrel: 0x9a9ea5, hazard: 0xd99842, paint: 0x1788cc, accent: 0x5fd4ff },
+  beta: { hull: 0x857457, trim: 0x373330, dark: 0x272421, barrel: 0x9a9ea5, hazard: 0xd99842, paint: 0xd0501c, accent: 0xff9440 }
+};
 const dim = new THREE.Vector3();
 const eye = new THREE.Vector3();
 
 export function fleetGeometry(parts, size, faction) {
   const pos = [], normal = [], color = [];
-  const paint = faction === 'beta' ? 0xf46d30 : 0x1baff8;
+  const finish = FINISH[faction] || FINISH.alpha;
   const tint = new THREE.Color();
   for (const { geom, mat, seeded, spinal, center } of parts) {
-    if (seeded || !(mat in FINISH || mat === 'paint' || mat === 'accent')) continue;
+    // seeded clutter stays out; livery is seeded too, but it is the faction's
+    if ((seeded && mat !== 'paint') || !(mat in finish)) continue;
     if (!geom.boundingBox) geom.computeBoundingBox();
     geom.boundingBox.getSize(dim);
     // Area of the largest projected face, so thin stripes and plates
@@ -30,12 +38,15 @@ export function fleetGeometry(parts, size, faction) {
     const a = spinal
       ? new THREE.BoxGeometry(dim.x * 0.68, dim.y * 0.68, dim.z).translate(...center.toArray()).toNonIndexed().attributes
       : geom.attributes;
-    tint.set(FINISH[mat] ?? paint);
+    tint.set(finish[mat]);
+    const c = spinal ? null : geom.attributes.color;
+    const steel = spinal ? 0.13 : 1;
     for (let i = 0; i < a.position.count; i++) {
       const k = i * 3;
       pos.push(a.position.array[k], a.position.array[k + 1], a.position.array[k + 2]);
       normal.push(a.normal.array[k], a.normal.array[k + 1], a.normal.array[k + 2]);
-      color.push(tint.r, tint.g, tint.b);
+      if (c) color.push(tint.r * c.getX(i), tint.g * c.getY(i), tint.b * c.getZ(i));
+      else color.push(tint.r * steel, tint.g * steel, tint.b * steel);
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -107,7 +118,7 @@ export class FleetHulls {
     const key = ud.shipType + '/' + ud.faction;
     if (!this.geometry.has(key)) this.geometry.set(key, fleetGeometry(ud.parts, ud.size, ud.faction));
     const mesh = new THREE.Mesh(this.geometry.get(key), new THREE.MeshLambertMaterial({
-      vertexColors: true, emissive: ud.faction === 'beta' ? 0x432016 : 0x132b47
+      vertexColors: true, emissive: ud.faction === 'beta' ? 0x2e1a12 : 0x122338
     }));
     mesh.name = 'fleetHull';
     mesh.add(engineStrip(ud));
@@ -128,6 +139,8 @@ export class FleetHulls {
         if (ud.barrelModels) {
           const pixelsPerUnit = focal * ship.scale.x / Math.max(camera.near, depth);
           for (const barrel of ud.barrelModels) barrelDetail(barrel, pixelsPerUnit);
+          // rails and bolts: only where one of them covers a pixel
+          if (ud.fineDetail) ud.fineDetail.visible = pixelsPerUnit > 110 && hullDetailLevel() > 0;
         }
         continue;
       }

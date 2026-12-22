@@ -8,7 +8,7 @@ import { getGraphicsSettings } from './render/Quality.js';
 import { RangeGrid } from './render/RangeGrid.js';
 import { FleetHulls } from './render/FleetHull.js';
 import { PostFX } from './render/PostFX.js';
-import { buildHull, buildShipMaterials, engineBellLayout, hullSize, ACCENT_GLOW } from './render/Hulls.js';
+import { buildHull, buildShipMaterials, engineBellLayout, hullSize, setHullDetail, ACCENT_GLOW } from './render/Hulls.js';
 import { updateHullDetails } from './render/Hulls.js';
 import { createTorch, damagedNozzle, plumeIgnition, plumeAfterglow, PILOT_LEVEL } from './render/Torch.js';
 import { BELL_BORE, NOZZLE_AFT, driveRadius } from './render/PlumeProfile.js';
@@ -137,6 +137,9 @@ export class SceneManager {
     });
     // CSS owns the canvas rectangle, including the space above a phone drawer.
     this.gfx = getGraphicsSettings(this.renderer);
+    // close-up hull finish follows the quality tier (render/Hulls.js)
+    setHullDetail(this.gfx.preset.hullDetail);
+    this.gfx.onChange((_, preset) => setHullDetail(preset.hullDetail));
     this.renderer.setSize(width, height, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
