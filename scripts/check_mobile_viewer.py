@@ -88,11 +88,15 @@ CHECK_VENT_MOTION = """
   const source = s.damageFX.views.get('beta_2').vents;
   const g = source.geometry.clone();
   const { position, aFlow } = g.attributes;
-  // The middle wisp launches halfway through the first emission period.
+  // A streak from the middle of the family launches about halfway through
+  // the first emission period. Two wisps in five are frost instead: slow
+  // grains that only glint (same split as the vertex shader).
   const tag = i => position.getZ(g.index.getX(i));
-  let start = 0;
-  for (let i = 6; i < g.index.count; i += 6) {
-    if (Math.abs(tag(i) - 0.5) < Math.abs(tag(start) - 0.5)) start = i;
+  const frost = i => (g.attributes.uv.getY(g.index.getX(i)) * 7.31 + tag(i) * 3.7) % 1 > 0.6;
+  let start = -1;
+  for (let i = 0; i < g.index.count; i += 6) {
+    if (tag(i) < 0 || tag(i) >= 1 || frost(i)) continue;
+    if (start < 0 || Math.abs(tag(i) - 0.5) < Math.abs(tag(start) - 0.5)) start = i;
   }
   g.setDrawRange(start, 6);
   const wisp = new source.constructor(g, source.material, 1);

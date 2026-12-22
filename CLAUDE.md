@@ -126,7 +126,11 @@ ai-commanders/
                             # Projectiles (in-flight weapons), DamageFX, Rcs,
                             # Tracks, Environment/SkyTextures, PostFX/Bloom/Quality,
                             # HullWear, TargetingLines, Torch (volumetric plumes),
-                            # GunLooks, BlastShell, sunShadow; src/ holds the
+                            # GunLooks, BlastShell, sunShadow, HullPlates (painted
+                            # plating maps), HullDressing (pipes, hatches), Nozzle,
+                            # FireVolume, DamageLook (shared heat/shard look),
+                            # Discharge (gun firing), LaunchFX, TorpedoModel,
+                            # WeaponShaders, RigidBatch, FrameGovernor; src/ holds the
                             # spectator HUD (HudIndex, Scoreboard, KillFeed,
                             # CommsFeed, TimelineMarkers, Registry, FittingsIndex
                             # + FittingsHud: per-ship fitting/crew state), the
@@ -374,7 +378,8 @@ hashed by the perf harness) is unchanged.
   ring at `Scale.bakeScale(k)`, 2% steps);
   (3) real things stay real: positions, trajectories, the blast shell, the reactor blast
   (`Blast real`, sized by `reactorBlastScale` to 0.55 of the engine radius), the far drive
-  jet (`render/DriveJet.js`, the engine's 3/7.5 degree cone, real modes only, `?jets=0` off); (4) camera framing uses
+  jet (`render/DriveJet.js`, a 0.5 degree spear that stands for the engine's 3/7.5 degree
+  wash, real modes only, `?jets=0` off); (4) camera framing uses
   `sm.framingLength(id)` (static per mode), never the drawn size; constants tuned on the
   kit-size hulls (shadow box floor, AO reach, close-up ramps, framing floors) are
   multiplied by `sm.scaleUnit()`; (5) a pool light on a hull scales reach by k and
@@ -398,8 +403,33 @@ hashed by the perf harness) is unchanged.
 - Verify visually with `uv run python scripts/viewer_snapshot.py` (see
   README); llvmpipe frames take >1 s, so the harness sets
   `visualizer.slowFrameOk` to bypass the stalled-tab update guard.
-  Graphics quality (render/Quality.js; G key, `?gfx=low|high|auto`) auto-picks
-  low on software GL (no MSAA/god rays/dust) - pass `--gfx high` for beauty shots.
+  `--gpu` renders on the real GPU (Xvfb + Mesa d3d12 on WSL2) instead of SwiftShader.
+- Graphics quality (render/Quality.js; G key, `?gfx=low|medium|high|auto`): auto-picks low
+  on phones and software GL, medium on integrated GPUs, high otherwise; pass `--gfx high`
+  for beauty shots. The tier table is the only place that says what a tier pays for
+  (`hullDetail`, `plumeDetail`, `fireSteps`, `fxScale`, `compactHdr`, ...); phones have their
+  own (`MOBILE_PRESETS`). `FrameGovernor` moves the render scale with the measured frame
+  rate (and drops an auto-picked tier as the last resort). It never runs on software GL or
+  in capture runs, so a captured frame stays a function of battle time.
+- Draw calls are the phone budget. All moving parts of a hull that share a material are ONE
+  draw (`render/RigidBatch.js`: one bone per part, poses in a small texture; the source
+  meshes stay in the tree, hidden, for raycasts, breakup and ghosts); a rig that drives a
+  material value per part uses its `rigValue` hook, never a material clone. All tracks are
+  one draw (`RibbonBatch` in Tracks.js), all streaks and flashes two (`WeaponShaders`
+  `RIBBON` / `FLASH` kinds: add a kind, not a mesh). HUD code writes the DOM through
+  `hudDom.js` `setText` / `setStyle` / `setHidden`, which skip unchanged values.
+- Module-level GPU resources (a cached texture, atlas, shared geometry) outlive the battle:
+  three keeps a dispose listener on each that holds the whole renderer. Each such module
+  exports a dispose function that `SceneManager.disposeResources()` calls; a texture reached
+  only through `onBeforeCompile` uniforms is not found by `disposeTree`. The phone check
+  (`scripts/check_mobile_viewer.py`, needs `npm run build:pages`) fails on a leaked battle.
+- Look: ships are fusion torches (magnetic nozzles, standing shock train - no chemical
+  flames), RCS are thin blue plasma jets, everything electric is drawn thin and bright
+  instead of as big soft quads. Fire is one baked cloud (`FireVolume`: ray-marched ball on
+  medium/high, flip-book cards of the same cloud on low). All hot or torn metal uses the
+  heat ramp and shard texture of `DamageLook.js`, and soot/heat follow the drawn plates
+  (`plateField`). Lines at the pixel floor need a flat antialiased profile: a soft
+  one beads along its run without MSAA.
 - `--trace` recordings carry optional per-ship frame fields: `acc`, `omega`,
   `alpha`, `turn` ("tv"|"rcs"), `evade`, `tgt`, and `plan` {t_cp, dt, path,
   sigma, fwd, mode, stale?} (predicted path to the next checkpoint; sigma is
@@ -415,13 +445,13 @@ hashed by the perf harness) is unchanged.
 - Render globals (lighting, shadows, IBL, post) live in render/Environment.js,
   render/PostFX.js, render/Bloom.js, render/sunShadow.js and render/Quality.js;
   effects and hull materials are tuned against them, so change them in one
-  place and re-shoot the reference frames. High tier only: sun shadow map
+  place and re-shoot the reference frames. Medium and high: sun shadow map
   (box fitted each frame to the hulls on screen, `chooseShadowFocus`; hull
   meshes are flagged cast/receive by material type in
   `SceneManager._flagShadowMeshes`, so any opaque MeshStandardMaterial hull
   part casts), screen-space AO (reads the LOGARITHMIC depth texture:
   w = exp2(d * log2(far + 1)) - 1; held off emitters by luminance), the
-  anamorphic streak. Both tiers: the print grade and exposure adaptation
+  anamorphic streak. All tiers: the print grade and exposure adaptation
   (metered from the coarsest bloom level, stateless so scrubbing stays
   deterministic). Shadow-side fill is image-based (PMREM: cool anti-sun lobe,
   planet bounce, floor - `ENV_FILL`/`ENV_BOUNCE`/`ENV_AMBIENT`), never drawn
