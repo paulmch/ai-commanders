@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { getStarTexture, getStreakTexture, getPuffTexture } from './Textures.js';
+import { getStarTexture, getStreakTexture } from './Textures.js';
+import { Ribbon } from './Trails.js';
 
 /**
  * GPU particle primitives. All motion is evaluated in the vertex shader
@@ -60,7 +61,8 @@ export class SparkBurst {
     const bias = o.dir ? o.dir.clone().normalize() : null;
     for (let i = 0; i < count; i++) {
       randomDirection(rnd, d);
-      if (bias) d.lerp(bias, o.cone ?? 0.6).normalize();
+      // every fourth one flies wide, or a tight cone looks like a broom
+      if (bias) d.lerp(bias, (o.cone ?? 0.6) * (i % 4 ? 1 : 0.72)).normalize();
       const spread = (o.spread || 0) * Math.cbrt(rnd());
       pos[i * 3] = d.x * spread; pos[i * 3 + 1] = d.y * spread; pos[i * 3 + 2] = d.z * spread;
       const s = o.speed[0] + (o.speed[1] - o.speed[0]) * Math.pow(rnd(), 1.5);
@@ -114,7 +116,8 @@ export class SparkBurst {
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mv;
           float fade = uAge < 0.0 ? 0.0 : (1.0 - f) * (1.0 - f);
-          vAlpha = fade * (0.6 + 0.4 * aSeed);
+          // tumbling chips catch and lose the light
+          vAlpha = fade * (0.55 + 0.45 * sin(age * (5.0 + 13.0 * aSeed) + aSeed * 40.0));
           // colour cools with normalised age; a few stay hot longer
           float cool = smoothstep(0.0, 0.55 + aSeed * 0.4, f);
           vColor = mix(mix(uHot, uWarm, smoothstep(0.0, 0.5, cool)), uCool, smoothstep(0.45, 1.0, cool));
@@ -156,9 +159,11 @@ export class SparkBurst {
 }
 
 /**
- * Velocity-stretched streak billboards: glowing fragments that draw a
- * short trail behind themselves in screen space. Instanced quads oriented
- * along the projected velocity each frame in the vertex shader.
+ * Glowing fragments that draw their own path behind them: each streak runs
+ * from where the fragment is to where it was `trail` seconds ago, along the
+ * dragged flight path, so a trail is long while the fragment is fast, bunches
+ * up as it slows and always points the way it went, from any angle. Instanced
+ * quads laid between the two projected ends in the vertex shader.
  */
 export class StreakBurst {
   constructor(o) {
@@ -177,7 +182,8 @@ export class StreakBurst {
     const bias = o.dir ? o.dir.clone().normalize() : null;
     for (let i = 0; i < count; i++) {
       randomDirection(rnd, d);
-      if (bias) d.lerp(bias, o.cone ?? 0.6).normalize();
+      // every fourth one flies wide, or a tight cone looks like a broom
+      if (bias) d.lerp(bias, (o.cone ?? 0.6) * (i % 4 ? 1 : 0.72)).normalize();
       const spread = (o.spread || 0) * Math.cbrt(rnd());
       pos[i * 3] = d.x * spread; pos[i * 3 + 1] = d.y * spread; pos[i * 3 + 2] = d.z * spread;
       const s = o.speed[0] + (o.speed[1] - o.speed[0]) * Math.pow(rnd(), 1.3);
@@ -196,7 +202,8 @@ export class StreakBurst {
     this.material = new THREE.ShaderMaterial({
       uniforms: {
         uAge: { value: -1 },
-        uLen: { value: o.length },
+        uTrail: { value: o.trail },
+        uPixel: Ribbon.pixelWorld,
         uWidth: { value: o.width },
         uDrag: { value: o.drag ?? 0.5 },
         uHot: { value: new THREE.Color(...(o.hot || [1.8, 1.7, 1.5])) },
@@ -211,7 +218,8 @@ export class StreakBurst {
         attribute float aSeed;
         attribute float aLife;
         uniform float uAge;
-        uniform float uLen;
+        uniform float uTrail;
+        uniform float uPixel;     // scene units per pixel at unit distance
         uniform float uWidth;
         uniform float uDrag;
         uniform vec3 uHot;
@@ -219,6 +227,7 @@ export class StreakBurst {
         uniform vec3 uCool;
         varying vec2 vUv;
         varying vec3 vColor;
+        varying vec3 vCool;
         varying float vAlpha;
         ${MOTION_GLSL}
         #include <common>
@@ -226,35 +235,39 @@ export class StreakBurst {
         void main() {
           float age = max(uAge, 0.0);
           float f = clamp(age / aLife, 0.0, 1.0);
-          vec3 travel = dragPos(aVel, uDrag, age);
-          vec3 p = aPos0 + travel;
-          vec3 v = dragVel(aVel, uDrag, age);
-          vec4 pv = modelViewMatrix * vec4(p, 1.0);
-          vec3 vv = normalMatrix * v;
-          vec2 d = vv.xy;
+          // never longer than the path flown: trails grow out of the blast
+          float then = max(age - uTrail * (0.35 + 1.3 * aSeed), 0.0);
+          vec4 B = modelViewMatrix * vec4(aPos0 + dragPos(aVel, uDrag, age), 1.0);
+          vec4 A = modelViewMatrix * vec4(aPos0 + dragPos(aVel, uDrag, then), 1.0);
+          // clip to the near plane: at real size the lens can sit inside the blast
+          float zc = 1.02 * projectionMatrix[3][2] / (1.0 - projectionMatrix[2][2]);
+          float cut = step(zc, A.z) * step(zc, B.z);
+          float span = B.z - A.z;
+          if (A.z > zc && B.z <= zc) A = mix(A, B, clamp((zc - A.z) / min(span, -1e-9), 0.0, 1.0));
+          if (B.z > zc && A.z <= zc) B = mix(B, A, clamp((B.z - zc) / max(span, 1e-9), 0.0, 1.0));
+          vec2 d = B.xy / max(-B.z, 1e-9) - A.xy / max(-A.z, 1e-9);
           float dl = length(d);
-          d = dl > 1e-5 ? d / dl : vec2(1.0, 0.0);
-          vec2 perp = vec2(-d.y, d.x);
-          // streak length follows current speed so it shortens as it slows,
-          // and never exceeds the distance flown: streaks grow out of the
-          // blast centre instead of starting as overlapping full-length bars
-          float speedK = exp(-uDrag * age);
-          float len = uLen * (0.45 + aSeed * 0.9) * (0.25 + 0.75 * speedK);
-          len = min(len, 2.0 * length(travel));
-          float wid = uWidth * (0.6 + aSeed * 0.7);
-          float objScale = length(modelMatrix[0].xyz);   // the burst's draw scale
+          d = dl > 1e-7 ? d / dl : vec2(1.0, 0.0);
+          vec4 pv = mix(A, B, uv.x);
           // A streak is a line of light, not a slab: its width is capped at
           // STREAK_MAX_RAD of view angle (about 5 px on a 720p frame). At
           // real size a camera can sit INSIDE a reactor blast, where the
           // nearest streaks (tens of metres wide) filled the frame with bars.
-          wid = min(wid * objScale, ${STREAK_MAX_RAD.toFixed(4)} * max(1e-5, -pv.z)) / objScale;
-          pv.xy += (d * position.x * len + perp * position.y * wid) * objScale;
+          // Nor does it thin out below a pixel: it dims instead.
+          float dist = max(1e-9, -pv.z);
+          float wid = uWidth * (0.6 + aSeed * 0.7) * length(modelMatrix[0].xyz);
+          float least = 1.5 * uPixel * dist;
+          float cover = clamp(wid / least, 0.35, 1.0);
+          wid = clamp(wid, least, max(least, ${STREAK_MAX_RAD.toFixed(4)} * dist));
+          pv.xy += (d * position.x * 0.5 + vec2(-d.y, d.x) * position.y) * wid;
           gl_Position = projectionMatrix * pv;
           vUv = uv;
           float fade = uAge < 0.0 ? 0.0 : pow(1.0 - f, 1.4) * smoothstep(0.0, 0.06, age);
-          vAlpha = fade;
+          vAlpha = fade * cover * (1.0 - cut);
           float cool = smoothstep(0.0, 0.5 + aSeed * 0.45, f);
           vColor = mix(mix(uHot, uWarm, smoothstep(0.0, 0.5, cool)), uCool, smoothstep(0.5, 1.0, cool));
+          vCool = mix(uWarm, uCool, smoothstep(0.0, 0.6, cool));
+          if (vAlpha <= 0.002) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
           #include <logdepthbuf_vertex>
         }`,
       fragmentShader: /* glsl */`
@@ -262,12 +275,14 @@ export class StreakBurst {
         uniform float uIntensity;
         varying vec2 vUv;
         varying vec3 vColor;
+        varying vec3 vCool;
         varying float vAlpha;
         #include <logdepthbuf_pars_fragment>
         void main() {
           #include <logdepthbuf_fragment>
           float a = texture2D(uMap, vUv).a * vAlpha;
-          gl_FragColor = vec4(vColor * a * uIntensity, 1.0);
+          // the trail is older, cooler light than its head
+          gl_FragColor = vec4(mix(vCool, vColor, vUv.x * vUv.x) * a * uIntensity, 1.0);
         }`,
       side: THREE.DoubleSide,
       ...ADDITIVE
@@ -291,78 +306,68 @@ export class StreakBurst {
 }
 
 /**
- * Billboard gas cloud: a handful of large noise puffs that drift outward,
- * rotate slowly and cool from yellow-white to dim red before fading.
- * Cheap CPU animation - never more than a few dozen sprites per blast.
+ * The flash of a blast: a pinpoint far over white, a halo that falls off like
+ * light does (not a disc), four diffraction spikes and, for the big ones, an
+ * anamorphic streak. One camera-facing quad.
  */
-export class PuffCloud {
+export class Flare {
+  /**
+   * @param {Object} o  { tint [r,g,b] halo and spikes, spin (radians), wide 0..1
+   *                      anamorphic streak, star 0..1 spikes }
+   */
   constructor(o) {
-    const rnd = o.rnd || Math.random;
-    this.group = new THREE.Group();
-    this.object = this.group;
-    this.puffs = [];
-    this.duration = o.duration;
-    this.hot = new THREE.Color(...(o.hot || [1.2, 1.0, 0.72]));
-    this.warm = new THREE.Color(...(o.warm || [1.3, 0.45, 0.12]));
-    this.cool = new THREE.Color(...(o.cool || [0.35, 0.05, 0.02]));
-    this.intensity = o.intensity ?? 1;
-    const d = new THREE.Vector3();
-    for (let i = 0; i < o.count; i++) {
-      randomDirection(rnd, d);
-      const speed = o.speed[0] + (o.speed[1] - o.speed[0]) * rnd();
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: getPuffTexture(i % 3),
-        color: this.hot.clone(),
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        rotation: rnd() * Math.PI * 2
-      }));
-      s.renderOrder = 25;
-      const startR = (o.spread || 0) * Math.cbrt(rnd());
-      this.puffs.push({
-        sprite: s,
-        rotation: s.material.rotation,
-        origin: d.clone().multiplyScalar(startR),
-        vel: d.clone().multiplyScalar(speed),
-        spin: (rnd() - 0.5) * 0.6,
-        size0: o.size[0] + (o.size[1] - o.size[0]) * rnd(),
-        grow: o.grow ?? 1.8,
-        seed: rnd(),
-        delay: (o.stagger || 0) * rnd()
-      });
-      this.group.add(s);
-    }
-    this.tmp = new THREE.Color();
+    this.material = new THREE.ShaderMaterial({
+      uniforms: {
+        uSize: { value: 1 }, uCore: { value: 0 }, uHalo: { value: 0 },
+        uTint: { value: new THREE.Color(...o.tint) }, uSpin: { value: o.spin || 0 },
+        uWide: { value: o.wide || 0 }, uStar: { value: o.star ?? 1 }
+      },
+      vertexShader: /* glsl */`
+        uniform float uSize;
+        varying vec2 vP;
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
+        void main() {
+          vec4 mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+          mv.xy += position.xy * uSize * length(modelMatrix[0].xyz);
+          vP = position.xy;
+          gl_Position = projectionMatrix * mv;
+          #include <logdepthbuf_vertex>
+        }`,
+      fragmentShader: /* glsl */`
+        uniform float uCore, uHalo, uSpin, uWide, uStar;
+        uniform vec3 uTint;
+        varying vec2 vP;
+        #include <logdepthbuf_pars_fragment>
+        void main() {
+          #include <logdepthbuf_fragment>
+          float r2 = dot(vP, vP);
+          if (r2 >= 1.0) discard;
+          float edge = 1.0 - r2;
+          float point = 1.0 / (1.0 + r2 * 700.0);
+          float halo = 0.30 / (1.0 + r2 * 150.0);
+          float c = cos(uSpin), s = sin(uSpin);
+          vec2 q = abs(vec2(vP.x * c - vP.y * s, vP.x * s + vP.y * c));
+          float star = exp(-q.x * 90.0 - q.y * 6.0) + exp(-q.y * 90.0 - q.x * 6.0);
+          float line = exp(-abs(vP.y) * 110.0 - abs(vP.x) * 2.6);
+          vec3 col = vec3(uCore * point * point) + uTint * uHalo * (halo + 0.8 * uStar * star + uWide * line);
+          gl_FragColor = vec4(col * edge * edge, 1.0);
+        }`,
+      ...ADDITIVE
+    });
+    this.mesh = new THREE.Mesh(_flareGeom ||= new THREE.PlaneGeometry(2, 2), this.material);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 40;
   }
 
-  setAge(age) {
-    const vis = age >= 0 && age <= this.duration;
-    this.group.visible = vis;
-    if (!vis) return;
-    for (const p of this.puffs) {
-      const a = age - p.delay;
-      p.sprite.visible = a >= 0;
-      if (a < 0) continue;
-      const f = Math.min(1, a / (this.duration - p.delay));
-      const drag = 1 / (1 + a * 0.55);
-      p.sprite.position.copy(p.origin).addScaledVector(p.vel, a * drag);
-      const size = p.size0 * (1 + p.grow * (1 - Math.exp(-a * 0.7)));
-      p.sprite.scale.set(size, size, 1);
-      p.sprite.material.rotation = p.rotation + p.spin * a;
-      // Envelope: quick bloom-in, long tail
-      const env = Math.min(1, a / 0.25) * Math.pow(1 - f, 1.6);
-      p.sprite.material.opacity = Math.min(1, env * (0.55 + 0.45 * p.seed));
-      p.sprite.visible = p.sprite.material.opacity * this.intensity > 0.001;
-      const cool = Math.min(1, f * (1.1 + p.seed * 0.4));
-      if (cool < 0.5) this.tmp.copy(this.hot).lerp(this.warm, cool * 2);
-      else this.tmp.copy(this.warm).lerp(this.cool, (cool - 0.5) * 2);
-      p.sprite.material.color.copy(this.tmp).multiplyScalar(this.intensity);
-    }
+  /** @param {number} size  half-width; core and halo in HDR units */
+  set(size, core, halo) {
+    this.mesh.visible = core > 0.01 || halo > 0.004;
+    if (!this.mesh.visible) return;
+    const u = this.material.uniforms;
+    u.uSize.value = size; u.uCore.value = core; u.uHalo.value = halo;
   }
 
-  dispose() {
-    for (const p of this.puffs) p.sprite.material.dispose();
-  }
+  dispose() { this.material.dispose(); }
 }
+let _flareGeom = null;

@@ -2,112 +2,85 @@ import * as THREE from 'three';
 import { getNoiseTexture } from './Textures.js';
 
 /**
- * A ruptured casing throws unequal fans of hot metal and coolant. Each
- * fan shares a launch direction, with faster filaments ahead of the denser
- * material. Directions live in the hull frame, so an end-on view really
- * does look different from a broadside. One instanced draw per blast.
+ * Fingers of burning material thrown ahead of a reactor's fireball. The
+ * casing does not burst evenly: a few jets leave through the torn flanks,
+ * each a hot head drawing a smoky trail that widens and cools behind it.
+ * Directions live in the hull frame, so an end-on view really does look
+ * different from a broadside. One instanced draw of long thin cards; the
+ * round cloud they come out of is render/FireVolume.js.
+ */
+
+/**
+ * Radius of the fireball `age` seconds after the blast, in units of the
+ * preset's fireR: a fast start, then the coasting gas thins out slowly.
+ * The fingers' heads run at 0.9 to 1.7 times this.
  */
 export function ejectaReach(age) {
-  // Fast initial expansion, then the coasting material separates.
-  return 0.085 + 1.02 * (1 - Math.exp(-age * 3.2)) + 0.29 * age;
+  return 0.10 + 1.0 * (1 - Math.exp(-3.4 * age)) + 1.9 * (1 - Math.exp(-age / 7));
 }
 
-function fanGeometry(rnd, mobile) {
-  const fronts = [];
-  const n = 9;
-  const phase = rnd() * 2 * Math.PI;
-  for (let i = 0; i < n; i++) {
-    const a = phase + 2 * Math.PI * (i + 0.87 * rnd()) / n;
-    // Most of the pressure escapes through the nearer hull flanks.
-    const z = i < 2 ? (i ? -1.7 : 1.4) : (rnd() - 0.5) * 1.1;
-    const axis = new THREE.Vector3(Math.cos(a), Math.sin(a), z).normalize();
-    fronts.push({ axis, speed: 0.55 + 0.49 * rnd(), spread: 0.14 + 0.35 * rnd() });
-  }
+function fingerGeometry(rnd, count) {
   const motion = [], shape = [];
-  const dir = new THREE.Vector3();
-  // In increasing detail, so a distant view keeps every main plume.
-  const counts = mobile ? [1, 2, 4] : [1, 4, 9];
-  for (let layer = 0; layer < counts.length; layer++) {
-    for (let j = 0; j < counts[layer]; j++) {
-      for (const fan of fronts) {
-        const dust = layer === 0, streak = layer === 2;
-        const jitter = dust ? 0 : fan.spread;
-        dir.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5)
-          .multiplyScalar(2 * jitter).add(fan.axis).normalize();
-        const speed = fan.speed * (dust ? 0.46 : streak ? 0.61 + 0.67 * rnd() : 0.44 + 0.55 * rnd());
-        const width = dust ? 0.27 + 0.15 * rnd() : streak ? 0.02 + 0.062 * rnd() : 0.098 + 0.16 * rnd();
-        const length = dust ? 0.43 : streak ? 0.09 + 0.23 * rnd() : 0.17 + 0.20 * rnd();
-        motion.push(dir.x, dir.y, dir.z, speed);
-        shape.push(width, length, rnd(), layer);
-      }
-    }
+  const dir = new THREE.Vector3(), jets = [];
+  const phase = rnd() * 2 * Math.PI;
+  // Most of the pressure escapes through the nearer hull flanks, some along the keel.
+  for (let i = 0; i < 7; i++) {
+    const a = phase + 2 * Math.PI * (i + 0.8 * rnd()) / 7;
+    jets.push(new THREE.Vector3(Math.cos(a), Math.sin(a), i < 2 ? (i ? -1.5 : 1.3) : (rnd() - 0.5) * 1.1).normalize());
   }
-  const knots = motion.length / 4;
-  // Faster ionised gas escapes along the same paths. Use fragments of a
-  // front in 3D so it can also be seen from the plane of the blowout.
-  for (const fan of fronts) {
-    for (let j = 0; j < (mobile ? 2 : 4); j++) {
-      dir.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5)
-        .multiplyScalar(0.52).add(fan.axis).normalize();
-      motion.push(dir.x, dir.y, dir.z, 0.45 + 0.34 * rnd());
-      shape.push(0.06 + 0.085 * rnd(), 0.14 + 0.20 * rnd(), rnd(), 3);
-    }
+  // In increasing detail: the first seven are the jets themselves, so a
+  // distant view that draws only those keeps the outline.
+  for (let i = 0; i < count; i++) {
+    const main = i < jets.length;
+    dir.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(main ? 0 : 1.1).add(jets[i % jets.length]).normalize();
+    const speed = main ? 1.35 + 0.85 * rnd() : 0.95 + 1.15 * rnd() * rnd();
+    motion.push(dir.x, dir.y, dir.z, speed);
+    shape.push(main ? 0.085 + 0.045 * rnd() : 0.030 + 0.055 * rnd(), rnd(), main ? 1 : 0.5 + 0.5 * rnd(), main ? 1 : 0);
   }
   const g = new THREE.InstancedBufferGeometry();
-  const base = new THREE.PlaneGeometry(2, 2);
+  const base = new THREE.PlaneGeometry(2, 1);
+  base.translate(0, 0.5, 0);           // y runs 0 (tail) .. 1 (head)
   g.setIndex(base.index);
   g.setAttribute('position', base.attributes.position);
   g.setAttribute('aMotion', new THREE.InstancedBufferAttribute(new Float32Array(motion), 4));
   g.setAttribute('aShape', new THREE.InstancedBufferAttribute(new Float32Array(shape), 4));
-  g.userData.full = g.instanceCount = motion.length / 4;
-  g.userData.near = knots;
-  g.userData.medium = n * (counts[0] + counts[1]);
-  g.userData.far = n;
+  g.userData.full = g.instanceCount = count;
+  g.userData.far = jets.length;
   return g;
 }
 
 const vertexShader = /* glsl */`
-  attribute vec4 aMotion;
-  attribute vec4 aShape;
-  uniform vec2 uIon;
+  attribute vec4 aMotion;   // direction, speed
+  attribute vec4 aShape;    // width, seed, brightness, main jet
   uniform float uAge;
   uniform float uPhase;
   varying vec2 vPoint;
-  varying vec4 vField;
+  varying vec4 vField;      // seed, gain, along, main
   #include <common>
   #include <logdepthbuf_pars_vertex>
   void main() {
-    float seed = aShape.z;
-    float layer = aShape.w;
-    float t = uPhase;
-    // Model scale is the current distance to the leading ejecta.
-    vec3 travel = mat3(modelViewMatrix) * aMotion.xyz;
-    float scale = length(travel);
-    float len = length(travel.xy);
-    vec2 axis = len > 0.00001 ? travel.xy / len : vec2(0.0, 1.0);
-    float along = len / max(0.00001, scale);
-    float disperse = 1.0 - exp(-uAge * (0.81 + 0.73 * seed));
-    float radius = aMotion.w * (0.71 + 0.26 * disperse + t * 0.48);
-    bool ion = layer > 2.5;
-    if (ion) radius = aMotion.w * uIon.x;
-    vec4 mv = modelViewMatrix[3];
-    mv.xyz += travel * radius;
-    float width = aShape.x * scale * (0.61 + 0.77 * disperse)
-                + scale * 0.052 * disperse * layer;
-    float extent = mix(width, aShape.y * scale * (0.92 + 0.44 * disperse), along);
-    if (ion) {
-      width = scale * uIon.x * aShape.x;
-      extent = mix(width, scale * uIon.x * aShape.y, along);
-    }
-    mv.xy += axis * position.y * extent + vec2(axis.y, -axis.x) * position.x * width;
-    float gain = (0.48 + 0.52 * along) * smoothstep(0.0, 0.08 + seed * 0.15, uAge);
-    if (ion) gain *= uIon.y;
-    float span = max(width, extent * 0.62) * max(projectionMatrix[0].x, projectionMatrix[1].y);
-    gain *= smoothstep(0.7, 2.4, -mv.z / max(0.00001, span));
-    vPoint = position.xy;
-    vField = vec4(seed, layer, gain, radius);
+    // One unit = the fireball's radius now.
+    float head = aMotion.w * (0.80 + 0.20 * smoothstep(0.0, 0.25, uPhase));
+    float tail = 0.45 + (head - 0.45) * 0.55 * smoothstep(0.10, 0.7, uPhase);
+    float y = position.y;
+    float width = aShape.x * (0.8 + 0.9 * uPhase) * (1.0 + 1.5 * (1.0 - y) * (1.0 - y));
+    vec4 mv = modelViewMatrix * vec4(aMotion.xyz * mix(tail, head + width * 0.6, y), 1.0);
+    vec3 axis = mat3(modelViewMatrix) * aMotion.xyz;
+    float scale = length(axis);
+    // Turn the card about its axis to face the eye.
+    vec3 side = cross(axis / max(scale, 1e-12), mv.xyz);
+    float sl = length(side);
+    float along = sl / max(length(mv.xyz), 1e-12);
+    side = sl > 1e-9 ? side / sl : vec3(1.0, 0.0, 0.0);
+    mv.xyz += side * position.x * width * scale;
+    // Coming straight at the eye it is a dot inside the fireball; close to
+    // the lens it would be a wall.
+    float gain = smoothstep(0.08, 0.40, along) * aShape.z;
+    gain *= smoothstep(1.2, 4.0, -mv.z / max(1e-9, width * scale));
+    vPoint = vec2(position.x, y);
+    vField = vec4(aShape.y, gain, (head - tail) / max(width, 1e-3), aShape.w);
     gl_Position = projectionMatrix * mv;
-    if (gain < 0.001) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+    if (gain < 0.002) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
     #include <logdepthbuf_vertex>
   }`;
 
@@ -115,78 +88,65 @@ const fragmentShader = /* glsl */`
   uniform sampler2D uNoise;
   uniform float uAge;
   uniform float uPhase;
-  uniform float uHot;
+  uniform float uHue;       // 1: a meltdown's ionised blue
+  uniform float uFade;
   varying vec2 vPoint;
   varying vec4 vField;
+  #include <common>
   #include <logdepthbuf_pars_fragment>
   void main() {
     #include <logdepthbuf_fragment>
-    float seed = vField.x, layer = vField.y, t = uPhase;
-    // Hot streaks expand sideways as they cool. Domain warping breaks
-    // them up into cloudy knots, with hotter edges backlighting the dust.
-    vec2 p = vPoint;
-    float head = p.y * 0.5 + 0.5;
-    float boil = 1.0 - exp(-uAge * 1.85);
-    vec2 uv = vec2(7.21, 2.43) * seed + p * vec2(0.71, 0.29 + 0.26 * boil) - vec2(0.03, 0.14) * uAge;
+    float u = vPoint.y, seed = vField.x;
+    vec2 uv = vec2(vPoint.x * 0.17 + seed * 7.31, u * vField.z * 0.075 + seed * 3.17 - uAge * 0.035);
     vec3 a = texture2D(uNoise, uv).rgb;
-    vec3 b = texture2D(uNoise, uv * 2.57 + a.gb * 0.35 + t * 0.64).rgb;
-    vec3 c = texture2D(uNoise, uv * 7.3 + b.gr * 0.61).rgb;
-    vec2 q = p + (a.gb - 0.5) * 0.84 + (b.rg - 0.5) * 0.46;
-    float d = dot(q, q);
-    float edge = (1.0 - smoothstep(0.11, 0.88, dot(p, p))) * (1.0 - smoothstep(0.03, 0.95, d));
-    float field = 0.43 * a.r + 0.34 * b.b + 0.23 * c.b;
-    float density = smoothstep(0.415, 0.63, field + 0.057 * edge - 0.13 * t);
-    if (layer > 2.5) {
-      // A faint silver-blue edge ahead of the hot knots. Keep plenty of
-      // negative space between neighbouring patches of ionised vapour.
-      float x = (q.y - 0.33 + 0.22 * q.x * q.x) / 0.19;
-      float crest = exp(-x * x);
-      vec3 ion = mix(vec3(0.18, 0.36, 0.68), vec3(0.74, 1.09, 1.52), density * head);
-      gl_FragColor = vec4(ion * edge * density * vField.z * (0.117 + 0.29 * crest), 0.0);
-      return;
-    }
-    float fire = clamp(0.39 + 0.43 * density + 0.22 * seed + 0.38 * (c.g - 0.5)
-                        - 0.20 * head - 0.14 * vField.w - 0.54 * t + uHot, 0.0, 1.0);
-    // The thin turbulent front lights first. The dense heart of each
-    // plume is increasingly opaque as it moves away from the core.
-    vec3 col = mix(vec3(0.032, 0.038, 0.048), vec3(0.47, 0.052, 0.006), smoothstep(0.24, 0.59, fire));
-    col += vec3(1.43, 0.45, 0.078) * smoothstep(0.47, 0.77, fire);
-    col += vec3(1.38, 1.64, 1.61) * smoothstep(0.68, 0.95, fire);
-    float fade = 1.0 - smoothstep(0.14, 0.66 + 0.34 * seed, t);
-    float alpha = edge * (0.17 + 0.83 * density) * fade * vField.z;
-    // Leave openings between the ejecta as the inner cloud dissipates.
-    float clear = smoothstep(0.15, 0.48, t);
-    alpha *= mix(1.0, smoothstep(0.06, 0.62, vField.w + 0.31 * p.y), clear);
-    float light = (0.32 + 1.13 * c.b) * (0.59 + 0.32 * layer);
-    gl_FragColor = vec4(col * light * alpha, alpha * (0.76 - layer * 0.23));
+    vec3 b = texture2D(uNoise, uv * 2.9 + (a.gb - 0.5) * 0.35).rgb;
+    float n = 0.62 * a.g + 0.38 * b.r;
+    // Broad where it leaves the cloud, thinning out to a small bright head.
+    float v = vPoint.x + (a.r - 0.5) * 1.5 * (1.0 - u) + (b.g - 0.5) * 0.7;
+    float half_ = mix(0.80, 0.30, smoothstep(0.0, 0.8, u));
+    half_ *= 1.0 - smoothstep(0.86, 1.0, u);
+    float body = smoothstep(0.0, 0.34, half_ - abs(v) + (n - 0.52) * (1.5 - 0.8 * u));
+    body *= smoothstep(0.0, 0.22, u);
+    float heat = 0.58 - 0.22 * u + 0.42 * smoothstep(0.70, 0.95, u) + 0.90 * (n - 0.50) - 1.9 * uPhase + 0.40 * exp(-uAge * 2.0);
+    heat = clamp(heat, 0.0, 1.2);
+    vec3 hot = vec3(0.30, 0.026, 0.004) * smoothstep(0.08, 0.34, heat);
+    hot = mix(hot, vec3(1.15, 0.15, 0.010), smoothstep(0.30, 0.58, heat));
+    hot = mix(hot, vec3(3.20, 1.30, 0.22), smoothstep(0.58, 0.95, heat));
+    vec3 ion = vec3(0.09, 0.02, 0.26) * smoothstep(0.08, 0.34, heat);
+    ion = mix(ion, vec3(0.13, 0.20, 1.55), smoothstep(0.30, 0.58, heat));
+    ion = mix(ion, vec3(0.80, 1.80, 3.60), smoothstep(0.58, 0.95, heat));
+    vec3 soot = vec3(0.020, 0.017, 0.015) * (0.4 + n);
+    float fade = 1.0 - smoothstep(0.35 + 0.25 * seed, 0.80 + 0.2 * seed, uPhase);
+    float cover = body * fade * vField.y * uFade;
+    float shine = smoothstep(0.12, 0.5, heat);
+    vec3 col = mix(soot, mix(hot, ion, uHue), shine);
+    gl_FragColor = vec4(col * cover, cover * mix(0.55, 0.75, shine) * (0.4 + 0.6 * vField.w));
   }`;
 
-export function reactorEjecta(rnd, axis, mobile) {
-  const mesh = new THREE.Mesh(fanGeometry(rnd, mobile), new THREE.ShaderMaterial({
+/** @param {number} detail  share of the fingers to draw (graphics tier) */
+export function reactorEjecta(rnd, axis, detail, hue = 0) {
+  const mesh = new THREE.Mesh(fingerGeometry(rnd, Math.max(12, Math.round(40 * detail))), new THREE.ShaderMaterial({
     uniforms: {
-      uNoise: { value: getNoiseTexture() }, uAge: { value: 0 },
-      uPhase: { value: 0 }, uHot: { value: 0 }, uIon: { value: new THREE.Vector2() }
+      uNoise: { value: getNoiseTexture() }, uAge: { value: 0 }, uPhase: { value: 0 }, uHue: { value: hue }, uFade: { value: 1 }
     },
-    vertexShader, fragmentShader, transparent: true, depthWrite: false,
+    vertexShader, fragmentShader, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     premultipliedAlpha: true
   }));
   if (axis) mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.clone().normalize());
   mesh.frustumCulled = false;
-  mesh.renderOrder = 36;
+  mesh.renderOrder = 33;                // under the cloud: they come out of it
   return mesh;
 }
 
-export function updateEjecta(mesh, age, duration, radius, pixels, hot, front, level) {
+/** @param {number} radius  the fireball's radius now; `pixels` on screen per unit; `fade` less with the lens inside */
+export function updateEjecta(mesh, age, duration, radius, pixels, fade = 1) {
   mesh.visible = age < duration;
   if (!mesh.visible) return;
-  const scale = radius * ejectaReach(age);
-  mesh.scale.setScalar(scale);
+  mesh.scale.setScalar(radius);
   const u = mesh.material.uniforms;
   u.uAge.value = age;
+  u.uFade.value = fade;
   u.uPhase.value = age / duration;
-  u.uHot.value = (hot ? 0.34 : 0.20) * Math.exp(-age / 0.51);
-  u.uIon.value.set(front / Math.max(scale, 0.00001), level);
   const lod = mesh.geometry.userData;
-  const px = pixels * scale;
-  mesh.geometry.instanceCount = px < 9 ? lod.far : px < 38 ? lod.medium : level < 0.005 ? lod.near : lod.full;
+  mesh.geometry.instanceCount = pixels * radius < 14 ? lod.far : lod.full;
 }

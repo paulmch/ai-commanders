@@ -312,10 +312,10 @@ export function reactorFailureAt(sd, now, death = null, out = {}) {
   return out;
 }
 
-/** Hold peak white for 120 ms, then let the glare clear over ~0.4 s. */
+/** Glare of a reactor breach: a 50 ms peak, half of it gone at 0.14 s, clear by 0.35 s. */
 export function reactorFlash(age) {
-  if (!(age >= 0 && age < 0.56)) return 0;
-  const t = Math.max(0, age - 0.12) / 0.17;
+  if (!(age >= 0 && age < 0.40)) return 0;
+  const t = Math.max(0, age - 0.05) / 0.11;
   return Math.exp(-t * t);
 }
 
