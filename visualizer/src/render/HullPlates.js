@@ -40,8 +40,9 @@ export const DETAIL_REPEAT = 6;
 export const FACTION_PLATE = {
   // cool, clean yard finish: near-white ceramic over graphite
   alpha: { coat: [121, 130, 142], soft: [113, 122, 134], mid: [88, 97, 109], dark: [43, 48, 57], bare: [150, 157, 166], primer: [58, 66, 76] },
-  // desert coat over gunmetal, patched with whatever was in the yard
-  beta: { coat: [142, 124, 97], soft: [132, 115, 90], mid: [104, 92, 77], dark: [55, 52, 50], bare: [158, 150, 139], primer: [104, 57, 38] }
+  // desert coat over gunmetal, patched with whatever was in the yard. A red
+  // sand: under the cool fill and the print grade a yellow one turns olive.
+  beta: { coat: [152, 123, 103], soft: [142, 114, 96], mid: [111, 92, 80], dark: [56, 51, 50], bare: [160, 149, 140], primer: [104, 57, 38] }
 };
 
 /** Little-endian RGBA8 word (every browser three.js runs in is little-endian). */
