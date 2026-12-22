@@ -437,13 +437,14 @@ export class FireBall {
     // Round the lens the cloud is torn wide open and soon gone, or a close
     // camera would look at a wall of one colour for seconds.
     u.uTorn.value = Math.max(f.torn, inside * (0.90 + 0.10 * smooth(0, 0.22, f.phase)));
-    u.uAlpha.value *= 1 - inside * smooth(0.10, 0.36, f.phase);
+    u.uAlpha.value *= 1 - inside * smooth(0.08, 0.30, f.phase);
     u.uDense.value = f.dense; u.uHeat.value = f.heat * (1 - 0.55 * inside); u.uGain.value = f.gain * (1 - 0.40 * inside);
     u.uFrame.value = Math.round(f.age * 60) % 987;
     u.uClear.value = 0.55 + 0.45 * inside;
     // Steps where they show: fewer on a small ball, and fewer again on one
-    // that fills the view, where every step costs a screenful.
-    u.uSteps.value = this.steps * (pixels < 80 ? 0.6 : pixels > 700 ? 0.7 : 1);
+    // that fills the view, where every step costs a screenful. The last thin
+    // haze is large and has no edges to resolve.
+    u.uSteps.value = this.steps * (pixels < 80 ? 0.6 : pixels > 700 ? 0.7 : 1) * (1 - 0.45 * f.wisp);
     if (sun) u.uSun.value.copy(sun).applyQuaternion(_q.copy(this.mesh.quaternion).invert());
   }
 
@@ -485,7 +486,7 @@ export function fireAt(age, life, end = life, out = {}) {
   out.gain = 1 + 0.9 * Math.exp(-age / (0.05 * life));
   out.hollow = smooth(0.10, 0.62, p);
   out.wisp = smooth(0.55, 1.15, p);
-  out.torn = smooth(0.06, 0.54, p);
+  out.torn = smooth(0.03, 0.40, p);
   out.dense = 2.0 + 20 * Math.exp(-p * 2.2);
   out.alpha = clamp01(age / 0.03) * (end > life ? 1 - smooth(life, end, age) : 1 - smooth(0.62, 1, p));
   return out;
@@ -614,8 +615,10 @@ const puffVertex = /* glsl */`
   uniform vec3 uSunWorld;
   uniform float uFixed;     // 1: the size is set from outside (a reactor's cloud)
   uniform vec2 uFade;       // life phases it fades between
+  uniform float uWarm;      // temperature of the gas at birth
+  uniform vec2 uBall;       // the instance that is the fireball itself (-1: none), its alpha
   varying vec2 vCell;
-  varying vec3 vLife;       // phase, alpha, seed
+  varying vec3 vLife;       // phase, alpha, temperature at birth
   varying vec3 vSun;        // sunlight in the card's plane
   #include <common>
   #include <logdepthbuf_pars_vertex>
@@ -635,7 +638,9 @@ const puffVertex = /* glsl */`
     mv.xy += vec2(c.x * cs.x - c.y * cs.y, c.x * cs.y + c.y * cs.x) * size;
     gl_Position = projectionMatrix * mv;
     vCell = position.xy;
-    vLife = vec3(p, near * step(0.0, age) * smoothstep(0.0, 0.03, age) * (1.0 - smoothstep(uFade.x, uFade.y, p)), aLook.w);
+    bool ball = float(gl_InstanceID) == uBall.x;
+    float shown = near * step(0.0, age) * smoothstep(0.0, 0.03, age) * (1.0 - smoothstep(uFade.x, uFade.y, p));
+    vLife = vec3(p, shown * (ball ? uBall.y : 1.0), ball ? 1.0 : uWarm);
     vec3 sun = (viewMatrix * vec4(uSunWorld, 0.0)).xyz;
     vSun = vec3(dot(sun.xy, cs) * (aLook.w > 0.5 ? 1.0 : -1.0), dot(sun.xy, vec2(-cs.y, cs.x)), sun.z);
     if (age < 0.0 || p >= uFade.y) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
@@ -647,7 +652,6 @@ const puffFragment = /* glsl */`
   uniform float uHue;
   uniform float uAlpha;
   uniform float uGain;
-  uniform float uWarm;       // temperature of the gas at birth
   uniform vec3 uSunColor;
   varying vec2 vCell;
   varying vec3 vLife;
@@ -668,7 +672,7 @@ const puffFragment = /* glsl */`
     vec2 q = vCell * ${CELL_FILL.toFixed(2)};
     vec4 s = mix(cell(q, i), cell(q, i + 1.0), x - i);
     float p = vLife.x;
-    float cooling = uWarm * (1.64 * exp(-2.6 * p) + 0.10 * exp(-0.8 * p));   // fireHeat()
+    float cooling = vLife.z * (1.64 * exp(-2.6 * p) + 0.10 * exp(-0.8 * p));   // fireHeat()
     float cover = max(s.a, 1e-3);
     float heat = clamp(s.r / cover * cooling, 0.0, 1.3);
     // The card is flat: round it off so the soot has a sunlit side.
@@ -680,11 +684,11 @@ const puffFragment = /* glsl */`
     gl_FragColor = vec4(col * s.a * a, s.a * a);
   }`;
 
-/** Puffs drawn by one instanced call: the fireball's own card first, then the gas around it. */
+/** Puffs drawn by one instanced call: the gas thrown out and, last and on top, the fireball's own card. */
 export class FirePuffs {
   /**
    * @param {Array} puffs  [{ x, y, z, size, vx, vy, vz, delay, life, grow, turn, seed }]
-   * @param {Object} o     { hue, warm, gain, fixed (size 1: the mesh is scaled), fade [from, to] in life phases }
+   * @param {Object} o     { hue, warm, ball (the last puff is the fireball), gain, fixed (size 1: the mesh is scaled), fade [from, to] in life phases }
    */
   constructor(gfx, puffs, o = {}) {
     const n = puffs.length;
@@ -706,6 +710,7 @@ export class FirePuffs {
       uniforms: {
         uAtlas: fireAtlas(gfx), uAge: { value: -1 }, uDrag: { value: 0.55 }, uHue: { value: o.hue || 0 },
         uAlpha: { value: 1 }, uGain: { value: o.gain ?? 1 }, uWarm: { value: o.warm ?? 1 },
+        uBall: { value: new THREE.Vector2(o.ball ? n - 1 : -1, 1) },
         uFixed: { value: o.fixed ? 1 : 0 }, uFade: { value: new THREE.Vector2(o.fade?.[0] ?? 0.62, o.fade?.[1] ?? 1) },
         uSunWorld: { value: new THREE.Vector3(0.6, 0.6, 0.5) }, uSunColor: { value: new THREE.Color(1, 0.93, 0.82) }
       },
@@ -717,11 +722,13 @@ export class FirePuffs {
     this.end = puffs.reduce((e, p) => Math.max(e, (p.delay || 0) + p.life), 0) * Math.max(1, o.fade?.[1] ?? 1);
   }
 
-  setAge(age, alpha = 1, sun = null) {
+  /** `ball`: alpha of the fireball's card while the marched one takes over from it. */
+  setAge(age, alpha = 1, sun = null, ball = 1) {
     this.mesh.visible = age >= 0 && age < this.end && alpha > 0.004;
     if (!this.mesh.visible) return;
     this.material.uniforms.uAge.value = age;
     this.material.uniforms.uAlpha.value = alpha;
+    this.material.uniforms.uBall.value.y = ball;
     if (sun) this.material.uniforms.uSunWorld.value.copy(sun);
   }
 

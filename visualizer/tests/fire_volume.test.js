@@ -51,7 +51,7 @@ test('a cloud cools, hollows out and fades on battle time alone', () => {
     assert.equal(last.alpha, 0);
     assert.deepEqual(fireAt(1, life, end), fireAt(1, life, end));
   }
-  assert.ok(fireAt(0.5, 9).torn === 0 && fireAt(5, 9).torn > 0.95, 'whole at first, open sky between the lumps later');
+  assert.ok(fireAt(0.5, 9).torn < 0.02 && fireAt(5, 9).torn > 0.95, 'whole at first, open sky between the lumps later');
   assert.ok(fireHeat(0) > 1.3 && fireHeat(1) < 0.2, 'white hot to dull red');
   assert.ok(fireSize(0, 0.4) < 0.4 && fireSize(1, 0.4) > 1.3);
   for (let t = 0; t < 32; t += 0.5) assert.ok(ejectaReach(t + 0.5) > ejectaReach(t));
@@ -94,6 +94,9 @@ test('every kind of blast plays through finite, adds no light and gives a borrow
         if (age > K.lightLife * 6) assert.equal(out.size, 0, `${kind} holds its light in the dark`);
       }
       assert.ok(meshes <= (kind === 'meltdown' ? 8 : 7), `${kind}: ${meshes} draw calls`);
+      // a dozen pops go off in one battle: the ball and its gas share a draw
+      const clouds = blast.group.children.filter(o => o.material?.uniforms?.uAtlas);
+      assert.ok(clouds.length <= 1, `${kind}: ${clouds.length} card clouds`);
       assert.equal(blast.update(10 + K.duration + 0.01, 0), false);
       blast.dispose();
       assert.equal(out.size, 0);

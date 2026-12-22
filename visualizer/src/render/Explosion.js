@@ -414,11 +414,13 @@ export class Blast {
       if (K.fans) card.size = 1;
       else Object.assign(card, { size: s * K.fireR * (1 - 0.25 * jet), grow: K.fireGrow });
       if (lean) Object.assign(card, { x: dir.x * lean, y: dir.y * lean, z: dir.z * lean });
-      this.card = new FirePuffs(ctx.gfx, [card], { hue, fixed: K.fans, fade: K.fans ? [1, K.duration / K.fireLife] : null });
+      // One draw for the ball and the gas around it
+      this.card = new FirePuffs(ctx.gfx, [...this._puffs(dir, surface), card], {
+        hue, warm: surface ? 0.8 : 0.9, ball: true, fixed: K.fans, fade: K.fans ? [1, K.duration / K.fireLife] : null
+      });
       this.card.mesh.renderOrder = 35;
       this.group.add(this.card.mesh);
-    }
-    if (K.puffs > 0) {
+    } else if (K.puffs > 0) {
       this.puffs = new FirePuffs(ctx.gfx, this._puffs(dir, surface), { hue, warm: surface ? 0.8 : 0.9 });
       this.group.add(this.puffs.mesh);
     }
@@ -576,7 +578,8 @@ export class Blast {
       this.card.mesh.scale.setScalar(radius);
       updateEjecta(this.fans, age, K.fireLife, radius, pixels, 1 - 0.6 * inside);
     }
-    this.card.setAge(age, (1 - near) * (1 - 0.75 * inside), sun);
+    const alpha = (1 - near) * (1 - 0.75 * inside);
+    this.card.setAge(age, K.puffs > 0 ? 1 : alpha, sun, K.puffs > 0 ? alpha : 1);
   }
 
   /**
