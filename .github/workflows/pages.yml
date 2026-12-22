@@ -6,7 +6,6 @@ on:
     paths:
       - 'visualizer/**'
       - 'data/recordings/*.json.gz'
-      - 'docs/images/readme/hero.png'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 

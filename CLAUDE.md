@@ -110,6 +110,7 @@ ai-commanders/
 │   ├── generate_test_battle.py  # scripted no-LLM recordings for the viewer
 │   ├── viewer_snapshot.py  # headless Playwright screenshots of the 3D viewer
 │   ├── viewer_clip.py      # frame-stepped MP4/GIF clips (director or camera path, resumable)
+│   ├── render_readme_media.py  # every README picture and clip (table of recording, time, camera)
 │   ├── mcp_battle.py       # CLI for MCP-controlled battles
 │   ├── refine_commander.py # Post-battle lesson distillation + rematch gating
 │   ├── fire_control_calibration.py  # gun P(hit) vs engine outcomes (recordings + seeded harness)

@@ -98,3 +98,61 @@ function readmeNear(id, back, up, side, ahead = 0, lift = 0) {
   s.controls.update();
   return L;
 }
+
+/** The relay station up close: what a second click on the relay badge shows. */
+function readmeRelay() {
+  const badge = document.getElementById('relayBadge');
+  if (window.readmeRelayDone) return;
+  window.readmeRelayDone = true;
+  badge.click();
+  badge.click();
+}
+
+/** Camera beside a torpedo in flight: `off` and `ahead` in torpedo lengths, in the round's own
+ *  frame (side, up, along the nose). `k` is the drawn length scale in km the shot is framed for. */
+function readmeTorpedo(id, off, ahead = 0, k = 0.0138) {
+  const v = window.visualizer, s = v.scene, V = s.camera.position.constructor;
+  const p = new V(), a = new V();
+  v.cameraController?.setDirector?.(false);
+  for (let n = 0; n < 25; n++) {      // the drawn size depends on the camera distance: settle it
+    if (!s.weapons.burnPose(id, v.timeController.currentTime, p, a)) return false;
+    const x = new V().crossVectors(new V(0, 1, 0), a).normalize(), y = new V().crossVectors(a, x);
+    p.addScaledVector(a, ahead * k);
+    s.camera.position.copy(p).addScaledVector(x, off[0] * k).addScaledVector(y, off[1] * k)
+      .addScaledVector(a, off[2] * k);
+    s.controls.target.copy(p);
+    s.controls.update();
+    s.camera.updateMatrixWorld();
+    s.updateScale();
+  }
+  return true;
+}
+
+/** Open the command net (closed by default in a replay). */
+function readmeNet() {
+  if (!document.body.classList.contains('comms-open')) window.visualizer.toggleComms();
+}
+
+/** A ship in front of the ringed planet: `dist` hull lengths away, the planet `right` / `up`
+ *  degrees from the frame centre, the ship `side` hull lengths off it. */
+function readmePlanet(id, dist, right, up, fov = 24, side = 0) {
+  const v = window.visualizer, s = v.scene, V = s.camera.position.constructor, tan = d => Math.tan(d * Math.PI / 180);
+  v.cameraController?.setDirector?.(false);
+  const planet = Object.values(s).find(o => o?.planetDir).planetDir.clone().normalize();
+  const r = new V().crossVectors(planet, new V(0, 1, 0)).normalize(), u = new V().crossVectors(r, planet);
+  const view = planet.clone().addScaledVector(r, -tan(right)).addScaledVector(u, -tan(up)).normalize();
+  const L = s.framingLength(id);
+  s.camera.fov = fov;
+  s.camera.updateProjectionMatrix();
+  s.controls.target.copy(s.ships.get(id).position).addScaledVector(r, side * L);
+  s.camera.position.copy(s.controls.target).addScaledVector(view, -dist * L);
+  s.controls.update();
+}
+
+/** Hull inspector: the ISO view with one compartment selected. */
+function readmeCompartment(name) {
+  const cutaway = window.visualizer.shipCutaway3D;
+  document.querySelectorAll('button').forEach(b => { if (b.offsetParent && b.textContent.trim() === 'ISO') b.click(); });
+  if (cutaway.pinnedModule !== name) document.querySelector(`.hull-list button[data-name="${name}"]`).click();
+  return cutaway.pinnedModule;
+}

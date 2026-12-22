@@ -6,11 +6,11 @@ AI Commanders is a Terra Invicta-inspired space combat simulator where language 
 
 Watch the battle in a 3D live viewer, then rewind it to follow an order from the commander's intent to the impact it caused. The commanders can also negotiate, argue with their admiral, keep notes, and talk far too much trash for people surrounded by vacuum.
 
-![A dreadnought under full thrust, six blue-white engine plumes trailing and point-defense beams reaching toward incoming torpedoes, a ringed gas giant behind it](docs/images/readme/hero.png)
+![A blue-grey dreadnought under full thrust in front of a ringed gas giant, point-defense beams reaching toward incoming torpedoes](docs/images/readme/hero.webp)
 
-*A dreadnought burns at full thrust while its point-defense lasers pick off an inbound salvo. Every image on this page is an unretouched capture from the replay viewer.*
+*A dreadnought burns at full thrust while its point-defense lasers pick off an inbound salvo. Every picture on this page is an unretouched capture from the replay viewer.*
 
-[Watch a replay](#watch-a-replay) · [Pre-battle orbital approach](#pre-battle-orbital-approach) · [Run a live battle](#run-a-live-battle) · [Recorded battles](#recorded-battles) · [How it works](#how-it-works) · [Development](#development)
+[Watch a replay](#watch-a-replay) · [What a battle looks like](#what-a-battle-looks-like) · [Pre-battle orbital approach](#pre-battle-orbital-approach) · [Run a live battle](#run-a-live-battle) · [Recorded battles](#recorded-battles) · [How it works](#how-it-works) · [Development](#development)
 
 ## What you can do
 
@@ -47,33 +47,35 @@ Open `http://localhost:5173/`. The seven bundled demos work directly from the ch
 
 </details>
 
-![The replay HUD during Claude Sonnet 5's torpedo swarm: the scoreboard, a kill toast for OCS Falchion-1, torpedoes streaming at DeepSeek's battle line, and the command net with the salvo orders](docs/images/readme/fleet-battle.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/readme/reactor-breach.webp">
+  <img src="docs/images/readme/clip-director.webp" width="100%" alt="The automatic camera follows a destroyer as its reactor explodes in front of a ringed planet, then a battleship detonates beside it">
+</picture>
 
-*Claude Sonnet 5's eight-corvette torpedo swarm lands its first kill on DeepSeek V4.1 Flash's battle line, while the command net shows the synchronized salvo orders behind it.*
+*The automatic director (**A**) films the end of the mixed fleet battle: a destroyer's reactor goes, then the battleship behind it ([MP4](docs/images/readme/clip-director.mp4)).*
 
-[Watch ignition and the terminal burn in five seconds](docs/images/readme/torpedo-burn.mp4) or [open the terminal-burn demo in the viewer](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal). The replay opens paused just after T+57s. Choose ¼× speed, then press **Space**. Use **H** for a clean shot.
+![The replay HUD during Claude Sonnet 5's torpedo swarm: scoreboard, ship registry, a kill notice for OCS Falchion-1, torpedo waves with their arrival times, and the command net with the salvo orders](docs/images/readme/fleet-battle.webp)
 
-[![A terminal burn with a white-hot nozzle and a translucent blue and amber vacuum plume](docs/images/readme/terminal-burn.png)](docs/images/readme/torpedo-burn.mp4)
+*Claude Sonnet 5's eight-corvette torpedo swarm lands its first kill on DeepSeek V4.1 Flash's battle line. The command net on the right shows the synchronized salvo order behind it.*
 
-The first torpedo ignites at T+3s. The same round starts spending its terminal reserve at T+57s and hits at T+73s. The exhaust fans out continuously from the gimballed bell through course changes. In close-up the camera softens the background stars. Zoom out to bring them back into focus. New traces carry the main throttle and a terminal flag for each powered tick. Older recordings show **EST. TERMINAL** when the viewer infers that phase from the flight. A round can be coasting, disabled, or out of fuel at impact.
+<details>
+<summary>Recording files: format, conversion, opening your own</summary>
 
-[Inspect the heated metal at T+57.28s](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=body&hud=0). Add `&burnFrame=body` to an ignition or terminal link to frame the torpedo from bell to nose. The bell reddens during a burn and cools between pulses. At the nose, the laser heats a small patch of metal that fades after contact ends. These colours illustrate recorded activity and do not represent measured temperatures.
+Battles are saved as gzip-compressed JSON (`battle_*.json.gz`, typically 15-37x smaller than plain indented `.json`), and the sample recordings in `data/recordings/` are stored that way too; pass `--plain-json` to the battle scripts for the old format, and `scripts/run_draft_battle.py --no-recording` for outcome-only sweeps. The viewer (URL, file selector, saved live replay) and every script read both formats, so for local development `.json.gz` files can be copied into `visualizer/public/recordings/` and opened as `?recording=/recordings/<name>.json.gz`. `uv run python scripts/compress_recordings.py <dir> --dry-run` shows what gzipping an existing folder would save; without `--dry-run` it writes verified `.json.gz` copies (`--delete-originals` removes each original once its copy loads back identical).
 
-[Look down the plume](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=rear&hud=0) or [inspect an RCS port](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=rcs&hud=0). Drag across the rear view to see the exhaust turn end-on. The viewer samples the gas along each line of sight in close-ups and uses a cheaper marker at fleet range. The RCS view centres on the rim of a recessed port on the aft ring. Both views leave orbit and zoom enabled.
-
-**Recording files.** Battles are saved as gzip-compressed JSON (`battle_*.json.gz`, typically 15-37x smaller than plain indented `.json`), and the sample recordings in `data/recordings/` are stored that way too; pass `--plain-json` to the battle scripts for the old format, and `scripts/run_draft_battle.py --no-recording` for outcome-only sweeps. The viewer (URL, file selector, saved live replay) and every script read both formats, so for local development `.json.gz` files can be copied into `visualizer/public/recordings/` and opened as `?recording=/recordings/<name>.json.gz`. `uv run python scripts/compress_recordings.py <dir> --dry-run` shows what gzipping an existing folder would save; without `--dry-run` it writes verified `.json.gz` copies (`--delete-originals` removes each original once its copy loads back identical).
+</details>
 
 ### Viewer controls
 
 **On a phone**, tap a ship, its label, or a row in **Ships** to track it. A group label opens the roster with those ships highlighted. Drag to orbit and pinch to zoom. The camera follows the ship through turns, timeline jumps and destruction. The strip below the scene shows hull integrity, incoming rounds, hits and reactor warnings.
 
 <p align="center">
-  <img src="docs/images/readme/phone-tracking.png" width="30%" alt="OCS Sovereign venting gas with six seconds left on its reactor countdown">
-  <img src="docs/images/readme/phone-detonation.png" width="30%" alt="The camera pulls back to frame the blast and the Replay control appears">
-  <img src="docs/images/readme/phone-inspector.png" width="30%" alt="A breach in the forward hull with five lost compartments and two damaged">
+  <img src="docs/images/readme/phone-tracking.webp" width="30%" alt="OCS Sovereign with a glowing reactor section and six seconds left on its countdown">
+  <img src="docs/images/readme/phone-detonation.webp" width="30%" alt="The camera pulls back to frame the blast and the Replay control appears">
+  <img src="docs/images/readme/phone-inspector.webp" width="30%" alt="A breach in the forward hull with five lost compartments and two damaged">
 </p>
 
-[Watch the eight-second tracking clip](docs/images/readme/phone-tracking.mp4) or [follow OCS Sovereign in the replay](https://paulmch.github.io/ai-commanders/?demo=fleet&ship=beta_1&t=165.75&director=0).
+[Watch the eight-second tracking clip](docs/images/readme/clip-phone.mp4) or [follow OCS Sovereign in the replay](https://paulmch.github.io/ai-commanders/?demo=fleet&ship=beta_1&t=165.75&director=0).
 
 - Tap **Details** for telemetry and camera modes. **Hull** pauses the replay so you can tap a compartment or armor panel and step through recorded hits.
 - The crosshair recenters the ship. After detonation it becomes a replay button that jumps back five seconds. **×** returns to the fleet.
@@ -111,134 +113,132 @@ To check performance on your device, [open the coilgun duel with the frame meter
 | **FOLLOW** button | Return to following the live battle |
 | **REALTIME** / **FLEETS** buttons | Live pacing behind the newest frame, and reopening the draft splash |
 
-**Ships are their real size.** Hulls are 65 to 275 m long and fight at tens to hundreds of kilometres. In the default **auto** scale a ship near the camera is drawn at exactly its real size, and everything that touches it is at real scale and in the right place: coilgun slugs and torpedoes arrive at the hull and stop there, a miss passes beside it, point-defense beams leave the turret that fired, a reactor blast is the engine's 10 to 20 km against a 100 m hull, and a torch's exhaust is one straight lance from the bells: a blinding flame a few hull lengths long that continues as a spear fading over tens of kilometres astern, the 3 degree cone the engine's plume wash uses (`?jets=0` hides the spear). A hull too far away to see is enlarged only as far as needed to stay a small readable silhouette (about 2 to 4% of the view height, growing smoothly from real size with no jump), with the contact brackets and labels on top. **S** cycles to **true** (always real size; at distance only the markers remain) and **cinematic** (every hull about 60 times oversize at every range, the look of earlier versions). Screenshots on this page captioned *cinematic scale* were captured in that mode; the others use the default.
-
-Each of the nine hull classes has its own design, drawn to scale in faction livery with its real armament: spinal coilers, battery turrets and point-defense mounts at one physical size on every hull, torpedo banks whose rails and cells empty round by round as the engine launches them, radiators that telescope out and glow with the heat they reject, and RCS thrusters that fire as a ship turns or jinks. Kinetic torpedo strikes flash and throw spall instead of exploding like warheads. Hits leave cooling craters, scorched plating and venting breaches, and killed ships become burning hulks before their reactors go. Everything, including destruction, reconstructs correctly when you scrub backward.
-
-[Watch all four coilgun classes fire up close](docs/images/readme/coilgun-charge.mp4). A blue pulse travels down the barrel and lights the inside of the bore just before the slug leaves. On twin turrets you can tell which barrel will recoil. To see the sequence in the viewer, follow TIS Broadside in **Coilgun duel** and slow playback as you approach T+41 s.
-
-[Compare the engine bells and two impacts in Opus vs. Sol](docs/images/readme/first-contact.mp4). The exhaust starts at each open rim. Watch which side of the rolling ship lights up as the torpedoes arrive from above. In a [slow-motion bow strike](docs/images/readme/torpedo-strike.mp4), a torpedo hits at 14.98 km/s and two magazines ignite a quarter of a second later.
-
-[Watch the RCS jets switch and the bow vent twice](docs/images/readme/rcs-and-breaches.mp4). A pod can fire up to three of its five nozzles together. Side jets handle roll and share turns with the outward jets. Fore and aft jets pulse during hard turns and when the main drive starts or stops. Nozzles facing an obstruction stay dark.
-
-Follow OCS Falchion in **Mixed fleet battle**. The [first bow hit at T+88 s](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_2&t=86) sends a fan of cold vapor and ice ahead of the ship. The vapor fades as it spreads, and less air escapes as the bulkheads close. The [next hit at T+155 s](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_2&t=153) opens the same damaged section and releases very little air. The viewer estimates the remaining air separately for the bow, middle and stern. The recorded motion and battle outcome stay unchanged.
-
-![Nine hull classes in two facing columns, blue-grey alpha ships on the left and rust-orange beta ships on the right, from siege dreadnought down to corvette](docs/images/readme/hull-lineup.png)
-
-*Every hull class to scale in both liveries: siege dreadnought, dreadnought, battleship, battlecruiser, torpedo cruiser, cruiser, destroyer, frigate and corvette.*
-
-### Inspect a hit
-
-[Open TIS Harpoon at T+148.35s](https://paulmch.github.io/ai-commanders/?demo=burn&ship=alpha&t=148.35&inspect=1). In any replay, select a ship and press **M** or click **HULL**. The inspector pauses the battle. Click a compartment to see it through the outer decks, drag to orbit, or switch between armor, X-ray, and internals. Each step lands on an impact time. The footer shows the most recent strike and, when recorded, the changes in velocity and angular velocity from that strike. The compartment list uses recorded health. The flash and debris paths illustrate the impact.
-
-![TIS Harpoon after a bow breach with the command bridge selected in the 3D compartment view](docs/images/readme/hull-inspection.png)
+**Ships are their real size.** Hulls are 65 to 275 m long and fight at tens to hundreds of kilometres. In the default **auto** scale a ship near the camera is drawn at exactly its real size, and so is everything that touches it: rounds arrive at the hull and stop there, a miss passes beside it, and a reactor blast is the engine's 10 to 20 km against a 100 m hull. A hull too far away to see is enlarged only as far as needed to stay a small readable silhouette. **S** cycles to **true** (always real size) and **cinematic** (every hull about 60 times oversize). Pictures captioned *cinematic scale* use that last mode.
 
 **Trajectory tracks** (**T**) show where each ship will be at the next checkpoint. Recordings made with `--trace` store a prediction for every frame: a movement-only shadow of the simulation flies each ship's own guidance forward to the checkpoint without touching the battle's dice. Evasion keeps nudging the ship, so the prediction is recomputed every second and the checkpoint marker wanders. The focused ship shows this directly: a dotted trail of where earlier frames predicted the checkpoint, rings for the 1σ/2σ spread, and a label such as "T+8s ±35 m". The trail and rings are drawn at the same scale as the hull they belong to (real size up close, enlarged with it at distance), so metre-scale jinks stay in proportion. The spread is calibrated per evasion mode, and reactive modes (run, present, brace) get a low-confidence style. In replays, "predicted + actual" also draws the path the ship really flew; a live checkpoint still waiting for orders shows a provisional marker. Older recordings fall back to a constant-acceleration projection.
 
-![Two battleships under thrust with fans of point-defense laser beams converging on an incoming torpedo's burn trail, while a penetrator strikes one hull](docs/images/readme/torpedo-salvo.png)
+## What a battle looks like
 
-*Point-defense lasers dwell on an inbound torpedo while another round strikes the hull (cinematic scale: the two battleships are about 20 km apart).*
+Everything on screen is reconstructed from the recording, destruction included, so you can scrub backward through any of it.
 
-![A torpedo cruiser one second into a four-cell salvo: four units drifting off their open launch cells](docs/images/readme/launch-cells.png)
+### Ships and drives
 
-*A torpedo is ejected from its own launch cell and drifts clear of the hull.*
+![Nine hull classes in two facing columns, blue-grey alpha ships on the left and rust-orange beta ships on the right, from siege dreadnought down to corvette](docs/images/readme/hull-lineup.webp)
 
-![The four units tens of metres out, white puffs from their manoeuvring thrusters as they push clear and turn](docs/images/readme/launch-separation.png)
+*Every hull class to scale in both liveries: siege dreadnought, dreadnought, battleship, battlecruiser, torpedo cruiser, cruiser, destroyer, frigate and corvette.*
 
-*It clears the hull on its own thrusters and turns onto its target.*
+Each class has its own design with its real armament. Gun turrets and point-defense mounts have one physical size on every hull, torpedo cells empty round by round, and radiators telescope out and glow with the heat they reject.
 
-![Two units lighting their torches with a hard white flash beside the cruiser, a third already streaking away, a fourth still turning](docs/images/readme/launch-ignition.png)
+![The stern of a dreadnought at full thrust: magnetic nozzles, white-hot jets with evenly spaced bright shocks, and the ringed planet behind](docs/images/readme/drives.webp)
 
-*It lights its engine only once it is clear, typically 4 to 5 s after launch; the round from the cell facing away from the target turns about first and lights later.*
-
-![A torpedo cruiser under thrust, three torpedoes pulling away from it on parallel engine trails and a fourth just lighting its engine off the stern](docs/images/readme/launch-tracks.png)
-
-*Four tracks out of one ship: three rounds of a four-cell launch pull away on their engines, while the fourth, from the cell facing away from the target, lights two seconds later.*
-
-![A corvette with a torpedo drifting off its port rail, the rack one round short](docs/images/readme/launch-rail.png)
-
-*A corvette's rail round leaves the same way: off the rail, clear on its thrusters, then the torch.*
-
-![OCS Sovereign venting above and below the hot plating just forward of the engines](docs/images/readme/damage-hulk.png)
-
-*[Watch OCS Sovereign’s reactor fail up close](docs/images/readme/reactor-failure.mp4). The plates over the reactor turn dull red first. As the heat spreads to neighboring panels, new jets of vapor break through.*
-
-![Blue wisps racing ahead of white-hot metal and orange debris as the reactor bursts](docs/images/readme/reactor-breach.jpg)
-
-*The close view goes white for a moment at T+171 s. As the glare fades, you can follow the debris back to the drifting wreck. [Jump to the last five seconds of the countdown](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_1&t=166).*
-
-**Damage is specific.** A hit can knock out an individual gun mount, torpedo tube, point-defense turret or the drive, and the ship registry shows one pip per fitting so you can see a battleship that still has most of its hull but none of its guns. Every death is a reactor blast with a shell drawn out to its real radius; ships inside it lose armour and fittings, torpedoes inside it die or go blind, and a destroyed magazine cooks off.
-
-![The bow of a blue-grey battlecruiser seen from ahead: dark slug holes punched through the nose plating, red-rimmed glowing craters, a white-hot fresh impact throwing sparks, and cones of gas venting from two breaches](docs/images/readme/damage-bow.png)
-
-*Claude Sonnet 5's battlecruiser after more than thirty coilgun hits on the bow, moments before its magazine goes: slug holes, craters still glowing, a fresh impact, and atmosphere venting from the breaches. Its spinal gun, both batteries and both point-defense turrets are already wrecked.*
-
-![A battleship from above the bow: scorched deck plating, a smoking heavy battery turret, an electrical arc and two gas jets from glowing breaches in the nose](docs/images/readme/damage-mounts.jpg)
-
-*A battleship 27 seconds after its forward magazine burned: scorched deck, one heavy battery wrecked and smoking, the bow venting.*
-
-![A fireball swallowing the bow of a battleship, with a cone of burning debris thrown ahead of it](docs/images/readme/damage-cookoff.png)
-
-*That forward magazine cooking off.*
-
-![The replay HUD with fitting pips in the ship registry, a kill toast naming the blast radius and the ship it caught, and a DISARMED notice](docs/images/readme/fittings-hud.png)
-
-*One pip per gun, tube and point-defense turret; the kill toast says what the reactor blast caught (cinematic scale).*
-
-![A destroyer breaking apart between two escorts, with point-defense beams crossing the expanding blast](docs/images/readme/blast-shell.jpg)
-
-*The faint arcs around the destroyer expand to the blast radius in the recording. This view uses cinematic scale, which enlarges ships about 60 times while keeping the blast at its recorded size.*
-
-**The drive is a hazard.** A torch carries about 300 TW of jet power. A ship in another ship's exhaust takes heat, then armour and fitting damage, and its crew accumulates a radiation dose; the washed plating glows. An interlock throttles a drive that would wash an allied ship, and commanders see plume and crew warnings in their status.
-
-![The stern of a battleship at lower left with its torch lit; a straight beam of exhaust runs from its bells, fading with distance, to a small glowing destroyer in the distance](docs/images/readme/plume-wash.png)
-
-*A destroyer six kilometres astern of a battleship, inside its exhaust jet: at real size the torch's flame is under a kilometre long and continues as the spear that does the damage, one beam fading from the bells to the destroyer. The washed destroyer glows.*
-
-![A dreadnought in three-quarter view with slab armour plating, wedge bow and parallel drive jets, point-defense lasers firing](docs/images/readme/dreadnought.png)
-
-*The dreadnought: slab armour on a cruciform core, lathed engine bells, every jet along the thrust axis.*
-
-![A torpedo salvo striking a battleship, with point-defense lasers and impact fountains](docs/images/readme/torpedo-strike.png)
-
-*A synchronised torpedo salvo lands on a battleship (cinematic scale).*
-
-**3D ship internals, breach spalling, sectioned armor & physical impact momentum.** Every hull class is packed with **100% space-filling volumetric 3D compartments**: the **Command Bridge** sits at geometric center and the **Main Reactor** sits immediately forward of the drive assembly, each enclosed by **6-sided armored citadel bulkheads** (`Port`, `Starboard`, `Dorsal`, `Ventral`, `Forward`, `Aft`), surrounded by batteries, spinal mounts, point-defense turrets, torpedo magazines, propellant tanks, capacitors, heat sinks, sensors, and crew spaces. Side armor is subdivided into independent radial faces (`port`, `starboard`, `dorsal`, `ventral`) × 2 axial bands (`fwd`, `aft` = 8 side panels) on small hulls and × 3 axial bands (`fwd`, `mid`, `aft` = 12 side panels) on capital hulls, conserving total armor mass while rewarding flank management and roll. Kinetic slugs and torpedoes intersect the true 3D hull cylinder, impart real linear Δv and 3D angular stagger damped by RCS, clip conformal craters flush onto tapered bows, project **45° breach spalling cones** (secondary shrapnel plus back-face shock spalling, with `0.85×` open-breach coupling), and open escaping-gas breach vents (`atmosphere`, `coolant`, `propellant`, `fire`) that apply decaying rocket reaction thrust and torque.
-
-Select any ship in the viewer to inspect its live **interactive 3D Armor & Internals Cutaway** (`X-RAY`, `ARMOR`, and `INT` modes, click-drag 360° orbit, hover readouts for every armor plate and volumetric compartment box, scrub-exact 3D penetration & spall fragment showers, thermal compartment hit flashes, and a frame-synced reactor detonation shockwave):
-
-![The ship telemetry HUD showing a dying battleship beside its interactive 3D X-RAY cutaway: breached bow and ventral-mid armor plates, centered Command Bridge and aft Main Reactor citadels with 6-side bulkheads, and 3D penetration rays](docs/images/readme/cutaway-3d-armor.png)
-
-*Interactive 3D `X-RAY` cutaway on the battleship `OCS Sovereign`: breached nose and `ventral_mid` armor plates show in red dashed outlines while the centered Command Bridge citadel, aft Main Reactor citadel, 6-side bulkheads, and incoming 3D penetration rays update live with playback.*
-
-![The ship telemetry HUD showing a corvette in 3D ARMOR mode with breached starboard-forward and dorsal-aft lateral panels and real escaping-gas breach vents on the hull](docs/images/readme/cutaway-3d-internals.png)
-
-*3D `ARMOR` view on the corvette `OCS Dart`: independent `starboard_fwd` and `dorsal_aft` belt panels are breached while the other six side panels remain intact, matching the twin escaping-gas vents on the hull.*
-
-![Two dark craters on the sloped bow of OCS Sovereign, above the open bore of its spinal gun](docs/images/readme/impact-physics-hull.png)
-
-*Each crater follows the angle of the plate it hit. Two streams of gas escape from breaches farther aft.*
-
-**Short battle clips.** The automatic director (**A**) films a replay from a shot list built out of the recording, and `scripts/viewer_clip.py` renders any time range to MP4 or GIF:
-
-![Three-second slow-motion clip of a battlecruiser firing its spinal coilgun: pre-fire electric cyan coil charge, quad lateral magnetic-vent blowback, a hypervelocity slug streaking away, and a billowing blue-violet plasma exhaust cloud dissipating in vacuum](docs/images/readme/clip-coilgun-plasma.gif)
-
-*Spinal coilgun discharge (0.48× slow-motion): pre-fire magnetic coil charge, quad lateral muzzle-brake vent plumes, hypervelocity slug launch, and billowing blue-violet ionized plasma exhaust ([MP4](docs/images/readme/clip-coilgun-plasma.mp4)).*
-
-![Four-second slow-motion clip of hypervelocity magnetic coilgun rounds streaking past a battleship under full fusion thrust before a 4.3 GJ spinal slug strikes the sunlit hull](docs/images/readme/clip-coilgun-barrage.gif)
-
-*Tactical slow-motion (0.40×): three hypervelocity magnetic slugs streak past `OCS Bastion` under active burn before a heavy battery hit and a 4.3 GJ spinal round slam into its sunlit `port_aft` flank ([MP4](docs/images/readme/clip-coilgun-barrage.mp4)).*
-
-![A pale fan of vapor disperses beneath a battleship while a narrow blue jet continues to stream from the hull](docs/images/readme/clip-impact-breach.gif)
-
-*Air and fuel escape through two breaches under OCS Sovereign. The air disperses first. The blue fuel spray continues as the stern begins to heat up ([MP4](docs/images/readme/clip-impact-breach.mp4)).*
+*Fusion torches at full burn. Magnetic nozzles hold the plasma, and standing shocks line up in the exhaust. A damaged drive burns a dirty orange instead.*
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/readme/reactor-breach.jpg">
-  <img src="docs/images/readme/clip-director-kill.gif" alt="The automatic camera follows a destroyer as its reactor explodes, then a battleship detonates alongside it">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/readme/rcs-jets.webp">
+  <img src="docs/images/readme/clip-rcs.webp" width="100%" alt="A corvette swings its nose toward the camera on thin blue plasma jets while its point-defense laser tracks a target">
 </picture>
 
-*Automatic camera director tracking a fleet engagement through consecutive reactor detonations ([MP4](docs/images/readme/clip-director-kill.mp4)).*
+*A corvette turns on its thrusters. Each pod fires only the nozzles the maneuver needs: side jets roll the ship, outward jets swing it, and nozzles facing an obstruction stay dark ([MP4](docs/images/readme/clip-rcs.mp4)).*
+
+**The drive is a hazard.** A torch carries about 300 TW of jet power. A ship in another ship's exhaust takes heat, then armour and fitting damage, and its crew accumulates a radiation dose. An interlock throttles a drive that would wash an allied ship, and commanders see plume and crew warnings in their status.
+
+![The stern of a battleship at lower left with its torch lit; one straight blue beam runs from its bells to a small destroyer in the distance](docs/images/readme/plume-wash.webp)
+
+*A destroyer six kilometres astern of a battleship, inside its exhaust jet.*
+
+### Magnetic guns
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/readme/siege-coiler.webp">
+  <img src="docs/images/readme/clip-guns.webp" width="100%" alt="Slow motion of three coilguns: blue charge climbs the coils, the round leaves with a white flash and rings of plasma, and the barrel cools from orange">
+</picture>
+
+*A spinal coiler, two heavy batteries and a siege coiler in slow motion. The coils charge from breech to muzzle, arcs crawl along the barrel, and the bore glows after the shot ([MP4](docs/images/readme/clip-guns.mp4)).*
+
+To see it in the viewer, follow TIS Broadside in the [coilgun duel](https://paulmch.github.io/ai-commanders/?demo=duel&ship=alpha&t=39&director=0) and slow playback as you approach T+41 s.
+
+### Torpedoes
+
+| Ejection | Separation | Ignition |
+| --- | --- | --- |
+| ![A hatch stands open on a torpedo cruiser's flank as cold gas pushes the torpedo out](docs/images/readme/launch-cells.webp) | ![A torpedo in free flight, turning on eight thin blue plasma jets](docs/images/readme/launch-separation.webp) | ![The torpedo's torch lights with a white flash and two expanding rings](docs/images/readme/launch-ignition.webp) |
+| Cold gas pushes the round out of its own cell. | It clears the hull on its thrusters and turns onto its target. | It lights its torch once it is clear, typically 4 to 5 s after launch. |
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/readme/launch-ignition.webp">
+  <img src="docs/images/readme/clip-launch.webp" width="100%" alt="A torpedo is pushed out of its cell in a puff of cold gas, turns on blue plasma jets and lights its torch">
+</picture>
+
+*The whole launch in one shot ([MP4](docs/images/readme/clip-launch.mp4)).*
+
+[Open the launch in the viewer](https://paulmch.github.io/ai-commanders/?demo=launch&ship=alpha&t=28&director=0). The round from a cell facing away from the target turns about first and lights later.
+
+[![A torpedo in its terminal burn: a white-hot nozzle and a long blue-violet plume](docs/images/readme/terminal-burn.webp)](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal)
+
+*[The terminal burn](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal): a round spends its last propellant on the way in. The replay opens paused just after T+57 s. Choose ¼× speed, press **Space**, and use **H** for a clean shot.*
+
+The bell reddens during a burn and cools between pulses, and a point-defense laser heats a small patch on the nose. Look at [the heated metal](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=body&hud=0), [down the plume](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=rear&hud=0) or [at a thruster port](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=rcs&hud=0). These colours illustrate recorded activity and do not represent measured temperatures. Recordings without throttle data show **EST. TERMINAL** when the viewer infers the burn from the flight.
+
+![Two battleships under thrust, their point-defense lasers converging on torpedoes that burn toward them past a ringed planet, while a strike throws sparks off one hull](docs/images/readme/torpedo-salvo.webp)
+
+*Point-defense lasers dwell on inbound torpedoes while another round strikes the hull (cinematic scale: the two battleships are about 20 km apart).*
+
+### Damage
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/readme/damage-cookoff.webp">
+  <img src="docs/images/readme/clip-strike.webp" width="100%" alt="Slow motion: two torpedoes strike a battleship's bow, sparks and white gas burst out, then the magazine behind the plate burns in a rolling fireball">
+</picture>
+
+*Two torpedoes hit OCS Sovereign at T+87 s and the magazine behind the plate burns ([MP4](docs/images/readme/clip-strike.mp4)). [Open this moment in the viewer](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_1&t=85).*
+
+**Damage is specific.** A hit can knock out one gun mount, torpedo tube or point-defense turret, or the drive. The ship registry shows one pip per fitting, so you can spot a battleship that still has most of its hull but none of its guns.
+
+| | |
+| --- | --- |
+| ![The bow of OCS Sovereign with plates peeled outward around two craters, sparks at the breach and a fire on the deck behind](docs/images/readme/impact-physics-hull.webp) | ![A blue-grey battlecruiser with its nose shredded and burning](docs/images/readme/damage-bow.webp) |
+| *Craters follow the angle of the plate they hit. The torn metal bends outward.* | *Claude Sonnet 5's battlecruiser after more than thirty hits on the bow, moments before its magazine goes.* |
+| ![A battleship with a gaping hole in its bow, a jet of burning gas and an orange, damaged drive](docs/images/readme/damage-mounts.webp) | ![A fireball swallowing the bow of a battleship in front of a ringed planet](docs/images/readme/damage-cookoff.webp) |
+| *A battleship 27 seconds after its forward magazine burned. The orange exhaust means its drive is damaged too.* | *That magazine cooking off.* |
+
+Breaches vent until the section behind them is empty. Follow OCS Falchion in the mixed fleet battle: the [first bow hit at T+88 s](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_2&t=86) sends out a fan of vapor and ice, and the [next hit at T+155 s](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_2&t=153) on the same section releases very little. The viewer estimates the remaining air. The recorded motion and outcome stay unchanged.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/readme/damage-hulk.webp">
+  <img src="docs/images/readme/clip-reactor.webp" width="100%" alt="The plates over a battleship's reactor glow from red to white while gas jets break through, then the reactor explodes in a flash, a shock wave and a rolling fireball">
+</picture>
+
+*OCS Sovereign's last seconds. The casing over the reactor heats plate by plate, gas breaks through the seams, and the reactor goes at T+171 s ([MP4](docs/images/readme/clip-reactor.mp4)). [Jump to the countdown](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_1&t=166).*
+
+**Every death is a reactor blast**, with a shell drawn out to its real radius. Ships inside it lose armour and fittings, torpedoes inside it die or go blind, and a destroyed magazine cooks off.
+
+![A destroyer exploding between two escorts: a fireball inside a faint blue shell, with point-defense beams crossing the frame](docs/images/readme/blast-shell.webp)
+
+*The blue shell around the destroyer expands to the blast radius in the recording (cinematic scale).*
+
+![The replay HUD with fitting pips in the ship registry, a notice that OCS Falchion-1 was caught in the blast, and its telemetry card with guns, point defense and drive](docs/images/readme/fittings-hud.webp)
+
+*One pip per gun, tube and point-defense turret. The notices at the top say what the reactor blast caught (cinematic scale).*
+
+### Inspect a hit
+
+[Open TIS Harpoon at T+148.35s](https://paulmch.github.io/ai-commanders/?demo=burn&ship=alpha&t=148.35&inspect=1). In any replay, select a ship and press **M** or click **HULL**. The inspector pauses the battle. Click a compartment to see it through the outer decks, drag to orbit, or switch between X-ray, armor and internals. Each step lands on an impact time. The footer shows the most recent strike and, when recorded, the changes in velocity and angular velocity from that strike.
+
+![The hull inspector on TIS Harpoon after a bow breach: a 3D X-ray with penetration paths in the bow, the command bridge selected, and a list of lost and damaged compartments](docs/images/readme/hull-inspection.webp)
+
+*TIS Harpoon after a bow breach. Five compartments are lost and two are damaged. The bridge still works.*
+
+<details>
+<summary>How the hull model works: compartments, armor panels, spalling, momentum</summary>
+
+- **Compartments fill the whole hull.** The command bridge sits at the centre and the main reactor just forward of the drive, each inside its own six-sided armored box. Around them are batteries, mounts, magazines, propellant tanks, capacitors, heat sinks, sensors and crew spaces.
+- **Side armor is split into panels.** There are four faces (`port`, `starboard`, `dorsal`, `ventral`) with two bands each on small hulls (8 panels) and three on capital hulls (12 panels). Total armor mass stays the same, so rolling a fresh face toward the enemy pays off.
+- **A penetration throws a 45° cone of fragments** into the compartments behind it. Where the armor is already gone, about 85% of a round's energy goes straight inside.
+- **Every hit moves the ship.** Slugs and torpedoes change its velocity and spin, which the thrusters then have to cancel. Breaches vent `atmosphere`, `coolant`, `propellant` or `fire`, and the escaping gas pushes back.
+
+The same cutaway sits in the telemetry card of the selected ship, with `X-RAY`, `ARMOR` and `INT` modes.
+
+</details>
 
 ## Pre-battle orbital approach
 
@@ -249,11 +249,11 @@ By default, battles spawn directly at `500 km` tactical range. Passing **`--appr
 - **30-second physical radiator staging & `partial` mode.** Radiators telescope linearly over **30 seconds** in both the approach phase and 3D combat, and support **`extended` (100%)**, **`partial` (50% area, 50% hit cross-section, 50% cooling)**, **`retracted` (0%)**, and **`auto`**. Pushing heat past 90% holds gun fire; hitting 100% forces an emergency auto-extend.
 - **Unified tactical handoff & Orbital Relay scoring.** Swept inter-tick contact detection hands all ships into one 3D tactical battle at their exact positions, velocities, delta-v spent, heat levels, and radiator states once either ≥50% of both fleets' draft points enter the speed-scaled handoff radius (`550–950 km`), any opposing pair closes inside `350 km` hard contact, or Turn 3 ends. A fixed absolute mission clock gives the final `180 s` as a live **Orbital Relay capture window** (operational draft-point-seconds inside the `250 km` zone), rewarding timing and speed control—and preventing infinite kiting or overshooting at 14 km/s.
 
-![The pre-battle Tactical Orbital Approach View at T+0 handoff: Alpha and Beta main and flank trajectories from 6,850 km with glowing torch-burn segments, dashed coast arcs, Orbital Relay Alpha-7 (250 km) capture ring, timeline scrubber, and turn-by-turn admiral orders and rationales](docs/images/readme/orbital-approach-view.png)
+![The pre-battle orbital approach at handoff: the main and flank tracks of both fleets on either side of the relay's capture ring, with each admiral's orders and reasoning beside the plot](docs/images/readme/orbital-approach-view.webp)
 
 *Tactical Orbital Approach View (**`O`** or **`APPROACH O`**, also `?approach=1`): scrub or animate the 3-turn orbital intercept from 6,850 km to T+0 handoff, inspect torch-burn vs coast arcs, radiator transitions (`RAD EXT → HALF → RET`), and each admiral's turn-by-turn reasoning before jumping straight into the 3D battle.*
 
-![Orbital Relay Alpha-7 with its illuminated rotating ring and solar arrays](docs/images/readme/relay-station.png)
+![Orbital Relay Alpha-7 with its rotating ring and solar arrays in front of a ringed planet](docs/images/readme/relay-station.webp)
 
 Click the live relay badge once to frame the moving capture zone and again to inspect the station. The clock counts down to the scoring window. The score uses only the portion of each completed tick within that window. The defender retains the relay on a tie. Admirals and captains see the same mission clock and rule, plus a ship-specific estimate of closest approach during scoring if that ship coasts from now.
 
@@ -325,11 +325,11 @@ Without `--reasoning` each Anthropic model runs at its battle default from `BATT
 
 Open `http://localhost:5173/?live=1&decisions=1` before the draft finishes. The live viewer connects to your local battle server. It shows each sealed draft as it commits, with the admiral's reasoning and formation, then switches to the battle automatically.
 
-![The live draft splash: both fleets committed, Claude Sonnet 5's eight corvettes beside DeepSeek's battleship line, with formation plots and each admiral's reasoning](docs/images/readme/draft-splash.png)
+![The live draft splash: both fleets committed, Claude Sonnet 5's eight corvettes beside DeepSeek's battleship line, with their formations in 3D](docs/images/readme/draft-splash.webp)
 
 The battle plays at your chosen speed a few seconds behind the newest frame. At each checkpoint a deliberation card shows which admiral and captain calls are still pending, how long they have taken, and the spend so far. If the server stops mid-battle, the viewer offers the saved replay instead of waiting forever, and a new battle on the same port resets the view.
 
-![Live mode during a checkpoint: the COMMAND DELIBERATION card with both sides' progress and spend, torpedoes in flight, and the decision panel showing the admiral's directive and plan](docs/images/readme/live-deliberation.png)
+![Live mode during a checkpoint: the COMMAND DELIBERATION card with both sides' progress and spend, torpedoes in flight, and the decision panel showing the admiral's directive and plan](docs/images/readme/live-deliberation.webp)
 
 | Setting | Behavior |
 | --- | --- |
@@ -379,7 +379,7 @@ The **Decisions** panel connects those steps:
 2. **Execution:** what the engine accepted, queued, rejected, or actually executed, with feedback on helm and weapon behavior.
 3. **Consequence:** launches, misses, interceptions, impacts, module losses, and unresolved ordnance linked back to their originating decisions.
 
-![The Intent to Consequence panel next to a crippled destroyer trailing fire, linking a corvette's orders to its torpedo launches and impacts](docs/images/readme/intent-consequence.png)
+![The Intent to Consequence panel next to a crippled destroyer trailing fire, linking a corvette's orders to its torpedo launches and impacts](docs/images/readme/intent-consequence.webp)
 
 *In the Qwen–GPT-OSS replay, a corvette's orders at 02:00 lead to impacts at 02:55 and 03:04. Click the evidence to follow the chain.*
 
@@ -397,7 +397,7 @@ Each commander gets a compact, checked picture of the battle every checkpoint, b
 - **Maneuvers that mean what they say.** Plain INTERCEPT never brakes, so captains and admirals can give it a stand-off range, hold a range to a target, fly to a point or alongside a ship, and add evasion on top of any maneuver.
 - **Honest odds.** Gun hit chances are calibrated against thousands of recorded rounds, so the fire-control gate and the numbers commanders read match what the engine delivers.
 
-![The command net next to a DeepSeek battlecruiser: both admirals' directives, then the captain's DEVIATE report explaining that the ordered burn would merge below the 40 km floor and what it is doing instead](docs/images/readme/command-net.png)
+![The command net next to a DeepSeek battlecruiser: both admirals' directives, then the captain's DEVIATE report explaining that the ordered burn would merge below the 40 km floor and what it is doing instead](docs/images/readme/command-net.webp)
 
 *Captains push back with numbers. DeepSeek's Lancer-2 captain reports that the ordered 40% burn would merge below the fleet's 40 km floor, and says what it is flying instead.*
 
@@ -554,7 +554,7 @@ uv run python scripts/check_mobile_viewer.py --out /tmp/phone
 
 Add `--offline` to check the single file with network requests blocked, or `--webgl1` to test without WebGL 2, HDR or depth textures. For a second rendering engine, install Playwright's WebKit and add `--browser webkit`. Chromium also checks two-finger gestures, graphics recovery and whether the browser can release a battle after closing it.
 
-To regenerate the archive stills and the ship portrait atlas from the viewer itself, run `uv run python scripts/render_viewer_assets.py`.
+To regenerate the archive stills and the ship portrait atlas from the viewer itself, run `uv run python scripts/render_viewer_assets.py`. `uv run python scripts/render_readme_media.py --out docs/images/readme` re-shoots every picture and clip on this page.
 
 For a custom screenshot, the capture script accepts a recording URL or a file name under `visualizer/public/recordings/`.
 

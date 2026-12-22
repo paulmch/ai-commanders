@@ -53,6 +53,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -87,12 +88,20 @@ GPU_ARGS = [
 ]
 
 
+_XVFB_LOCK = threading.Lock()
+
+
 def start_xvfb() -> tuple[subprocess.Popen, str]:
     """A private X display on a free number.
 
     (`-displayfd` would pick one, but it insists on the /tmp/.X11-unix
     socket, which WSLg owns; a named display falls back to the abstract one.)
     """
+    with _XVFB_LOCK:   # two threads must not settle on the same number
+        return _start_xvfb()
+
+
+def _start_xvfb() -> tuple[subprocess.Popen, str]:
     for number in range(90, 130):
         if Path(f"/tmp/.X{number}-lock").exists():
             continue
@@ -242,7 +251,9 @@ class ViewerSession:
     """
 
     def __init__(self, pw, page_url: str, width: int, height: int, scale: float = 1.0,
-                 init_timeout_s: float = 120.0, gpu: bool = False):
+                 init_timeout_s: float = 120.0, gpu: bool = False, wait: bool = True, **context):
+        """`context`: more Playwright page options (is_mobile, has_touch, ...). `wait=False`
+        returns as soon as the page is open (live mode has no battle to pause yet)."""
         self.xvfb = None
         if gpu:
             self.xvfb, display = start_xvfb()
@@ -255,12 +266,14 @@ class ViewerSession:
         else:
             self.browser = pw.chromium.launch(headless=True, args=CHROME_ARGS)
         self.page = self.browser.new_page(viewport={"width": width, "height": height},
-                                          device_scale_factor=scale)
+                                          device_scale_factor=scale, **context)
         self.errors: list[str] = []
         self.page.on("console", lambda m: self.errors.append(m.text)
                      if m.type in ("error", "warning") else None)
         self.page.on("pageerror", lambda e: self.errors.append(str(e)))
         self.page.goto(page_url, wait_until="domcontentloaded")
+        if not wait:
+            return
         try:
             self.page.wait_for_function("window.visualizer && window.visualizer.isInitialized",
                                         timeout=init_timeout_s * 1000)
