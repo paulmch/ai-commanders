@@ -33,6 +33,7 @@ import { Blast, ShipDestruction, blastExtentOver, disposeBlastGeometries } from 
 import { wreckDriftS } from './DamageTimeline.js';
 import { DamageFX } from './render/DamageFX.js';
 import { getGlowTexture, disposeEffectTextures } from './render/Textures.js';
+import { disposeDamageTextures } from './render/DamageLook.js';
 import { RcsSystem } from './render/Rcs.js';
 import { Projectiles } from './render/Projectiles.js';
 import { HeatFX } from './render/Heat.js';
@@ -270,6 +271,7 @@ export class SceneManager {
     // or changed detail. Keep the CPU data for the next upload.
     disposeEffectTextures();
     disposeBlastGeometries();
+    disposeDamageTextures();
   }
 
   // Detach Three's GPU disposal listeners while the old context is still

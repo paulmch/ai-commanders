@@ -154,6 +154,8 @@ export function shardTexture() {
 // Plate field: seams and a value per plate, for hull / trim / livery at once
 // ---------------------------------------------------------------------------
 const FIELD = 256;
+/** A surface that leans more than this belongs to a joint (HullPlates bevels: 0.15 up). */
+const JOINT = 0.1;
 
 /**
  * Label the plates of one tile. `slope(x, y)` is how far the drawn normal
@@ -163,7 +165,7 @@ const FIELD = 256;
 export function labelPlates(slope, n, seed = 7) {
   const out = new Float32Array(n * n);
   const seen = new Uint8Array(n * n);
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (slope(x, y) > 0.2) seen[y * n + x] = 2;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (slope(x, y) > JOINT) seen[y * n + x] = 2;
   const rnd = mulberry32(seed);
   const stack = [];
   for (let i = 0; i < n * n; i++) {
@@ -183,19 +185,22 @@ export function labelPlates(slope, n, seed = 7) {
   return out;
 }
 
-/** Normal-map pixels of a drawn material at n x n, bottom row first (as the UVs read it), or null. */
-function normalPixels(tex, n) {
-  const img = tex?.image;
-  if (!img || typeof document === 'undefined' || !img.width) return null;
-  try {
-    const c = document.createElement('canvas');
-    c.width = c.height = n;
-    const ctx = c.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(img, 0, 0, n, n);
-    return ctx.getImageData(0, 0, n, n).data;
-  } catch {
-    return null;
+/**
+ * Lean of a painted normal map (0 flat .. 1) at n x n, row 0 = v 0, or null
+ * when its pixels cannot be read. Each texel keeps the strongest lean of the
+ * block it covers: a joint two pixels wide must not average away, or the
+ * plates on both sides of it become one.
+ */
+export function plateLean(tex, n) {
+  const { data, width: w, height: h } = tex?.image || {};
+  if (!data || !(w >= n) || !(h >= n) || data.length < w * h * 4) return null;
+  const kx = w / n, ky = h / n, out = new Float32Array(n * n);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = (y * w + x) * 4, k = ((y / ky) | 0) * n + ((x / kx) | 0);
+    const lean = Math.hypot(data[o] - 128, data[o + 1] - 128) / 127;
+    if (lean > out[k]) out[k] = lean;
   }
+  return out;
 }
 
 const _fields = new Map();
@@ -204,24 +209,19 @@ let _flat = null;
 /**
  * Plate field of a ship's materials: R armour, G mechanical trim, B livery.
  * One small texture per faction, read back once from the maps the hull kit
- * draws with, so a change of the plating layout is followed by itself.
- * Without a canvas (tests) everything is one neutral plate.
+ * draws with (HullPlates), so a change of the plating layout is followed by
+ * itself. Without readable maps everything is one neutral plate.
  */
 export function plateField(materials) {
   const maps = ['hull', 'trim', 'paint'].map(k => materials?.[k]?.normalMap);
   const key = maps[0];
   if (key && _fields.has(key)) return _fields.get(key);
-  const px = maps.map(t => normalPixels(t, FIELD));
+  const px = maps.map(t => plateLean(t, FIELD));
   if (!px[0]) return _flat ||= dataTexture(new Uint8Array([168, 168, 168, 255]), 1);
   const n = FIELD, data = new Uint8Array(n * n * 4).fill(255);
   px.forEach((p, ch) => {
     if (!p) p = px[0];
-    const flip = maps[ch]?.flipY !== false;
-    const at = (x, y) => ((flip ? n - 1 - y : y) * n + x) * 4;
-    const f = labelPlates((x, y) => {
-      const o = at(x, y);
-      return Math.hypot(p[o] - 128, p[o + 1] - 128) / 127;
-    }, n, 40 + ch);
+    const f = labelPlates((x, y) => p[y * n + x], n, 40 + ch);
     for (let i = 0; i < n * n; i++) data[i * 4 + ch] = Math.round(f[i] * 255);
   });
   const t = dataTexture(data, n);

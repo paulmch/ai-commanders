@@ -2129,7 +2129,10 @@ export class DamageFX {
   /** Edge-glow overlay material for a hull section (program shared). */
   createEdgeMaterial() {
     const m = this.edgeMat.clone();
+    // The clone brings its own copies of the textures. Point it back at the
+    // shared ones: nobody would release the copies.
     m.uniforms.uNoise.value = getNoiseTexture();
+    m.uniforms.uShard.value = shardTexture();
     return m;
   }
 }

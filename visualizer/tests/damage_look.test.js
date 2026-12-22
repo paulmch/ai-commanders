@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { breachBurn, reactorPulseAt } from '../src/DamageTimeline.js';
-import { labelPlates, plateField, shardPixels } from '../src/render/DamageLook.js';
+import { labelPlates, plateField, plateLean, shardPixels, shardTexture } from '../src/render/DamageLook.js';
 import {
   WOUND, alongAngle, craterTier, decalFrame, packWounds, petalCount, tornPetals, woundGeometry, woundLook, woundVertices
 } from '../src/render/Craters.js';
-import { projectCraterTriangles } from '../src/render/DamageFX.js';
+import { DamageFX, projectCraterTriangles } from '../src/render/DamageFX.js';
+import { getHullTextures } from '../src/render/HullPlates.js';
 import { SCARS, newScars, scarsAt } from '../src/render/HullWear.js';
 import { ARCS, ARC_POINTS, FIRE_CAP, arcGeometry, fireGeometry, sparkGeometry, strikeArcs } from '../src/render/HullFire.js';
 
@@ -206,4 +207,37 @@ test('soot sources: worst wounds first, grown with time, no pop when one drops o
   }
   // garbage never reaches the shader
   assert.equal(byMark(scarsAt([{ t: 0, severity: NaN }], 5, 4, () => ({ x: 0, y: 0, z: 0 }), newScars())).size, 0);
+});
+
+test('the wear skin reads the plates of the drawn hull textures', () => {
+  for (const side of ['alpha', 'beta']) {
+    const sets = Object.fromEntries(['hull', 'trim', 'paint'].map(k => [k, getHullTextures(side, k)]));
+    assert.ok(plateLean(sets.hull.normalMap, 256), 'the maps are readable without a canvas');
+    const field = plateField(sets);
+    assert.equal(field.image.width, 256, `${side}: not the neutral fallback`);
+    assert.equal(plateField(sets), field, 'one per faction');
+    for (const ch of [0, 1, 2]) {
+      const seen = new Map();
+      for (let i = ch; i < field.image.data.length; i += 4) seen.set(field.image.data[i], (seen.get(field.image.data[i]) || 0) + 1);
+      const joints = (seen.get(0) || 0) / (256 * 256);
+      assert.ok(joints > 0.02 && joints < 0.45, `${side} ${ch}: joints cover ${joints}`);
+      seen.delete(0);
+      const largest = Math.max(...seen.values()) / (256 * 256);
+      assert.ok(largest < 0.4, `${side} ${ch}: plates run together (${largest})`);
+    }
+  }
+});
+
+test('torn-edge materials share the damage textures instead of carrying copies', () => {
+  const fx = { edgeMat: new THREE.ShaderMaterial({ uniforms: { uNoise: { value: null }, uShard: { value: shardTexture() } } }) };
+  const had = globalThis.document;            // the shared noise is painted on a canvas
+  const ctx = { createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData() {} };
+  globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
+  try {
+    const a = DamageFX.prototype.createEdgeMaterial.call(fx), b = DamageFX.prototype.createEdgeMaterial.call(fx);
+    assert.equal(a.uniforms.uShard.value, shardTexture());
+    assert.equal(a.uniforms.uNoise.value, b.uniforms.uNoise.value);
+  } finally {
+    if (had === undefined) delete globalThis.document; else globalThis.document = had;
+  }
 });
