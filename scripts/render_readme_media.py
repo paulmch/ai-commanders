@@ -77,7 +77,7 @@ SHOTS = {
     # --- weapons
     "torpedo-salvo": shot("p4c_vfix_showcase_s7.json", 203.3, dict(
         camera=[-100.27, -14.827, 34.354], target=[-112.369, -24.971, 1.112]), query=CINE),
-    "siege-coiler": shot(RELAY_QWEN, 420.03, js="readmePlanet('beta_1', 3.3, 6.5, 3, 24, -0.12)"),
+    "siege-coiler": shot(RELAY_QWEN, 420.15, js="readmePlanet('beta_1', 3.3, 6.5, 3, 24, -0.12)"),
     "launch-cells": shot(LAUNCH, 30.35, dict(focus="alpha", off=[0.22, 0.3, 0.12], aim=[0.02, 0.22, 0.23], fov=40)),
     "launch-separation": shot(LAUNCH, 33.05, dict(torpedo="torp_alpha_0001", off=[1.7, 0.6, 0.9])),
     "launch-ignition": shot(LAUNCH, 35.12, dict(torpedo="torp_alpha_0001", off=[2.2, 0.8, -1.4], ahead=-0.4)),
