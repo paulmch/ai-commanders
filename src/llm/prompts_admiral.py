@@ -10,20 +10,24 @@ try:
     from .. import thermal as _thermal
     from .. import combat as _combat
     from .. import drive_plume as _plume
-    from ..pointdefense import PDLaser, PD_ABSORPTIVITY, TORPEDO_ELECTRONICS_THRESHOLD_J, full_coupling_range_m
+    from ..pointdefense import PDLaser
     from ..torpedo import MIN_CLOSING_SPEED_KPS
     from ..power import KINETIC_WEAPON_EFFICIENCY
-    from .torpedo_doctrine import LAUNCH_FACT, LINK_FACT, PROFILE_FACT
+    from .torpedo_doctrine import (
+        LAUNCH_FACT, LINK_FACT, PROFILE_FACT, closing_table_text, escort_fact,
+        fleet_defence_fact, late_blind_fact, ring_fact, salvo_fact, sizing, wall_break_fact)
 except ImportError:
     from llm.prompts_shared import *  # noqa: F401,F403
     from llm.prompts_captain import *  # noqa: F401,F403
     import thermal as _thermal
     import combat as _combat
     import drive_plume as _plume
-    from pointdefense import PDLaser, PD_ABSORPTIVITY, TORPEDO_ELECTRONICS_THRESHOLD_J, full_coupling_range_m
+    from pointdefense import PDLaser
     from torpedo import MIN_CLOSING_SPEED_KPS
     from power import KINETIC_WEAPON_EFFICIENCY
-    from llm.torpedo_doctrine import LAUNCH_FACT, LINK_FACT, PROFILE_FACT
+    from llm.torpedo_doctrine import (
+        LAUNCH_FACT, LINK_FACT, PROFILE_FACT, closing_table_text, escort_fact,
+        fleet_defence_fact, late_blind_fact, ring_fact, salvo_fact, sizing, wall_break_fact)
 
 # =============================================================================
 # ADMIRAL PROMPTS
@@ -77,7 +81,7 @@ exchanges) before finalizing.
 - Ranges and closures are measured from YOUR FLEET CENTRE unless a line says
   otherwise; + closing, - opening. Every ship is NAME [ID]; either works in tools.
 - ORDNANCE "INBOUND ON YOU" lists only rounds that can hit your hulls: enemy rounds
-  homing on them, and any dead (seeker-blinded or dry) torpedo whose straight line
+  homing on them, and any dead (blinded or dry) torpedo whose straight line
   passes within {wreck_miss_km:.1f} km of one of your hulls in the next
   {wreck_horizon_s:.0f} s (the engine's own collision test). Every other dead round
   is spent - it is not a reason to EVADE.
@@ -182,57 +186,41 @@ ADMIRAL_PD_DOCTRINE = """
 === TORPEDO WARFARE & POINT DEFENSE (measured on this engine - trust these) ===
 
 HOW POINT DEFENSE ACTUALLY WORKS:
-- All PD is automatic. Turrets triage savable torpedoes first (own ship, then allies),
-  so overlapping coverage genuinely stacks: every friendly turret within its envelope
-  (~{pd_range_km:.0f} km laser range) of a torpedo's path adds dwell against it.
-- PD BLINDS torpedoes (seeker kill): the burning electronics throw the round off course by
-  a random 0-60 m/s, and it coasts on in a straight line. Blinded early it misses; blinded
-  in the last seconds it can still hit. Lasers from the SIDE (escorts abeam of the target)
-  also melt through its tank: escaping fuel throws it sideways once (typically ~80 m/s,
-  several hundred with a full tank); a round that still sees steers back, paying in fuel.
-  A ship with torpedoes INBOUND (see ORDNANCE) that does not EVADE can still be hit
-  by the rounds PD blinded late; one that EVADEs dodges dead rounds and turns its nose
-  (thickest armor) onto live ones - with the evade field on a burning order, only as far as its swing cone
-  (20° off the burn line) allows. A dead round on nobody's line needs nothing.
-- DWELL IS SET BY THE TORPEDO'S CLOSING SPEED, NOT BY FLEET-TO-FLEET CLOSURE. Guidance
+- All PD is automatic. Turrets take savable torpedoes first (own ship, then allies). Beams
+  of several ships on the same side of a round add up; an escort off to the side of its path
+  burns its thin flank and its fuel tank instead of the nose. Laser range is
+  {pd_range_km:.0f} km, but most of the effect comes in the last 100.
+- PD BLINDS torpedoes; one that still carries fuel may blow up and take rounds beside it.
+  A blinded round flies on, thrown off course or tumbling, and can still hit.
+  {pd_late_blind} EVADE moves a ship off the line of dead rounds that still have time to go
+  and turns its nose (thickest armor) onto live ones - with the evade field on a burning
+  order, only as far as its swing cone (20° off the burn line) allows. A dead round on
+  nobody's line needs nothing.
+- PD IS SIZED BY THE TORPEDO'S CLOSING SPEED, NOT BY FLEET-TO-FLEET CLOSURE. Guidance
   holds a fuelled round at >={pd_closure_floor_kps:g} km/s however slowly the fleets
-  approach, so it crosses the envelope in ~{pd_envelope_crossing_s:.0f}s and eats only
-  ~{pd_mj_per_turret:.0f} MJ per turret against a {pd_seeker_kill_mj:.0f} MJ seeker
-  kill: {pd_turrets_to_blind} turrets must bear on ONE round to blind it, 3 when the
-  launcher was closing at 20 km/s (impacts land at 13-27 km/s). A 1-turret hull never blinds
-  a torpedo alone and a capital ship alone stops single rounds, not salvos: turrets massed
-  on the corridor are what PD can do. Turrets no live round needs stay on a blinded one
-  until its course misses every ship of yours. Range and posture change how many
-  rounds arrive, how fast and on which face (TORPEDO DEFENCE, MEASURED, below).
+  approach (impacts land at 13-27 km/s). Turrets that must bear on ONE round to blind it, by
+  its closing speed: {pd_closing_table}. That is the
+  minimum, just before impact: more turrets blind it earlier, and a salvo divides them. A
+  ship alone stops single rounds, not salvos: turrets massed on the corridor are what PD can
+  do. Turrets no live round needs stay on a blinded one until its course misses every ship
+  of yours. Range and posture change how many rounds arrive, how fast and on which face
+  (TORPEDO DEFENCE, MEASURED, below).
 - PD cost is small (see HEAT: no thrust loss). Never restructure the fleet to "save" PD
   capacity.
 
 FORMATIONS FOR PD (what actually moves the numbers):
-- TURRET COUNT on the threat corridor is everything; ring radius is not - escort
-  rings at 15, 30 and 120 km measured identically. Place escorts anywhere inside
-  laser range of the axis the torpedoes come down; don't micro-manage spacing.
-- A few escorts change everything: a 6-round simultaneous salvo at an evading battleship,
-  3 runs each. Launched from rest, 18/18 hit it alone from 1200 and from 450 km, 1/18 and
-  0/18 behind 4 destroyer escorts. Launched 1200 km out while closing at 5 km/s, 14/18 hit
-  it alone and killed it in all 3 runs, 2/18 behind 4 escorts and 0/18 behind 8. A capital
+- TURRET COUNT on the threat corridor is everything; ring radius is not: {pd_rings}.
+  Don't micro-manage spacing.
+- A few escorts change everything. A 6-round salvo at an evading battleship, 1200 km out:
+  {pd_escorts}. A capital
   ship away from its escorts is what a torpedo hull looks for.
 - The wall is beaten by closing speed and by more rounds at once than its turrets can
-  blind. A battleship in the wall, torpedo cruisers launching 1200 km out, 3 runs each: behind
-  4 escorts, 12 rounds from one cruiser killed it 0 times from rest, 1 time closing at
-  5 km/s, 3 times at 10 km/s; behind 8, 24 rounds closing at 5 km/s killed it 0 times from
-  one cruiser and 3 times from three launching together.
+  blind. The same battleship and range: {pd_wall_break}.
 
 TORPEDO DEFENCE, MEASURED (seeded runs on this engine: a 4 battlecruiser + 2 destroyer +
 2 frigate gun wall against 5 corvettes + 3 frigates = 40 rounds, the wall's posture fixed
-from the first checkpoint; per battle, 3 seeds each):
-- start 500 km: nose-on PADLOCK - 2% of rounds hit (all on the nose, ~13.3 km/s, ~21 GJ
-  each), 0 of 8 hulls lost; burning straight away - 3% hit (on the flank and tail, ~12.9 km/s,
-  ~20 GJ), 1 of 8 lost; the same burn with evade full - 12% hit, 2 of 8 lost (on the
-  flank and tail: the overlay keeps the burn and turns no nose round); charging
-  (INTERCEPT) - 1% hit (~14.2 km/s, ~25 GJ), 0 of 8 lost.
-- start 1000 km: nose-on - 2% hit, 0 of 8 lost (every round blinded by fleet PD); burning away - 15%
-  hit (all on the TAIL), 4 of 8 lost (first at ~297 s); charging - 43% hit, 4 of 8 lost. The wall
-  killed 2.7 boats per battle charging, 0 nose-on, 0 burning away.
+from the first checkpoint; average of 3 battles each, share of rounds that hit and hulls lost):
+{pd_fleet_defence}
 - These boats launched from a standoff. A wall that keeps its nose and its turrets on such
   rounds blinds nearly all of them; a long run or a long charge scatters the wall, so fewer
   turrets bear on each round, and running offers the thin tail.
@@ -248,19 +236,18 @@ WHEN TO COMMIT TRIDENTS:
   from there - is worth twice the same salvo lobbed while drifting. An evading ship opening
   at 3 km/s outruns the round's delta-v: the round is lost. The THREAT TABLE's torpedo
   verdict does this math (GOOD / POOR / NO, legend above).
-- TIME-ON-TARGET: rounds arriving together split PD dwell;
-  trickled rounds are blinded one at a time. Measured vs 4 turrets, closing 12 km/s:
-  4 simultaneous -> 23/24 through (117 GJ); same 4 spaced 30s -> 0/24.
+- TIME-ON-TARGET: rounds arriving together split enemy PD; trickled rounds are blinded one at
+  a time. Measured vs 4 turrets: """ + salvo_fact() + """.
   Use torpedo_salvo on issue_order to synchronize launches ACROSS ships.
-- SIZING vs lone evading targets, all rounds together: launched 450 km out
-  (~22 GJ/round), 5 rounds kill a destroyer and 7 anything up to a dreadnought;
-  launched 1200 km out closing at 5 km/s (~42 GJ/round), 3 and 4 do; 1-2 rounds wound only.
+- SIZING vs lone evading targets, all rounds together: launched 450 km out from rest
+  (~22 GJ/round), """ + "{} rounds kill a destroyer and {}".format(*sizing("450|0")) + """ anything up to a dreadnought;
+  launched 1200 km out closing at 5 km/s (~42 GJ/round), """ + "{} and {}".format(*sizing("1200|5")) + """ do; 1-2 rounds wound only.
   Against an escort wall, add the rounds the PD around the target soaks (TORPEDO
-  ECONOMY works it out per target: turrets in cover / {pd_turrets_to_blind} per round).
+  ECONOMY works it out per target).
   Do not pile more rounds onto a hull that already has enough inbound.
 - RANGE: closing at 5 km/s, salvos connect from 200 to 2400 km, but at 200 km a round has
-  no room to build speed (~10 GJ). From rest they connect to 1600 km; at 2400 km an evading
-  2g hull outruns them.
+  no room to build speed (~10 GJ). From rest they reach ~1300 km; further out an
+  evading 2g hull starts to outrun them.
 - MAGAZINES ARE FINITE: {magazine_line}. Reload {reload_s:.0f}s -> at most
   {launches_per_tube} launches per tube per {decision_interval_s:g}s checkpoint.
 - LAUNCH PROFILES (torpedo_profile on issue_order, profile in salvo_plan): """ + PROFILE_FACT + """
@@ -693,7 +680,7 @@ spread does not fit 1:1). YOUR fleet is cyan, the enemy orange, whichever side y
 - Cross: a dead ship; white cross and "NAME DESTROYED": lost since the last checkpoint.
 - Solid outline around a fleet: 150 km from its gun ships (beyond it a dodger is rarely
   hit); dotted outline: its PD umbrella (250 km).
-- Torpedoes are dots (hollow grey: unguided - blinded seeker, dry or target lost - but still
+- Torpedoes are dots (hollow grey: unguided - blinded, dry or target lost - but still
   on a hull's line), with ONE arrow per launching group and target: "N -> TARGET Ts" = N
   guided rounds onto TARGET, first impact in T s; "+k unguided" = unguided rounds that will
   still strike it; NEW = a round launched since the last checkpoint. Unguided rounds on
@@ -834,10 +821,9 @@ For EACH ship in your fleet, you MUST call issue_order with:
         pd_range_km=pd_range_km,
         pd_heat_mw=heat["pd_heat_mw"],
         pd_closure_floor_kps=pd["closure_floor_kps"],
-        pd_envelope_crossing_s=pd["envelope_crossing_s"],
-        pd_mj_per_turret=pd["mj_per_turret_at_floor"],
-        pd_seeker_kill_mj=pd["seeker_kill_mj"],
-        pd_turrets_to_blind=pd["turrets_to_blind_at_floor"],
+        pd_closing_table=closing_table_text(pd),
+        pd_rings=ring_fact(), pd_escorts=escort_fact(), pd_wall_break=wall_break_fact(),
+        pd_fleet_defence=fleet_defence_fact(), pd_late_blind=late_blind_fact(),
     )
     own_classes = battle_classes.get("ours") or []
     reload_s = float(((fleet_data or {}).get("weapon_types") or {})
@@ -1181,7 +1167,10 @@ def _format_since(snapshot: Any) -> str:
         if not c.get("launched") and not sum(c.values()):
             return "none"
         order = (("launched", "launched"), ("impact", "hit"), ("blinded", "blinded by PD"),
-                 ("destroyed", "destroyed by PD"), ("dry", "ran dry"), ("missed", "missed"),
+                 ("destroyed", "blown up by PD"), ("blast", "destroyed by a reactor blast"),
+                 ("collision", "lost in collisions with each other"),
+                 ("fragments", "destroyed by a neighbour's explosion"),
+                 ("dry", "ran dry"), ("missed", "missed"),
                  ("retargeted", "retargeted"),
                  ("retasked_lost", "re-tasked by the datalink (target lost or surrendered)"),
                  ("retasked_surplus", "re-tasked by the datalink (surplus on their target)"))
@@ -1539,8 +1528,8 @@ def _format_torpedo_economy(snapshot: Any, fleet_data: Dict[str, Any]) -> str:
         if not targets:
             lines.append("No target has a GOOD/POOR solution now: hold the magazine "
                          "(re-engage first if the range is opening).")
-        lines.append(f"Trickled rounds die: 1-2 rounds into {floor_k}+ turrets are blinded "
-                     "one by one - launch together or not at all.")
+        lines.append("Rounds that arrive one by one are blinded one by one - launch together "
+                     "or not at all.")
     if their_tubes or seen:
         left = sum(max(0, e.magazine - e.torpedoes_launched) for e in enemies if e.launchers)
         lines.append(f"Theirs: {seen} launched so far; {their_tubes} tube{'s' if their_tubes != 1 else ''} "

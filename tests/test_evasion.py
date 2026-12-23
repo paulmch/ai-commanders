@@ -71,9 +71,9 @@ def inject_torpedo(sim, position, velocity, target_id="tgt",
     )
     torp.armed = armed
     if disabled:
-        # A seeker-killed torpedo: electronics dead, engine irrelevant
-        torp.fuel_exhausted = True
-        torp.remaining_delta_v_kps = 0.0
+        # A seeker-killed torpedo: electronics dead, tanks dry, so that point
+        # defence can neither blow it up nor make a leak push it aside
+        torp.lose_propellant(torp.propellant_kg)
     flight = TorpedoInFlight(
         torpedo_id=torpedo_id, torpedo=torp,
         source_ship_id=source_ship_id, launch_time=sim.current_time,
@@ -398,13 +398,14 @@ class TestGuidedEngagementOutcomes:
         than a passive one, and no earlier. The target is a corvette: from
         400 km the round lands in ~65 s, time for a 3 g hull to turn away,
         run and turn back (a destroyer cannot, and presents its nose).
+        Without point defence, which could blind the round on the way in.
         """
         evasive = _run_guided_engagement(
             fleet_data, 42, ManeuverType.EVASIVE, Vector3D(400_000, 0, 0),
-            target_type="corvette")
+            target_type="corvette", point_defense=False)
         passive = _run_guided_engagement(
             fleet_data, 42, ManeuverType.MAINTAIN, Vector3D(400_000, 0, 0),
-            target_type="corvette")
+            target_type="corvette", point_defense=False)
         # Inside the NEZ the torpedo still hits - evasion is not magic
         assert evasive['hit'] and passive['hit']
         assert evasive['impact_speed_kps'] < passive['impact_speed_kps']

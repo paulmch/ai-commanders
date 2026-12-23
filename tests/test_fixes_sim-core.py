@@ -464,22 +464,26 @@ def test_projectile_carries_weapon_for_chipping():
 # Findings 21 / 25: multi-turret PD must not double-count kills
 # ---------------------------------------------------------------------------
 
-def test_pd_engagement_skips_already_destroyed_torpedo():
+def test_a_torpedo_under_many_turrets_is_destroyed_and_counted_once(all_round_fire):
+    """Every turret of three ships dwells on it in the tick its tank tears open."""
     sim = CombatSimulation(seed=1)
-    ship = _make_ship(sim, "s1", "alpha", Vector3D(0, 0, 0))
-    ship.power_system = None
-    torp = _make_coasting_torpedo(
-        position=Vector3D(5_000, 0, 0), velocity=Vector3D(-1000, 0, 0), target_id="s1"
-    )
+    ships = [_make_ship(sim, f"s{i}", "alpha", Vector3D(0, 5_000 * i, 0)) for i in range(3)]
+    torp = Torpedo(specs=TorpedoSpecs.trident(), position=Vector3D(60_000, 5_000, 0),
+                   velocity=Vector3D(-1000, 0, 0), target_id="s1", guidance_mode=GuidanceMode.COAST)
     tf = TorpedoInFlight(torpedo_id="tx", torpedo=torp, source_ship_id="enemy")
-    tf.heat_absorbed_j = tf.WARHEAD_THRESHOLD_J + 1  # already past kill threshold
-    # NOT in sim.torpedoes: an earlier turret destroyed and removed it
-    pd = ship.point_defense[0]
-    before = sim.metrics.total_torpedo_intercepted
-    sim._pd_engage_torpedo(ship, pd, tf, 1.0)
-    assert sim.metrics.total_torpedo_intercepted == before
-    assert ship.pd_intercepts == 0
-    assert pd.cooldown_remaining == 0.0  # turret did not waste a shot
+    wall = sim._torpedo_body(tf)._patch("fwd_tank", 0)
+    wall.wall_k, wall.radius_m = 860.0, 0.6
+    sim.torpedoes.append(tf)
+    sim.step()
+    engaged = _events_of(sim, SimulationEventType.PD_ENGAGED)
+    assert len({(e.ship_id, e.data["turret"]) for e in engaged}) >= 6
+    assert tf not in sim.torpedoes
+    for _ in range(3):
+        sim.step()      # and nobody shoots at what is no longer there
+    assert len(_events_of(sim, SimulationEventType.PD_ENGAGED)) == len(engaged)
+    assert len(_events_of(sim, SimulationEventType.PD_TORPEDO_DESTROYED)) == 1
+    assert sim.metrics.total_torpedo_intercepted == 1
+    assert sum(ship.pd_intercepts for ship in ships) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -497,15 +501,16 @@ def test_pd_heat_delivery_is_dt_invariant():
         )
         tf = TorpedoInFlight(torpedo_id="tx", torpedo=torp, source_ship_id="enemy")
         sim.torpedoes.append(tf)
-        sim._pd_engage_torpedo(ship, ship.point_defense[0], tf, dt)
+        (target,) = sim._build_pd_target_list(ship)
+        sim._pd_dwell_torpedo(ship, ship.point_defense[0], target, dt)
         return tf.heat_absorbed_j
 
     h1 = heat_with_dt(1.0)
     h10 = heat_with_dt(10.0)
     assert h1 > 0
-    # cooldown_s = 5: with dt=10 the turret fires once per tick, so it must
-    # deliver 10 s worth of power, not 5 s (average power dt-invariant)
-    assert h10 == pytest.approx(2.0 * h1, rel=1e-6)
+    # cooldown_s = 5: a tick longer than one burst still gets the beam for all
+    # of it (average power dt-invariant)
+    assert h10 == pytest.approx(10.0 * h1, rel=1e-6)
 
 
 # ---------------------------------------------------------------------------

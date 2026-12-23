@@ -635,6 +635,10 @@ class Torpedo:
     # torch lights. None = no sequence (the torch burns from the first tick,
     # as every round did before it existed).
     launch_seq: Optional[Any] = field(default=None, repr=False, compare=False)
+    # Thrust left on motor and thrusters: both are fed by tank pressure, which a
+    # leak takes away (src/torpedo_body.py).
+    main_feed: float = 1.0
+    rcs_feed: float = 1.0
 
     # --- Guidance filter state (owned by the torpedo, NOT TorpedoGuidance) ---
     # The simulation constructs a fresh TorpedoGuidance every tick, so any
@@ -887,7 +891,7 @@ class Torpedo:
 
     def lose_propellant(self, mass_kg: float) -> None:
         """Take propellant out of the tank without steering with it (a leak, a
-        misfire): mass and the delta-v it stood for go, velocity is the
+        stuck motor): mass and the delta-v it stood for go, velocity is the
         caller's business."""
         left_kg = self.propellant_kg - mass_kg
         if left_kg <= 1e-9:
@@ -914,14 +918,14 @@ class Torpedo:
             dt_seconds: Burn duration (seconds)
             throttle: Throttle setting 0.0 to 1.0
         """
-        if self.fuel_exhausted or throttle <= 0:
+        if self.fuel_exhausted or throttle <= 0 or self.main_feed <= 0:
             return
 
         direction = direction.normalized()
         if direction.magnitude < 0.01:
             return
 
-        throttle = max(0.0, min(1.0, throttle))
+        throttle = max(0.0, min(1.0, throttle)) * self.main_feed
 
         # Calculate thrust and mass flow
         thrust_n = self.specs.thrust_n * throttle
@@ -975,14 +979,14 @@ class Torpedo:
             dt_seconds: Burn duration (seconds)
             throttle: Throttle setting 0.0 to 1.0
         """
-        if self.fuel_exhausted or throttle <= 0:
+        if self.fuel_exhausted or throttle <= 0 or self.rcs_feed <= 0:
             return
 
         lateral_direction = lateral_direction.normalized()
         if lateral_direction.magnitude < 0.01:
             return
 
-        throttle = max(0.0, min(1.0, throttle))
+        throttle = max(0.0, min(1.0, throttle)) * self.rcs_feed
 
         # RCS uses same propellant as main engine, but lower thrust
         rcs_thrust_n = self.specs.rcs_thrust_n * throttle

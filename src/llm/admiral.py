@@ -2033,7 +2033,7 @@ Be authentic to how you would command a fleet as {model_name}."""
         for r in sorted(rounds, key=lambda r: (r.kind != "torpedo", r.eta_s if r.eta_s is not None else 1e9)):
             if r.kind == "torpedo":
                 label = ("Torpedo (guided)" if r.state == "guided"
-                         else "Torpedo (BLINDED, ballistic)" if r.state == "blinded"
+                         else "Torpedo (BLINDED)" if r.state == "blinded"
                          else f"Torpedo ({r.state.upper()}, ballistic)")
             else:
                 label = r.weapon

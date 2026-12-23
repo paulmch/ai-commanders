@@ -153,30 +153,6 @@ def _plume_status_lines(simulation, ship):
     return plume_status_lines(simulation, ship)
 
 
-def pd_turrets_needed(rep_laser: Any, torp_flight: Any, dist_km: float,
-                      closing_ms: float) -> Optional[int]:
-    """
-    Turrets needed to seeker-kill a torpedo before impact (one PD laser as the
-    representative). A fuelled round is floored at the guidance closure
-    MIN_CLOSING_SPEED_KPS (see the THREATS TO ME triage): flooring scored 30
-    of 31 live checkpoints where the instantaneous speed scored 24.
-    """
-    from ..torpedo import MIN_CLOSING_SPEED_KPS
-    if rep_laser is None or closing_ms <= 0:
-        return None
-    try:
-        torp = getattr(torp_flight, 'torpedo', None)
-        fuelled = not getattr(torp, 'fuel_exhausted', True)
-        effective_ms = (max(closing_ms, MIN_CLOSING_SPEED_KPS * 1000.0) if fuelled else closing_ms)
-        e = rep_laser.energy_before_impact_j(dist_km, effective_ms)
-        heat_to_kill = max(0.0, torp_flight.ELECTRONICS_THRESHOLD_J - torp_flight.heat_absorbed_j)
-        if e <= 0:
-            return 99
-        return max(1, math.ceil(heat_to_kill / e))
-    except (AttributeError, TypeError):
-        return None
-
-
 def _strike_radius_km(ship: Any) -> Optional[float]:
     """Largest cross-section radius of ``ship`` (km): a ballistic round whose
     closest approach is inside it strikes the hull (simulation's chance-

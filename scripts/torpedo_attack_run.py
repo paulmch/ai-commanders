@@ -74,7 +74,7 @@ def fly(approach: str, seed: int, dodge: bool = False) -> Dict[str, Any]:
         ship = sim.get_ship(ship_id)
         return not (ship.is_destroyed or ship.is_dying)
 
-    launched, closing_kps, speeds, blinded = 0, 0.0, [], set()
+    ordered, closing_kps, speeds, blinded = 0, 0.0, [], set()
     for _ in range(1500):
         flagship = sim.get_ship("d3")
         range_km = (cruiser.position - flagship.position).magnitude / 1000.0
@@ -83,17 +83,18 @@ def fly(approach: str, seed: int, dodge: bool = False) -> Dict[str, Any]:
             break
         if 150.0 < range_km < fire_km:
             for _tube in range(4):
-                target = targets[(launched // ROUNDS_PER_TARGET) % len(targets)]
+                target = targets[(ordered // ROUNDS_PER_TARGET) % len(targets)]
                 if not sim.inject_command("m", {"type": "launch_torpedo", "target_id": target}):
                     break
-                if not launched:
+                if not ordered:
                     closing_kps = (cruiser.velocity - flagship.velocity).magnitude / 1000.0
-                launched += 1
+                ordered += 1
         for event in sim.step():
             if event.event_type == SimulationEventType.TORPEDO_IMPACT:
                 speeds.append(event.data["impact_speed_kps"])
             elif event.event_type == SimulationEventType.PD_TORPEDO_DISABLED:
                 blinded.add(event.data["torpedo_id"])
+        launched = sim.metrics.total_torpedoes_launched
         if launched and (range_km < 30.0 or (launched >= 48 and not sim.torpedoes)):
             break
     return {"killed": sum(not alive(f"d{i}") for i in range(1, 6)), "launched": launched,

@@ -156,8 +156,11 @@ export function buildTorpedoThrusters(samples) {
     start[i] = samples[i].t - (dt > 0 ? dt : 1);
     if (tele) {
       thr[i] = s.thr > 0 ? s.thr : 0;
+      // A blind round's attitude and stuck thrusters are drawn from its own
+      // frame fields (TorpedoBody.js): here it only holds its last heading.
+      const dark = !!(s.disabled && s.up);
       const r = s.rcs;
-      if (r) { rcs[3 * i] = r[0]; rcs[3 * i + 1] = r[1]; rcs[3 * i + 2] = r[2]; }
+      if (r && !dark) { rcs[3 * i] = r[0]; rcs[3 * i + 1] = r[1]; rcs[3 * i + 2] = r[2]; }
       // Nose: the tick's thrust axis; coasting, the seeker's line of sight
       // at the tick's start; else hold; else the first velocity. In the
       // launch sequence (pass 5: `ph`, a recorded world `nose` for the
@@ -168,7 +171,7 @@ export function buildTorpedoThrusters(samples) {
       const seqNose = s.ph ? (prev.state.ph && prev.state.nose) || s.nose : null;
       const los = !s.disabled && !prev.state.disabled && (s.dv_remaining ?? 1) > 0 ? prev.los || samples[i].los : null;
       if (!(seqNose && unit3(nose, i, seqNose[0], seqNose[1], seqNose[2]))
-        && !(thr[i] > 0 && f && unit3(nose, i, f[0], f[1], f[2]))
+        && !(thr[i] > 0 && f && !dark && unit3(nose, i, f[0], f[1], f[2]))
         && !(los && unit3(nose, i, los[0], los[1], los[2]))) {
         if (i > 0) {
           nose[3 * i] = nose[3 * i - 3]; nose[3 * i + 1] = nose[3 * i - 2]; nose[3 * i + 2] = nose[3 * i - 1];

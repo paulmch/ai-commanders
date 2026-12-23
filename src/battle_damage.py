@@ -454,10 +454,7 @@ def _resolve_blast(sim: "CombatSimulation", blast: dict) -> None:
                 'total_heat_absorbed_j': tf.heat_absorbed_j,
             })
         elif d_km <= blind_km and not tf.is_disabled:
-            tf.is_disabled = True
-            tf.blast_blinded = True
-            # PD must not claim (or re-log) a seeker the blast killed.
-            tf.seeker_kill_logged = True
+            sim._torpedo_lose_guidance(tf, 'reactor_blast')
             blinded_ids.append(tf.torpedo_id)
             sim.metrics.total_torpedo_blast_blinded += 1
 

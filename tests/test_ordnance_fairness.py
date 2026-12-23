@@ -49,6 +49,9 @@ def _mirrored_duel(fleet, seed):
         position=Vector3D(200_000, 0, 0), velocity=Vector3D(0, 0, 0),
         forward=Vector3D(-1, 0, 0),
     )
+    # The hit roll is under test: without point defence no round is blinded on
+    # the way (each blinded round breaks down in its own random way).
+    alpha.point_defense = beta.point_defense = []
     sim.add_ship(alpha)
     sim.add_ship(beta)
     sim.inject_command("alpha", {"type": "launch_torpedo", "target_id": "beta"})
@@ -150,6 +153,7 @@ class TestMirroredEngagementsResolveAlike:
             position=Vector3D(200_000, 0, 0), velocity=Vector3D(-6000, 0, 0),
             forward=Vector3D(-1, 0, 0),
         )
+        beta.point_defense = []         # the round arrives with its guidance
         sim.add_ship(alpha)
         sim.add_ship(beta)
         sim.inject_command("alpha", {"type": "launch_torpedo", "target_id": "beta"})

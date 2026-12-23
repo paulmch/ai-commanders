@@ -248,8 +248,8 @@ function snapshot(fx) {
     }
   }
   for (const m of [fx.bodies.mesh, fx.bodies.bell]) r.push(m.count, Array.from(m.instanceMatrix.array.subarray(0, m.count * 16)));
-  const { aScorchA, aScorchB } = fx.bodies.geometry.attributes;
-  for (const a of [fx.bodies.bellGeometry.attributes.aBellState, aScorchA, aScorchB]) {
+  const { aMark0, aMark1 } = fx.bodies.geometry.attributes;
+  for (const a of [fx.bodies.bellGeometry.attributes.aBellState, aMark0, aMark1]) {
     r.push(Array.from(a.array.subarray(0, fx.bodies.mesh.count * a.itemSize)));
   }
   return r;
@@ -276,16 +276,16 @@ test('hot metal and contact marks survive instance growth and reset on reuse', (
     bodies.add(p, q, 0, 0, 1, 0.5, 1);
     assert.ok(bodies.scorch(0, new THREE.Vector3(0, 0, -1), 1, new THREE.Vector3()));
     bodies.add(p, q);
-    const { aScorchA } = bodies.geometry.attributes;
+    const { aMark0 } = bodies.geometry.attributes;
     const { aBellState } = bodies.bellGeometry.attributes;
-    assert.equal(aScorchA.getW(0), 1);
-    assert.equal(aScorchA.getW(1), 0);
+    assert.equal(aMark0.getW(0), 1);
+    assert.equal(aMark0.getW(1), 0);
     assert.equal(aBellState.getX(0), 0.5);
     assert.equal(aBellState.getY(0), 1);
     assert.equal(aBellState.getX(1), 0);
     bodies.begin();
     bodies.add(p, q);
-    assert.equal(aScorchA.getW(0), 0);
+    assert.equal(aMark0.getW(0), 0);
     assert.equal(aBellState.getX(0), 0);
   } finally { bodies.dispose(); }
 });
@@ -295,7 +295,7 @@ test('a laser mark stays on the skin, cooling in place after the beam ends', () 
   loader.pdBeamSegments = [{ key: 'a', start: 0.2, end: 0.5, shipId: 'beta', targetId: 'torp', targetType: 'torpedo' }];
   const mark = time => {
     fx.update(loader, time);
-    return Array.from(fx.bodies.geometry.attributes.aScorchA.array.slice(0, 4));
+    return Array.from(fx.bodies.geometry.attributes.aMark0.array.slice(0, 4));
   };
   try {
     assert.equal(mark(0.1)[3], 0);

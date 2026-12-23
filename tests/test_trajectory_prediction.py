@@ -20,6 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.impact_physics import HullVent
 from src.recording_io import load_recording
 from src.physics import Vector3D
 from src.projectile import KineticProjectile
@@ -28,6 +29,7 @@ from src.simulation import (
     TorpedoInFlight, create_ship_from_fleet_data,
 )
 from src.torpedo import GuidanceMode, Torpedo, TorpedoSpecs
+from src.torpedo_body import Leak
 from src.trajectory_prediction import (
     PLAN_SAMPLE_DT_S, REACTIVE_SIGMA_K, TraceEnricher, next_checkpoint_time,
     predict_plans, reactive_sigma_m, wobble_sigma_m,
@@ -252,6 +254,12 @@ class TestEvasionPrediction:
 
 class TestIsolation:
 
+    @staticmethod
+    def _body(body):
+        """Heat, leaks, stuck thrusters, attitude and spin of a torpedo."""
+        return [(name, value.to_tuple() if isinstance(value, Vector3D) else repr(value))
+                for name, value in sorted(vars(body).items())]
+
     def _fingerprint(self, sim):
         ships = {}
         for sid, s in sim.ships.items():
@@ -269,14 +277,17 @@ class TestIsolation:
                 {loc.value: (sec.thickness_cm, sec.chipping_fraction)
                  for loc, sec in s.armor.sections.items()} if s.armor else None,
                 {slot: w.cooldown_remaining for slot, w in s.weapons.items()},
+                [(v.kind, v.mass_kg, v.age_s) for v in s.hull_vents],
             )
         torps = [(f.torpedo_id, f.terminal_latched, f.torpedo.position.to_tuple(),
                   f.torpedo.velocity.to_tuple(), f.torpedo.remaining_delta_v_kps,
-                  f.torpedo.guidance_mode, f.torpedo.estimated_target_accel.to_tuple())
+                  f.torpedo.guidance_mode, f.torpedo.estimated_target_accel.to_tuple(),
+                  f.is_disabled, f.body and self._body(f.body))
                  for f in sim.torpedoes]
         projs = [(f.projectile_id, f.projectile.position.to_tuple(),
                   f.projectile.velocity.to_tuple()) for f in sim.projectiles]
-        return (sim.current_time, sim.rng.getstate(), len(sim.events), ships, torps, projs,
+        return (sim.current_time, sim.rng.getstate(), sim._damage_rng.getstate(),
+                len(sim.events), ships, torps, projs,
                 copy.deepcopy(sim.evidence.transitions))
 
     def test_prediction_mutates_nothing_and_draws_no_randomness(self):
@@ -303,15 +314,71 @@ class TestIsolation:
         predict_plans(sim, 60.0)
         assert self._fingerprint(sim) == before
 
-    def test_seeded_battle_identical_with_prediction_on_and_off(self, tmp_path):
+    def test_prediction_does_not_let_gas_out_of_the_hull(self):
+        """A shadow ship once shared the real one's vents and aged them."""
+        sim = make_duel(ManeuverType.EVASIVE, a_type="cruiser", throttle=1.0)
+        run_to(sim, 2.0)
+        sim.ships["a"].hull_vents.append(HullVent(
+            kind="atmo", local_pos=Vector3D(10, 0, 5), local_out_dir=Vector3D(0, 0, 1),
+            mass_kg=500.0, exhaust_vel_ms=700.0, tau_s=20.0))
+        before = self._fingerprint(sim)
+        predict_plans(sim, 30.0)
+        assert self._fingerprint(sim) == before
+
+    def _broken_rounds(self, sim):
+        """A hot, a leaking and a blind round (its motor stuck open) on their
+        way to ship a."""
+        a = sim.ships["a"]
+        flights = {}
+        for k, name in enumerate(("hot", "leaking", "blind")):
+            torp = Torpedo(specs=TorpedoSpecs.trident(),
+                           position=a.position + Vector3D(90_000, 4_000 * k, 2_000),
+                           velocity=a.velocity + Vector3D(-5_000, 0, 0),
+                           target_id="a", guidance_mode=GuidanceMode.COLLISION)
+            flight = flights[name] = TorpedoInFlight(
+                torpedo_id=name, torpedo=torp, source_ship_id="b", launch_time=sim.current_time)
+            body = sim._torpedo_body(flight)
+            body.point(torp.velocity.normalized())
+            sim.torpedoes.append(flight)
+        flights["hot"].body._patch("guidance", 1).skin_k = 900.0
+        flights["leaking"].body.leaks.append(Leak("aft_tank", 2, 0.01))
+        torp, body = flights["blind"].torpedo, flights["blind"].body
+        torp.last_main_throttle, torp.last_main_direction = 0.7, body.nose
+        body.lose_guidance(torp, sim._damage_rng, "burn_through")
+        flights["blind"].is_disabled = True
+        return flights
+
+    def test_prediction_leaves_broken_torpedoes_alone(self):
+        """The shadow flies its own copies of rounds that are hot, leaking or
+        blind: the real ones keep their heat, pressure, spin and dice, and end
+        up where they do in a battle nobody predicts."""
+        ends = {}
+        for predict in (True, False):
+            sim = make_duel(ManeuverType.EVASIVE, a_type="cruiser", throttle=1.0)
+            run_to(sim, 2.0)
+            flights = self._broken_rounds(sim)
+            for _ in range(12):
+                sim.step()
+                if predict:
+                    before = self._fingerprint(sim)
+                    predict_plans(sim, 30.0)
+                    assert self._fingerprint(sim) == before
+            assert flights["leaking"].body.pressure < 1.0
+            assert flights["blind"].body.omega.magnitude > 0.0
+            ends[predict] = self._fingerprint(sim)
+        assert ends[True] == ends[False]
+
+    @pytest.mark.parametrize("scenario", ["gun_duel", "torpedo_strike"])
+    def test_seeded_battle_identical_with_prediction_on_and_off(self, tmp_path, scenario):
         """
         End to end through the runner: a scripted gun duel (EVADE jinks,
-        wobble, coilgun fire, PD) replays bit-for-bit with predictions on.
+        wobble, coilgun fire, PD) and a torpedo strike (rounds blinded and
+        leaking on the way) replay bit-for-bit with predictions on.
         """
         gen = _load_script("generate_test_battle")
         recordings = {}
         for on in (True, False):
-            config, a_cfg, b_cfg, a_script, b_script = gen.gun_duel()
+            config, a_cfg, b_cfg, a_script, b_script = getattr(gen, scenario)()
             config.verbose = False
             config.max_checkpoints = 6
             config.recording_dir = str(tmp_path / ("on" if on else "off"))
@@ -324,6 +391,9 @@ class TestIsolation:
 
         on, off = recordings[True], recordings[False]
         assert on["decision_interval_s"] == 30.0
+        if scenario == "torpedo_strike":
+            assert {"pd_torpedo_disabled", "torpedo_tank_breach"} \
+                <= {e["event_type"] for e in on["events"]}
         planned = [s for f in on["sim_trace"] for s in f["ships"].values() if "plan" in s]
         assert planned, "predictions on must record plans"
         assert not any("plan" in s for f in off["sim_trace"] for s in f["ships"].values())

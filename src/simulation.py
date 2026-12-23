@@ -140,13 +140,9 @@ try:
     )
     from .modules import ModuleLayout, Module, ModuleType
     from .damage import DamagePropagator, DamageCone
+    from .pointdefense import PDLaser
     from .pointdefense import (
-        TORPEDO_ELECTRONICS_THRESHOLD_J as _PD_ELECTRONICS_THRESHOLD_J,
-        TORPEDO_WARHEAD_THRESHOLD_J as _PD_WARHEAD_THRESHOLD_J,
-    )
-    from .pointdefense import PDLaser, PDEngagement, EngagementOutcome
-    from .pointdefense import (
-        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY, TORPEDO_CROSS_SECTION_M2,
+        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY,
         PD_ABLATION_EXHAUST_VELOCITY_MS,
         MATERIAL_VAPORIZATION_ENERGY, TargetMaterial, estimate_cross_section_m2,
         dwell_coupling_fraction,
@@ -165,6 +161,7 @@ try:
     from . import weapon_arcs
     from . import torpedo_link
     from . import torpedo_launch
+    from . import torpedo_body
 except ImportError:
     from replay_evidence import ExecutionEvidence, impact_evidence, OMIT_IF_NONE
     from battle_timing import MIN_DECISION_INTERVAL, MAX_DECISION_INTERVAL
@@ -192,13 +189,9 @@ except ImportError:
     )
     from modules import ModuleLayout, Module, ModuleType
     from damage import DamagePropagator, DamageCone
+    from pointdefense import PDLaser
     from pointdefense import (
-        TORPEDO_ELECTRONICS_THRESHOLD_J as _PD_ELECTRONICS_THRESHOLD_J,
-        TORPEDO_WARHEAD_THRESHOLD_J as _PD_WARHEAD_THRESHOLD_J,
-    )
-    from pointdefense import PDLaser, PDEngagement, EngagementOutcome
-    from pointdefense import (
-        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY, TORPEDO_CROSS_SECTION_M2,
+        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY,
         PD_ABLATION_EXHAUST_VELOCITY_MS,
         MATERIAL_VAPORIZATION_ENERGY, TargetMaterial, estimate_cross_section_m2,
         dwell_coupling_fraction,
@@ -217,6 +210,7 @@ except ImportError:
     import weapon_arcs
     import torpedo_link
     import torpedo_launch
+    import torpedo_body
 
 
 
@@ -649,6 +643,12 @@ class CombatSimulation(
             elif command.get('type') == 'launch_torpedo':
                 if command.get('queue_if_reloading'):
                     return self._order_torpedo_launch(ship, command)
+                if self._tube_waits(ship):
+                    # Loaded, but the tube beside it has only just fired.
+                    ready = sum(tube.can_launch(self.current_time)
+                                for tube in ship.ready_torpedo_launchers)
+                    waiting = sum(sid == ship_id for sid, _, _ in self.pending_torpedo_launches)
+                    return ready > waiting and self._order_torpedo_launch(ship, command)
                 return self._handle_torpedo_command(ship, command)
             elif command.get('type') == 'set_radiators':
                 return self._handle_radiator_command(ship, command)
@@ -734,12 +734,19 @@ class CombatSimulation(
         ship = self.get_ship(ship_id)
         if not ship or ship.is_destroyed or ship.is_dying:
             return 0
-        capacity = 0
-        for tube in ship.ready_torpedo_launchers:
-            wait = max(0.0, tube.last_launch_time + tube.cooldown_seconds - self.current_time)
-            window = self.decision_interval - wait
-            if window > 0 and tube.cooldown_seconds > 0:
-                capacity += min(tube.current_magazine, math.ceil(window / tube.cooldown_seconds))
+        # Seconds from now at which each tube is loaded, and its rounds. They
+        # fire one after the other (_tube_waits).
+        tubes = [[max(0.0, tube.last_launch_time + tube.cooldown_seconds - self.current_time),
+                  tube.current_magazine, tube.cooldown_seconds]
+                 for tube in ship.ready_torpedo_launchers if tube.cooldown_seconds > 0]
+        capacity, free = 0, self._last_launch_s(ship) + torpedo_body.TUBE_STAGGER_S - self.current_time
+        while True:
+            tube = min((t for t in tubes if t[1] > 0), key=lambda t: t[0], default=None)
+            if tube is None or max(tube[0], free) >= self.decision_interval - 1e-9:
+                break
+            at = max(tube[0], free, 0.0)
+            tube[0], tube[1] = at + tube[2], tube[1] - 1
+            capacity, free = capacity + 1, at + torpedo_body.TUBE_STAGGER_S
         reserved = sum(1 for sid, _, expiry in self.pending_torpedo_launches
                        if sid == ship_id and expiry > self.current_time)
         return max(0, capacity - reserved)
@@ -751,7 +758,8 @@ class CombatSimulation(
             return False
         if self.torpedo_launch_capacity(ship.ship_id) <= 0:
             return False
-        if not self._handle_torpedo_command(ship, command):
+        if (self._tube_waits(ship)
+                or not self._handle_torpedo_command(ship, command)):
             self.pending_torpedo_launches.append((
                 ship.ship_id, {**command, '_command_ids': list(self.evidence.context)}, self.current_time + self.decision_interval))
         return True
@@ -770,13 +778,23 @@ class CombatSimulation(
                                          'Decision window ended' if self.current_time >= expiry else 'Ship, target or magazine unavailable')
                 continue
             with self.evidence.using(command.get('_command_ids', [])):
-                launched = self._handle_torpedo_command(ship, command)
+                launched = (not self._tube_waits(ship)
+                            and self._handle_torpedo_command(ship, command))
             if not launched:
                 pending.append((ship_id, command, expiry))
             else:
                 for cid in command.get('_command_ids', []):
                     self._command_status(ship_id, cid, 'executed')
         self.pending_torpedo_launches = pending
+
+    def _tube_waits(self, ship: ShipCombatState) -> bool:
+        """Tubes fire one after the other: rounds let go together would fly as a
+        bunch, run into each other and die of each other's fuel."""
+        return self.current_time - self._last_launch_s(ship) < torpedo_body.TUBE_STAGGER_S - 1e-9
+
+    def _last_launch_s(self, ship: ShipCombatState) -> float:
+        return max((tf.launch_time for tf in self.torpedoes
+                    if tf.source_ship_id == ship.ship_id), default=-math.inf)
 
     def _handle_torpedo_command(self, ship: ShipCombatState, command: dict) -> bool:
         """

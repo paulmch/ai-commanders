@@ -31,6 +31,10 @@ from .tools import (
     without_admiral_texts)
 from .admiral_tools import DISCUSS_WITH_ADMIRAL_TOOL
 from .maneuver_orders import maneuver_label
+try:
+    from ..torpedo_link import pd_turrets_needed
+except ImportError:  # pragma: no cover - script-style imports
+    from torpedo_link import pd_turrets_needed
 
 
 # Tools that make the ship DO something (move, fire, aim). A decision that
@@ -151,30 +155,6 @@ def _plume_status_lines(simulation, ship):
     except ImportError:  # imported as a top-level module
         from drive_plume import plume_status_lines
     return plume_status_lines(simulation, ship)
-
-
-def pd_turrets_needed(rep_laser: Any, torp_flight: Any, dist_km: float,
-                      closing_ms: float) -> Optional[int]:
-    """
-    Turrets needed to seeker-kill a torpedo before impact (one PD laser as the
-    representative). A fuelled round is floored at the guidance closure
-    MIN_CLOSING_SPEED_KPS (see the THREATS TO ME triage): flooring scored 30
-    of 31 live checkpoints where the instantaneous speed scored 24.
-    """
-    from ..torpedo import MIN_CLOSING_SPEED_KPS
-    if rep_laser is None or closing_ms <= 0:
-        return None
-    try:
-        torp = getattr(torp_flight, 'torpedo', None)
-        fuelled = not getattr(torp, 'fuel_exhausted', True)
-        effective_ms = (max(closing_ms, MIN_CLOSING_SPEED_KPS * 1000.0) if fuelled else closing_ms)
-        e = rep_laser.energy_before_impact_j(dist_km, effective_ms)
-        heat_to_kill = max(0.0, torp_flight.ELECTRONICS_THRESHOLD_J - torp_flight.heat_absorbed_j)
-        if e <= 0:
-            return 99
-        return max(1, math.ceil(heat_to_kill / e))
-    except (AttributeError, TypeError):
-        return None
 
 
 def _strike_radius_km(ship: Any) -> Optional[float]:
@@ -870,24 +850,15 @@ class _CaptainStatusMixin:
         # Check for incoming torpedoes. GUIDED threats get the engine's own
         # threat evaluation (NEZ, projected impact energy, terminal flag) via
         # _gather_guided_torpedo_threats (read-only: latch_commit=False), plus
-        # a PD triage: how many turrets a seeker kill needs before impact vs
-        # how many this ship has. BLINDED torpedoes coasting at us are listed
-        # too - they are ballistic and still hit a non-maneuvering ship.
-        from ..torpedo import MIN_CLOSING_SPEED_KPS
-
+        # a PD triage: how many turrets it takes to blind the round in time vs
+        # how many this ship has. BLINDED torpedoes coming at us are listed
+        # too: they can still hit.
         torpedo_threats = []
         _pd_list = getattr(ship, 'point_defense', None)
         if not isinstance(_pd_list, (list, tuple)):
             _pd_list = []
         own_pd = [pd for pd in _pd_list if getattr(pd, 'is_operational', True)]
         rep_laser = own_pd[0].laser if own_pd else None
-
-        def _pd_triage(torp_flight, dist_km, closing_ms):
-            # Turrets needed to seeker-kill this round (pd_turrets_needed: a
-            # fuelled round floored at the guidance closure - the instantaneous
-            # speed gave false "your PD can blind it" verdicts).
-            return pd_turrets_needed(rep_laser, torp_flight, dist_km, closing_ms)
-
 
         gathered = None
         if hasattr(simulation, '_gather_guided_torpedo_threats'):
@@ -915,8 +886,8 @@ class _CaptainStatusMixin:
                     "nez_inside": t['nez'].inside,
                     "terminal": t['terminal'],
                     "blinded": False,
-                    "pd_turrets_needed": _pd_triage(
-                        tf, t['distance_m'] / 1000, closing_ms),
+                    "pd_turrets_needed": pd_turrets_needed(
+                        rep_laser, tf, t['distance_m'] / 1000, closing_ms),
                     # Turrets that BEAR on this round (weapon arcs: a turret
                     # masked by its own hull is no defence against it).
                     "own_pd_turrets": arcs_status.pd_turrets_bearing(

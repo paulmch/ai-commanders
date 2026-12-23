@@ -970,9 +970,7 @@ def _wash_torpedoes(sim: Any, dt: float) -> None:
                 'total_heat_absorbed_j': tf.heat_absorbed_j,
             })
         elif dose >= PLUME_TORPEDO_BLIND_DOSE_GJ and not tf.is_disabled:
-            tf.is_disabled = True
-            tf.blast_blinded = True      # not PD's seeker kill
-            tf.seeker_kill_logged = True
+            sim._torpedo_lose_guidance(tf, 'plume_wash')
             stats['torpedoes_blinded'] += 1
             sim._log_event(SimulationEventType.PLUME_WASH, worst[0], tf.torpedo.target_id, {
                 'phase': 'torpedo_blinded',

@@ -9,7 +9,7 @@ from typing import List, Dict, Any
 
 from .communication import MAX_DISCUSSION_EXCHANGES
 from .maneuver_orders import burn_mode_schema
-from .torpedo_doctrine import LINK_FACT, PROFILE_FACT
+from .torpedo_doctrine import LINK_FACT, PROFILE_FACT, salvo_fact, sizing
 
 
 # Admiral tools for fleet command
@@ -67,12 +67,12 @@ ADMIRAL_TOOLS = [
                             "a launcher reloads every 12s, so 3 per launcher per 30s "
                             "checkpoint is the ceiling (a 4-tube torpedo cruiser: 12; "
                             "YOUR FLEET lists each ship's launchable count). "
-                            "Use this to COORDINATE a simultaneous "
-                            "time-on-target across several ships: rounds arriving "
-                            "together split enemy PD dwell, while trickled rounds are "
-                            "blinded one at a time (measured vs 4 PD turrets: 4 "
-                            "simultaneous = 23/24 through, same 4 spaced 30s = 0/24). "
-                            "Sizing: ~5 rounds kill a destroyer, ~7 kill anything; a "
+                            "Use this to COORDINATE one time-on-target across several "
+                            "ships: rounds arriving together split enemy PD, trickled "
+                            "rounds are blinded one at a time (measured vs 4 PD turrets: "
+                            + salvo_fact() + "). "
+                            + "Sizing vs a lone hull, launched from rest: {} rounds kill a "
+                              "destroyer, {} anything".format(*sizing("450|0")) + "; a "
                             "receding evader outruns the rounds. "
                             + LINK_FACT
                         )

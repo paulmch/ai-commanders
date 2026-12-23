@@ -29,8 +29,10 @@ from src.damage import ModuleLayout as DamageModuleLayout
 from src.modules import Module, ModuleLayout, ModulePosition, ModuleType
 from src.physics import Vector3D
 from src.pointdefense import (
+    MATERIAL_VAPORIZATION_ENERGY,
     PDLaser,
     TargetMaterial,
+    dwell_coupling_fraction,
     estimate_cross_section_m2,
 )
 from src.torpedo import (
@@ -629,31 +631,22 @@ def pd_laser():
 
 
 class TestPointDefenseRangeDependence:
+    """Range costs a beam its effect on a slug: it spreads, and the slug is small."""
 
-    def test_coupling_fraction_is_bounded(self, pd_laser):
-        for distance in (1.0, 50.0, 250.0):
-            fraction = pd_laser.beam_coupling_fraction(distance, 0.01)
-            assert 0.0 <= fraction <= 1.0
+    def test_the_share_of_the_beam_on_a_slug_is_bounded_and_falls_with_range(self):
+        area = estimate_cross_section_m2(50.0, TargetMaterial.STEEL)
+        shares = [dwell_coupling_fraction(km, area) for km in (1.0, 10.0, 50.0, 100.0, 250.0)]
+        assert all(0.0 <= share <= 1.0 for share in shares)
+        assert shares == sorted(shares, reverse=True)
+        assert shares[-1] < shares[0], "beam effect is range-independent"
 
-    def test_coupling_falls_off_with_range(self, pd_laser):
-        near = pd_laser.beam_coupling_fraction(10.0, 0.01)
-        far = pd_laser.beam_coupling_fraction(250.0, 0.01)
-        assert far < near
-
-    def test_ablation_rate_is_non_increasing_with_range(self, pd_laser):
-        cross_section = estimate_cross_section_m2(50.0, TargetMaterial.STEEL)
-        rates = [
-            pd_laser.calculate_ablation_rate(d, TargetMaterial.STEEL, cross_section)
-            for d in (1.0, 10.0, 50.0, 100.0, 250.0)
-        ]
-        for near, far in zip(rates, rates[1:]):
-            assert far <= near
-        assert rates[-1] < rates[0], "ablation rate is range-independent"
-
-    def test_intercept_is_harder_at_long_range(self, pd_laser):
-        near = pd_laser.shots_to_destroy_slug(50.0, 10.0, TargetMaterial.STEEL)
-        far = pd_laser.shots_to_destroy_slug(50.0, 250.0, TargetMaterial.STEEL)
-        assert far > near
+    def test_vaporising_a_slug_takes_longer_at_range(self, pd_laser):
+        area = estimate_cross_section_m2(20.0, TargetMaterial.STEEL)
+        energy_j = 20.0 * MATERIAL_VAPORIZATION_ENERGY[TargetMaterial.STEEL] * 1e6
+        near, far = (energy_j / pd_laser.delivered_power_on_target_w(km, area)
+                     for km in (10.0, 250.0))
+        assert far > 10.0 * near
+        assert near > 60.0, "no slug may be boiled away in the seconds it takes to arrive"
 
     def test_cross_section_scales_with_mass_and_density(self):
         light = estimate_cross_section_m2(1.0, TargetMaterial.STEEL)
@@ -663,15 +656,3 @@ class TestPointDefenseRangeDependence:
         steel = estimate_cross_section_m2(50.0, TargetMaterial.STEEL)
         tungsten = estimate_cross_section_m2(50.0, TargetMaterial.TUNGSTEN)
         assert tungsten < steel
-
-    def test_slug_engagement_is_slower_at_range(self, pd_laser):
-        from src.pointdefense import PDEngagement, Slug
-
-        engagement = PDEngagement(pd_laser)
-        near = engagement.engage_slug(
-            Slug(mass_kg=20.0, material=TargetMaterial.STEEL), distance_km=10.0
-        )
-        far = engagement.engage_slug(
-            Slug(mass_kg=20.0, material=TargetMaterial.STEEL), distance_km=250.0
-        )
-        assert far.shots_fired > near.shots_fired

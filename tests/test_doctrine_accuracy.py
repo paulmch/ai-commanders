@@ -9,6 +9,11 @@ survival fractions that were never measured, and were never told that a
 PD "kill" only blinds the torpedo. Each claim below names the prompt text it
 guards. If a test here fails, fix the DOCTRINE or the model - never the test
 alone.
+
+Measured torpedo and point-defence numbers are not typed into prompts: they
+are read from src/llm/torpedo_facts.json. A failing TestMeasuredFacts means
+the engine moved: run scripts/torpedo_defence_facts.py (commands in its
+docstring) and the texts follow.
 """
 
 import json
@@ -18,13 +23,7 @@ import re
 import pytest
 
 from src.physics import Vector3D
-from src.pointdefense import (
-    PDLaser,
-    PD_ABSORPTIVITY,
-    PD_WALLPLUG_EFFICIENCY,
-    TORPEDO_ELECTRONICS_THRESHOLD_J,
-    full_coupling_range_m,
-)
+from src.pointdefense import PDLaser, PD_WALLPLUG_EFFICIENCY
 from src.simulation import (
     CombatSimulation,
     Maneuver,
@@ -34,6 +33,7 @@ from src.simulation import (
     create_ship_from_fleet_data,
 )
 from src.torpedo import MIN_CLOSING_SPEED_KPS, Torpedo, TorpedoSpecs, GuidanceMode
+from src.torpedo_body import guidance_fluence
 from src.llm.prompts import (
     ADMIRAL_DOCTRINE,
     CAPTAIN_DOCTRINE,
@@ -41,6 +41,7 @@ from src.llm.prompts import (
     format_torpedo_threats,
     pd_doctrine_numbers,
 )
+from src.llm.torpedo_doctrine import MEASURED, closing_table_text
 
 
 @pytest.fixture(scope="module")
@@ -83,6 +84,7 @@ def _ballistic_trident(range_m, closure_mps, target_id, disabled=False):
     torp = Torpedo(specs=specs, position=Vector3D(range_m, 0, 0),
                    velocity=Vector3D(-closure_mps, 0, 0), target_id=target_id)
     torp.armed = True
+    torp.lose_propellant(1e9)      # dry: nothing left to explode
     torp.fuel_exhausted = True
     torp.guidance_mode = GuidanceMode.COAST
     return TorpedoInFlight(torpedo_id=f"t{range_m}", torpedo=torp,
@@ -91,13 +93,16 @@ def _ballistic_trident(range_m, closure_mps, target_id, disabled=False):
 
 def _run_torpedo_engagement(fleet, target_type, range_km, closure_kps,
                             evading, n_torps, seed, spacing_s=0.0,
-                            max_t=400.0):
-    """Real launch -> guided flight -> PD -> impact, on the shipped engine."""
+                            max_t=400.0, pd=True):
+    """Real launch -> guided flight -> PD -> impact, on the shipped engine.
+    pd=False: what the round lands when nothing shoots at it."""
     sim = CombatSimulation(time_step=0.5, decision_interval=1e9, seed=seed)
     _build(sim, 'sh', 'cruiser_torpedo', 'beta', fleet,
            range_km, -closure_kps / 2, -1)
     target = _build(sim, 'tg', target_type, 'alpha', fleet,
                     0.0, closure_kps / 2, 1)
+    if not pd:
+        target.point_defense = []
     if evading:
         _evade(target)
     launched, next_t, impacts = 0, 0.0, []
@@ -181,16 +186,28 @@ def _envelope_entry_speed_kps(fleet, sep_km, ship_closure_kps, seed=11):
     return found[0]
 
 
-def _blind_outcome(fleet, target_type, sep_km, seed=11):
-    return _torpedo_run(fleet, target_type, sep_km, seed=seed)
+def _blinded_before_impact_s(fleet, target_type, closing_kps):
+    """Seconds before impact at which this hull, alone, blinds a dry round
+    coasting straight at it (None: never)."""
+    sim = CombatSimulation(time_step=0.5, decision_interval=1e9, seed=7)
+    target = _build(sim, 'tg', target_type, 'alpha', fleet, 0, 0, 1)
+    _build(sim, 'en', 'corvette', 'beta', fleet, 1500, 0, -1)
+    tf = _ballistic_trident(_pd_envelope_km(fleet) * 1000 + 5000, closing_kps * 1000, 'tg')
+    sim.torpedoes.append(tf)
+    while tf in sim.torpedoes and sim.current_time < 200.0:
+        sim.step()
+        if tf.is_disabled:
+            return tf.torpedo.position.distance_to(target.position) / (closing_kps * 1000)
+    return None
 
 
 def _triage_verdicts_over_flight(fleet, target_type, sep_km, seed=11,
-                                 interval_s=30.0):
+                                 interval_s=10.0, ship_closure_kps=0.0):
     """
-    The (turrets_needed, turrets_owned) pairs the captain is actually shown, at
-    every decision checkpoint of a live engagement. Read straight out of
-    LLMCaptain._build_tactical_status so the test exercises the shipped display.
+    ([(turrets_needed, turrets_owned)], blinded): the pairs the captain is
+    actually shown while the round flies, and whether the engine then blinds
+    it. Read straight out of LLMCaptain._build_tactical_status so the test
+    exercises the shipped display.
     """
     from src.llm.captain import LLMCaptain, LLMCaptainConfig
 
@@ -211,8 +228,15 @@ def _triage_verdicts_over_flight(fleet, target_type, sep_km, seed=11,
             if needed is not None and own is not None:
                 verdicts.append((needed, own))
 
-    _torpedo_run(fleet, target_type, sep_km, seed=seed, sample=sample)
-    return verdicts
+    blinded, _ = _torpedo_run(fleet, target_type, sep_km, ship_closure_kps, seed=seed, sample=sample)
+    return verdicts, blinded
+
+
+def _admiral_with_tubes(fleet):
+    from src.llm.prompts import build_admiral_static
+    return " ".join(build_admiral_static(
+        "A", "alpha", fleet, None, phase="directive",
+        battle_classes={"ours": ["corvette", "battlecruiser"], "theirs": ["corvette"]}).split())
 
 
 # =============================================================================
@@ -229,37 +253,39 @@ class TestPDDoctrineNumbers:
         assert pd["range_km"] == spec["range_km"]
         assert pd["power_mw"] == spec["power_draw_mw"]
 
-    def test_full_coupling_range_is_about_110_km(self, fleet):
-        """Doctrine: 'the whole beam lands only inside ~110 km'."""
-        pd = pd_doctrine_numbers(fleet)
-        assert 100.0 <= pd["full_coupling_km"] <= 120.0, (
-            f"full-coupling range moved to {pd['full_coupling_km']:.0f} km - "
-            "update the PD optics line in the capabilities block"
-        )
+    def test_most_of_the_light_lands_in_the_last_100_km(self, fleet, corvette_capabilities):
+        """Both roles: allied beams count 'most in the last 100' km."""
+        laser = PDLaser.from_fleet_data(fleet["weapon_types"]["pd_laser"])
+        v = MIN_CLOSING_SPEED_KPS * 1000.0
+        assert laser.fluence_before_impact(100.0, v) > 0.6 * laser.fluence_before_impact(laser.range_km, v)
+        assert "most in the last 100" in corvette_capabilities
+        assert "most of the effect comes in the last 100" in _admiral_with_tubes(fleet)
 
-    def test_one_turret_blinds_about_10_kps_of_closure(self, fleet):
-        """
-        The closed form: one turret seeker-kills ~10 km/s of closure (~5 before
-        the seeker kill went from 50 to 25 MJ).
-
-        REWRITTEN (was: asserted the literal '~5 km/s' phrasing appeared in both
-        doctrines). The figure was correct but 'closure' was unqualified, and
-        captains read it against the ship-to-ship range rate on the battlefield
-        line. Measured in a corvette duel whose hulls closed at 1.25 km/s - which
-        that phrasing makes look trivially defensible - all 8 rounds crossed the
-        envelope at ~12 km/s and 0/8 were blinded. The number stays; the prompt
-        now expresses it as MJ-per-turret against the TORPEDO's closing speed
-        (see test_doctrine_quotes_mj_per_turret_not_bare_closure).
-        """
+    def test_turret_table_is_the_closed_form(self, fleet, corvette_capabilities):
+        """'1 up to N km/s, 2 up to M, ...': at each row's closing speed that many
+        turrets put just enough light through the nose in time. Every surface
+        that quotes the table quotes this one."""
+        from src.llm.fleet_draft import _selection_prompt
         pd = pd_doctrine_numbers(fleet)
-        per = pd["blind_closure_kps_per_turret"]
-        assert 9.5 <= per <= 11.0, (
-            f"one turret now blinds {per:.2f} km/s of closure - the MJ-per-turret "
-            "table in the PD block is derived from this and is now stale"
-        )
-        # The bare, unqualified form must NOT come back.
-        assert "~5 km/s of closure" not in CAPTAIN_DOCTRINE
-        assert "~5 km/s of closure; N turrets ~5N km/s" not in ADMIRAL_DOCTRINE
+        laser = PDLaser.from_fleet_data(fleet["weapon_types"]["pd_laser"])
+        table = pd["closing_table"]
+        assert [r["turrets"] for r in table] == [1, 2, 3, 4]
+        assert [r["closing_kps"] for r in table] == sorted(r["closing_kps"] for r in table)
+        for r in table:
+            light = r["turrets"] * laser.fluence_before_impact(laser.range_km, r["closing_kps"] * 1000.0)
+            assert light == pytest.approx(guidance_fluence(), rel=1e-3)
+        text = closing_table_text(pd)
+        for r in table:                          # rounded down: never more than the engine does
+            assert f"{r['turrets']} up to {math.floor(r['closing_kps'])}" in text
+        assert corvette_capabilities.count(text) == 2       # the PD block and the torpedo block
+        assert text in _admiral_with_tubes(fleet)
+        assert text in _selection_prompt("A", "alpha", 150, 8, "", 500.0)
+
+    def test_the_side_is_thinner_than_the_nose(self, corvette_capabilities):
+        """Both roles: an ally off to the side 'burns its thin flank'."""
+        assert guidance_fluence(from_ahead=False) < guidance_fluence()
+        assert "burns its thin flank and its fuel tank" in corvette_capabilities
+        assert "burns its thin flank and its fuel tank" in " ".join(ADMIRAL_DOCTRINE.split())
 
     def test_doctrine_names_the_torpedos_closure_not_the_ships(self, fleet):
         """
@@ -274,10 +300,14 @@ class TestPDDoctrineNumbers:
             "captain is told to use a threat-line figure that is never named"
         )
         assert "NOT BY FLEET-TO-FLEET CLOSURE" in ADMIRAL_DOCTRINE
-        # The admiral's copies must be interpolated from pd_doctrine_numbers,
-        # not re-typed as literals that can drift away from the model.
-        for placeholder in ("{pd_closure_floor_kps", "{pd_mj_per_turret",
-                            "{pd_turrets_to_blind", "{pd_seeker_kill_mj"):
+        # The bare form ("one turret blinds N km/s of closure") was read against
+        # the range rate between the hulls: it must not come back.
+        for doctrine in (CAPTAIN_DOCTRINE, ADMIRAL_DOCTRINE):
+            assert not re.search(r"blinds?\s+~?[\d.]+\s+km/s\s+of\s+closure", doctrine)
+        # The admiral's copies must be interpolated, not re-typed as literals
+        # that can drift away from the model.
+        for placeholder in ("{pd_closure_floor_kps", "{pd_closing_table}", "{pd_late_blind}",
+                            "{pd_escorts}", "{pd_wall_break}", "{pd_fleet_defence}"):
             assert placeholder in ADMIRAL_DOCTRINE, (
                 f"{placeholder} was replaced by a hardcoded number"
             )
@@ -309,110 +339,70 @@ class TestPDDoctrineNumbers:
             "tells captains it does not"
         )
 
-    def test_doctrine_quotes_mj_per_turret_not_bare_closure(self, fleet):
-        """
-        The PD capability block quotes MJ per turret and a turret count, both
-        derived from the same closed form. Guards those numbers against drift.
-        """
-        pd = pd_doctrine_numbers(fleet)
-        mj = pd["mj_per_turret_at_floor"]
-        need = pd["turrets_to_blind_at_floor"]
-        assert 18.0 <= mj <= 24.0, (
-            f"one turret now lands {mj:.1f} MJ against a round at the closure "
-            "floor - the MJ/turret table in the PD block is stale"
-        )
-        assert need == 2, (
-            f"a normally launched round now needs {need} turrets, not 2 - both "
-            "doctrines need re-measuring"
-        )
-        text = build_ship_capabilities_from_fleet(
-            ship_name="TIS Wasp", ship_type="corvette", fleet_data=fleet,
-            hull_integrity=100, heat_percent=0, delta_v_remaining=500,
-            nose_armor=212, lateral_armor=36, tail_armor=42,
-            heatsink_capacity=525, radiators_extended=False,
-        )
-        assert f"{mj:.0f} MJ per turret" in text
-        assert "closing X km/s" in text, (
-            "the table has no stated input - the captain cannot look up a row"
-        )
-        # A corvette has one turret: it must be told plainly that it cannot.
-        assert "CANNOT blind one" in text
+    def test_the_spec_says_whether_this_hull_can_blind_a_normal_round(self, fleet):
+        """'a round launched from rest arrives at about that, and your PD can /
+        CANNOT blind one' follows the turrets fitted and the laser."""
+        def text(laser_power):
+            data = json.loads(json.dumps(fleet))
+            data["weapon_types"]["pd_laser"]["power_draw_mw"] *= laser_power
+            return data, build_ship_capabilities_from_fleet(
+                ship_name="TIS Wasp", ship_type="corvette", fleet_data=data,
+                hull_integrity=100, heat_percent=0, delta_v_remaining=500,
+                nose_armor=212, lateral_armor=36, tail_armor=42,
+                heatsink_capacity=525, radiators_extended=False)
+        for laser_power in (0.1, 1.0, 10.0):
+            data, spec = text(laser_power)
+            need = pd_doctrine_numbers(data)["turrets_to_blind_at_floor"]
+            assert "closing X km/s" in spec, "the table has no stated input"
+            said = "your PD can blind one" if need <= 1 else f"your PD CANNOT ({need} needed) blind one"
+            assert said in spec, (laser_power, need)
 
     @pytest.mark.usefixtures("all_round_fire")  # head-on scenario; see tests/conftest.py
-    def test_turrets_it_takes_to_blind_a_round(self, fleet):
+    @pytest.mark.parametrize("turrets,hull", [
+        (1, "corvette"), (2, "destroyer"), (3, "battleship"), (4, "dreadnought")])
+    def test_the_table_is_what_the_engine_does(self, fleet, turrets, hull):
+        """'Turrets that must bear on ONE round to blind it just before impact',
+        with all-round fire so every fitted turret bears; that the count is of
+        turrets that BEAR is pinned under arcs by
+        tests/test_fixes_arcs_review.py::TestCommanderNumbersUnderArcs."""
+        row = next(r for r in pd_doctrine_numbers(fleet)["closing_table"] if r["turrets"] == turrets)
+        slower, at, faster = (_blinded_before_impact_s(fleet, hull, f * row["closing_kps"])
+                              for f in (0.7, 1.0, 1.5))
+        assert at is not None and 0.0 < at < 4.0, at         # blinded, and only just
+        assert slower > at + 0.5                              # a slower round (or more turrets): earlier
+        assert faster is None or faster < 1.0                 # a faster one: too late to matter
+
+    def test_pd_triage_verdict_is_not_optimistic(self, fleet):
         """
-        Doctrine: '1 turret does NOT blind a normal launch; 2 turrets that BEAR
-        on it do, 3 for one launched while closing at 20 km/s.'
+        The per-turn threat line must not tell a hull it can blind a round it
+        then does not blind.
 
-        Measured end-to-end on the engine at a 500 km launch, with all-round
-        fire so every fitted turret bears (the per-turret claim); that the
-        count is of turrets that BEAR is pinned under arcs by
-        tests/test_fixes_arcs_review.py::TestCommanderNumbersUnderArcs.
+        Regression: the triage used the torpedo's INSTANTANEOUS closing speed.
+        Shortly after launch a still-burning round is slow, so the closed form
+        promised a kill at the FIRST checkpoint - the one decision the captain
+        actually gets.
         """
-        text = " ".join(CAPTAIN_DOCTRINE.split())
-        assert "1 turret does NOT blind a normal launch" in text
-        assert "2 turrets that BEAR on it do, 3 for one launched while closing at 20 km/s" in text
-        for closing_kps, needed in ((0.0, 2), (12.0, 2), (20.0, 3)):
-            for target_type in ('corvette', 'destroyer', 'battleship'):
-                blinded, n_turrets = _torpedo_run(
-                    fleet, target_type, 500.0, closing_kps, seed=11)
-                assert blinded is (n_turrets >= needed), (
-                    f"{n_turrets} turret(s) against a launch at {closing_kps:g} km/s of "
-                    f"closure: blinded={blinded}, the doctrine says {needed} are needed"
-                )
+        pd = pd_doctrine_numbers(fleet)
+        fast = pd["closing_table"][0]["closing_kps"] * 1.6
+        verdicts, blinded = _triage_verdicts_over_flight(
+            fleet, 'corvette', sep_km=500.0, ship_closure_kps=fast)
+        assert verdicts and all(needed > own for needed, own in verdicts), verdicts
+        assert not blinded
+        # From rest the line follows what one turret does to a round at the floor.
+        verdicts, blinded = _triage_verdicts_over_flight(fleet, 'corvette', sep_km=500.0)
+        assert verdicts
+        can = pd["turrets_to_blind_at_floor"] <= 1
+        assert (verdicts[0][0] <= verdicts[0][1]) is can
+        assert blinded or not can
 
-    def test_pd_triage_verdict_is_not_optimistic_at_the_first_checkpoint(self, fleet):
-        """
-        The per-turn threat line must not tell a 1-turret hull it can blind a
-        round it provably cannot.
-
-        Regression: the triage fed PDLaser.energy_before_impact_j the torpedo's
-        INSTANTANEOUS closing speed. 30 s after launch a still-burning round is
-        only doing ~4 km/s, so the closed form (which assumes a constant speed)
-        promised a seeker kill. Measured over 31 checkpoints of live
-        engagements the instantaneous form was right 24 times and every single
-        error was a false 'your PD can blind it' at the FIRST checkpoint - the
-        one decision the captain actually gets.
-        """
-        verdicts = _triage_verdicts_over_flight(fleet, 'corvette', sep_km=500.0,
-                                                seed=11)
-        assert verdicts, "engagement produced no checkpoints to judge"
-        assert all(needed > own for needed, own in verdicts), (
-            "a 1-turret corvette is being told its PD can blind a 500 km launch "
-            f"at some checkpoint: {verdicts}"
-        )
-
-    def test_closed_form_matches_engine_kill_ranges(self, fleet):
-        """The ~10 km/s rule must hold in the real engine, not just on paper:
-        one turret kills a 4 km/s ballistic Trident and leaks a 12 km/s one."""
-        results = {}
-        for closure_kps in (4.0, 12.0):
-            sim = CombatSimulation(time_step=0.5, decision_interval=1e9, seed=7)
-            target = _build(sim, 'tg', 'corvette', 'alpha', fleet, 0, 0, 1)  # 1 turret
-            _build(sim, 'en', 'corvette', 'beta', fleet, 900, 0, -1)
-            tf = _ballistic_trident(255_000, closure_kps * 1000, 'tg')
-            sim.torpedoes.append(tf)
-            for _ in range(300):
-                sim.step()
-                if tf not in sim.torpedoes:
-                    break
-            results[closure_kps] = tf.is_disabled
-        assert results[4.0] is True, "1 turret no longer kills a 4 km/s closure"
-        assert results[12.0] is False, (
-            "1 turret now kills a 12 km/s closure - PD is far stronger than "
-            "the doctrine says; re-measure and rewrite the tables"
-        )
-
-    def test_seeker_kill_threshold_is_25_mj(self):
-        """Doctrine: 'seeker kill at 25 MJ absorbed beam'."""
-        assert TORPEDO_ELECTRONICS_THRESHOLD_J == 25e6
-        assert "seeker kill at 25 MJ" in CAPTAIN_DOCTRINE
-
-    def test_what_a_blinded_round_does_is_quoted_from_the_engine(self):
-        """'thrown off course by a random 0-60 m/s' (both roles)."""
-        from src.pointdefense import TORPEDO_FAULT_KICK_MAX_MS
-        quote = f"0-{TORPEDO_FAULT_KICK_MAX_MS:.0f} m/s"
-        assert quote in CAPTAIN_DOCTRINE and quote in ADMIRAL_DOCTRINE
+    def test_a_round_too_close_to_blind_is_said_so(self):
+        """No turret count is quoted for a round no turret can blind in time."""
+        from src.torpedo_link import PD_TOO_LATE
+        text = format_torpedo_threats([
+            {"distance_km": 20.0, "closing_kps": 14.0, "eta_seconds": 1.4, "source": "X",
+             "pd_turrets_needed": PD_TOO_LATE, "own_pd_turrets": 2}])
+        assert "too close for PD to blind in time" in text
+        assert str(PD_TOO_LATE) not in text
 
     def test_waste_heat_is_30_mw_per_firing_turret(self, fleet):
         """Doctrine (captain block + admiral): '~30 MW hull heat per turret' -
@@ -437,9 +427,9 @@ class TestPDDoctrineNumbers:
         """Doctrine: 'guided torpedoes arrive at 13-27 km/s'. Anchored by the
         band's two ends: a zero-closure launch and a 26 km/s head-on."""
         impacts_slow, _ = _run_torpedo_engagement(
-            fleet, 'destroyer', 400, 0.0, True, 1, seed=101)
+            fleet, 'destroyer', 400, 0.0, True, 1, seed=101, pd=False)
         impacts_fast, _ = _run_torpedo_engagement(
-            fleet, 'destroyer', 400, 26.0, True, 1, seed=102, max_t=120.0)
+            fleet, 'destroyer', 400, 26.0, True, 1, seed=102, max_t=120.0, pd=False)
         assert impacts_slow and impacts_fast, "reference launches must connect"
         v_slow = impacts_slow[0]['impact_speed_kps']
         v_fast = impacts_fast[0]['impact_speed_kps']
@@ -484,9 +474,9 @@ class TestTorpedoDoctrineNumbers:
         (0.0, 22), (5.0, 23), (12.0, 31), (26.0, 93)])
     def test_the_quoted_energies_are_what_a_launch_lands(self, fleet, closing_kps, quoted_gj):
         """Block and admiral doctrine: the impact energy by closing speed at
-        launch, 400 km at a 2g hull - real engine."""
+        launch, 400 km at a 2g hull - real engine, nothing shooting at it."""
         impacts, _ = _run_torpedo_engagement(
-            fleet, 'destroyer', 400, closing_kps, True, 1, seed=1, max_t=150.0)
+            fleet, 'destroyer', 400, closing_kps, True, 1, seed=1, max_t=150.0, pd=False)
         assert len(impacts) == 1
         assert impacts[0]['total_damage_gj'] == pytest.approx(quoted_gj, rel=0.1)
 
@@ -500,29 +490,36 @@ class TestTorpedoDoctrineNumbers:
             assert impacts == [], "receding targets no longer escape - retune doctrine"
             assert not target.is_destroyed
 
-    def test_closing_launch_connects_against_lone_evader(self, fleet):
-        """Block: 'a CLOSING launch vs a lone ship almost always connects'."""
-        impacts, _ = _run_torpedo_engagement(
-            fleet, 'destroyer', 400, 12.0, True, 1, seed=112, max_t=120.0)
-        assert len(impacts) == 1, (
-            "a closing launch no longer connects vs a lone evading destroyer - "
-            "PD or evasion got stronger; the lethality doctrine is stale"
-        )
+    def test_launch_ranges_quoted(self, fleet, corvette_capabilities):
+        """Both roles: 'closing at 5 km/s rounds reach from 200 to 2400 km, but
+        from 200 km there is no room to build speed (~10 GJ). From rest they
+        reach ~1300 km; further out an evading 2g hull starts to outrun them.'"""
+        text = " ".join(corvette_capabilities.split())
+        assert "closing at 5 km/s rounds reach from 200 to 2400 km" in text
+        assert "From rest they reach ~1300 km" in text
+        assert "From rest they reach ~1300 km" in " ".join(ADMIRAL_DOCTRINE.split())
 
-    def test_simultaneous_salvo_beats_sequential(self, fleet):
-        """Block + torpedo_salvo tool: simultaneous rounds saturate PD, the
-        same rounds spaced 30s are blinded one at a time and dodged."""
-        sim_impacts, _ = _run_torpedo_engagement(
-            fleet, 'dreadnought', 400, 12.0, True, 4, seed=700, spacing_s=0.0)
-        seq_impacts, _ = _run_torpedo_engagement(
-            fleet, 'dreadnought', 400, 12.0, True, 4, seed=700, spacing_s=30.0)
-        assert len(sim_impacts) >= 3, (
-            f"simultaneous 4-round salvo only landed {len(sim_impacts)}/4"
-        )
-        assert len(sim_impacts) > len(seq_impacts), (
-            "sequential launches now match simultaneous ones - the salvo-timing "
-            "doctrine (23/24 vs 0/24) is stale"
-        )
+        def gj(range_km, closing):
+            impacts, _ = _run_torpedo_engagement(
+                fleet, 'destroyer', range_km, closing, True, 1, seed=1, max_t=900.0, pd=False)
+            return impacts[0]['total_damage_gj'] if impacts else None
+        assert gj(200, 5.0) == pytest.approx(10.0, abs=1.0)
+        assert gj(2400, 5.0) > 30.0
+        assert gj(1300, 0.0) > 15.0
+        assert gj(2400, 0.0) is None
+
+    def test_a_lone_round_is_stopped_and_a_salvo_is_not(self, fleet, corvette_capabilities):
+        """Block: 'A lone round is stopped, a SALVO is not' - one round launched
+        from rest does not get through a destroyer's own PD, several of a sized
+        salvo do (that the salvo kills: TestMeasuredFacts)."""
+        assert "A lone round is stopped, a SALVO is not" in corvette_capabilities
+        lone = [len(_run_torpedo_engagement(fleet, 'destroyer', 450, 0.0, True, 1, seed=s)[0])
+                for s in (21, 22, 23)]
+        assert sum(lone) <= 1, lone
+        n = MEASURED["sizing"]["450|0"]["destroyer"]
+        salvo = [len(_run_torpedo_engagement(
+            fleet, 'destroyer', 450, 0.0, True, n, seed=s, max_t=300.0)[0]) for s in (21, 22, 23)]
+        assert min(salvo) >= 2, salvo
 
 
 # =============================================================================
@@ -531,8 +528,8 @@ class TestTorpedoDoctrineNumbers:
 
 class TestBlindingIsNotStopping:
     def test_blinded_torpedo_still_hits_nonmaneuvering_ship(self, fleet):
-        """Doctrine: 'a blinded round coasts ballistically and STILL HITS a
-        ship flying straight'."""
+        """Doctrine: a blinded round 'can still hit' - one that keeps coasting
+        dead-on strikes a ship that stays on its line."""
         sim = CombatSimulation(time_step=0.5, decision_interval=1e9, seed=5)
         target = _build(sim, 'tg', 'destroyer', 'alpha', fleet, 0, 0, 1)
         target.point_defense = []  # nothing left to shave it
@@ -544,14 +541,56 @@ class TestBlindingIsNotStopping:
             for ev in sim.step():
                 if ev.event_type == SimulationEventType.TORPEDO_IMPACT:
                     hit = True
-        assert hit, (
-            "a blinded dead-on torpedo no longer hits a non-maneuvering ship - "
-            "the 'PD alone stops nothing' doctrine needs re-measuring"
-        )
+        assert hit, "a dead-on blinded round no longer hits a ship that stays on its line"
+
+    def test_what_a_dying_guidance_leaves_behind(self, fleet):
+        """Both roles: 'thrown off course, motor stuck or tumbling' - over a few
+        seeds the engine's fault rolls leave rounds with a stuck motor or
+        thrusters, and rounds that end up pointing away from their course."""
+        stuck, tumbled = 0, 0
+        for seed in range(1, 13):
+            sim = CombatSimulation(time_step=0.5, decision_interval=1e9, seed=seed)
+            target = _build(sim, 'tg', 'battleship', 'alpha', fleet, 0, 0, 1)
+            target.point_defense = []
+            _build(sim, 'sh', 'cruiser_torpedo', 'beta', fleet, 500, 0, -1)
+            assert sim.inject_command('sh', {'type': 'launch_torpedo', 'target_id': 'tg'})
+            while sim.torpedoes and sim.torpedoes[0].torpedo.position.distance_to(target.position) > 60e3:
+                sim.step()
+            flight = sim.torpedoes[0]
+            sim._torpedo_lose_guidance(flight, 'burn_through')
+            s = flight.body.stuck
+            stuck += bool(s.throttle > 0.0 or s.rcs)
+            for _ in range(8):
+                if flight in sim.torpedoes:
+                    sim.step()
+            nose = flight.body.nose
+            course = (flight.torpedo.velocity - target.velocity).normalized()
+            tumbled += nose is not None and nose.dot(course) < math.cos(math.radians(30))
+        assert stuck >= 2 and tumbled >= 2, (stuck, tumbled)
+        assert "motor stuck or tumbling" in build_ship_capabilities_from_fleet(
+            ship_name="T", ship_type="destroyer", fleet_data=fleet, hull_integrity=100,
+            heat_percent=0, delta_v_remaining=500, nose_armor=100, lateral_armor=26,
+            tail_armor=26, heatsink_capacity=525, radiators_extended=False)
+
+    def test_point_defence_blows_up_rounds_that_still_carry_fuel(self, fleet):
+        """Doctrine: 'blows up some that still carry fuel'."""
+        assert "blows up some that still carry fuel" in " ".join(CAPTAIN_DOCTRINE.split())
+        gone = []
+        for seed in range(1, 5):
+            sim = CombatSimulation(time_step=0.5, decision_interval=1e9, seed=seed)
+            _evade(_build(sim, 'tg', 'battleship', 'alpha', fleet, 0, 6.0, 1))
+            _build(sim, 'sh', 'cruiser_torpedo', 'beta', fleet, 500, -6.0, -1)
+            assert sim.inject_command('sh', {'type': 'launch_torpedo', 'target_id': 'tg'})
+            for _ in range(200):
+                gone += [ev.data["fuel_kg"] for ev in sim.step()
+                         if ev.event_type == SimulationEventType.PD_TORPEDO_DESTROYED]
+                if not sim.torpedoes:
+                    break
+        assert gone and all(fuel > 0 for fuel in gone), gone
 
     def test_evasion_dodges_a_blinded_torpedo(self, fleet):
-        """Doctrine: 'your EVADE makes blinded rounds miss'. Same wreck, but
-        blinded far out and the target maneuvering."""
+        """Doctrine: 'It cannot follow you: EVADE takes you off its line if there
+        is time'. The same dead-on round, blinded far out."""
         sim = CombatSimulation(time_step=0.5, decision_interval=1e9, seed=5)
         target = _build(sim, 'tg', 'destroyer', 'alpha', fleet, 0, 0, 1)
         target.point_defense = []
@@ -585,7 +624,7 @@ class TestThreatDisplayContract:
         ])
         assert "est ~63 GJ" in text
         assert "NEZ: CANNOT be outrun" in text
-        assert "needs ~5 turret(s), you have 2" in text
+        assert "blinding it takes ~5 PD turrets, you have 2" in text
         assert "CANNOT stop it" in text
         assert "BLINDED torpedo" in text
         assert "moving off its line makes it miss" in text   # cmdcap: a fact, not "KEEP MANEUVERING"
@@ -661,149 +700,107 @@ class TestThreatDisplayContract:
 # Formation doctrine (admiral)
 # =============================================================================
 
-class TestFormationDoctrine:
-    def test_escort_wall_reduces_leakage(self, fleet):
-        """Admiral doctrine: a few escorts stop most of a salvo. Measured, 6
-        rounds launched together at an evading battleship, seeds 21-23:
-          from rest           alone 18/18 at either range
-                              behind 4 destroyers 1/18 (1200 km), 0/18 (450 km)
-          closing at 5 km/s   alone 14/18 (1200 km, killed 3 of 3), 18/18 (450 km)
-                              behind 4: 2/18 and 0/18; behind 8: 0/18 at either
-        Pinned on seed 23."""
-        text = " ".join(ADMIRAL_DOCTRINE.split())
-        assert ("Launched from rest, 18/18 hit it alone from 1200 and from 450 km, 1/18 and "
-                "0/18 behind 4 destroyer escorts") in text
-        assert ("Launched 1200 km out while closing at 5 km/s, 14/18 hit it alone and killed "
-                "it in all 3 runs, 2/18 behind 4 escorts and 0/18 behind 8") in text
-
-        def wall(n_escorts, range_km, closing_kps):
-            sim = CombatSimulation(seed=23, time_step=0.5, decision_interval=1e9)
-            half = closing_kps / 2
-            _evade(_build(sim, 'victim', 'battleship', 'alpha', fleet, 0, half, 1))
-            for i in range(n_escorts):
-                ang = 2 * math.pi * i / n_escorts
-                sim.add_ship(create_ship_from_fleet_data(
-                    f'esc{i}', 'destroyer', 'alpha', fleet,
-                    position=Vector3D(30_000 * math.cos(ang), 30_000 * math.sin(ang), 0),
-                    velocity=Vector3D(half * 1000.0, 0, 0),
-                    forward=Vector3D(1, 0, 0)))
-            _build(sim, 'att', 'cruiser_torpedo', 'beta', fleet, range_km, -half, -1)
-            launched, hits = 0, 0
-            for _ in range(3000):
-                if launched < 6:
-                    if sim.inject_command('att', {'type': 'launch_torpedo',
-                                                  'target_id': 'victim'}):
-                        launched += 1
-                        continue
-                hits += sum(ev.event_type == SimulationEventType.TORPEDO_IMPACT
-                            for ev in sim.step())
-                if launched >= 6 and not sim.torpedoes:
-                    break
-            return hits
-
-        for closing_kps, behind_4 in ((0.0, 0), (5.0, 0)):
-            alone, walled = wall(0, 450, closing_kps), wall(4, 450, closing_kps)
-            assert alone == 6, f"closing {closing_kps:g}: {alone}/6 hit a lone battleship"
-            assert walled <= behind_4, (
-                f"closing {closing_kps:g}: 4 escorts now leak {walled}/6 - the formation "
-                "doctrine numbers are stale")
+def _defence_script():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "torpedo_defence_facts", "scripts/torpedo_defence_facts.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
-    def test_what_beats_the_escort_wall(self, fleet):
-        """Admiral doctrine: closing speed beats a small wall, a massed launch a
-        big one. Seeds 21-23, 1200 km launches, battleship kills of 3: 12 rounds
-        through 4 escorts 0 / 1 / 3 at 0 / 5 / 10 km/s of closure; 24 rounds at
-        5 km/s through 8 escorts 0 from one cruiser, 3 from three. Pinned on
-        seed 21."""
-        text = " ".join(ADMIRAL_DOCTRINE.split())
-        assert ("behind 4 escorts, 12 rounds from one cruiser killed it 0 times from rest, 1 time "
-                "closing at 5 km/s, 3 times at 10 km/s; behind 8, 24 rounds closing at 5 km/s "
-                "killed it 0 times from one cruiser and 3 times from three") in text
+class TestMeasuredFacts:
+    """src/llm/torpedo_facts.json: the measured salvo, escort, wall and sizing
+    numbers. They are this engine's (part of them flown again here), the
+    prompts quote them, and what the prompts conclude from them holds."""
 
-        def killed(n_escorts, rounds, closing_kps, cruisers):
-            sim = CombatSimulation(seed=21, time_step=0.5, decision_interval=1e9)
-            half = closing_kps * 500.0
-            victim = _build(sim, 'victim', 'battleship', 'alpha', fleet, 0, closing_kps / 2, 1)
-            _evade(victim)
-            for i in range(n_escorts):
-                ang = 2 * math.pi * i / n_escorts
-                sim.add_ship(create_ship_from_fleet_data(
-                    f'esc{i}', 'destroyer', 'alpha', fleet,
-                    position=Vector3D(30_000 * math.cos(ang), 30_000 * math.sin(ang), 0),
-                    velocity=Vector3D(half, 0, 0), forward=Vector3D(1, 0, 0)))
-            for c in range(cruisers):
-                sim.add_ship(create_ship_from_fleet_data(
-                    f'att{c}', 'cruiser_torpedo', 'beta', fleet,
-                    position=Vector3D(1_200_000, c * 15_000, 0),
-                    velocity=Vector3D(-half, 0, 0), forward=Vector3D(-1, 0, 0)))
-            launched = 0
-            for _ in range(1200):
-                for c in range(cruisers):
-                    while launched < rounds and sim.inject_command(
-                            f'att{c}', {'type': 'launch_torpedo', 'target_id': 'victim'}):
-                        launched += 1
-                sim.step()
-                if victim.is_destroyed or victim.is_dying:
-                    return True
-                if launched >= rounds and not sim.torpedoes:
-                    return False
-            return False
+    STALE = "the engine moved - run scripts/torpedo_defence_facts.py"
 
-        assert not killed(4, 12, 0.0, 1)
-        assert killed(4, 12, 10.0, 1)
-        assert not killed(8, 24, 5.0, 1)
-        assert killed(8, 24, 5.0, 3)
+    def test_salvo_and_escort_numbers_are_this_engine(self):
+        s = _defence_script()
+        assert MEASURED["runs"] == len(s.SEEDS)
+        for closing, escorts in ((0.0, 0), (5.0, 0), (5.0, 4)):
+            rows = [s.engage("battleship", 1200.0, closing, 6, seed, escorts=escorts)
+                    for seed in s.SEEDS]
+            want = MEASURED["escorts"][f"{closing:g}|{escorts}"]
+            assert sum(r["hits"] for r in rows) == pytest.approx(want["hits"], abs=2), self.STALE
+            assert sum(r["killed"] for r in rows) == pytest.approx(want["killed"], abs=1), self.STALE
 
+    def test_sizing_is_this_engine(self):
+        """The quoted salvo killed in every run; one round less did not."""
+        s = _defence_script()
 
-class TestTorpedoSizingDoctrine:
-    def test_salvo_sizing(self, fleet):
-        """Admiral doctrine SIZING against lone evading targets, all rounds
-        together. Measured seeds 21-23, kills of 3: from 450 km at rest
-        (~22 GJ/round) 2 rounds 0 on a destroyer, 5 rounds 3 on a destroyer and
-        0 on a cruiser, battleship or dreadnought, 7 rounds 3 on each; from
-        1200 km closing at 5 km/s (~42 GJ/round) 2 rounds 0, 3 rounds 3 on a
-        destroyer and 0 on the others, 4 rounds 3 on each (a dying hulk counts
-        once its fuse runs out). Pinned on seed 23."""
-        from src.llm.prompts import ADMIRAL_TORPEDO_DOCTRINE
-        text = " ".join(ADMIRAL_TORPEDO_DOCTRINE.split())
-        assert ("launched 450 km out (~22 GJ/round), 5 rounds kill a destroyer and 7 "
-                "anything up to a dreadnought; launched 1200 km out closing at 5 km/s "
-                "(~42 GJ/round), 3 and 4 do; 1-2 rounds wound only") in text
+        def kills(hull, case, rounds):
+            rng, closing = (float(x) for x in case.split("|"))
+            return sum(s.engage(hull, rng, closing, rounds, seed)["killed"] for seed in s.SEEDS)
+        for case, hull in (("450|0", "destroyer"), ("1200|5", "destroyer"), ("1200|5", "dreadnought")):
+            n = MEASURED["sizing"][case][hull]
+            assert kills(hull, case, n) == len(s.SEEDS), self.STALE
+            assert kills(hull, case, n - 1) < len(s.SEEDS), self.STALE
 
-        def salvo(hull, rounds, range_km=450, closing_kps=0.0):
-            sim = CombatSimulation(seed=23, time_step=0.5, decision_interval=1e9)
-            victim = _build(sim, 'victim', hull, 'alpha', fleet, 0, closing_kps / 2, 1)
-            _evade(victim)
-            _build(sim, 'att', 'cruiser_torpedo', 'beta', fleet, range_km, -closing_kps / 2, -1)
-            launched, gj = 0, []
-            for _ in range(3000):
-                if launched < rounds:
-                    if sim.inject_command('att', {'type': 'launch_torpedo',
-                                                  'target_id': 'victim'}):
-                        launched += 1
-                        continue
-                for ev in sim.step():
-                    if ev.event_type == SimulationEventType.TORPEDO_IMPACT:
-                        gj.append(ev.data.get('total_damage_gj') or 0.0)
-                if launched >= rounds and not sim.torpedoes:
-                    break
-            for _ in range(80):
-                if victim.is_destroyed or not victim.is_dying:
-                    break
-                sim.step()
-            return gj, victim.is_destroyed or victim.is_dying
+    def test_late_blinding_is_this_engine(self):
+        s = _defence_script()
+        late = MEASURED["late_blind"]
+        runs = 20
+        for key in (k for k in late if k != "runs"):
+            hits = sum(s.late_blind(float(key), seed) for seed in range(1, runs + 1))
+            assert hits / runs == pytest.approx(late[key] / late["runs"], abs=0.25), self.STALE
 
-        gj, killed = salvo('destroyer', 2)
-        assert len(gj) == 2 and not killed
-        assert all(19.0 < g < 25.0 for g in gj), gj
-        assert salvo('destroyer', 5)[1]
-        assert not salvo('cruiser', 5)[1]
-        for hull in ('cruiser', 'battleship', 'dreadnought'):
-            assert salvo(hull, 7)[1], hull
-        gj, killed = salvo('dreadnought', 3, 1200, 5.0)
-        assert not killed and all(38.0 < g < 46.0 for g in gj), gj
-        assert salvo('destroyer', 3, 1200, 5.0)[1]
-        assert salvo('dreadnought', 4, 1200, 5.0)[1]
+    def test_the_copies_are_the_two_fleet_fixtures(self):
+        s = _defence_script()
+        assert s.copied() == {k: MEASURED[k] for k in ("wall_fleet", "link")}, (
+            "run scripts/torpedo_defence_facts.py --copy-only")
+
+    def test_the_prompts_quote_them(self, fleet, corvette_capabilities):
+        from src.llm import torpedo_doctrine as D
+        from src.llm.admiral_tools import ADMIRAL_TOOLS
+        issue = next(x for x in ADMIRAL_TOOLS if x["function"]["name"] == "issue_order")
+        tool = issue["function"]["parameters"]["properties"]["torpedo_salvo"]["description"]
+        admiral = _admiral_with_tubes(fleet)
+        for text in (tool, admiral, corvette_capabilities):
+            assert D.salvo_fact() in text
+        for fact in (D.escort_fact(), D.ring_fact(), D.wall_break_fact(), D.late_blind_fact()):
+            assert fact in admiral
+        assert D.late_blind_fact() in corvette_capabilities
+        dd, big = D.sizing("450|0")
+        assert f"{dd} rounds kill a destroyer and {big} anything up to a dreadnought" in admiral
+        assert f"{dd} rounds kill a destroyer, {big} anything" in tool
+        assert "{} and {} do; 1-2 rounds wound only".format(*D.sizing("1200|5")) in admiral
+        s = MEASURED["salvo"]
+        assert D.salvo_fact().startswith(f"4 together -> {s['together']}/{s['launched']} hit")
+
+    def test_what_the_prompts_conclude_holds(self):
+        m = MEASURED
+        # rounds arriving together beat the same rounds trickled
+        assert m["salvo"]["together"] >= 5 * max(1, m["salvo"]["spaced"])
+        # blinded earlier = far fewer hits
+        soon, far = sorted((k for k in m["late_blind"] if k != "runs"), key=float)
+        assert m["late_blind"][soon] >= 2 * m["late_blind"][far]
+        # 'a few escorts change everything'
+        for closing in ("0", "5"):
+            alone, four = (m["escorts"][f"{closing}|{n}"]["hits"] for n in (0, 4))
+            assert alone >= 6 and four <= alone / 3
+        # 'ring radius is not' what counts
+        rings = [v for k, v in m["rings"].items() if k != "launched"]
+        assert max(rings) - min(rings) <= m["rings"]["launched"] / 8
+        # 'the wall is beaten by closing speed and by more rounds at once'
+        w = m["walls"]
+        assert w["4|12|10|1"] > w["4|12|0|1"] and w["8|24|5|3"] > w["8|24|5|1"]
+        # '1-2 rounds wound only', bigger hulls take more, closing speed saves rounds
+        rest, run = m["sizing"]["450|0"], m["sizing"]["1200|5"]
+        assert min(run.values()) > 2
+        assert rest["destroyer"] < rest["dreadnought"] and run["dreadnought"] < rest["dreadnought"]
+
+    def test_the_shared_estimate_agrees_with_the_measured_salvos(self, fleet):
+        """TORPEDO ECONOMY / OVERKILL / the datalink board size a salvo as PD
+        soak + rounds that must land (torpedo_link.KILL_ROUNDS_*). Against a
+        lone hull that is the measured salvo from rest, give or take two."""
+        from src import torpedo_link as L
+        for hull, n in MEASURED["sizing"]["450|0"].items():
+            sim = CombatSimulation(time_step=0.5, decision_interval=1e9, seed=1)
+            victim = _build(sim, 'v', hull, 'alpha', fleet, 0, 0, 1)
+            need = L.rounds_needed(sim, victim, threat_from=Vector3D(450e3, 0, 0), fleet_data=fleet)
+            assert need.total == pytest.approx(n, abs=2), (hull, need)
 
 
 # =============================================================================
@@ -1375,31 +1372,29 @@ class TestMeasuredExchangeDoctrine:
         def lost(c):
             return c["wall_lost"] / c["battles"]
 
-        text = " ".join(_admiral_static(fleet).split())
-        import re
-        quoted = {
-            ("500", "static"): r"start 500 km: nose-on PADLOCK - (\d+)% of rounds hit .*?(\d) of 8 hulls lost",
-            ("500", "open"): r"burning straight away - (\d+)% hit \(on the flank and tail.*?(\d) of 8 lost",
-            ("500", "open_full"): r"with evade full - (\d+)% hit, (\d) of 8 lost",
-            ("500", "charge"): r"charging \(INTERCEPT\) - (\d+)% hit .*?(\d) of 8 lost",
-            ("1000", "static"): r"start 1000 km: nose-on - (\d+)% hit, (\d) of 8 lost",
-            ("1000", "open"): r"burning away - (\d+)% hit \(all on the TAIL\), (\d) of 8 lost \(first at",
-            ("1000", "charge"): r"charging - (\d+)% hit, (\d) of 8 lost\.",
-        }
-        for (dist, mode), pattern in quoted.items():
-            m = re.search(pattern, text)
-            assert m, (dist, mode)
-            c = cell(dist, mode)
-            assert int(m.group(1)) == pytest.approx(hit(c), abs=1.0), (dist, mode)
-            assert int(m.group(2)) == pytest.approx(lost(c), abs=0.5), (dist, mode)
-        static, away = cell("500", "static"), cell("500", "open")
-        assert static["impact_loc"] == {"nose": static["impacts"]}
-        assert set(away["impact_loc"]) == {"lateral", "tail"}
-        far = cell("1000", "open")
-        assert far["impact_loc"] == {"tail": far["impacts"]}
-        assert f"~{static['impact_kps_median']:.1f} km/s" in text
-        assert f"~{away['impact_kps_median']:.1f} km/s" in text
-        assert f"{cell('1000', 'charge')['boats_lost'] / 3:.1f} boats per battle charging" in text
+        from src.llm.torpedo_doctrine import MEASURED, fleet_defence_fact
+        w = MEASURED["wall_fleet"]
+        for key, got in w.items():
+            c = cell(*key.split("|"))
+            assert got["hit_pct"] == pytest.approx(hit(c), abs=0.51), key
+            assert got["lost"] == pytest.approx(lost(c), abs=0.051), key
+            assert got["boats_lost"] == pytest.approx(c["boats_lost"] / c["battles"], abs=0.051), key
+            if c["impacts"]:
+                assert got["kps"] == pytest.approx(c["impact_kps_median"], abs=0.051), key
+                assert got["gj"] == pytest.approx(c["impact_gj"] / c["impacts"], abs=0.51), key
+        text = _admiral_static(fleet)
+        assert fleet_defence_fact() in text
+        assert f"nose-on PADLOCK - {w['500|static']['hit_pct']}% hit" in text
+        assert f"{w['1000|charge']['boats_lost']:g} boats per battle charging" in text
+        # What the block concludes: a nose-on wall blinds nearly all of these
+        # rounds; a long run or a long charge lets more through and costs hulls.
+        for dist in ("500", "1000"):
+            assert w[f"{dist}|static"]["hit_pct"] <= 10 and w[f"{dist}|static"]["lost"] <= 1
+            assert w[f"{dist}|open"]["hit_pct"] > w[f"{dist}|static"]["hit_pct"]
+            assert w[f"{dist}|open"]["lost"] > w[f"{dist}|static"]["lost"]
+            # 'running offers the thin tail'
+            assert set(list(w[f"{dist}|open"]["faces"])[:2]) <= {"tail", "lateral"}
+        assert w["1000|charge"]["hit_pct"] > w["1000|static"]["hit_pct"]
 
     def test_the_fixture_is_this_engine(self, facts):
         """Re-run three of the fixture's battles: an engine change that moves
@@ -1459,28 +1454,17 @@ class TestMeasuredExchangeDoctrine:
             "No gun battery can fire at a target within 15 deg of dead astern, at any roll")
         assert "at least one gun battery bears at some roll" in lines[i + 1]
 
-    def test_draft_counterplay_is_the_seeded_runs(self, facts):
+    def test_draft_counterplay_is_the_seeded_runs(self):
         """fleet_draft's TORPEDO COUNTERPLAY used to say 'charging feeds it ...
         burning AWAY cuts impact energy, stretches flight time ... bleeds
         magazines dry' - now the same seeded numbers as the battle doctrine."""
         from src.llm.fleet_draft import _selection_prompt
+        from src.llm.torpedo_doctrine import MEASURED, draft_defence_fact
         text = " ".join(_selection_prompt("A", "alpha", 150, 8, "", 500.0).split())
-        cells = facts["torpedo"]["cells"]
-        c = {k.split("|", 1)[1]: v for k, v in cells.items() if k.startswith("torpedo_boats|")}
-
-        def hit(key):
-            return round(100 * c[key]["impacts"] / c[key]["launched"])
-
-        def lost(key):
-            return round(c[key]["wall_lost"] / c[key]["battles"])
-        assert (f"From 500 km a nose-on wall took {hit('500|static')}% of the rounds (on the nose) "
-                f"and lost {lost('500|static')} of 8 hulls") in text
-        assert f"burning straight away it took {hit('500|open')}%" in text
-        energy_cut = 1 - (c["500|open"]["impact_gj"] / c["500|open"]["impacts"]) / (
-            c["500|static"]["impact_gj"] / c["500|static"]["impacts"])
-        assert f"~{100 * energy_cut:.0f}% less energy each" in text
-        assert (f"nose-on lost {lost('1000|static')} of 8, burning away {lost('1000|open')} of 8, "
-                f"charging {lost('1000|charge')} of 8") in text
+        assert " ".join(draft_defence_fact().split()) in text
+        w = MEASURED["wall_fleet"]
+        assert f"nose-on lost {w['1000|static']['lost']:g} of 8" in text
+        assert f"charging {w['1000|charge']['lost']:g} (and killed" in text
         assert "Charging a torpedo fleet feeds it" not in text and "bleeds finite magazines" not in text
 
 
@@ -1722,6 +1706,10 @@ class TestTorpedoLinkDoctrine:
                                    "half_round_s": round(ref["half_round_s"])}
         assert f"~{FACTS['launch']['ahead_s']} s after launch" in LAUNCH_FACT
         assert f"~{FACTS['launch']['half_round_s']} s when it must turn about" in LAUNCH_FACT
+        from src.torpedo_body import TUBE_STAGGER_S
+        assert f"light {TUBE_STAGGER_S:g} s apart" in LAUNCH_FACT
+        salvo = ref["cases"]["cruiser_torpedo/coast_ahead"]
+        assert {b - a for a, b in zip(salvo, salvo[1:])} == {TUBE_STAGGER_S}
         assert LAUNCH_FACT in prompts.TORPEDO_TACTICS_BLOCK
         assert LAUNCH_FACT in prompts.ADMIRAL_TORPEDO_DOCTRINE
         spec = importlib.util.spec_from_file_location(

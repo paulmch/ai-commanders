@@ -807,7 +807,7 @@ class ShipView {
         const hull = new THREE.Quaternion().fromArray(hullQuat(m.shipFwd, m.shipUp));
         const local = hull.clone().invert().multiply(pose);
         const ratio = FREE_TRUE_K / trueK(this.group.userData.shipType);
-        hit = torpedoEntry(this.parts, weapons.bodies, hit, d.fromArray(m.hitDir).normalize(), local, ratio);
+        hit = torpedoEntry(this.parts, weapons.bodies, hit, d.fromArray(m.hitDir).normalize(), local, ratio, weapons.brokenAt?.(m.ordnanceId));
         hit.bodyOffset?.applyQuaternion(hull);
       }
     }

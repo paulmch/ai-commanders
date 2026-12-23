@@ -346,9 +346,22 @@ test('the HUD index is rebuilt on live append and matches the loader events', ()
   assert.deepEqual(buildHudIndex(loader).log.map(r => r.id), loader.hud.log.map(r => r.id));
 });
 
-test('the log says how hard a blinded torpedo veers off, and names a breached tank', () => {
-  const row = (event_type, data) => formatLogEvent({ event_type, ship_id: 'alpha_1', timestamp: 5, data }).text;
-  assert.match(row('pd_torpedo_disabled', { torpedo_id: 't', kick_ms: 41.6 }), /blinds inbound torpedo \(veers off at 42 m\/s\)$/);
-  assert.match(row('pd_torpedo_disabled', { torpedo_id: 't' }), /blinds inbound torpedo$/);   // older recordings
-  assert.match(row('torpedo_tank_breach', { torpedo_id: 't', vented_kg: 210.4, kick_ms: 83.2 }), /210 kg of fuel lost, thrown aside at 83 m\/s/);
+test('the log says in plain words what happened to a torpedo, and keeps the old text where no cause is recorded', () => {
+  const row = (event_type, data = {}, ship_id = 'alpha_1') => formatLogEvent({ event_type, ship_id, timestamp: 5, data: { torpedo_id: 't', ...data } })?.text ?? null;
+  assert.match(row('pd_torpedo_disabled', { cause: 'burn_through', stuck_main: 0.8, stuck_rcs: 1 }), /PD: nose burnt through, motor stuck on, thrusters stuck open$/);
+  assert.match(row('pd_torpedo_disabled', { cause: 'overheat', stuck_main: 0, stuck_rcs: 0 }), /PD: electronics overheated$/);
+  assert.match(row('torpedo_tank_breach', { section: 'fwd_tank', side: 'front' }), /fuel leaks from its forward tank$/);
+  assert.match(row('pd_torpedo_destroyed', { cause: 'tank_explosion', fuel_kg: 900 }), /fuel tank blew up$/);
+  assert.match(row('torpedo_intercepted', { cause: 'collision' }), /ran into another torpedo$/);
+  assert.match(row('torpedo_intercepted', { cause: 'fragments' }), /blown up by a neighbour's fragments$/);
+  assert.match(row('torpedo_damage', { what: 'guidance', cause: 'fragments', stuck_main: 0, stuck_rcs: 0 }, null), /blind, hit by a neighbour's fragments$/);
+  assert.match(row('torpedo_damage', { what: 'motor' }), /motor dead$/);
+  assert.match(row('torpedo_damage', { what: 'breakup', spin: 25.1 }), /spun itself apart$/);
+  assert.match(row('torpedo_bump', { other_id: 'u', speed_ms: 2 }), /brushed another torpedo/);
+  // the hole is told by what it causes
+  assert.equal(row('torpedo_damage', { what: 'hole', section: 'guidance', side: 3 }), null);
+  // older recordings
+  assert.match(row('pd_torpedo_disabled'), /^SEEKER KILL: .* PD blinds inbound torpedo$/);
+  assert.equal(row('pd_torpedo_destroyed'), null);
+  assert.equal(row('torpedo_intercepted'), null);
 });

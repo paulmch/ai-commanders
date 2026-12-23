@@ -20,6 +20,7 @@ from src.simulation import (
     SimulationEventType,
     create_ship_from_fleet_data,
 )
+from src.torpedo_body import GUIDANCE_LIMIT_K
 
 
 @pytest.fixture(scope="module")
@@ -217,7 +218,10 @@ class TestRetargeting:
             _run_until(sim, 8.0)
             assert sim.torpedoes
             tf = sim.torpedoes[0]
-            tf.heat_absorbed_j = heat_fraction * tf.ELECTRONICS_THRESHOLD_J
+            body = sim._torpedo_body(tf)
+            if heat_fraction:
+                body._patch("guidance", 0)      # a beam has been on it
+                body.guidance_k += heat_fraction * (GUIDANCE_LIMIT_K - body.guidance_k)
             sim.get_ship("beta_1").is_destroyed = True
             _run_until(sim, 10.0)
             retargets = _retarget_events(events)

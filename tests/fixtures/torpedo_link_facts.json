@@ -45,16 +45,16 @@
    ],
    "cruiser_torpedo/coast_ahead": [
     5.0,
-    5.0,
-    5.0,
-    5.0
+    6.0,
+    7.0,
+    8.0
    ],
    "corvette/coast_astern": [
     7.0
    ],
    "cruiser_torpedo/coast_abeam": [
     5.0,
-    5.0,
+    6.0,
     4.0,
     7.0
    ]
@@ -63,14 +63,15 @@
  "battles": {
   "battles": 36,
   "launched": 1872,
-  "orphaned": 67,
-  "reassigned": 25,
-  "reassigned_hit": 3,
+  "orphaned": 76,
+  "reassigned": 33,
+  "reassigned_hit": 7,
   "pct_orphaned": 4,
-  "pct_reassigned": 37,
-  "pct_reassigned_hit": 12,
+  "pct_reassigned": 43,
+  "pct_reassigned_hit": 21,
   "pct_pd_blinded_sprint": 100,
-  "pct_pd_blinded_reserve": 99,
+  "pct_pd_blinded_reserve": 100,
+  "diverted_reserve": 4,
   "pct_diverted_hit_reserve": null
  }
 }

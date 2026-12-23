@@ -31,6 +31,7 @@ Watch the battle in a 3D live viewer, then rewind it to follow an order from the
 - **[Sonnet vs. Qwen · 300 points](https://paulmch.github.io/ai-commanders/?demo=sonnet-qwen&sequence=1)** — watch Claude Sonnet 5.5 and Qwen4 Max draft 13 ships between them and approach the same relay, or [start at first contact](https://paulmch.github.io/ai-commanders/?demo=sonnet-qwen).
 - [100-point mixed fleet battle](https://paulmch.github.io/ai-commanders/?demo=fleet) — follow a battleship, a destroyer, frigates, and corvettes through armor breaches, magazine cook-offs, and reactor blasts.
 - [Torpedo strike](https://paulmch.github.io/ai-commanders/?demo=strike) — watch the launch sequence in a duel.
+- [Torpedoes vs. lasers](https://paulmch.github.io/ai-commanders/?demo=lasers) — watch point defense burn through twelve torpedoes: some leak, some tumble, some snap in two, some explode.
 - [Coilgun duel](https://paulmch.github.io/ai-commanders/?demo=duel) — follow the exchange of fire between two ships.
 
 <details>
@@ -43,7 +44,7 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173/`. The seven bundled demos work directly from the checkout. The local viewer also accepts a recording URL. Live battles need the [local battle server](#run-a-live-battle).
+Open `http://localhost:5173/`. The eight bundled demos work directly from the checkout. The local viewer also accepts a recording URL. Live battles need the [local battle server](#run-a-live-battle).
 
 </details>
 
@@ -428,7 +429,8 @@ These compressed examples exercise different generations of the replay format. T
 | **Sonnet vs. Qwen** | Seven ships face six at Alpha-7. Explore 385 captain decisions. | [Watch](https://paulmch.github.io/ai-commanders/?demo=sonnet-qwen&sequence=1) · [File](data/recordings/sonnet_vs_qwen_relay.json.gz) |
 | **Burn and hull inspection** | Scripted duel with recorded terminal thrust, impact momentum and compartment damage | [Watch](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal) · [File](data/recordings/terminal_burn_demo.json.gz) |
 | **100-Point Fleet Showcase** | Mixed-fleet tactical engagement (battleship, destroyer, frigates, corvettes): sectioned 8- and 12-panel lateral armor breaches, magazine cook-offs, gas vents, command net, and consecutive reactor blasts | [Watch](https://paulmch.github.io/ai-commanders/?demo=fleet) · [File](data/recordings/showcase_fleet_battle.json.gz) |
-| **Torpedo Strike Duel** | Torpedo cruiser vs corvette at 500 km ending in mutual destruction: 4-cell torpedo launches, aft torpedo magazine cook-off, bridge citadel breach, and stern reactor kill | [Watch](https://paulmch.github.io/ai-commanders/?demo=strike) · [File](data/recordings/p5_launch_sequence_demo.json.gz) |
+| **Torpedo Strike Duel** | Torpedo cruiser vs corvette at 500 km: lasers blind most rounds, leaking and tumbling wrecks fly on, and four hits set off the corvette's magazine and its reactor | [Watch](https://paulmch.github.io/ai-commanders/?demo=strike) · [File](data/recordings/p5_launch_sequence_demo.json.gz) |
+| **Torpedoes vs. Lasers** | A torpedo cruiser fires twelve rounds at a battleship whose escort burns into their sides: mirrored noses melt through, tanks leak or explode, motors stick, and spinning rounds snap in two | [Watch](https://paulmch.github.io/ai-commanders/?demo=lasers) · [File](data/recordings/torpedo_lasers_demo.json.gz) |
 | **Destroyer Gun Duel** | Close-range coilgun exchange showing ballistic lead, conformal hull craters, impact momentum, and flank ablation | [Watch](https://paulmch.github.io/ai-commanders/?demo=duel) · [File](data/recordings/showcase_gun_duel.json.gz) |
 | **Torpedo Launch Showcase** | Four-cell torpedo cruiser salvo: cold ejection, thruster separation, orientation swing, and staggered motor ignition | [Watch](https://paulmch.github.io/ai-commanders/?demo=launch) · [File](data/recordings/p5_plume2_launch_showcase.json.gz) |
 

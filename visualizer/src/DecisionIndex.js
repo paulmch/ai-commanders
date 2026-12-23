@@ -1,7 +1,8 @@
 /** Seekable intent/execution index. Legacy chronology never becomes attribution. */
 const OUTCOMES = new Set(['hit', 'miss', 'torpedo_impact', 'torpedo_miss', 'torpedo_intercepted',
   'pd_slug_destroyed', 'pd_torpedo_destroyed', 'module_damaged', 'module_destroyed',
-  'ship_dying', 'ship_destroyed', 'armor_damage', 'penetration']);
+  'ship_dying', 'ship_destroyed', 'armor_damage', 'penetration',
+  'pd_torpedo_disabled', 'torpedo_damage', 'torpedo_tank_breach', 'torpedo_bump']);
 const LAUNCHES = new Set(['shot_fired', 'torpedo_launched']);
 const TERMINAL = new Set(['hit', 'miss', 'torpedo_impact', 'torpedo_miss', 'torpedo_intercepted',
   'pd_slug_destroyed', 'pd_torpedo_destroyed', 'projectile_expired']);
@@ -143,6 +144,39 @@ export class DecisionIndex {
   }
 }
 
+const BLINDED = {
+  burn_through: 'nose burnt through', overheat: 'electronics overheated',
+  tumbling: 'its own leak spun it out of control', fragments: "hit by a neighbour's fragments"
+};
+const PLACES = { guidance: 'nose', fwd_tank: 'forward tank', aft_tank: 'rear tank', engine: 'engine bay' };
+
+/**
+ * What happened to a torpedo and why, in a few plain words; '' for any other
+ * event and for older recordings, which do not say.
+ */
+export function torpedoFate(e) {
+  const d = e.data || {};
+  switch (e.event_type) {
+    case 'pd_torpedo_disabled': return BLINDED[d.cause] ? blinded(d) : '';
+    case 'torpedo_damage':
+      if (d.what === 'guidance') return blinded(d);
+      if (d.what === 'motor') return 'motor dead';
+      if (d.what === 'breakup') return 'spun itself apart';
+      return d.what === 'hole' ? `${PLACES[d.section] || 'skin'} burnt through` : '';
+    case 'torpedo_tank_breach': return d.section ? `fuel leaks from its ${PLACES[d.section]}` : '';
+    case 'pd_torpedo_destroyed': return d.cause === 'tank_explosion' ? 'fuel tank blew up' : '';
+    case 'torpedo_intercepted': return d.cause === 'collision' ? 'ran into another torpedo'
+      : d.cause === 'fragments' ? "blown up by a neighbour's fragments" : '';
+    case 'torpedo_bump': return 'brushed another torpedo and flew on';
+    default: return '';
+  }
+}
+
+function blinded(d) {
+  const stuck = [d.stuck_main > 0 && 'motor stuck on', d.stuck_rcs > 0 && 'thrusters stuck open'].filter(Boolean);
+  return ['blind', BLINDED[d.cause], ...stuck].filter(Boolean).join(', ');
+}
+
 export function readable(value) { return String(value ?? '').replaceAll('_', ' ').toLowerCase(); }
 export function describeEvent(e, ships = {}) {
   const d = e.data || {};
@@ -164,6 +198,7 @@ export function describeEvent(e, ships = {}) {
     }
     case 'weapon_status': return `${readable(d.weapon_slot)} · ${readable(d.reason)}${target ? ' → ' + target : ''}`;
     case 'execution_state': return `${d.mode} · thrust ${Math.round((d.applied_throttle || 0) * 100)}% (ordered ${Math.round((d.requested_throttle || 0) * 100)}%)`;
-    default: return `${readable(e.event_type)}${target ? ' → ' + target : ''}${d.module_name ? ' · ' + d.module_name : ''}${objectId(e) ? ' · ' + objectId(e) : ''}`;
+    default: if (torpedoFate(e)) return `torpedo: ${torpedoFate(e)}${objectId(e) ? ' · ' + objectId(e) : ''}`;
+      return `${readable(e.event_type)}${target ? ' → ' + target : ''}${d.module_name ? ' · ' + d.module_name : ''}${objectId(e) ? ' · ' + objectId(e) : ''}`;
   }
 }

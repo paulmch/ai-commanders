@@ -1,12 +1,12 @@
 """
 Invariant tests for the point-defense redesign.
 
-The redesign replaces discrete fixed-value PD shots with a continuous-dwell
-beam model (energy = intensity(range) x dwell x coupling), couples PD fire
-into the ship's power and thermal budgets, triages torpedoes by whether they
-can still be killed before impact, and strictly prioritises torpedoes over
-kinetic slugs. Balance target: a lone hull generally LOSES to one 12 g
-Trident; the counter is massed mutual PD support, not single-ship PD.
+Turrets dwell continuously; what the light does to a torpedo is heat on one
+patch of its skin (src/torpedo_body.py, tests/test_torpedo_body.py). PD fire is
+coupled into the ship's power and thermal budgets; torpedoes are triaged by
+whether they can still be stopped before impact, and strictly come before
+kinetic slugs. Balance target: a ship stops a lone round, a salvo overwhelms
+it; the counter to salvos is massed mutual PD support, not single-ship PD.
 
 These tests assert INVARIANTS (monotonicity, ordering, conservation-style
 budget effects), not exact tuned values.
@@ -20,14 +20,7 @@ import pytest
 from src.physics import Vector3D
 from src.pointdefense import (
     PDLaser,
-    PD_ABSORPTIVITY,
     PD_WALLPLUG_EFFICIENCY,
-    TORPEDO_CROSS_SECTION_M2,
-    TORPEDO_ELECTRONICS_THRESHOLD_J,
-    delivered_power_w,
-    dwell_energy_j,
-    energy_before_impact_j,
-    full_coupling_range_m,
 )
 from src.projectile import KineticProjectile
 from src.simulation import (
@@ -64,7 +57,6 @@ def _ballistic_trident(range_m: float, closure_ms: float, target_id: str) -> Tor
         target_id=target_id,
     )
     torp.armed = True
-    torp.fuel_exhausted = True
     torp.guidance_mode = GuidanceMode.COAST
     return torp
 
@@ -93,7 +85,7 @@ def _pd_ship(sim, ship_id, faction, position, n_turrets, fleet_data,
 
 def _run_ballistic_intercept(fleet_data, n_turrets, closure_kps,
                              start_km=260.0, dt=0.5):
-    """Returns (disabled_before_impact, heat_absorbed_j)."""
+    """Was it blinded before it arrived?"""
     sim = CombatSimulation(seed=7, time_step=dt)
     defender = _pd_ship(sim, "d", "alpha", Vector3D(0, 0, 0), n_turrets, fleet_data)
     enemy = create_ship_from_fleet_data(
@@ -107,7 +99,7 @@ def _run_ballistic_intercept(fleet_data, n_turrets, closure_kps,
         sim.step()
         if tf not in sim.torpedoes:
             break
-    return tf.is_disabled, tf.heat_absorbed_j
+    return tf.is_disabled
 
 
 # =============================================================================
@@ -116,49 +108,24 @@ def _run_ballistic_intercept(fleet_data, n_turrets, closure_kps,
 
 class TestDwellModel:
 
-    def test_delivered_power_increases_monotonically_as_range_closes(self):
-        ranges = [250, 200, 150, 120, 100, 50, 10, 1]
-        powers = [delivered_power_w(5e6, r) for r in ranges]
-        for closer, farther in zip(powers[1:], powers[:-1]):
-            assert closer >= farther, (
-                "PD lethality must not decrease as the target closes"
-            )
-        # Outside the full-coupling range the gain must be strict (optics).
-        assert delivered_power_w(5e6, 150) > delivered_power_w(5e6, 250)
-        # Inside it, the whole beam is already on target.
-        assert delivered_power_w(5e6, 50) == pytest.approx(5e6 * PD_ABSORPTIVITY)
+    @staticmethod
+    def _power_on_a_round(fleet_data, range_km):
+        """What one turret puts into a fresh round in a second at this range."""
+        sim = CombatSimulation(seed=9, time_step=1.0)
+        d = _pd_ship(sim, "d", "alpha", Vector3D(0, 0, 0), 1, fleet_data)
+        tf = TorpedoInFlight(torpedo_id="t", source_ship_id="e",
+                             torpedo=_ballistic_trident(range_km * 1000.0, 500, "d"))
+        sim.torpedoes.append(tf)
+        (target,) = sim._build_pd_target_list(d)
+        sim._pd_dwell_torpedo(d, d.point_defense[0], target, 1.0)
+        return tf.heat_absorbed_j
 
-    def test_reproduces_measured_baseline_energies(self):
-        """Delivered energy per 5 s of dwell matches the verified baseline
-        (7.50 MJ at <=100 km ... ~1.5 MJ at 250 km)."""
-        assert dwell_energy_j(5e6, 100, 5.0) == pytest.approx(7.5e6, rel=1e-6)
-        assert dwell_energy_j(5e6, 150, 5.0) == pytest.approx(4.24e6, rel=0.05)
-        assert dwell_energy_j(5e6, 200, 5.0) == pytest.approx(2.39e6, rel=0.05)
-        assert dwell_energy_j(5e6, 250, 5.0) == pytest.approx(1.53e6, rel=0.05)
-
-    def test_full_coupling_range_is_physical_not_tuned(self):
-        """r_full = sqrt(A/pi)/theta_eff with theta_eff = hypot(lambda/2D, jitter)."""
-        theta = math.hypot(1e-6 / (2 * 0.5), 5e-6)
-        expected = math.sqrt(TORPEDO_CROSS_SECTION_M2 / math.pi) / theta
-        assert full_coupling_range_m() == pytest.approx(expected, rel=1e-9)
-        assert 100_000 < full_coupling_range_m() < 120_000  # ~110 km
-
-    def test_closed_form_matches_numeric_integration(self):
-        """The savability integral is exact, not a fit."""
-        v = 12_000.0
-        closed = energy_before_impact_j(5e6, 250.0, v, max_range_km=250.0)
-        dt = 0.005
-        r, numeric = 250_000.0, 0.0
-        while r > 0:
-            numeric += delivered_power_w(5e6, r / 1000.0) * dt
-            r -= v * dt
-        assert closed == pytest.approx(numeric, rel=0.01)
-
-    def test_energy_before_impact_decreases_with_closure(self):
-        energies = [energy_before_impact_j(5e6, 250.0, v * 1000, max_range_km=250.0)
-                    for v in (4, 8, 12, 20, 26)]
-        for faster, slower in zip(energies[1:], energies[:-1]):
-            assert faster < slower
+    def test_a_round_takes_in_more_the_nearer_it_comes(self, fleet_data):
+        powers = [self._power_on_a_round(fleet_data, km) for km in (240, 200, 150, 120, 60, 30)]
+        assert 0.0 < powers[0] < powers[1] < powers[2] < powers[3]
+        assert powers[3:] == sorted(powers[3:])     # close in, all of the beam lands on it
+        # Never more than there is in the beam.
+        assert self._power_on_a_round(fleet_data, 1.0) < 5e6
 
     def test_continuous_delivery_is_dt_invariant(self, fleet_data):
         """Average delivered power must not depend on the integrator step."""
@@ -169,11 +136,12 @@ class TestDwellModel:
                 "e", "corvette", "beta", fleet_data,
                 position=Vector3D(900_000, 0, 0), forward=Vector3D(-1, 0, 0))
             sim.add_ship(e)
-            torp = _ballistic_trident(60_000, 500, "d")
+            torp = _ballistic_trident(120_000, 500, "d")
             tf = TorpedoInFlight(torpedo_id="t", torpedo=torp, source_ship_id="e")
             sim.torpedoes.append(tf)
-            for _ in range(int(30 / dt)):
+            for _ in range(int(10 / dt)):
                 sim.step()
+            assert not tf.is_disabled
             return tf.heat_absorbed_j
 
         h_fine, h_coarse = heat_with_dt(0.5), heat_with_dt(1.0)
@@ -377,14 +345,21 @@ class TestPrioritisation:
             "e", "corvette", "beta", fleet_data,
             position=Vector3D(900_000, 0, 0), forward=Vector3D(-1, 0, 0))
         sim.add_ship(e)
-        # Savable: 12 km/s from 240 km -> needs both turrets
-        savable = _ballistic_trident(240_000, 12_000, "d")
-        sim.torpedoes.append(TorpedoInFlight(
-            torpedo_id="savable", torpedo=savable, source_ship_id="e"))
-        # Unsavable: 26 km/s from 240 km -> needs 3 turrets, we have 2
-        hopeless = _ballistic_trident(240_000, 26_000, "d")
-        sim.torpedoes.append(TorpedoInFlight(
-            torpedo_id="hopeless", torpedo=hopeless, source_ship_id="e"))
+        # From 240 km: the fastest round two turrets can still stop, and one
+        # that would need three.
+        def needed(closure_ms):
+            sim.torpedoes = [TorpedoInFlight(
+                torpedo_id="x", torpedo=_ballistic_trident(240_000, closure_ms, "d"),
+                source_ship_id="e")]
+            (target,) = sim._build_pd_target_list(d)
+            return target["turrets_needed_kill"], target["savable"]
+        speeds = {needed(closure_ms): closure_ms for closure_ms in range(2_000, 60_000, 500)}
+        savable = _ballistic_trident(240_000, speeds[2, True], "d")
+        hopeless = _ballistic_trident(240_000, speeds[3, False], "d")
+        assert hopeless.velocity.magnitude > savable.velocity.magnitude
+        sim.torpedoes = [
+            TorpedoInFlight(torpedo_id="hopeless", torpedo=hopeless, source_ship_id="e"),
+            TorpedoInFlight(torpedo_id="savable", torpedo=savable, source_ship_id="e")]
         sim.step()
         engaged = [ev.data["target_id"] for ev in sim.events
                    if ev.event_type == SimulationEventType.PD_ENGAGED]
@@ -396,53 +371,34 @@ class TestPrioritisation:
 
 
 # =============================================================================
-# 4. Balance: a lone hull loses; numbers win
+# 4. Balance: point defence stops a round, a salvo beats it, escorts win
 # =============================================================================
 
-class TestBalance:
+@pytest.mark.usefixtures("all_round_fire")  # head-on scenario; see tests/conftest.py
+class TestTurretsAgainstClosingSpeed:
 
-    def test_single_turret_cannot_stop_high_closure_trident(self, fleet_data):
-        disabled, heat = _run_ballistic_intercept(fleet_data, 1, 20.0)
-        assert not disabled, "1 turret must not stop a 20 km/s Trident"
-        assert heat < TORPEDO_ELECTRONICS_THRESHOLD_J
+    def test_one_turret_stops_a_slow_round_and_not_a_fast_one(self, fleet_data):
+        assert _run_ballistic_intercept(fleet_data, 1, 4.0)
+        assert not _run_ballistic_intercept(fleet_data, 1, 40.0), (
+            "speed has to beat point defence somewhere")
 
-    def test_two_turrets_cannot_stop_12kps_trident(self, fleet_data):
-        """The workhorse case: a lone destroyer, head-on (one of its two turrets
-        bears), loses to one 12 g Trident at its 12 km/s cruise floor."""
-        disabled, heat = _run_ballistic_intercept(fleet_data, 2, 12.0)
-        assert not disabled
-        assert heat < TORPEDO_ELECTRONICS_THRESHOLD_J
+    def test_more_turrets_stop_faster_rounds(self, fleet_data):
+        speeds = (4.0, 12.0, 20.0, 30.0, 40.0, 60.0, 80.0)
+        stopped = {n: [_run_ballistic_intercept(fleet_data, n, v) for v in speeds]
+                   for n in (1, 2, 4)}
+        for n, outcomes in stopped.items():
+            assert outcomes == sorted(outcomes, reverse=True), (
+                f"{n} turrets stop a faster round and not a slower one: {outcomes}")
+        assert sum(stopped[1]) < sum(stopped[2]) < sum(stopped[4])
 
-    def test_low_closure_is_killable_by_one_turret(self, fleet_data):
-        disabled, _ = _run_ballistic_intercept(fleet_data, 1, 4.0)
-        assert disabled, "a slow 4 km/s approach must die to even one turret"
 
-    def test_four_turrets_stop_12kps_but_not_40kps(self, fleet_data):
-        disabled_12, _ = _run_ballistic_intercept(fleet_data, 4, 12.0)
-        disabled_40, _ = _run_ballistic_intercept(fleet_data, 4, 40.0)
-        assert disabled_12, "a dreadnought's 4 turrets should stop 12 km/s"
-        assert not disabled_40, (
-            "40 km/s must defeat even 4 turrets - torpedoes have to keep "
-            "a closure regime where they reliably win"
-        )
+class TestSalvoAgainstALoneShip:
+    """Guided rounds from 400 km at an evading ship that nobody helps."""
 
-    def test_kill_probability_never_decreases_with_turret_count(self, fleet_data):
-        for closure in (8.0, 20.0):
-            outcomes = [
-                _run_ballistic_intercept(fleet_data, n, closure)[0]
-                for n in (1, 2, 4)
-            ]
-            for fewer, more in zip(outcomes[:-1], outcomes[1:]):
-                assert (not fewer) or more, (
-                    f"adding turrets made the intercept WORSE at {closure} km/s"
-                )
-
-    def test_lone_destroyer_loses_to_guided_trident(self, fleet_data):
-        """End-to-end: evading fleet destroyer with its own 2 turrets vs one
-        launched, APN-guided 12 g Trident. The torpedo should win."""
-        sim = CombatSimulation(seed=11, time_step=0.5)
+    def _attack(self, fleet_data, hull, rounds, seed=11):
+        sim = CombatSimulation(seed=seed, time_step=0.5)
         d = create_ship_from_fleet_data(
-            "d", "destroyer", "alpha", fleet_data,
+            "d", hull, "alpha", fleet_data,
             position=Vector3D(0, 0, 0), forward=Vector3D(1, 0, 0))
         a = create_ship_from_fleet_data(
             "a", "cruiser_torpedo", "beta", fleet_data,
@@ -451,14 +407,23 @@ class TestBalance:
         sim.add_ship(a)
         d.current_maneuver = Maneuver(maneuver_type=ManeuverType.EVASIVE,
                                       start_time=0.0, throttle=1.0)
-        assert sim.inject_command("a", {"type": "launch_torpedo", "target_id": "d"})
-        steps = 0
-        while sim.torpedoes and steps < 2000:
+        launched, steps = 0, 0
+        while steps < 2000 and (launched < rounds or sim.torpedoes):
+            if launched < rounds and sim.inject_command(
+                    "a", {"type": "launch_torpedo", "target_id": "d"}):
+                launched += 1
             sim.step()
             steps += 1
-        assert sim.metrics.total_torpedo_hits == 1, (
-            "a single ship out-defended a 12 g torpedo - PD is overtuned"
-        )
+        assert launched == rounds
+        return sim.metrics
+
+    @pytest.mark.parametrize("hull", ["destroyer", "battleship"])
+    def test_a_lone_round_is_blinded_on_the_way_and_a_salvo_gets_through(self, fleet_data, hull):
+        lone = self._attack(fleet_data, hull, 1)
+        assert (lone.total_torpedo_hits, lone.total_torpedo_seeker_killed) == (0, 1)
+        salvo = self._attack(fleet_data, hull, 8)
+        assert salvo.total_torpedo_hits >= 3, (
+            "eight rounds at once must be more than one ship's turrets can deal with")
 
 
 # =============================================================================
@@ -501,35 +466,37 @@ class TestWallOfShips:
         return sim.metrics.total_torpedo_hits
 
     def test_leakage_decreases_with_escort_count(self, fleet_data):
-        """8-round salvo from rest at an evading battleship, 1200 km out: hits
-        behind 0 / 2 / 4 / 8 destroyers. A lone capital ship takes nearly all of
-        them, two escorts stop more than half, 4 or 8 let one in 24 through."""
-        expected = {21: (7, 2, 0, 1), 25: (8, 4, 0, 0), 29: (8, 4, 1, 0)}
-        for seed, hits in expected.items():
-            got = tuple(self._salvo_defense(fleet_data, n, salvo=8, seed=seed)
-                        for n in (0, 2, 4, 8))
-            assert got == hits, f"seed {seed}"
+        """8-round salvo from rest at an evading battleship, 1200 km out: at
+        least half of it hits a lone capital ship, two escorts stop most of
+        that, four or eight nearly everything."""
+        seeds = (21, 25, 29)
+        alone, two, four, eight = (
+            sum(self._salvo_defense(fleet_data, n, salvo=8, seed=seed) for seed in seeds)
+            for n in (0, 2, 4, 8))
+        assert alone >= 12
+        assert two < 0.5 * alone
+        assert four <= two + 1 and eight <= four + 1     # a leaker is luck, not a trend
+        assert four + eight <= 4
 
     @pytest.mark.usefixtures("all_round_fire")  # head-on scenario; see tests/conftest.py
     def test_multiple_hulls_concentrate_on_one_torpedo(self, fleet_data):
         """Overlapping envelopes: 3 hulls' turrets must deposit ~3x one
         hull's heat into the same torpedo."""
-        def heat_rate(n_ships):
+        def heat_rate(n_ships, spacing_m=1_000):
             sim = CombatSimulation(seed=8, time_step=1.0)
             for i in range(n_ships):
                 _pd_ship(sim, f"s{i}", "alpha",
-                         Vector3D(0, 20_000 * i, 0), 2, fleet_data)
+                         Vector3D(0, spacing_m * i, 0), 2, fleet_data)
             e = create_ship_from_fleet_data(
                 "e", "corvette", "beta", fleet_data,
                 position=Vector3D(900_000, 0, 0), forward=Vector3D(-1, 0, 0))
             sim.add_ship(e)
-            torp = _ballistic_trident(80_000, 100, "s0")
+            torp = _ballistic_trident(200_000, 100, "s0")
             tf = TorpedoInFlight(torpedo_id="t", torpedo=torp, source_ship_id="e")
             sim.torpedoes.append(tf)
-            # 2 s window: 3 hulls deliver ~18 MJ, still below the 25 MJ
-            # disable threshold, so the rate comparison is not clipped.
-            for _ in range(2):
-                sim.step()
+            # One tick at long range: later the mirror finish under three
+            # hulls' beams fails and the round takes in still more than that.
+            sim.step()
             return tf.heat_absorbed_j
 
         single, tripled = heat_rate(1), heat_rate(3)
@@ -538,6 +505,8 @@ class TestWallOfShips:
             f"3 hulls delivered {tripled / single:.2f}x one hull's heat - "
             f"mutual PD support is not concentrating"
         )
+        # Hulls to the side of its path also light its flank.
+        assert heat_rate(3, spacing_m=20_000) > tripled
 
 
 # =============================================================================

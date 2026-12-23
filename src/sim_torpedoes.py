@@ -40,13 +40,9 @@ try:
     )
     from .modules import ModuleLayout, Module, ModuleType
     from .damage import DamagePropagator, DamageCone
+    from .pointdefense import PDLaser
     from .pointdefense import (
-        TORPEDO_ELECTRONICS_THRESHOLD_J as _PD_ELECTRONICS_THRESHOLD_J,
-        TORPEDO_WARHEAD_THRESHOLD_J as _PD_WARHEAD_THRESHOLD_J,
-    )
-    from .pointdefense import PDLaser, PDEngagement, EngagementOutcome
-    from .pointdefense import (
-        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY, TORPEDO_CROSS_SECTION_M2,
+        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY,
         PD_ABLATION_EXHAUST_VELOCITY_MS,
         MATERIAL_VAPORIZATION_ENERGY, TargetMaterial, estimate_cross_section_m2,
         dwell_coupling_fraction,
@@ -65,6 +61,7 @@ try:
     from . import weapon_arcs
     from . import torpedo_link
     from . import torpedo_launch
+    from . import torpedo_body
 except ImportError:
     from replay_evidence import ExecutionEvidence, impact_evidence, OMIT_IF_NONE
     from battle_timing import MIN_DECISION_INTERVAL, MAX_DECISION_INTERVAL
@@ -92,13 +89,9 @@ except ImportError:
     )
     from modules import ModuleLayout, Module, ModuleType
     from damage import DamagePropagator, DamageCone
+    from pointdefense import PDLaser
     from pointdefense import (
-        TORPEDO_ELECTRONICS_THRESHOLD_J as _PD_ELECTRONICS_THRESHOLD_J,
-        TORPEDO_WARHEAD_THRESHOLD_J as _PD_WARHEAD_THRESHOLD_J,
-    )
-    from pointdefense import PDLaser, PDEngagement, EngagementOutcome
-    from pointdefense import (
-        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY, TORPEDO_CROSS_SECTION_M2,
+        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY,
         PD_ABLATION_EXHAUST_VELOCITY_MS,
         MATERIAL_VAPORIZATION_ENERGY, TargetMaterial, estimate_cross_section_m2,
         dwell_coupling_fraction,
@@ -117,6 +110,7 @@ except ImportError:
     import weapon_arcs
     import torpedo_link
     import torpedo_launch
+    import torpedo_body
 
 try:
     from .sim_types import *  # noqa: F401,F403
@@ -154,7 +148,7 @@ class _SimTorpedoMixin:
     # Do not chase a new target for longer than this - a minutes-long stern
     # chase across the whole battlespace is a culled round in denial.
     RETARGET_MAX_INTERCEPT_S = 600.0
-    # Above this fraction of the seeker's heat limit, a retargeting round
+    # Once lasers are this far through to its guidance, a retargeting round
     # stops optimizing impact energy and races its own blindness instead.
     RETARGET_HURRY_HEAT_FRACTION = 0.35
 
@@ -182,9 +176,7 @@ class _SimTorpedoMixin:
             self.RETARGET_MIN_RESERVE_KPS,
             torp.specs.total_delta_v_kps * self.RETARGET_RESERVE_FRACTION,
         )
-        heat_fraction = (torp_flight.heat_absorbed_j
-                         / torp_flight.ELECTRONICS_THRESHOLD_J)
-        hurried = heat_fraction >= self.RETARGET_HURRY_HEAT_FRACTION
+        hurried = torp_flight.burn_fraction >= self.RETARGET_HURRY_HEAT_FRACTION
 
         best = None
         best_score = -float('inf')
@@ -236,7 +228,7 @@ class _SimTorpedoMixin:
                 'time_to_intercept_s': best_time,
                 'dv_remaining_kps': torp.remaining_delta_v_kps,
                 'selection_mode': 'fastest' if hurried else 'max_energy',
-                'seeker_heat_fraction': round(heat_fraction, 3),
+                'seeker_heat_fraction': round(torp_flight.burn_fraction, 3),
             },
         )
         return best
@@ -277,7 +269,6 @@ class _SimTorpedoMixin:
         torp_flight.min_distance_to_target = float('inf')
         torp_flight.prev_distance_to_target = float('inf')
         torp_flight.terminal_latched = False
-        heat_fraction = torp_flight.heat_absorbed_j / torp_flight.ELECTRONICS_THRESHOLD_J
         self._log_event(
             SimulationEventType.TORPEDO_RETARGETED,
             torp_flight.source_ship_id,
@@ -290,7 +281,7 @@ class _SimTorpedoMixin:
                 'time_to_intercept_s': time_to_intercept_s,
                 'dv_remaining_kps': torp.remaining_delta_v_kps,
                 'selection_mode': selection_mode,
-                'seeker_heat_fraction': round(heat_fraction, 3),
+                'seeker_heat_fraction': round(torp_flight.burn_fraction, 3),
                 'reason': reason,
                 'group': group,
                 'group_size': group_size,
@@ -319,8 +310,7 @@ class _SimTorpedoMixin:
         torp = tf.torpedo
         cap = max(self.RETARGET_MIN_RESERVE_KPS,
                   torp.specs.total_delta_v_kps * self.RETARGET_RESERVE_FRACTION)
-        hurried = (tf.heat_absorbed_j / tf.ELECTRONICS_THRESHOLD_J
-                   >= self.RETARGET_HURRY_HEAT_FRACTION)
+        hurried = tf.burn_fraction >= self.RETARGET_HURRY_HEAT_FRACTION
         opts = []
         for ship in enemies:
             if ship.ship_id == exclude:
@@ -537,6 +527,7 @@ class _SimTorpedoMixin:
         torpedoes_to_remove: list[TorpedoInFlight] = []
         if self.torpedo_datalink and self.torpedoes:
             self._torpedo_datalink()
+        start = {tf.torpedo_id: tf.torpedo.position for tf in self.torpedoes}
 
         for torp_flight in self.torpedoes:
             torp = torp_flight.torpedo
@@ -570,7 +561,16 @@ class _SimTorpedoMixin:
                     target = new_target
                     orphaned = False
 
-            # Disabled torpedoes coast ballistically without guidance.
+            # A leaking round is pushed, starved of thrust and perhaps spun
+            # out of control before it gets to steer.
+            body = torp_flight.body
+            if (body is not None and body.leaks and not torp_flight.is_disabled
+                    and not torp.in_launch_sequence):
+                self._book_torpedo_faults(torp_flight, self._torpedo_body(
+                    torp_flight).leak_under_guidance(dt, torp, self._damage_rng))
+
+            # Blinded torpedoes fly without guidance: whatever motor, thrusters
+            # and leaks still do moves them (TorpedoBody.fly).
             # They must still be subject to the timeout/range cull below -
             # the old bare `continue` skipped it, so PD-disabled torpedoes
             # accumulated in self.torpedoes forever.
@@ -578,8 +578,13 @@ class _SimTorpedoMixin:
                 # Update position without guidance
                 disabled_prev_pos = Vector3D(
                     torp.position.x, torp.position.y, torp.position.z)
-                torp.position = torp.position + torp.velocity * dt
+                if torp_flight.is_disabled:
+                    self._book_torpedo_faults(
+                        torp_flight, self._torpedo_body(torp_flight).fly(dt, torp))
+                else:
+                    torp.position = torp.position + torp.velocity * dt
                 torp.time_since_launch += dt
+                flown = (torp.position - disabled_prev_pos) / dt
 
                 # No guidance error after a seeker kill. Sweep the entire
                 # coast against each moving hull, retaining the FIRST entry.
@@ -610,7 +615,7 @@ class _SimTorpedoMixin:
                     tgt_vel = self._sweep_velocity(target)
                     tgt_pos_t0 = target.position - tgt_vel * dt
                     tgt_tca_s, tgt_cpa = self._calculate_time_to_closest_approach(
-                        disabled_prev_pos, torp.velocity, tgt_pos_t0, tgt_vel
+                        disabled_prev_pos, flown, tgt_pos_t0, tgt_vel
                     )
                     if (0 <= tgt_tca_s <= dt
                             and tgt_cpa < torp_flight.min_distance_to_target):
@@ -624,6 +629,14 @@ class _SimTorpedoMixin:
                          for s in self.ships.values() if not s.is_destroyed),
                         default=float('inf'),
                     )
+
+                # Blinded before its torch lit: once off its ship it is a
+                # stray round like any other.
+                if own_id is not None:
+                    own = self.get_ship(own_id)
+                    if own is None or own.is_destroyed or torpedo_launch.hull_gap_m(
+                            torpedo_launch.ShipSnap(own), torp.position) >= torpedo_launch.LAUNCH_CLEAR_M:
+                        torp.launch_seq.phase = torpedo_launch.PHASE_BOOST
 
                 if struck_ship is not None:
                     self._torpedo_contact(torp_flight, struck_ship, disabled_prev_pos, dt, first_entry)
@@ -647,6 +660,13 @@ class _SimTorpedoMixin:
             if seq is not None and seq.active:
                 snaps = self._launch_snap or torpedo_launch.snapshot(self)
                 reason = torpedo_launch.check_release(seq, torp, snaps, self.current_time)
+                if reason not in (None, "hard_timeout") and any(
+                        other.source_ship_id == torp_flight.source_ship_id
+                        and other.torpedo.launch_seq is not None
+                        and other.torpedo.launch_seq.ignition_t is not None
+                        and self.current_time - other.torpedo.launch_seq.ignition_t
+                        < torpedo_body.TUBE_STAGGER_S - 1e-9 for other in self.torpedoes):
+                    reason = None       # the round before it has just lit up
                 if reason is None:
                     heading = self._launch_heading(torp, target, dt)
                     torp_flight.rcs_dv_used_kps += torpedo_launch.advance(
@@ -904,6 +924,8 @@ class _SimTorpedoMixin:
                 self.metrics.torpedo_rcs_dv_kps += torp.rcs_dv_used_kps
                 self.torpedoes.remove(torp)
 
+        self._torpedo_collisions(start, dt)
+
     # A round that can no longer steer (seeker killed, target gone with no
     # replacement, or tanks dry) is SPENT once it is opening on every live
     # hull and farther than this from all of them: beyond the 250 km PD
@@ -916,6 +938,97 @@ class _SimTorpedoMixin:
     # combat-ineffective. Culled with the existing left_battle miss event.
     SPENT_TORPEDO_CULL_RANGE_M = 300_000.0
 
+    # -------------------------------------------------------------------------
+    # Rounds against each other
+    # -------------------------------------------------------------------------
+
+    def _torpedo_lost(self, torp_flight: 'TorpedoInFlight', cause: str, data: dict) -> None:
+        """A round wrecked by another round: gone, and its fuel with it."""
+        torp = torp_flight.torpedo
+        self.torpedoes.remove(torp_flight)
+        self.metrics.total_torpedo_collided += 1
+        self._log_event(SimulationEventType.TORPEDO_INTERCEPTED,
+                        torp_flight.source_ship_id, torp.target_id, {
+            'torpedo_id': torp_flight.torpedo_id,
+            'cause': cause,
+            'fuel_kg': round(torp.propellant_kg),
+            'position': [round(c, 1) for c in torp.position.to_tuple()],
+            'total_heat_absorbed_j': torp_flight.heat_absorbed_j,
+            **data,
+        })
+        if torp.propellant_kg > torpedo_body.MIN_BLAST_FUEL_KG:
+            self._torpedo_fragments(torp_flight)
+
+    def _torpedo_fragments(self, burst: 'TorpedoInFlight') -> None:
+        """Fragments of a round whose fuel went up, against the rounds beside it.
+        A neighbour that blows up in turn passes it on."""
+        at = burst.torpedo.position
+        for other in list(self.torpedoes):
+            distance = max(1.0, other.torpedo.position.distance_to(at))
+            if distance > 6.0 * torpedo_body.FRAGMENT_M or other not in self.torpedoes:
+                continue
+            chance = 1.0 - math.exp(-(torpedo_body.FRAGMENT_M / distance) ** 2)
+            if self._damage_rng.random() < chance:
+                body = self._torpedo_body(other)
+                self._book_torpedo_faults(
+                    other, body.struck(other.torpedo, self._damage_rng), fragments=True)
+
+    def _torpedo_collisions(self, start: dict, dt: float) -> None:
+        """Rounds that touched during this tick (straight relative motion from
+        `start` to now). Rounds still beside their rack are left out."""
+        flying = [tf for tf in self.torpedoes
+                  if not tf.torpedo.in_launch_sequence and tf.torpedo_id in start]
+        touch = torpedo_body.LENGTH_M + 2.0 * torpedo_body.RADIUS_M
+        for i, a in enumerate(flying):
+            pa, qa = start[a.torpedo_id], a.torpedo.position
+            for b in flying[i + 1:]:
+                pb, qb = start[b.torpedo_id], b.torpedo.position
+                rx, ry, rz = pb.x - pa.x, pb.y - pa.y, pb.z - pa.z
+                mx, my, mz = qb.x - qa.x - rx, qb.y - qa.y - ry, qb.z - qa.z - rz
+                moved = mx * mx + my * my + mz * mz
+                f = -(rx * mx + ry * my + rz * mz) / moved if moved > 1e-12 else 0.0
+                f = min(1.0, max(0.0, f))
+                gx, gy, gz = rx + mx * f, ry + my * f, rz + mz * f
+                gap = math.sqrt(gx * gx + gy * gy + gz * gz)
+                if gap > touch or a not in self.torpedoes or b not in self.torpedoes:
+                    continue
+                speed = math.sqrt(moved) / dt
+                toward = (Vector3D(gx / gap, gy / gap, gz / gap) if gap > 1e-6
+                          else Vector3D(0.0, 0.0, 1.0))
+                reach = self._torpedo_body(a).reach(toward) + self._torpedo_body(b).reach(toward)
+                if gap > reach:
+                    continue
+                if moved > 1e-12:
+                    # Back along the path to where they first touched.
+                    f = max(0.0, f - math.sqrt((reach * reach - gap * gap) / moved))
+                    first = Vector3D(rx + mx * f, ry + my * f, rz + mz * f)
+                    if first.magnitude > 1e-6:
+                        toward = first.normalized()
+                self._torpedo_contact_pair(a, b, toward, speed)
+
+    def _torpedo_contact_pair(self, a: 'TorpedoInFlight', b: 'TorpedoInFlight',
+                              toward: Vector3D, speed: float) -> None:
+        if speed >= torpedo_body.WRECK_SPEED_M_S:
+            for one, other in ((a, b), (b, a)):
+                if one in self.torpedoes:    # (the first one's fuel may have taken it)
+                    self._torpedo_lost(one, 'collision', {
+                        'other_id': other.torpedo_id, 'speed_ms': round(speed, 1)})
+            return
+        # They shoulder each other aside.
+        ta, tb = a.torpedo, b.torpedo
+        closing = (ta.velocity - tb.velocity).dot(toward)
+        push = max(1.0, 1.5 * closing)
+        mass = ta.current_mass_kg + tb.current_mass_kg
+        ta.velocity = ta.velocity - toward * (push * tb.current_mass_kg / mass)
+        tb.velocity = tb.velocity + toward * (push * ta.current_mass_kg / mass)
+        if b.torpedo_id not in a.bumped:
+            a.bumped.add(b.torpedo_id)
+            self._log_event(SimulationEventType.TORPEDO_BUMP, a.source_ship_id, ta.target_id, {
+                'torpedo_id': a.torpedo_id, 'other_id': b.torpedo_id,
+                'speed_ms': round(speed, 1)})
+
+    SPENT_TORPEDO_PUSH_S = 10.0     # (it spins, so it never pushes one way for long)
+
     def _torpedo_is_spent(self, torp_flight: 'TorpedoInFlight') -> bool:
         """True for an unguided round that is opening on every live hull
         beyond SPENT_TORPEDO_CULL_RANGE_M (see the constant)."""
@@ -924,6 +1037,10 @@ class _SimTorpedoMixin:
         if not (torp_flight.is_disabled or torp.fuel_exhausted
                 or orphan is None or orphan.is_destroyed):
             return False
+        # What a stuck motor or a leak can still undo of its opening speed.
+        body, push = torp_flight.body, 0.0
+        if body is not None and body.loose:
+            push = body.push_m_s2(torp) * self.SPENT_TORPEDO_PUSH_S
         # With no enemy hull left alive there is nothing to rule a round out
         # against (and the battle is over): an orphan keeps coasting as before.
         source = self.get_ship(torp_flight.source_ship_id)
@@ -938,7 +1055,7 @@ class _SimTorpedoMixin:
             if rel_pos.magnitude <= self.SPENT_TORPEDO_CULL_RANGE_M:
                 return False
             # Closing: the hull's bearing and the relative velocity agree
-            if rel_pos.dot(torp.velocity - ship.velocity) > 0.0:
+            if rel_pos.normalized().dot(torp.velocity - ship.velocity) > -push:
                 return False
         return True
 

@@ -3,8 +3,7 @@ Tests for Point Defense engagement in combat simulation.
 
 Tests cover:
 - PD engaging incoming torpedoes
-- PD disabling torpedoes (electronics threshold)
-- PD destroying torpedoes (warhead threshold)
+- PD blinding torpedoes (what the beams do to one: tests/test_torpedo_body.py)
 - PD engaging kinetic slugs
 - Multiple PD turrets engaging multiple threats
 - PD range limitations
@@ -59,82 +58,6 @@ class TestPDLaserState:
         pd_state.update(0.3)
         assert pd_state.cooldown_remaining == 0.0
         assert pd_state.can_fire()
-
-
-class TestTorpedoHeatDamage:
-    """Tests for torpedo heat absorption from PD."""
-
-    def test_torpedo_in_flight_heat_absorption(self):
-        """Test torpedo absorbs heat from PD."""
-        specs = TorpedoSpecs.from_fleet_data(warhead_yield_gj=50, ammo_mass_kg=1600)
-        torp = Torpedo(
-            specs=specs,
-            position=Vector3D(0, 0, 0),
-            velocity=Vector3D(1000, 0, 0),
-            target_id="target_1"
-        )
-
-        torp_flight = TorpedoInFlight(
-            torpedo_id="torp_1",
-            torpedo=torp,
-            source_ship_id="attacker"
-        )
-
-        # Below electronics threshold
-        destroyed = torp_flight.absorb_pd_heat(5000)  # 5 kJ
-        assert not destroyed
-        assert not torp_flight.is_disabled
-        assert torp_flight.heat_absorbed_j == 5000
-
-    def test_torpedo_disabled_by_heat(self):
-        """Test torpedo is disabled when exceeding electronics threshold."""
-        specs = TorpedoSpecs.from_fleet_data(warhead_yield_gj=50, ammo_mass_kg=1600)
-        torp = Torpedo(
-            specs=specs,
-            position=Vector3D(0, 0, 0),
-            velocity=Vector3D(1000, 0, 0),
-            target_id="target_1"
-        )
-
-        torp_flight = TorpedoInFlight(
-            torpedo_id="torp_1",
-            torpedo=torp,
-            source_ship_id="attacker"
-        )
-
-        # Reference the constant rather than a literal: pinning 10 kJ here is how
-        # the old one-shot-kill balance stayed invisible.
-        destroyed = torp_flight.absorb_pd_heat(
-            TorpedoInFlight.ELECTRONICS_THRESHOLD_J * 1.5
-        )
-        assert not destroyed  # Seeker gone, but the body is intact
-        assert torp_flight.is_disabled
-        # A seeker kill must cost far less than breaking the torpedo up.
-        assert (TorpedoInFlight.WARHEAD_THRESHOLD_J
-                > TorpedoInFlight.ELECTRONICS_THRESHOLD_J * 10)
-
-    def test_torpedo_destroyed_by_heat(self):
-        """Test torpedo is destroyed when exceeding warhead threshold."""
-        specs = TorpedoSpecs.from_fleet_data(warhead_yield_gj=50, ammo_mass_kg=1600)
-        torp = Torpedo(
-            specs=specs,
-            position=Vector3D(0, 0, 0),
-            velocity=Vector3D(1000, 0, 0),
-            target_id="target_1"
-        )
-
-        torp_flight = TorpedoInFlight(
-            torpedo_id="torp_1",
-            torpedo=torp,
-            source_ship_id="attacker"
-        )
-
-        # Reference the constant rather than a literal (see above).
-        destroyed = torp_flight.absorb_pd_heat(
-            TorpedoInFlight.WARHEAD_THRESHOLD_J * 1.5
-        )
-        assert destroyed
-        assert torp_flight.is_disabled
 
 
 class TestPDTorpedoEngagement:

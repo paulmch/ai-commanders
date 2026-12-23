@@ -10,6 +10,7 @@ The message model and routing live in communication.py; the runner
 """
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -28,6 +29,7 @@ from .communication import (
     FleetCommunicationChannel,
     clip,
 )
+from .torpedo_doctrine import round_stopped_by
 
 # Engine datalink signal kinds (sender_role 'engine').
 SIGNAL_LAUNCH = "LAUNCH"
@@ -38,13 +40,15 @@ SIGNAL_TARGET = "TARGET"
 SIGNAL_CREW = "CREW_STATE"      # a crew impaired / incapacitated by plume radiation
 SIGNAL_PLUME = "PLUME_WASH"     # a friendly taking heavy drive-plume wash
 SIGNAL_RETASK = "RETASK"        # the torpedo datalink re-tasked rounds in flight
+SIGNAL_ROUNDS = "ROUNDS"        # what stopped our rounds on their way to a target
 
 DATALINK_NAME = "FLEET DATALINK"
 
 # Inbox priority: LLM-authored traffic first (direct > admiral > fleet net >
 # enemy channel), then the datalink (deaths > PD losses > launches).
 _ENGINE_PRIORITY = {SIGNAL_KILL: 0, SIGNAL_LOSS: 0, SIGNAL_CREW: 0, SIGNAL_PD_LOSS: 1,
-                    SIGNAL_PLUME: 1, SIGNAL_LAUNCH: 2, SIGNAL_RETASK: 2, SIGNAL_TARGET: 3}
+                    SIGNAL_PLUME: 1, SIGNAL_LAUNCH: 2, SIGNAL_RETASK: 2, SIGNAL_TARGET: 3,
+                    SIGNAL_ROUNDS: 3}
 _CHANNEL_PRIORITY = {CHANNEL_DIRECT: 0, CHANNEL_ADMIRAL_TO_CAPTAIN: 1, CHANNEL_FLEET_NET: 2,
                      CHANNEL_ENEMY: 3}
 
@@ -407,7 +411,8 @@ class EngineDatalink:
     """
     Turns the last interval's simulation events into fleet-net signals.
 
-    Friendly torpedo launches (target + live ETA), kills and losses, PD
+    Friendly torpedo launches (target + live ETA), rounds stopped on their
+    way (and by what), kills and losses, PD
     turrets lost and primary-target SWITCHES (so focus fire is visible to
     the fleet without a fleet_signal) are what a captain needs to coordinate
     without spending a tool call on it. One signal per (launcher, target)
@@ -417,6 +422,8 @@ class EngineDatalink:
     cursor: int = 0
     announced_deaths: set = field(default_factory=set)
     pd_counts: Dict[str, int] = field(default_factory=dict)
+    # Rounds in flight: torpedo -> (launcher, target).
+    rounds: Dict[str, Tuple[str, str]] = field(default_factory=dict)
     # Last primary target each ship had (kept through a None after a kill).
     targets: Dict[str, str] = field(default_factory=dict)
 
@@ -459,6 +466,7 @@ class EngineDatalink:
         launches: Dict[Tuple[str, str], int] = {}
         # (side, reason, old target, new target) -> [rounds, first impact T]
         retasks: Dict[Tuple[str, str, str, str], List[float]] = {}
+        stopped: Dict[str, str] = {}     # torpedo -> what stopped it (the last word counts)
         deaths: List[Tuple[str, Optional[str]]] = []
         crew_events: List[Any] = []
         washes: Dict[str, Dict[str, Any]] = {}       # victim -> strongest heavy wash data
@@ -482,6 +490,19 @@ class EngineDatalink:
                     row = retasks.setdefault(key, [0, hit_t])
                     row[0] += 1
                     row[1] = min(row[1], hit_t)
+            data = event.data or {}
+            tid = data.get("torpedo_id")
+            if kind == "TORPEDO_LAUNCHED" and tid:
+                self.rounds[tid] = (event.ship_id, event.target_id)
+            elif kind == "TORPEDO_RETARGETED" and tid in self.rounds:
+                self.rounds[tid] = (event.ship_id, data.get("new_target_id"))
+            elif kind == "TORPEDO_IMPACT":
+                self.rounds.pop(tid, None)
+                stopped.pop(tid, None)          # blinded, but it hit
+            elif tid in self.rounds:
+                how = round_stopped_by(kind, data)
+                if how:
+                    stopped[tid] = how
             if kind == "TORPEDO_LAUNCHED" and event.ship_id and event.target_id:
                 key = (event.ship_id, event.target_id)
                 launches[key] = launches.get(key, 0) + 1
@@ -522,6 +543,22 @@ class EngineDatalink:
             msg = make(faction, SIGNAL_RETASK, text, alive_ids(faction), {
                 "reason": reason, "old_target_id": old_t, "new_target_id": new_t,
                 "rounds": rounds, "first_impact_t": round(first_t, 1)})
+            if msg:
+                out.append(msg)
+
+        by_target: Dict[Tuple[str, str], Counter] = {}
+        for tid, how in stopped.items():
+            src, tgt = self.rounds.pop(tid)
+            faction = channel.get_faction(src)
+            if faction and tgt:
+                by_target.setdefault((faction, tgt), Counter())[how] += 1
+        for (faction, tgt), tally in sorted(by_target.items()):
+            n = sum(tally.values())
+            text = (f"{n} of our rounds at {channel.ship_name(tgt)}: "
+                    + ", ".join(f"{k} {how}" for how, k in tally.most_common()))
+            msg = make(faction, SIGNAL_ROUNDS, text, alive_ids(faction), {
+                "target_id": tgt, "target_name": channel.ship_name(tgt), "rounds": n,
+                "stopped_by": dict(tally)})
             if msg:
                 out.append(msg)
 

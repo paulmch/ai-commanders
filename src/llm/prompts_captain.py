@@ -9,8 +9,9 @@ try:
     from .. import thermal as _thermal
     from .. import combat as _combat
     from .. import drive_plume as _plume
-    from ..pointdefense import PDLaser, PD_ABSORPTIVITY, TORPEDO_ELECTRONICS_THRESHOLD_J, full_coupling_range_m
+    from ..pointdefense import PDLaser
     from ..torpedo import MIN_CLOSING_SPEED_KPS
+    from ..torpedo_link import PD_TOO_LATE
     from ..power import KINETIC_WEAPON_EFFICIENCY
     from .torpedo_doctrine import LAUNCH_FACT, LINK_FACT, PROFILE_FACT
 except ImportError:
@@ -18,8 +19,9 @@ except ImportError:
     import thermal as _thermal
     import combat as _combat
     import drive_plume as _plume
-    from pointdefense import PDLaser, PD_ABSORPTIVITY, TORPEDO_ELECTRONICS_THRESHOLD_J, full_coupling_range_m
+    from pointdefense import PDLaser
     from torpedo import MIN_CLOSING_SPEED_KPS
+    from torpedo_link import PD_TOO_LATE
     from power import KINETIC_WEAPON_EFFICIENCY
     from llm.torpedo_doctrine import LAUNCH_FACT, LINK_FACT, PROFILE_FACT
 
@@ -525,9 +527,8 @@ def _torpedo_threat_line(t: Dict[str, Any], allied_note: bool = True, verdict: b
     if t.get("blinded"):
         # A fact about the round and the ship, not an instruction ("KEEP
         # MANEUVERING and it misses" was printed to dead-drive ships too).
-        line += (" | ballistic wreck: your drive is DEAD - nothing moves you off its line"
-                 if drive_dead else " | ballistic wreck: it flies straight - moving off its line "
-                                    "makes it miss")
+        line += (" | it can no longer steer, but your drive is DEAD - nothing moves you off its line"
+                 if drive_dead else " | it can no longer steer - moving off its line makes it miss")
         return line
     nez = t.get("nez_inside")
     if nez is True:
@@ -540,16 +541,15 @@ def _torpedo_threat_line(t: Dict[str, Any], allied_note: bool = True, verdict: b
         allied = t.get("allied_pd_turrets") if allied_note else None
         if allied:
             total = own + allied
-            line += (f" | PD kill needs ~{min(needed, 99)} turret(s), you have {own} + allies "
-                     f"{allied} bearing")
+            line += f" | {pd_need_text(needed)}, you have {own} + allies {allied} bearing"
             # Under saturation the SATURATION line is the verdict: every turret
-            # cannot dwell on every round ("can blind it" on each of 15 rounds,
+            # cannot shine on every round ("can blind it" on each of 15 rounds,
             # then "PD blinds at most 4" contradicted itself).
             if verdict:
                 line += (": your PD umbrella can blind it" if needed <= total
                          else ": your PD umbrella CANNOT stop it")
         else:
-            line += f" | PD kill needs ~{min(needed, 99)} turret(s), you have {own}"
+            line += f" | {pd_need_text(needed)}, you have {own}"
             if verdict:
                 line += ": your PD can blind it" if needed <= own else ": your PD alone CANNOT stop it"
     return line
@@ -569,18 +569,20 @@ def _pd_saturation(torps: List[Dict[str, Any]]) -> Optional[Tuple[int, int, int,
 def _pd_saturation_line(torps: List[Dict[str, Any]]) -> str:
     """
     Several live rounds at once: the per-round PD numbers each assume every
-    turret dwells on THAT round. Say how many the umbrella can blind - the
+    turret shines on THAT round. Say how many the umbrella can blind - the
     one PD verdict when it is saturated.
     """
     sat = _pd_saturation(torps)
     if sat is None:
         return ""
     live, turrets, per_round, can_blind = sat
+    if per_round >= PD_TOO_LATE:
+        return f"    PD: {live} live rounds, all {pd_need_text(per_round)}."
     if can_blind >= live:
         return (f"    PD: {live} live rounds vs {turrets} turrets bearing (~{per_round} per round): "
                 f"enough turrets to blind every one.")
     return (f"    SATURATION: {live} live rounds vs {turrets} turrets bearing (~{per_round} per "
-            f"round): PD blinds at most {can_blind}, {live - can_blind} arrive with a live seeker.")
+            f"round): PD blinds at most {can_blind}, {live - can_blind} arrive guided.")
 
 
 def _armor_vs_torpedo_line(armor: Optional[Dict[str, Any]]) -> str:
@@ -875,7 +877,8 @@ def _friendly_line(f: Dict[str, Any], doing: bool = True, compact: bool = False)
             line += f", first impact ~{f['torps_first_s']:.0f} s"
         pd = f.get("torps_pd")
         if pd:
-            line += (f", its PD umbrella ({pd['turrets']} turrets, ~{pd['per_round']} per round) "
+            line += (f", {pd_need_text(pd['per_round'])}" if pd["per_round"] >= PD_TOO_LATE else
+                     f", its PD umbrella ({pd['turrets']} turrets, ~{pd['per_round']} per round) "
                      + ("can blind all" if pd["can_blind"] >= n else
                         f"is SATURATED: blinds at most {pd['can_blind']}"))
     if round(float(f.get("hull_percent", 100) or 0)) < 100:

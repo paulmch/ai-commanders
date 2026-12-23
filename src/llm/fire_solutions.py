@@ -84,7 +84,7 @@ class TorpedoSolution:
     pd_target: int                  # target's own live PD turrets
     pd_escorts: int                 # his allies' live turrets within PD range of him
     salvo_to_saturate: int          # rounds arriving together to get one through
-    friendly_inbound: int           # live friendly seekers already homing on him
+    friendly_inbound: int           # live friendly rounds already homing on him
     verdict: str = "REACHABLE"
     reason: str = ""
     # torpedo_link.rounds_needed: PD soak + rounds to kill (the datalink's
@@ -313,7 +313,7 @@ def pd_cover(sim: Any, target: Any, pd_range_km: float,
 
 
 def rounds_inbound(sim: Any, faction: str, target_id: str) -> List[Any]:
-    """Live-seeker torpedoes launched by ``faction`` homing on ``target_id``."""
+    """Guided torpedoes launched by ``faction`` homing on ``target_id``."""
     out = []
     for tf in getattr(sim, "torpedoes", None) or []:
         if getattr(tf, "is_disabled", False):
@@ -328,8 +328,8 @@ def rounds_inbound(sim: Any, faction: str, target_id: str) -> List[Any]:
 
 def salvo_to_saturate(turrets: int, turrets_per_round: int) -> int:
     """
-    Rounds that must arrive TOGETHER for one to get through un-blinded:
-    every ``turrets_per_round`` turrets dwelling on one round blind it.
+    Rounds one salvo needs for one of them to get through guided: every
+    ``turrets_per_round`` turrets shining on one round blind it.
     """
     per = max(1, int(turrets_per_round))
     return turrets // per + 1

@@ -24,7 +24,8 @@ export const FAN = 0.6;
 export const FAN_WIDTH = [0.14, 0.36, 0.72];
 /** Side-on fall of the three with the opening s: s^-FAN_FALL. */
 export const FAN_FALL = [0.92, 1.05, 1.0];
-/** Colours: white-hot at the lip, hydrogen rose, and a mauve veil. */
+/** Colours: hydrogen leaking cold (ice in sunlight), then burnt: white-hot at the lip, hydrogen rose, and a mauve veil. */
+export const FAN_COLD = [0.62, 0.76, 0.98];
 export const FAN_HOT = [3.9, 3.5, 3.4], FAN_WARM = [2.4, 1.35, 1.5], FAN_CONE = [1.1, 0.50, 0.78], FAN_VEIL = [0.36, 0.20, 0.52];
 /** Shared by the volume and the far strip (WeaponShaders.js): light per layer on streamline u at opening s, side on. */
 export const FAN_GLSL = /* glsl */`
@@ -43,7 +44,7 @@ export const plumeVertex = /* glsl */`
   attribute vec3 aFrom;
   attribute vec3 aAxis;
   attribute vec3 aSize; // length, radius at bell, radius at tail
-  attribute vec2 aLight;
+  attribute vec2 aLight; // brightness (below 0: cold gas), seed
   varying vec3 vEye, vExit;
   varying vec4 vProfile;
   #include <common>
@@ -106,7 +107,8 @@ export const plumeFragment = /* glsl */`
     // (each layer divided by its own width: the levels are side-on light)
     vec3 l = fanLayers(u, s) / (edge * vec3(${FAN_WIDTH.map(x => x.toFixed(3)).join(', ')}) * 1.77245);
     l.yz *= 1.0 + 0.55 * ray * smoothstep(0.12, 0.5, u);
-    return fanColor(l, s) * (1.0 - smoothstep(0.35, 1.0, x)) * (1.0 - smoothstep(0.8, 1.0, u));
+    vec3 light = vProfile.z < 0.0 ? vec3(${FAN_COLD.join(', ')}) * dot(l, vec3(0.9, 0.5, 0.3)) : fanColor(l, s);
+    return light * (1.0 - smoothstep(0.35, 1.0, x)) * (1.0 - smoothstep(0.8, 1.0, u));
   }
 
   void main() {
@@ -136,7 +138,7 @@ export const plumeFragment = /* glsl */`
     }
     // Compress the longer optical path when looking directly into the fan.
     float gain = inversesqrt(1.0 + 9.0*ray.z*ray.z*ray.z*ray.z);
-    gl_FragColor = vec4(sum * (vProfile.z * span * gain / uSteps), 1.0);
+    gl_FragColor = vec4(sum * (abs(vProfile.z) * span * gain / uSteps), 1.0);
     #if defined(USE_LOGDEPTHBUF) && defined(USE_LOGDEPTHBUF_EXT)
       // Depth-test at the near side of the gas rather than the back cap.
       float depth = (vFragDepth-1.0) * max(0.0, 1.0 - bounds.y/reach);

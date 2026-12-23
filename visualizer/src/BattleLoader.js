@@ -791,8 +791,7 @@ export class BattleLoader {
             closestApproachKm: d.closest_approach_km || 0
           };
           break;
-        // Never emitted by the current sim (PD blinds rather than destroys),
-        // but handled so older/future recordings render sensibly.
+        // Killed by a ship's blast, by another round or by its fragments
         case 'torpedo_intercepted':
           ensure(d.torpedo_id).outcome = {
             type: 'intercepted',
@@ -807,6 +806,10 @@ export class BattleLoader {
         case 'pd_torpedo_disabled':
           // Seeker killed; guidance frozen. Also not terminal.
           ensure(d.torpedo_id).disabledAt = event.timestamp;
+          break;
+        case 'torpedo_damage':
+          // Blinded by a neighbour's fragments
+          if (d.what === 'guidance') ensure(d.torpedo_id).disabledAt = event.timestamp;
           break;
         case 'pd_torpedo_destroyed':
           ensure(d.torpedo_id).outcome = {
@@ -1031,6 +1034,8 @@ export class BattleLoader {
         cur.end = e.timestamp;
         cur.ticks++;
         cur.energyJ += d.energy_delivered_j || d.heat_delivered_j || 0;
+        const aim = cur.aims?.at(-1);
+        if (aim && d.section && (aim.section !== d.section || aim.face !== d.side)) cur.aims.push({ t: e.timestamp, section: d.section, face: d.side });
       } else {
         const seg = {
           key: `${key}|${e.timestamp}`,
@@ -1043,6 +1048,8 @@ export class BattleLoader {
           ticks: 1,
           energyJ: d.energy_delivered_j || d.heat_delivered_j || 0
         };
+        // The patch of a torpedo the beam is held on (section and face of its body)
+        if (d.section) seg.aims = [{ t: e.timestamp, section: d.section, face: d.side }];
         open.set(key, seg);
         this.pdBeamSegments.push(seg);
       }

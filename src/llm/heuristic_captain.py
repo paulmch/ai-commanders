@@ -738,7 +738,7 @@ class HeuristicCaptain(LLMCaptain):
             if dist_km > GUN_KNIFE_RANGE:
                 return ("INTERCEPT", 0.7)
             return ("PADLOCK", 1.0)
-        # Pure torpedo hull: stay out of gun range, keep the seeker geometry.
+        # Pure torpedo hull: stay out of gun range, keep the launch geometry.
         # Inside the standoff range and still closing, burn against the
         # relative velocity (EVADE would hold course straight into a merge).
         if dist_km < TORPEDO_STANDOFF:

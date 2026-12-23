@@ -236,11 +236,12 @@ class TestTorpedoAspectFromApproachDirection:
     def _blinded_pass(self, start_x, miss_m, forward):
         sim = CombatSimulation(time_step=1.0, seed=5)
         _ship(sim, "a", "corvette", "alpha", Vector3D(-900e3, 0, 0))
-        _ship(sim, "b", "destroyer", "beta", Vector3D(0, 0, 0), forward)
+        # No point defence: the pass alone decides, not what a laser does to it.
+        _ship(sim, "b", "destroyer", "beta", Vector3D(0, 0, 0), forward).point_defense = []
         torp = _torpedo(Vector3D(start_x, miss_m, 0), Vector3D(-12000, 0, 0), "b",
                         fuel_exhausted=True)
         flight = TorpedoInFlight(torpedo_id="t1", torpedo=torp, source_ship_id="a")
-        flight.is_disabled = flight.seeker_kill_logged = True  # its kick is history
+        flight.is_disabled = flight.seeker_kill_logged = True
         sim.torpedoes.append(flight)
         _steps(sim, 1)
         return bool(_events(sim, SimulationEventType.TORPEDO_IMPACT))

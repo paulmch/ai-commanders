@@ -270,6 +270,7 @@ class BattleTicker:
         groups: Counter = Counter()
         kills = []
         stats = {f: Counter() for f in FACTIONS}
+        stopped = set()   # a round PD blinds and then blows up is one round
         for e in events:
             et, data = e.event_type, e.data
             if et == "hit":
@@ -286,7 +287,9 @@ class BattleTicker:
                 stats[self._faction(runner, e.ship_id)]["shots"] += 1
             elif et == "torpedo_launched" and self._faction(runner, e.ship_id):
                 stats[self._faction(runner, e.ship_id)]["torps"] += 1
-            elif et == "pd_torpedo_disabled" and self._faction(runner, e.ship_id):
+            elif (et in ("pd_torpedo_disabled", "pd_torpedo_destroyed")
+                  and self._faction(runner, e.ship_id) and data.get("torpedo_id") not in stopped):
+                stopped.add(data.get("torpedo_id"))
                 stats[self._faction(runner, e.ship_id)]["pd_kills"] += 1
             elif et == "ship_destroyed":
                 killer = data.get('killer_id')

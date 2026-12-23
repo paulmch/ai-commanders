@@ -19,9 +19,14 @@ export const demos = new Map([
     url: new URL('../../data/recordings/showcase_fleet_battle.json.gz', import.meta.url)
   }],
   ['strike', {
-    name: 'Torpedo strike', ships: 2, duration: 168,
+    name: 'Torpedo strike', ships: 2, duration: 139,
     preview: new URL('../assets/replays/strike.webp', import.meta.url),
     url: new URL('../../data/recordings/p5_launch_sequence_demo.json.gz', import.meta.url)
+  }],
+  ['lasers', {
+    name: 'Torpedoes vs. lasers', ships: 3, duration: 150,
+    preview: new URL('../assets/replays/lasers.webp', import.meta.url),
+    url: new URL('../../data/recordings/torpedo_lasers_demo.json.gz', import.meta.url)
   }],
   ['duel', {
     name: 'Coilgun duel', ships: 2, duration: 720,

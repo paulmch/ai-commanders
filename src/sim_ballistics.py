@@ -40,13 +40,9 @@ try:
     )
     from .modules import ModuleLayout, Module, ModuleType
     from .damage import DamagePropagator, DamageCone
+    from .pointdefense import PDLaser
     from .pointdefense import (
-        TORPEDO_ELECTRONICS_THRESHOLD_J as _PD_ELECTRONICS_THRESHOLD_J,
-        TORPEDO_WARHEAD_THRESHOLD_J as _PD_WARHEAD_THRESHOLD_J,
-    )
-    from .pointdefense import PDLaser, PDEngagement, EngagementOutcome
-    from .pointdefense import (
-        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY, TORPEDO_CROSS_SECTION_M2,
+        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY,
         PD_ABLATION_EXHAUST_VELOCITY_MS,
         MATERIAL_VAPORIZATION_ENERGY, TargetMaterial, estimate_cross_section_m2,
         dwell_coupling_fraction,
@@ -92,13 +88,9 @@ except ImportError:
     )
     from modules import ModuleLayout, Module, ModuleType
     from damage import DamagePropagator, DamageCone
+    from pointdefense import PDLaser
     from pointdefense import (
-        TORPEDO_ELECTRONICS_THRESHOLD_J as _PD_ELECTRONICS_THRESHOLD_J,
-        TORPEDO_WARHEAD_THRESHOLD_J as _PD_WARHEAD_THRESHOLD_J,
-    )
-    from pointdefense import PDLaser, PDEngagement, EngagementOutcome
-    from pointdefense import (
-        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY, TORPEDO_CROSS_SECTION_M2,
+        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY,
         PD_ABLATION_EXHAUST_VELOCITY_MS,
         MATERIAL_VAPORIZATION_ENERGY, TargetMaterial, estimate_cross_section_m2,
         dwell_coupling_fraction,

@@ -87,7 +87,7 @@ hull's armour or magazine and its price follows. A hull pays for:
 | armour | 1 pt / 55 t | how hard it is to kill |
 | PD turret | 1 pt each | active defence |
 | gun mounts | 8 pts per GJ/s | sustained energy throughput |
-| torpedo rounds | 0.07 pts per stowed GJ (1.26 per round) | **magazine depth x per-round yield** |
+| torpedo rounds | 0.055 pts per stowed GJ (0.99 per round) | **magazine depth x per-round yield** |
 
 Gun throughput is `salvo_size * kinetic_energy_gj / (cooldown_s +
 (salvo_size - 1) * intra_salvo_cooldown_s)`. TI Mk3 timing gives batteries
@@ -98,17 +98,17 @@ our per-shot damage. The Cost column below includes this timing update.
 | ------ | -----: | -----: | -----: | -----: | -----: | -----: | ----: | ------- |
 | frigate | 7 | 7 | 7 | 7 | 7 | 7 | 8 | thin-skinned escort gunboat |
 | destroyer | 18 | 18 | 18 | 18 | 18 | 18 | 16 | workhorse gun platform |
-| corvette | 22 | 27 | 24 | 27 | 18 | 17 | 10 | 3g torpedo boat, 8 rounds (144 GJ) |
+| corvette | 20 | 27 | 24 | 27 | 18 | 17 | 10 | 3g torpedo boat, 8 rounds (144 GJ) |
 | battlecruiser | 25 | 25 | 25 | 25 | 25 | 24 | 22 | cruiser guns, lighter armor |
 | cruiser | 29 | 29 | 29 | 29 | 29 | 28 | 26 | heavy combatant |
 | battleship | 43 | 43 | 43 | 43 | 43 | 42 | 40 | line of battle |
 | dreadnought | 55 | 55 | 55 | 55 | 55 | 53 | 55 | mobile fortress |
 | dreadnought_siege | 56 | 56 | 56 | 56 | 56 | 54 | 58 | 7.25 GJ siege spinal |
-| cruiser_torpedo | 91 | 121 | 100 | 119 | 65 | 58 | 30 | 4 launchers, 48 rounds (864 GJ) |
+| cruiser_torpedo | 78 | 121 | 100 | 119 | 65 | 58 | 30 | 4 launchers, 48 rounds (864 GJ) |
 
-The Cost column reflects the [2026-12-23 change to point defence](#2026-12-23-lasers-that-finish-a-torpedo-0105---007)
-(`TORPEDO_POINTS_PER_GJ = 0.07` on a round worth 18 GJ; `corvette` 22 pts / 2.75 per
-round, `cruiser_torpedo` 91 pts / 1.90 per round). The 2026-12-05 column was
+The Cost column reflects the [2026-12-23 change to torpedoes and point defence](#2026-12-23-a-torpedo-made-of-something-0105---0055)
+(`TORPEDO_POINTS_PER_GJ = 0.055` on a round worth 18 GJ; `corvette` 20 pts / 2.50 per
+round, `cruiser_torpedo` 78 pts / 1.63 per round). The 2026-12-05 column was
 0.105. The same points are also what a hull is worth in a time-limit verdict
 (`ship_class_value` in `src/llm/battle_runner.py`). Earlier measurements are in
 [2026-11-15: pass-5 tournament](#2026-11-15-pass-5-tournament-0040---0102)
@@ -807,54 +807,55 @@ Until one of those lands, torpedo hulls are under-priced at any price that
 keeps them draftable, and the honest reading of the cost table is: the gun
 hulls are priced against each other, the torpedo hulls are capped.
 
-### 2026-12-23: lasers that finish a torpedo (0.105 -> 0.07)
+### 2026-12-23: a torpedo made of something (0.105 -> 0.055)
 
 One torpedo cruiser that only cruised toward five unescorted dreadnoughts killed
-four of them (docs/torpedo-balance.md). The round itself keeps its 14 km/s and its
-12 km/s closure floor; what changed is what a laser does to it:
+four of them ([docs/torpedo-balance.md](torpedo-balance.md)). The round keeps its
+14 km/s and its 12 km/s closure floor; what changed is what a laser does to it:
 
 | | before | now |
-|---|---:|---:|
-| seeker kill (`TORPEDO_ELECTRONICS_THRESHOLD_J`) | 50 MJ | 25 MJ |
-| turrets that blind a normal launch | 3 | 2 |
-| a blinded round is thrown off course by | 11 m/s | a random 0-60 m/s |
+|---|---|---|
+| what blinds a round | 50 MJ of beam, whatever it strikes | burning through or overheating the mirrored nose: 63 MJ per m2 from ahead, 28 from the side |
+| a blinded round | thrown off course by 11 m/s | flies on with motor and thrusters stuck or opened at random, tumbles, can break in two |
 | lasers on a blinded round | stop at once | go on until it is sure to miss |
-| a beam from the side | recoil only | recoil, and can breach the tank |
+| a beam on the tanks | recoil only | a leak that pushes and turns it and starves its motor, or an explosion |
+| rounds of one salvo | light up together, 30-150 m apart | light up 1 s apart, ~10 km apart; two that touch wreck each other |
 | impact, launched 400 km out from rest / closing at 5 / 12 / 26 km/s | 22 / 23 / 24 / 87 GJ | 22 / 23 / 31 / 93 GJ |
 
 The last row is the terminal burn, which no longer waits for a perfect course: a
-round fired on an attack run spends its tank. From 800 km and more, closing at
-5 km/s, it lands ~40 GJ.
+round fired on an attack run spends its tank.
 
 The same tournament as before (`scripts/draft_tournament.py --budget 150`, field
-score = wins + half the draws; first and last column 3 seeds and 42 battles per
-archetype, the others 1 seed and 14):
+score = wins + half the draws; 42 battles per archetype, 28 in the 0.07 column).
+One standard error is about 7 points:
 
-| archetype | 2026-12-05 engine and prices | 0.105 (27 / 121) | 0.08 (24 / 100) | **0.07 (22 / 91)** |
+| archetype | 2026-12-05 engine and prices | 0.07 (22 / 91) | **0.055 (20 / 78)** | 0.045 (19 / 70) |
 |---|---:|---:|---:|---:|
-| torpedo | 60% | 29% | 43% | **55%** |
-| gunline | 56% | 93% | 93% | **85%** |
-| combined | 33% | 46% | 21% | **25%** |
-| flagship | 25% | 11% | 21% | **23%** |
-| battleline | 23% | 50% | 29% | **24%** |
-| escort | 87% | 93% | 93% | **96%** |
-| swarm | 71% | 36% | 43% | **33%** |
-| screen | 45% | 43% | 57% | **60%** |
+| torpedo | 60% | 39% | **33%** | 43% |
+| gunline | 56% | 84% | **81%** | 80% |
+| combined | 33% | 46% | **57%** | 61% |
+| flagship | 25% | 45% | **39%** | 42% |
+| battleline | 23% | 57% | **36%** | 33% |
+| escort | 87% | 96% | **94%** | 92% |
+| swarm | 71% | 4% | **7%** | 8% |
+| screen | 45% | 29% | **52%** | 42% |
 
 (Column heads give the corvette and torpedo cruiser price.) What to read in it:
 
-- **It is now a question of who escorts.** In the 0.07 runs the torpedo fleet hit
-  with 35-45% of its rounds and won every game against battleships or dreadnoughts
-  with few small ships around them. Fleets of eight hulls (gunline, escort)
-  blinded nearly every round and won nearly every game.
-- **A launched round destroys ~1.3 pts of enemy hulls in the torpedo fleet
-  (2.9 before)** and ~2.2 when a lone torpedo cruiser makes an attack run at
-  unescorted dreadnoughts. It costs 1.9 pts on the cruiser.
-- **Corvettes alone win a third of their games** (71% before).
-- **Escort and gunline lead.** Escort already did; gunline gained the most
-  (56% -> 85%). Combined, flagship and battleline stay weak at 150 points.
-- **At 200 points the torpedo fleet scores 71%** (81% before; 2 seeds), second to
-  escort at 91%. The default budget is 150.
+- **The price is no longer what decides.** Between 91 and 70 points for a torpedo cruiser the
+  torpedo fleet's score moves within the noise. Lasers limit it. 0.055 is a middle value: a
+  standoff salvo destroys less than it costs, an attack run at lone heavy ships more.
+- **Escorts decide.** The torpedo fleet still wins 83% of its games against battleships with
+  one escort and none against the eight-hull gunline and escort fleets, which blind nearly
+  every round.
+- **A launched round destroys ~0.5 pts of enemy hulls in the torpedo fleet (2.9 before)** and
+  ~2.7 when a lone torpedo cruiser makes an attack run at unescorted dreadnoughts. It costs
+  1.6 pts on the cruiser. These fleets fire from a standoff, which is now the poor way to do it.
+- **Corvettes alone lose nearly every game** (71% won before). They are cheap launch
+  platforms beside gun ships, not a fleet.
+- **Escort and gunline lead**, with 94% and 81%.
+- **At 200 points the torpedo fleet scores 43%** (81% before) and the escort fleet leads with 89%;
+  one seed, 14 games each. The default budget is 150.
 
 ## Cheap AI captains (src/llm/heuristic_captain.py)
 

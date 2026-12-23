@@ -4,9 +4,11 @@ the last tick (main throttle + thrust/nose direction, lateral RCS thrust
 vector) and the sim trace records it per torpedo per frame as `thr`, `fwd`
 and `rcs` for the replay viewer's plume, attitude and RCS puffs.
 
-The load-bearing property: the bookkeeping is write-only. Guidance and
-physics never read it, it draws no randomness, and a seeded battle replays
-bit-for-bit with it stubbed out.
+The load-bearing property: guidance and flight never read the bookkeeping,
+it draws no randomness, and a seeded battle in which no laser touches a round
+replays bit-for-bit with it stubbed out. (A round under a beam does read it:
+where its nose points and what its motors were doing when the guidance died,
+src/torpedo_body.py.)
 """
 
 import importlib.util
@@ -188,7 +190,7 @@ class TestRecorderFields:
         assert not {"thr", "fwd", "rcs"} & set(f)
 
 
-def _scripted_torpedo_battle(tmp_path, name, checkpoints=4):
+def _scripted_torpedo_battle(tmp_path, name, checkpoints=4, point_defense=True):
     gen = _load_script("generate_test_battle")
     config, a_cfg, b_cfg, a_script, b_script = gen.torpedo_strike()
     config.verbose = False
@@ -198,13 +200,21 @@ def _scripted_torpedo_battle(tmp_path, name, checkpoints=4):
     runner = gen.ScriptedBattleRunner(
         config=config, alpha_config=a_cfg, beta_config=b_cfg, client=None,
         alpha_script=a_script, beta_script=b_script)
+    if not point_defense:
+        set_up = runner.setup_battle
+
+        def without_lasers(fleet_data):
+            set_up(fleet_data)
+            for ship in runner.simulation.ships.values():
+                ship.point_defense = []
+        runner.setup_battle = without_lasers
     result = runner.run_battle(gen.load_fleet_data())
     return load_recording(result.recording_file)
 
 
 class TestSeededBattle:
 
-    def test_trace_carries_telemetry_and_bookkeeping_changes_nothing(self, tmp_path, monkeypatch):
+    def test_trace_carries_telemetry(self, tmp_path):
         on = _scripted_torpedo_battle(tmp_path, "on")
 
         entries = [p for f in on["sim_trace"] for p in f["torpedoes"]]
@@ -215,13 +225,22 @@ class TestSeededBattle:
         assert burning and all(abs(math.hypot(*p["fwd"]) - 1) < 3e-3 for p in burning)
         assert not any("fwd" in p for p in entries if p["thr"] == 0)
         assert all(0 < math.hypot(*p["rcs"]) <= 1.0 + 1e-3 for p in entries if "rcs" in p)
-        assert not any(p["thr"] > 0 for p in entries if p["disabled"])
+        # A blinded round burns only on what stuck when its guidance died.
+        stuck = {e["data"]["torpedo_id"]: e["data"] for e in on["events"]
+                 if e["event_type"] == "pd_torpedo_disabled"}
+        for p in entries:
+            if p["disabled"] and p["thr"] > 0:
+                assert p["thr"] <= stuck[p["id"]]["stuck_main"] + 1e-3
 
-        # Stub the bookkeeping out entirely: the battle must not notice.
+    def test_bookkeeping_changes_nothing(self, tmp_path, monkeypatch):
+        """Stub the bookkeeping out entirely: the battle must not notice."""
+        on = _scripted_torpedo_battle(tmp_path, "on", point_defense=False)
+        assert any(p.get("thr") for f in on["sim_trace"] for p in f["torpedoes"])
         monkeypatch.setattr(Torpedo, "begin_thruster_tick", lambda self: None)
         monkeypatch.setattr(Torpedo, "_log_main_burn", lambda self, d, t: None)
         monkeypatch.setattr(Torpedo, "_log_rcs_burn", lambda self, d, t: None)
-        off = _scripted_torpedo_battle(tmp_path, "off")
+        off = _scripted_torpedo_battle(tmp_path, "off", point_defense=False)
+        assert not any(p.get("thr") for f in off["sim_trace"] for p in f["torpedoes"])
 
         for rec in (on, off):
             rec.pop("recorded_at", None)

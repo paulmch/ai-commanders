@@ -181,6 +181,35 @@ throttle, only while it fires). `TorpedoRcs.js` turns that into:
   the showcase this finds all 11 recorded trims with the right direction,
   plus five 5-7%-throttle lateral main burns.
 
+## A torpedo as a body: heat, leaks, breakup
+
+Recordings with `nose`/`up`/`hot`/`spin`/`p` on torpedo frames
+(`docs/pass-5-recording-additions.md`, "The torpedo as a body") get `tr.body`
+(`TorpedoBody.js`, pure). Older ones have `tr.body === null` and keep the contact
+marks of the beams, the arc ring at a seeker kill and the seeded tumble.
+
+- Skin: guidance bay a panelled mirror (its sun glint is capped so it neither
+  flickers nor blooms), tanks white tile, engine bay bare titanium. `hot`
+  patches go to four instance attributes (`MARKS`); the shader puts each on its
+  section and side, lets it glow by its temperature (`kelvinHeat`: nothing below
+  800 K), strips it (state 1) and opens it (state 2, the inside is worked out per
+  pixel). A nose burnt open from ahead is folded in by the vertex shader. The
+  engine stops cooling a patch it has burnt through: `rimKelvin` does it here.
+- Attitude: a blind round turns with its recorded `spin` from frame to frame and
+  meets every recorded attitude exactly (`blindKeys`, `blindAttitude`).
+- Motor and thrusters: `thr` and the drawn nose; the stuck thrusters are fixed to
+  the body, so their recorded world-frame mean is turned back into it. With the
+  tank pressure `p` both weaken, cough and go out at 0.15 (`sputter`).
+- Leak: the motor's gas fan in cold colours (`plumes.add` with a gain below 0) out
+  of the recorded hole, as strong as `p`. No trail.
+- Tank explosion, collision, a neighbour's fragments: `drawBurst`, sized by the
+  cube root of `fuel_kg`, over in about a second. The event is stamped at the start
+  of its second; the round first flies on to the recorded `position`.
+- Breakup: `piece` in the body's vertex shader draws one half of the same mesh, so
+  the two halves are two instances. The front half follows the track and turns
+  about its own centre of mass; the rear leaves the other way for 4 s. The moment
+  within the second comes from how fast the round was spinning up.
+
 ## Launch sequence
 
 `LaunchFX.js` draws three beats over what the recording says the round does.

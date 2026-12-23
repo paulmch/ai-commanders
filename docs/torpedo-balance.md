@@ -11,37 +11,66 @@ A torpedo cruiser no longer wins by cruising. It has to attack.
 against five unescorted dreadnoughts that hold their nose on it with their guns
 cold. Dreadnoughts killed, mean of 8 seeds, dreadnoughts coasting / dodging:
 
-| Approach | Closing speed at launch | Before | Now |
+| Approach | Closing speed at launch | 13 December | Now |
 |---|---:|---:|---:|
-| Cruise, fire from 2000 km | 3.7 km/s | 4.0 / 4.0 | **0.6 / 0.4** |
-| Cruise, fire from 1200 km | 3.7 km/s | 5.0 / 5.0 | **0.0 / 0.0** |
-| Attack run, fire from 1200 km | 7.0 km/s | 5.0 / 3.0 | **2.0 / 1.8** |
+| Cruise, fire from 2000 km | 3.7 km/s | 4.0 / 4.0 | **0.4 / 0.2** |
+| Cruise, fire from 1200 km | 3.7 km/s | 5.0 / 5.0 | **0.4 / 0.4** |
+| Attack run, fire from 1200 km | 7.0 km/s | 5.0 / 3.0 | **2.4 / 2.4** |
 
 The round is as fast as it was: 14 km/s of delta-v, impacts at about 17 km/s when
-cruising and 19 km/s on an attack run. Lasers do more to it instead.
+cruising and 19 km/s on an attack run. Lasers do more to it instead, because it is
+now an object made of something.
 
-- **Easier to blind.** 25 MJ of beam instead of 50, so two turrets that bear blind
-  a normal launch (was three). At 40 MJ, cruising still killed four of the five;
-  at 30 MJ, two or three.
-- **A blinded round goes wild.** Its electronics fail in a random direction at a
-  random 0-60 m/s (was a fixed 11 m/s), and the fuel that takes is gone.
-- **Lasers stay on it until it misses.** Turrets first give every live round what
-  it takes to stop it, then fire on blinded ones until their straight course misses
-  every friendly ship, and only then double up on live rounds. A round with a dry
-  tank is left alone once it is sure to miss. Giving blinded and live rounds the
-  same priority was worse: 1.6 dreadnoughts lost to the 2000 km cruise, not 0.6.
-- **Lasers push.** A beam from the side heats the tank; once it melts through,
-  5-35% of the fuel left escapes toward the laser and throws the round the other
-  way, typically by ~80 m/s. Recoil from ablated casing stays as it was.
-- **The attack run pays.** The last burn no longer waits for a perfect course, so a
-  round fired at close range or high speed spends its tank before it hits. With the
-  old rule an attack run hit at 14.4 km/s, slower than a cruise.
-- **Price.** Torpedo cruiser 121 -> 91 points, corvette 27 -> 22
-  ([draft rules](draft_mode.md#2026-12-23-lasers-that-finish-a-torpedo-0105---007)).
-- **The replay shows it.** A blinded round's motor sputters against the direction it
-  is thrown, and a breached tank blows a jet of fuel out of its side
-  (`visualizer/src/render/TorpedoFaults.js`). Replays recorded before this change
-  lack the direction and keep the old effect.
+## The torpedo as an object
+
+`src/torpedo_body.py`. 9.1 m long, 1.2 m across, 3,600 kg:
+
+| Part | Metres from the tail | Made of |
+|---|---:|---|
+| Engine bay | 0 - 2.2 | 2 mm bare titanium |
+| Aft tank | 2.2 - 4.0 | 1.5 mm white ceramic tile on a 3 mm aluminium-lithium wall |
+| Forward tank (empties first) | 4.35 - 6.25 | the same |
+| Guidance bay, 250 kg tungsten rod on the axis | 6.25 - 9.1 | silver mirror on 1 mm titanium, pointed |
+
+Each lit spot has its own temperature and its own thickness left. The mirror throws
+back 88% of the light until it blisters off at 950 K; then the bare metal takes in half
+of it, melts and is blown away. Heat leaks inward and glows off all the while.
+
+- **Hit in front.** The beam burns through and the guidance is gone, or the bay gets too hot
+  before that. Motor and thrusters stay at their last setting, or the dying electronics open
+  them at random, and the round flies on as a free body: it curves, tumbles, or both.
+- **Hit in the back.** A soft or open tank wall bursts or leaks. A leak pushes the round and
+  turns it, and motor and thrusters fade with the pressure until they stop. A beam that keeps
+  shining into a hole, also through the wrecked nose, sets the fuel off.
+- **Too much spin.** Above 4 turns a second it breaks at the joint between the tanks. The
+  front half with the rod flies on and can still hit.
+- **Rounds touch.** At more than 20 m/s both are wrecked, slower they bump. An exploding round
+  throws fragments at its neighbours. Tubes fire and rounds light their motors at least 1 s
+  apart, which keeps a salvo about 10 km apart in flight. Before, three of four lit in the same
+  second and flew 30-150 m apart.
+
+`scripts/torpedo_laser_lab.py` prints what one round takes. Blinding it needs 63 MJ per m2
+of beam from ahead and 28 from the side. Range at which a round at 12 km/s goes blind:
+
+| Turrets | 1 | 2 | 4 | 8 |
+|---|---:|---:|---:|---:|
+| flying straight at them | 28 km | 52 km | 76 km | 88 km |
+| passing 70 km to the side | 72 km | 81 km | 87 km | 95 km |
+
+Turrets give every live round what it takes to stop it, then fire on blind ones until their
+course misses every friendly ship, and only then double up on live rounds.
+
+What the material numbers rest on: density, heat capacity and melting point of the metals agree
+with published values within about 10%. How much of the beam bare titanium, the tile and a used
+mirror take in is an estimate. Constants marked "(balance)" were chosen for the table at the top.
+
+Not modelled: roll (a turret keeps hitting the same side), fragments against ships, and a round
+flying through the exhaust of the one ahead.
+
+Replays recorded before this change have none of it in them and play as they did.
+
+Prices followed: torpedo cruiser 121 -> 78 points, corvette 27 -> 20
+([draft rules](draft_mode.md#2026-12-23-a-torpedo-made-of-something-0105---0055)).
 
 RCS translation cannot dodge a blinded round: a dreadnought moves about 7 mm in
 the 3 s it has. Turning the drive on (EVADE) can.
@@ -50,12 +79,11 @@ the 3 s it has. Turning the drive on (EVADE) can.
 
 - Eight gun hulls that stay together blind nearly every round a rule-based torpedo
   fleet launches from a standoff. In the 150-point tournament the escort and
-  gunline fleets win 96% and 85%.
+  gunline fleets win 94% and 81%, a fleet of corvettes 7%.
 - Launch range still costs an attacker nothing but time.
 - Commanders have not flown this yet. All numbers here are scripted or rule-based.
 - Report ship survival, relay presence and match wins separately. In the replay
   below a ship could survive and still earn no points.
-
 ## What happened at Relay Alpha-7
 
 In the 300-point Opus versus Sol match, OCS Marlin destroyed four of the

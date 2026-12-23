@@ -1,5 +1,5 @@
 """
-Torpedo datalink: one side's live-seeker rounds share a target board and
+Torpedo datalink: one side's guided rounds share a target board and
 decide together who flies at which hull (pass 5).
 
 Engine side, deterministic, no random draws, independent of ship and round
@@ -30,7 +30,7 @@ the pure parts:
 - plan_group(): the group assignment: most constrained round first, each to
   the reachable target whose deficit - need minus the rounds already
   inbound that ARRIVE BEFORE it, minus every round assigned this tick - is still
-  positive, best fuel (a PD-singed seeker: fastest) first; with no deficit
+  positive, best fuel (a round with a scorched nose: fastest) first; with no deficit
   anywhere, the least over-subscribed target.
 """
 
@@ -43,20 +43,23 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 try:
     from . import weapon_arcs
-    from .pointdefense import PDLaser, TORPEDO_ELECTRONICS_THRESHOLD_J
+    from .pointdefense import PDLaser
+    from .torpedo_body import guidance_fluence
 except ImportError:  # pragma: no cover - script-style imports
     import weapon_arcs
-    from pointdefense import PDLaser, TORPEDO_ELECTRONICS_THRESHOLD_J
+    from pointdefense import PDLaser
+    from torpedo_body import guidance_fluence
 
 
 # =============================================================================
 # What a target needs
 # =============================================================================
 
-# Rounds a target needs to die, from the measured salvo doctrine ("launched
-# closing at 5 km/s, 5 rounds kill a destroyer and 7 anything up to a
-# dreadnought; launched from rest it takes 12 and 16" - ADMIRAL_DOCTRINE,
-# re-measured by tests/test_doctrine_accuracy.py).
+# Rounds a target needs to die beyond those its point defence stops
+# (RoundsNeeded.soak). Soak plus these is the smallest salvo that kills a lone
+# evading hull from rest, measured by scripts/torpedo_defence_facts.py
+# ("sizing" in src/llm/torpedo_facts.json); tests/test_doctrine_accuracy.py::
+# TestMeasuredFacts holds the two within two rounds of each other.
 KILL_ROUNDS_LIGHT = 5
 KILL_ROUNDS_HEAVY = 7
 LIGHT_HULLS = frozenset({"corvette", "frigate", "destroyer"})
@@ -69,7 +72,7 @@ KILL_ROUNDS_CRIPPLED_HULL_PCT = 50.0
 
 
 def kill_rounds(ship_type: Optional[str], hull_pct: Optional[float] = None) -> int:
-    """Simultaneous rounds that kill this hull (salvo doctrine), less if crippled."""
+    """Rounds of one salvo that kill this hull (salvo doctrine), less if crippled."""
     base = KILL_ROUNDS_LIGHT if (ship_type or "") in LIGHT_HULLS else KILL_ROUNDS_HEAVY
     if hull_pct is not None and hull_pct < KILL_ROUNDS_CRIPPLED_HULL_PCT:
         base = max(2, base // 2)
@@ -90,14 +93,42 @@ def _laser(fleet_data: Optional[Dict[str, Any]] = None) -> PDLaser:
 
 def turrets_to_blind(cross_kps: float, fleet_data: Optional[Dict[str, Any]] = None,
                      laser: Optional[PDLaser] = None) -> int:
-    """PD turrets that must dwell on ONE round crossing the envelope at
-    ``cross_kps`` to seeker-kill it (the continuous-dwell closed form,
-    PDLaser.energy_before_impact_j)."""
+    """PD turrets that must shine on ONE round crossing the envelope at
+    ``cross_kps`` to burn out its guidance through the nose in time
+    (PDLaser.fluence_before_impact, src/torpedo_body.guidance_fluence)."""
     laser = laser or _laser(fleet_data)
-    per_turret = laser.energy_before_impact_j(laser.range_km, max(1.0, cross_kps) * 1000.0)
+    per_turret = laser.fluence_before_impact(laser.range_km, max(1.0, cross_kps) * 1000.0)
     if per_turret <= 0:
         return 99
-    return max(1, math.ceil(TORPEDO_ELECTRONICS_THRESHOLD_J / per_turret))
+    return max(1, math.ceil(guidance_fluence() / per_turret))
+
+
+# pd_turrets_needed(): no number of turrets blinds the round in time.
+PD_TOO_LATE = 99
+
+
+def pd_turrets_needed(laser: Optional[PDLaser], torp_flight: Any, dist_km: float,
+                      closing_ms: float) -> Optional[int]:
+    """Turrets that must shine on THIS round from now on to blind it in time
+    (PD_TOO_LATE: none can any more; None: unknown). A fuelled round is
+    floored at the guidance closure MIN_CLOSING_SPEED_KPS: its speed just
+    after launch promised kills point defence did not get."""
+    try:
+        from .torpedo import MIN_CLOSING_SPEED_KPS
+    except ImportError:  # pragma: no cover - script-style imports
+        from torpedo import MIN_CLOSING_SPEED_KPS
+    if laser is None or closing_ms <= 0:
+        return None
+    try:
+        if not getattr(getattr(torp_flight, "torpedo", None), "fuel_exhausted", True):
+            closing_ms = max(closing_ms, MIN_CLOSING_SPEED_KPS * 1000.0)
+        per_turret = laser.fluence_before_impact(dist_km, closing_ms)
+        if per_turret <= 0:
+            return PD_TOO_LATE
+        left = guidance_fluence() * (1.0 - torp_flight.burn_fraction)
+        return min(PD_TOO_LATE, max(1, math.ceil(left / per_turret)))
+    except (AttributeError, TypeError):
+        return None
 
 
 def _arcs(sim: Any, ship: Any):

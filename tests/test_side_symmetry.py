@@ -32,8 +32,11 @@ from src.simulation import (
     Maneuver,
     ManeuverType,
     SimulationEventType,
+    TorpedoInFlight,
     create_ship_from_fleet_data,
 )
+from src.torpedo import GuidanceMode, Torpedo, TorpedoSpecs
+from src.torpedo_body import Leak
 
 FLEET = json.loads((Path(__file__).parent.parent / "data" / "fleet_ships.json").read_text())
 
@@ -132,6 +135,21 @@ def _ship_scalars(ship):
     return row
 
 
+def _condition(flight):
+    """(numbers, vectors) of a round as a body: heat, leaks, attitude, spin."""
+    body = flight.body
+    if body is None:
+        return [], []
+    numbers = [body.guidance_k, body.pressure, float(body.guidance_dead), float(body.motor_dead),
+               flight.torpedo.propellant_kg, body.stuck.throttle, len(body.stuck.rcs)]
+    for key, patch in sorted(body.patches.items(), key=str):
+        numbers += [patch.skin_k, patch.wall_k, patch.skin_kg, float(patch.holed)]
+    numbers += [leak.area_m2 for leak in body.leaks]
+    if body.nose is None:
+        return numbers, []
+    return numbers, [body.nose, body.up, body.omega]
+
+
 def _mirror_breaks(sim):
     """Every way the two sides differ from being mirror images right now."""
     out = []
@@ -168,6 +186,11 @@ def _mirror_breaks(sim):
             out.append(f"torpedo {fa.torpedo_id} vs {fb.torpedo_id}: "
                        f"{fa.torpedo.position} heat {fa.heat_absorbed_j} disabled {fa.is_disabled} / "
                        f"{_mirror(fb.torpedo.position)} heat {fb.heat_absorbed_j} disabled {fb.is_disabled}")
+        (na, va), (nb, vb) = _condition(fa), _condition(fb)
+        if not (len(na) == len(nb) and len(va) == len(vb)
+                and all(map(_close, na, nb))
+                and all(_vec_close(a, _mirror(b)) for a, b in zip(va, vb))):
+            out.append(f"torpedo {fa.torpedo_id} vs {fb.torpedo_id}: condition {na} {va} / {nb} {vb}")
 
     def rounds(side):
         rows = [f for f in sim.projectiles if f.source_ship_id.startswith(side)]
@@ -396,6 +419,93 @@ class TestTorpedoesAndPointDefenceAreMirrored:
         for sid, row in ships_a.items():
             assert all(x == y if isinstance(x, str) else _close(x, y, 1e-9)
                        for x, y in zip(ships_b[sid], row)), sid
+
+
+def _broken_rounds(first):
+    """Two ships a side and, on each side, a hot round under fire, a leaking
+    one that is still guided, a blind one whose motor stuck open, a pair
+    drifting into each other, and one full of fuel about to blow up beside a
+    neighbour."""
+    sim = _build(["cruiser", "frigate"], [(-60, 0, 0), (-58, 15, 4)], first=first)
+    wrecks = [
+        # name, position (km), velocity (km/s) of alpha's; what is wrong with it
+        ("hot", (-20, 1, 2), (3, 0, 0), "hot"),
+        ("leaking", (-120, 6, 0), (4, 0.5, 0), "leaking"),
+        ("blind", (-30, -8, 1), (6, 0.2, 0.1), "blind"),
+        ("touch_a", (-90, -30, 5), (1, 0, 0), ""),
+        ("touch_b", (-90, -29.997, 5), (1, -0.002, 0), ""),
+        ("bomb", (-15, 20, 0), (0.5, 0, 0), "bomb"),
+        ("bystander", (-15, 20.03, 0), (0.5, 0, 0), ""),
+    ]
+    for side in (("beta", "alpha") if first == "beta" else ("alpha", "beta")):
+        turn = _mirror if side == "beta" else (lambda v: v)
+        for k, (name, pos, vel, fault) in enumerate(wrecks):
+            torp = Torpedo(specs=TorpedoSpecs.trident(), position=turn(Vector3D(*pos) * 1000.0),
+                           velocity=turn(Vector3D(*vel) * 1000.0), target_id=_other(f"{side}_1"),
+                           guidance_mode=GuidanceMode.COAST)
+            flight = TorpedoInFlight(torpedo_id=f"{name}_{side}_{k:04d}", torpedo=torp,
+                                     source_ship_id=f"{side}_1")
+            body = sim._torpedo_body(flight)
+            body.point(torp.velocity.normalized())
+            if fault == "hot":
+                body._patch("guidance", 1).skin_k = 900.0
+                body.guidance_k = 380.0
+            elif fault == "leaking":
+                torp.guidance_mode = GuidanceMode.COLLISION
+                body.leaks.append(Leak("aft_tank", 2, 0.02))
+            elif fault == "blind":
+                torp.last_main_throttle, torp.last_main_direction = 0.7, body.nose
+                sim._book_torpedo_faults(
+                    flight, [body.lose_guidance(torp, sim._damage_rng, "burn_through")])
+            elif fault == "bomb":
+                wall = body._patch("fwd_tank", 0)
+                wall.wall_k, wall.radius_m = 860.0, 0.6
+            sim.torpedoes.append(flight)
+    return sim
+
+
+class TestBrokenTorpedoesAreMirrored:
+    """Rounds that are hot, leaking, blind, colliding and exploding."""
+
+    KINDS = {SimulationEventType.PD_ENGAGED, SimulationEventType.PD_TORPEDO_DISABLED,
+             SimulationEventType.PD_TORPEDO_DESTROYED, SimulationEventType.TORPEDO_DAMAGE,
+             SimulationEventType.TORPEDO_TANK_BREACH, SimulationEventType.TORPEDO_BUMP,
+             SimulationEventType.TORPEDO_INTERCEPTED}
+
+    def test_they_stay_mirror_images(self, monkeypatch):
+        monkeypatch.setattr(random, "Random", _SameRolls)
+        sim = _broken_rounds("alpha")
+        blind = next(f for f in sim.torpedoes if f.torpedo_id.startswith("blind_alpha"))
+        for _ in range(40):
+            sim.step()
+            breaks = _mirror_breaks(sim)
+            assert not breaks, (sim.current_time, breaks[:3])
+        tables = _event_counts(sim, self.KINDS)
+        assert tables["alpha"] == tables["beta"]
+        # Not vacuous: beams, a blast with its fragments, a bump, a tumbling round.
+        assert {"PD_ENGAGED", "PD_TORPEDO_DISABLED", "PD_TORPEDO_DESTROYED",
+                "TORPEDO_INTERCEPTED", "TORPEDO_BUMP"} <= {e.event_type.name for e in sim.events}
+        assert blind.body.omega.magnitude > 0.1
+
+    @pytest.mark.parametrize("first", ["beta", "interleaved"])
+    def test_insertion_order_does_not_change_what_becomes_of_them(self, monkeypatch, first):
+        monkeypatch.setattr(random, "Random", _SameRolls)
+        runs = []
+        for order in ("alpha", first):
+            sim = _broken_rounds(order)
+            for _ in range(40):
+                sim.step()
+            runs.append((_snapshot(sim), {f.torpedo_id: _condition(f) for f in sim.torpedoes}))
+        (state_a, bodies_a), (state_b, bodies_b) = runs
+        assert [row[0] for row in state_a[1]] == [row[0] for row in state_b[1]]
+        for ra, rb in zip(state_a[1], state_b[1]):
+            assert all(_close(x, y, 1e-9) for x, y in zip(ra[1:], rb[1:])), (ra, rb)
+        for tid, (numbers, vectors) in bodies_a.items():
+            assert all(_close(x, y, 1e-9) for x, y in zip(numbers, bodies_b[tid][0])), tid
+            assert all(_vec_close(x, y, 1e-9) for x, y in zip(vectors, bodies_b[tid][1])), tid
+        for sid, row in state_a[0].items():
+            assert all(x == y if isinstance(x, str) else _close(x, y, 1e-9)
+                       for x, y in zip(state_b[0][sid], row)), sid
 
 
 # =============================================================================

@@ -178,9 +178,12 @@ HALF_ROUND_CASES = ("corvette/coast_astern", "cruiser_torpedo/coast_abeam")
 
 
 def doctrine_facts() -> dict:
+    """Seconds to ignition: ahead_s of the first round of a salvo (the others
+    light TUBE_STAGGER_S apart after it), half_round_s of the slowest round
+    that must turn about."""
     res = table()
     return {
-        "ahead_s": max(max(res[c]["ignition_s"]) for c in AHEAD_CASES),
+        "ahead_s": max(res[c]["ignition_s"][0] for c in AHEAD_CASES),
         "half_round_s": max(max(res[c]["ignition_s"]) for c in HALF_ROUND_CASES),
         "cases": {c: res[c]["ignition_s"] for c in AHEAD_CASES + HALF_ROUND_CASES},
     }

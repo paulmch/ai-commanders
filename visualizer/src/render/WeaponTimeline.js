@@ -5,19 +5,9 @@ import { interpAttitude, lerpUp } from '../HullFrame.js';
 import { localBasis, shipStateAt } from '../DamageTimeline.js';
 import { shipHermite } from './LaunchSequence.js';
 import { REAL_LENGTH_M } from '../TrackDisplay.js';
+import { torpedoBody } from './TorpedoBody.js';
 
 export const ION_LIFE = 1;
-/** A laser fault of this size is drawn at full strength: kick (m/s) of a misfire, fuel (kg) out of a tank (src/pointdefense.py). */
-const FULL_KICK = 60, FULL_VENT_KG = 40;
-
-/** {t, push: unit vector, size 0..1} of a recorded fault, or null when the recording does not say which way it pushed. */
-export function faultOf(event) {
-  const d = event.data || {}, p = d.push;
-  if (!Array.isArray(p) || !(Math.hypot(...p) > 0.5) || !(d.kick_ms > 0)) return null;
-  const size = event.event_type === 'torpedo_tank_breach' ? (d.vented_kg || 0) / FULL_VENT_KG : d.kick_ms / FULL_KICK;
-  return { t: event.timestamp, push: [...p], size: Math.min(1, Math.max(0, size)), jet: null };
-}
-
 export const MISS_LIFE = 6;
 /**
  * A torpedo that misses is resolved by the engine at its closest approach
@@ -312,6 +302,8 @@ export function beamPulse(time, start, end, seed) {
 }
 
 export function torpedoPower(a, b, dt, range, closure, disabled = false) {
+  // A blind round that records its attitude also records what its motor does
+  if (b?.disabled && b.up) return b.thr > 0 ? 0.42 : 0;
   if (disabled || a.disabled) return 0;
   // Thruster telemetry: `b` (the frame that closes this interval) records
   // the main throttle of exactly this tick. An RCS trim also burns fuel, so
@@ -341,7 +333,7 @@ const coolBell = (heat, seconds) => heat * Math.exp(-seconds / 5.5);
 function bellTick(tr, i, heat, time) {
   const start = i ? tr.samples[i - 1].t : tr.start;
   const from = Math.max(start, tr.ignitionAt ?? start);
-  const to = Math.min(time, tr.disabledAt);
+  const to = tr.body ? time : Math.min(time, tr.disabledAt);
   if (to <= from) return coolBell(heat, time - start);
   const b = tr.samples[i].state;
   const a = i ? tr.samples[i - 1].state : b;
@@ -483,6 +475,7 @@ export function sampleTrack(track, time, out, positionOnly = false) {
   out.next = b.state;
   out.sourcePeakKm = a.sourcePeakKm ?? 0;
   out.dt = dt;
+  out.f = f;
   return true;
 }
 
@@ -512,7 +505,8 @@ export class WeaponTimeline {
       for (const p of f.projectiles || []) add(this.slugs, p.id, f.t, p);
       for (const p of f.torpedoes || []) {
         add(this.torpedoes, p.id, f.t, p);
-        const samples = this.torpedoes.get(p.id).samples;
+        const tr = this.torpedoes.get(p.id), samples = tr.samples;
+        tr.faults ||= { stuckRcs: 0, breakAt: null, leaks: [] };
         const previousPeak = samples.at(-2)?.sourcePeakKm;
         if (p.ph || previousPeak !== undefined) {
           const src = f.ships?.[p.source]?.pos;
@@ -571,6 +565,7 @@ export class WeaponTimeline {
       }
       const tr = this.torpedoes.get(d.torpedo_id) || this.slugs.get(d.projectile_id);
       if (!tr) continue;
+      if (this.wreck(tr, e)) continue;
       if (e.event_type === 'torpedo_intercepted' && d.cause === 'reactor_blast' && d.blast_ship_id) {
         // killed by a detonation: it pops as the blast goes off, not a tick early
         tr.end = Math.max(e.timestamp, blastTime(d.blast_ship_id, e.timestamp) + 0.12);
@@ -601,10 +596,9 @@ export class WeaponTimeline {
       }
       if (e.event_type === 'pd_torpedo_disabled') {
         tr.disabledAt = e.timestamp;
-        tr.misfire = faultOf(e);
+        tr.faults.stuckRcs = d.stuck_rcs ?? 0;
         this.moments.push({ time: e.timestamp, kind: 'seeker', track: tr, seed: tr.seed });
       }
-      if (e.event_type === 'torpedo_tank_breach') tr.leak = faultOf(e);
       if (e.event_type === 'pd_torpedo_destroyed' || e.event_type === 'torpedo_intercepted' || e.event_type === 'pd_slug_destroyed') {
         tr.end = e.timestamp;
         this.moments.push({ time: tr.end, kind: 'pop', track: tr, seed: tr.seed });
@@ -631,7 +625,7 @@ export class WeaponTimeline {
     }
     for (const [id, rec] of loader.torpedoes || []) {
       const tr = this.torpedoes.get(id);
-      if (!tr || !rec.outcome) continue;
+      if (!tr || !rec.outcome || tr.burst) continue;
       const o = rec.outcome;
       tr.end = o.timestamp;
       if (o.type === 'miss') {
@@ -676,7 +670,12 @@ export class WeaponTimeline {
         tr.end = tr.missAt + TORPEDO_MISS_LIFE;
       }
       this.prependLaunch(tr);
+      // Blinded by something that has no event of its own
+      const dark = tr.disabledAt === Infinity ? tr.samples.findIndex(s => s.state.disabled && s.state.up) : -1;
+      if (dark >= 0) tr.disabledAt = tr.samples[Math.max(0, dark - 1)].t;
       tr.thrusters = buildTorpedoThrusters(tr.samples);
+      tr.body = torpedoBody(tr, tr.faults);
+      if (tr.body?.broken) this.moments.push({ time: tr.body.broken.t, kind: 'breakup', track: tr, seed: tr.seed });
     }
     // Rounds that did not hit: draw the ones whose recorded line crosses
     // their target's drawn hull clear of it (see missClearance)
@@ -697,6 +696,40 @@ export class WeaponTimeline {
     for (const tr of this.torpedoes.values()) clear(tr, SKIM_CLEAR_RADII);
     this.moments.sort((a, b) => a.time - b.time);
     this.missMarks = this.buildMissMarks(events);
+  }
+
+  /**
+   * What broke in a torpedo or blew it up, from recordings that say so
+   * (docs/pass-5-recording-additions.md, "The torpedo as a body"). True when
+   * the round ends here.
+   */
+  wreck(tr, e) {
+    const d = e.data, seed = tr.seed, t = e.timestamp;
+    if (e.event_type === 'torpedo_tank_breach' && d.section) {
+      tr.faults.leaks.push({ t, section: d.section, face: d.side, radius: d.radius_m ?? 0.05, p: Math.min(1, d.pressure ?? 1) });
+    }
+    if (e.event_type === 'torpedo_damage') {
+      if (d.what === 'guidance') {
+        tr.disabledAt = Math.min(tr.disabledAt, t);
+        tr.faults.stuckRcs = d.stuck_rcs ?? 0;
+      } else if (d.what === 'breakup') tr.faults.breakAt = t;
+      else if (d.what === 'hole') this.moments.push({ time: t, kind: 'burnt', track: tr, section: d.section, face: d.side, seed: seed + t });
+    }
+    const burst = e.event_type === 'pd_torpedo_destroyed' ? d.cause === 'tank_explosion'
+      : e.event_type === 'torpedo_intercepted' && (d.cause === 'collision' || d.cause === 'fragments');
+    if (!burst) return false;
+    // The event is stamped at the start of its second, its position is where
+    // the round was when it blew up: fly it there first.
+    const last = tr.samples.at(-1), v = last?.state.vel;
+    let ahead = 0;
+    if (last && v && Array.isArray(d.position)) {
+      const v2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+      if (v2 > 1) ahead = [0, 1, 2].reduce((sum, k) => sum + (d.position[k] - last.state.pos[k]) * v[k], 0) / v2;
+    }
+    tr.end = Math.max(t, last ? last.t + Math.min(1.5, Math.max(0, ahead)) : t);
+    tr.burst = { fuelKg: d.fuel_kg ?? 0 };
+    this.moments.push({ time: tr.end, kind: 'burst', track: tr, fuelKg: tr.burst.fuelKg, seed });
+    return true;
   }
 
   /**

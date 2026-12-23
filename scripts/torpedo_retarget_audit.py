@@ -269,7 +269,7 @@ def evaluate_step(b: Battle, sim: CombatSimulation, specs, ep: dict, T: float,
         pick = chosen.ship_id if chosen is not None else None
     return {
         'T': T, 'dv': tf0['dv_remaining'], 'disabled': flight.is_disabled,
-        'heat_frac': round(flight.heat_absorbed_j / flight.ELECTRONICS_THRESHOLD_J, 3),
+        'heat_frac': round(flight.burn_fraction, 3),
         'reserve': round(reserve, 3),
         'dist_dead_km': round(dist_dead_km, 1),
         's_to_dead': round(dist_dead_km * 1000 / closing, 1) if closing > 0 else None,

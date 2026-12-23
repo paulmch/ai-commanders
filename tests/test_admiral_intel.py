@@ -361,11 +361,20 @@ class TestTorpedoSolution:
         assert "(POOR)" in line and " to kill at ~6 GJ each = " in line
 
     def test_salvo_sizing_reference_is_the_doctrine_number(self):
-        from src.llm.prompts import ADMIRAL_TORPEDO_DOCTRINE
+        """The doctrine quotes the measured salvo from rest; the per-target math
+        gives the same number from what the lone hull's own turrets soak plus
+        KILL_ROUNDS_* (give or take one round)."""
+        from src.llm.prompts import ADMIRAL_TORPEDO_DOCTRINE, pd_doctrine_numbers
+        from src.llm.torpedo_doctrine import MEASURED
         from src.torpedo_link import kill_rounds_at
         text = " ".join(ADMIRAL_TORPEDO_DOCTRINE.split())
-        assert (f"(~{intel.KILL_ROUNDS_REF_GJ:.0f} GJ/round), {intel.KILL_ROUNDS_LIGHT} rounds kill a destroyer and "
-                f"{intel.KILL_ROUNDS_HEAVY} anything") in text
+        light = MEASURED["sizing"]["450|0"]["destroyer"]
+        heavy = max(MEASURED["sizing"]["450|0"].values())
+        assert (f"(~{intel.KILL_ROUNDS_REF_GJ:.0f} GJ/round), {light} rounds kill a destroyer and "
+                f"{heavy} anything") in text
+        per = pd_doctrine_numbers(FLEET)["turrets_to_blind_at_floor"]
+        assert intel.KILL_ROUNDS_LIGHT + 2 // per == pytest.approx(light, abs=1)      # 2 turrets
+        assert intel.KILL_ROUNDS_HEAVY + 2 // per == pytest.approx(heavy, abs=1)      # 2 of 3 bear
         # The per-target math asks for more rounds when they land softer, and
         # keeps the measured counts when they land harder.
         assert intel.KILL_ROUNDS_REF_GJ == 22.0

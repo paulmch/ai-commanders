@@ -40,13 +40,9 @@ try:
     )
     from .modules import ModuleLayout, Module, ModuleType
     from .damage import DamagePropagator, DamageCone
+    from .pointdefense import PDLaser
     from .pointdefense import (
-        TORPEDO_ELECTRONICS_THRESHOLD_J as _PD_ELECTRONICS_THRESHOLD_J,
-        TORPEDO_WARHEAD_THRESHOLD_J as _PD_WARHEAD_THRESHOLD_J,
-    )
-    from .pointdefense import PDLaser, PDEngagement, EngagementOutcome
-    from .pointdefense import (
-        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY, TORPEDO_CROSS_SECTION_M2,
+        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY,
         PD_ABLATION_EXHAUST_VELOCITY_MS,
         MATERIAL_VAPORIZATION_ENERGY, TargetMaterial, estimate_cross_section_m2,
         dwell_coupling_fraction,
@@ -91,13 +87,9 @@ except ImportError:
     )
     from modules import ModuleLayout, Module, ModuleType
     from damage import DamagePropagator, DamageCone
+    from pointdefense import PDLaser
     from pointdefense import (
-        TORPEDO_ELECTRONICS_THRESHOLD_J as _PD_ELECTRONICS_THRESHOLD_J,
-        TORPEDO_WARHEAD_THRESHOLD_J as _PD_WARHEAD_THRESHOLD_J,
-    )
-    from pointdefense import PDLaser, PDEngagement, EngagementOutcome
-    from pointdefense import (
-        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY, TORPEDO_CROSS_SECTION_M2,
+        PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY,
         PD_ABLATION_EXHAUST_VELOCITY_MS,
         MATERIAL_VAPORIZATION_ENERGY, TargetMaterial, estimate_cross_section_m2,
         dwell_coupling_fraction,
@@ -160,7 +152,7 @@ GUIDED_TORPEDO_REACT_RANGE_M = 1_000_000.0
 #
 # * INSIDE the torpedo's no-escape zone a miss is provably impossible, so
 #   running only buys PD dwell time. Facing certainty is worth more than a
-#   few extra PD shots (a seeker kill needs ~7 hits), so commit early:
+#   few more seconds of PD fire, so commit early:
 #   a 2x pad on the bang-bang turn-time estimate (which ignores current
 #   angular velocity and mid-fight torque damage).
 # * OUTSIDE the NEZ the torpedo's accel/delta-v margins are still beatable -
@@ -487,6 +479,8 @@ class SimulationEventType(Enum):
     # Point defence melted through a torpedo's tank: the escaping propellant
     # threw the round off its course (src/sim_pointdefense.py)
     TORPEDO_TANK_BREACH = auto()
+    TORPEDO_DAMAGE = auto()
+    TORPEDO_BUMP = auto()
 
 
 # =============================================================================
@@ -1163,7 +1157,7 @@ class ShipCombatState:
     damage_dealt_gj: float = 0.0
     damage_taken_gj: float = 0.0
     pd_intercepts: int = 0  # Torpedoes/slugs this ship's PD physically DESTROYED
-    # Distinct torpedoes this ship's PD blinded (25 MJ seeker kill). Tracked
+    # Distinct torpedoes this ship's PD blinded. Tracked
     # apart from pd_intercepts because a blinded torpedo is still inbound on a
     # ballistic course and still kills a target that does not maneuver.
     pd_seeker_kills: int = 0
@@ -1497,8 +1491,9 @@ class TorpedoInFlight:
         torpedo: The torpedo physics object.
         source_ship_id: ID of ship that launched this.
         launch_time: When torpedo was launched.
-        heat_absorbed_j: Heat damage from point defense lasers.
-        is_disabled: Whether torpedo electronics are disabled.
+        heat_absorbed_j: Beam energy it has taken in so far (telemetry).
+        is_disabled: Its guidance is dead (src/torpedo_body.py lose_guidance).
+        body: Temperatures, damage and attitude; None until something touches it.
         prev_distance_to_target: Distance to target last tick (for closest approach detection).
         min_distance_to_target: Minimum distance achieved to target.
         main_engine_dv_used_kps: Delta-v used by main engine.
@@ -1510,6 +1505,7 @@ class TorpedoInFlight:
     launch_time: float = 0.0
     heat_absorbed_j: float = 0.0
     is_disabled: bool = False
+    body: Optional[Any] = None
     prev_distance_to_target: float = float('inf')
     min_distance_to_target: float = float('inf')
     main_engine_dv_used_kps: float = 0.0
@@ -1517,17 +1513,12 @@ class TorpedoInFlight:
     # Once-only latch: without it TORPEDO_FUEL_EXHAUSTED was re-logged (and
     # re-broadcast to every event callback) every tick for coasting torpedoes.
     fuel_exhausted_logged: bool = False
-    # Once-only latch for the seeker kill. Several turrets are deliberately
-    # assigned to the same torpedo in one tick, so the tick that crosses the
-    # 25 MJ electronics threshold used to emit PD_TORPEDO_DISABLED once per
-    # remaining turret. Measured: 6 torpedoes produced 8 disable events behind
-    # an 8-escort screen. The latch makes the event - and the seeker-kill
-    # metric built on it - count torpedoes, not turret-ticks.
+    # The guidance kill has been booked (PD_TORPEDO_DISABLED counts torpedoes).
     seeker_kill_logged: bool = False
-    # Beam heat that fell on the flank, and whether it has melted through the
-    # tank (sim_pointdefense._pd_heat_tank).
-    tank_heat_j: float = 0.0
-    tank_breached: bool = False
+    # This tick's beams: ship id -> energy taken in (who gets the credit).
+    beam_credit: dict[str, float] = field(default_factory=dict)
+    hit_by: Optional[str] = None    # ship whose beams last did the most
+    bumped: set[str] = field(default_factory=set)   # rounds it has touched
     # Seeker killed by a reactor blast (src/battle_damage.py), not by PD: a
     # hit afterwards is not a PD seeker kill that still hit.
     blast_blinded: bool = False
@@ -1540,25 +1531,12 @@ class TorpedoInFlight:
     # shrinks once the target stops running, so the latch is monotone-safe.
     terminal_latched: bool = False
 
-    # PD damage thresholds (from pointdefense module)
-    # Single source of truth is pointdefense.py. simulation.py used to carry its
-    # own copy of these at 10 kJ / 100 kJ, and the live battle loop reads THIS
-    # class - so rebalancing the pointdefense constants had no effect on an
-    # actual battle and PD still one-shot-killed every torpedo at any range.
-    ELECTRONICS_THRESHOLD_J: float = _PD_ELECTRONICS_THRESHOLD_J
-    WARHEAD_THRESHOLD_J: float = _PD_WARHEAD_THRESHOLD_J
-
-    def absorb_pd_heat(self, heat_j: float) -> bool:
-        """
-        Absorb heat from point defense laser.
-
-        Returns:
-            True if torpedo was destroyed (warhead detonated).
-        """
-        self.heat_absorbed_j += heat_j
-        if self.heat_absorbed_j >= self.ELECTRONICS_THRESHOLD_J:
-            self.is_disabled = True
-        return self.heat_absorbed_j >= self.WARHEAD_THRESHOLD_J
+    @property
+    def burn_fraction(self) -> float:
+        """How far lasers have got with its guidance: 0 untouched .. 1 blind."""
+        if self.is_disabled:
+            return 1.0
+        return self.body.damage_fraction() if self.body is not None else 0.0
 
 
 # =============================================================================
@@ -1575,10 +1553,10 @@ class EngagementMetrics:
         total_hits: Total hits scored.
         total_torpedoes_launched: Total torpedoes launched.
         total_torpedo_hits: Total torpedo impacts.
-        total_torpedo_intercepted: Torpedoes PD physically DESTROYED (the 1 GJ
-            structural threshold). A destroyed torpedo leaves the simulation.
-        total_torpedo_seeker_killed: Distinct torpedoes PD blinded (the 25 MJ
-            electronics threshold). A blinded torpedo is NOT intercepted: it
+        total_torpedo_intercepted: Torpedoes PD physically DESTROYED (fuel tank
+            blown up). A destroyed torpedo leaves the simulation.
+        total_torpedo_seeker_killed: Distinct torpedoes PD blinded (guidance
+            burnt out). A blinded torpedo is NOT intercepted: it
             keeps its velocity and still hits a target that does not maneuver.
             These are counted separately precisely so PD's contribution is not
             overstated by lumping mission kills in with hard kills.
@@ -1598,9 +1576,13 @@ class EngagementMetrics:
     total_torpedo_intercepted: int = 0
     total_torpedo_seeker_killed: int = 0
     total_torpedo_hits_after_seeker_kill: int = 0
+    # Of the ones PD destroyed, how many it had blinded before.
+    total_torpedo_blinded_then_destroyed: int = 0
     # Torpedoes destroyed / seeker-blinded by a reactor blast (not PD's work).
     total_torpedo_blast_destroyed: int = 0
     total_torpedo_blast_blinded: int = 0
+    # Torpedoes lost to each other: ran into one, or caught its fragments.
+    total_torpedo_collided: int = 0
     # Of total_torpedo_hits, how many a blast had blinded (never PD's).
     total_torpedo_hits_after_blast_blind: int = 0
     total_damage_dealt: float = 0.0
@@ -1620,14 +1602,15 @@ class EngagementMetrics:
     def total_torpedo_neutralized(self) -> int:
         """
         Torpedoes point defense actually took off the board: hard kills, plus
-        blinds that did NOT go on to hit anything.
+        blinds that did NOT go on to hit anything. Each round counts once.
 
         Kept as a derived property rather than a counter so it can never drift
-        out of step with the three raw numbers it is built from.
+        out of step with the raw numbers it is built from.
         """
         blinds_that_still_hit = self.total_torpedo_hits_after_seeker_kill
         return (self.total_torpedo_intercepted
-                + max(0, self.total_torpedo_seeker_killed - blinds_that_still_hit))
+                + max(0, self.total_torpedo_seeker_killed - blinds_that_still_hit
+                      - self.total_torpedo_blinded_then_destroyed))
 
     def torpedo_outcome_summary(self) -> str:
         """One-line, non-overstating account of what happened to torpedoes."""

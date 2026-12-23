@@ -197,6 +197,7 @@ def _ghost_ship(ship: ShipCombatState) -> _GhostShip:
     ghost.kinematic_state = ship.kinematic_state.copy()
     ghost.rotation_state = copy.copy(ship.rotation_state)
     ghost.current_maneuver = copy.copy(ship.current_maneuver)
+    ghost.hull_vents = [copy.copy(v) for v in ship.hull_vents]
     # EVASIVE, or any maneuver with the evasion overlay (Maneuver.evade).
     if maneuver_reacts_to_threats(ship.current_maneuver):
         ghost.armor = _ghost_armor(ship.armor)

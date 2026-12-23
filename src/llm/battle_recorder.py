@@ -933,8 +933,10 @@ class BattleRecorder:
         target_id: str,
         torpedo_id: str,
         total_heat_absorbed_j: float = 0.0,
+        **how: Any,
     ) -> None:
-        """Record a torpedo destroyed short of its target."""
+        """Record a torpedo destroyed short of its target (``cause``: a ship's
+        blast, a collision with another round, or that round's fragments)."""
         self._record_event(BattleEvent(
             timestamp=timestamp,
             event_type=EventType.TORPEDO_INTERCEPTED,
@@ -943,6 +945,7 @@ class BattleRecorder:
                 "torpedo_id": torpedo_id,
                 "target_id": target_id,
                 "total_heat_absorbed_j": total_heat_absorbed_j,
+                **how,
             }
         ))
 
@@ -979,7 +982,7 @@ class BattleRecorder:
         time_to_intercept_s: float = 0.0,
         dv_remaining_kps: float = 0.0,
     ) -> None:
-        """Record a live-seeker round swinging onto a replacement target."""
+        """Record a guided round swinging onto a replacement target."""
         self._record_event(BattleEvent(
             timestamp=timestamp,
             event_type=EventType.TORPEDO_RETARGETED,
@@ -1077,10 +1080,8 @@ class BattleRecorder:
         Record a point defense laser shot.
 
         Slug engagements report ablated MASS; torpedo engagements report
-        absorbed HEAT (a torpedo is killed by cooking its seeker, not by
-        ablating it away), which is what decides whether the round is blinded.
-        The heat fields used to be dropped on the floor, so every torpedo
-        pd_fired entry in a recording read 0 J delivered.
+        absorbed HEAT: telemetry of how much light it took. What blinds a round
+        is the light on one patch of its skin (src/torpedo_body.py).
         """
         self._record_event(BattleEvent(
             timestamp=timestamp,
@@ -1142,12 +1143,13 @@ class BattleRecorder:
         torpedo_id: str,
         source_ship_id: str,
         total_heat_absorbed_j: float = 0.0,
-        kick_ms: Optional[float] = None,
-        push: Optional[List[float]] = None,
+        cause: Optional[str] = None,
+        stuck_main: Optional[float] = None,
+        stuck_rcs: Optional[int] = None,
     ) -> None:
-        """Record PD disabling a torpedo (seeker kill - the round still coasts,
-        thrown off its course by ``kick_ms`` along ``push``, a random world
-        direction)."""
+        """Record PD burning out a torpedo's guidance (it flies on): why
+        (burn_through | overheat | tumbling), the throttle its motor is stuck at
+        and how many thruster rings are stuck open."""
         self._record_event(BattleEvent(
             timestamp=timestamp,
             event_type=EventType.PD_TORPEDO_DISABLED,
@@ -1156,8 +1158,8 @@ class BattleRecorder:
                 "torpedo_id": torpedo_id,
                 "source_ship_id": source_ship_id,
                 "total_heat_absorbed_j": total_heat_absorbed_j,
-                **({} if kick_ms is None else {"kick_ms": kick_ms}),
-                **({} if push is None else {"push": push}),
+                **{k: v for k, v in (("cause", cause), ("stuck_main", stuck_main),
+                                     ("stuck_rcs", stuck_rcs)) if v is not None},
             }
         ))
 
@@ -1168,8 +1170,9 @@ class BattleRecorder:
         torpedo_id: str,
         source_ship_id: str,
         total_heat_absorbed_j: float = 0.0,
+        **how: Any,
     ) -> None:
-        """Record PD destruction of a torpedo."""
+        """Record PD destruction of a torpedo (its fuel went up)."""
         self._record_event(BattleEvent(
             timestamp=timestamp,
             event_type=EventType.PD_TORPEDO_DESTROYED,
@@ -1178,6 +1181,7 @@ class BattleRecorder:
                 "torpedo_id": torpedo_id,
                 "source_ship_id": source_ship_id,
                 "total_heat_absorbed_j": total_heat_absorbed_j,
+                **how,
             }
         ))
 
@@ -1632,6 +1636,18 @@ class BattleRecorder:
                 nose = torp.get("nose")
                 if nose is not None:
                     entry["nose"] = [round(nose[0], 4), round(nose[1], 4), round(nose[2], 4)]
+            # Condition of a damaged round (src/torpedo_body.py), each key only
+            # when there is something to say: nose / up = its attitude, spin
+            # (rad/s) once nobody steers it, hot patches, p = tank pressure 0..1.
+            elif torp.get("up") is not None:
+                entry["nose"] = [round(c, 4) for c in torp["nose"]]
+                entry["up"] = [round(c, 4) for c in torp["up"]]
+                if torp.get("spin") is not None:
+                    entry["spin"] = [round(c, 3) for c in torp["spin"]]
+            if torp.get("hot"):
+                entry["hot"] = torp["hot"]
+            if torp.get("pressure") is not None:
+                entry["p"] = round(torp["pressure"], 3)
             frame["torpedoes"].append(entry)
 
         self.recording.sim_trace.append(frame)

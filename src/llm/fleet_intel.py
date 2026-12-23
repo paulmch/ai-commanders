@@ -11,7 +11,7 @@ what changed since the last decision and who did it. The admiral's turn state
 Every function is a pure read of the simulation: nothing here mutates the
 battle or draws from its RNG, so seeded battles are unchanged by it. Where
 the engine already answers the same question, its rule is reused rather than
-re-invented - a seeker-killed torpedo threatens a hull by exactly the
+re-invented - a blinded torpedo threatens a hull by exactly the
 closest-approach test the engine's own evasion uses
 (CombatSimulation._gather_ballistic_threats / _calculate_evasion).
 
@@ -30,7 +30,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 try:
     from ..physics import G_STANDARD, Vector3D
-    from ..pointdefense import PDLaser, TORPEDO_ELECTRONICS_THRESHOLD_J
+    from ..pointdefense import PDLaser
     from ..torpedo import (
         ASSUMED_TARGET_MAX_LATERAL_ACCEL_MS2, MIN_CLOSING_SPEED_KPS, NEZ_DV_RESERVE_KPS,
         RESERVE_CRUISE_CLOSING_KPS, RESERVE_TERMINAL_WINDOW_S,
@@ -38,7 +38,7 @@ try:
     )
 except ImportError:  # pragma: no cover - script-style imports
     from physics import G_STANDARD, Vector3D
-    from pointdefense import PDLaser, TORPEDO_ELECTRONICS_THRESHOLD_J
+    from pointdefense import PDLaser
     from torpedo import (
         ASSUMED_TARGET_MAX_LATERAL_ACCEL_MS2, MIN_CLOSING_SPEED_KPS, NEZ_DV_RESERVE_KPS,
         RESERVE_CRUISE_CLOSING_KPS, RESERVE_TERMINAL_WINDOW_S,
@@ -48,7 +48,7 @@ except ImportError:  # pragma: no cover - script-style imports
 from .battle_ticker import TYPE_ABBR
 
 
-# A ballistic mass (slug, seeker-killed or dry torpedo) threatens a hull when
+# A ballistic mass (slug, blinded or dry torpedo) threatens a hull when
 # its straight-line closest approach falls inside this miss distance within
 # the engine's BALLISTIC_THREAT_HORIZON_S. Same numbers as the engine's evasion trigger:
 # _calculate_evasion treats a ballistic threat as dangerous at miss <=
@@ -311,9 +311,9 @@ def torpedo_specs_for(sim: Any, fleet_data: Optional[Dict[str, Any]],
 
 def turrets_to_blind(fleet_data: Optional[Dict[str, Any]], cross_kps: float) -> int:
     """
-    PD turrets that must dwell on ONE round crossing the envelope at
-    ``cross_kps`` to seeker-kill it (src/torpedo_link.turrets_to_blind: the
-    continuous-dwell closed form the PD doctrine quotes).
+    PD turrets that must shine on ONE round crossing the envelope at
+    ``cross_kps`` to blind it in time (src/torpedo_link.turrets_to_blind: the
+    closed form the PD doctrine quotes).
     """
     return _torpedo_link.turrets_to_blind(cross_kps, fleet_data)
 
@@ -643,7 +643,7 @@ def gather_rounds(sim: Any, faction: str, specs: Any = None) -> List[RoundInfo]:
                 info.range_km = (torp.position - ship.position).magnitude / 1000.0
                 info.closing_kps = _closing(torp.position - ship.position, rel_vel) / 1000.0
                 info.eta_s = tca
-                # A dead seeker cannot burn: the impact is the relative speed now.
+                # Its impact is the relative speed now (a stuck motor may add to it).
                 info.energy_gj = 0.5 * torp.specs.penetrator_mass_kg * rel_vel.magnitude ** 2 / 1e9
         out.append(info)
 
@@ -779,6 +779,9 @@ def checkpoint_digest(sim: Any, faction: str, since_t: float,
             s = side(data.get("source_ship"))
             if s:
                 digest.torps[s]["blinded" if name == "PD_TORPEDO_DISABLED" else "destroyed"] += 1
+        elif name == "TORPEDO_INTERCEPTED" and side(sid):
+            cause = data.get("cause")
+            digest.torps[side(sid)][cause if cause in ("collision", "fragments") else "blast"] += 1
         elif name == "TORPEDO_FUEL_EXHAUSTED" and side(sid):
             digest.torps[side(sid)]["dry"] += 1
         elif name == "TORPEDO_RETARGETED" and side(sid):
@@ -1524,8 +1527,7 @@ def torpedo_defence(sim: Any, faction: str, fleet_data: Optional[Dict[str, Any]]
 
         def summary(results: List[Dict[str, Any]], maneuvering: bool) -> Dict[str, Any]:
             # A round that runs dry on the way is a straight-line wreck: it
-            # still strikes a hull holding course (the PD doctrine's 18/18),
-            # but misses one that burns away - the engine flew it so.
+            # still strikes a hull holding course, but misses one that burns away - the engine flew it so.
             hits = [x for x in results if x.get("hit")
                     and not (maneuvering and x.get("dry_before_impact"))]
             if not hits:

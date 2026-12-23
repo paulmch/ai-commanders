@@ -2,9 +2,8 @@
 Regression tests for three defects found by measuring the shipped simulation.
 
 1. Point defense booked NOTHING when it blinded a torpedo. The only counter,
-   metrics.total_torpedo_intercepted, was gated on the 1 GJ structural kill,
-   which the live dwell path practically never reached (a torpedo is blinded at
-   25 MJ and thrown off its course). Blinds and
+   metrics.total_torpedo_intercepted, was gated on breaking the round up, and
+   most rounds are only blinded and fly on. Blinds and
    hard kills are now counted separately - deliberately NOT summed, because a
    blinded torpedo still hits a target that does not maneuver.
 
@@ -30,8 +29,6 @@ from src.physics import Vector3D
 from src.pointdefense import (
     PDLaser,
     PD_WALLPLUG_EFFICIENCY,
-    TORPEDO_ELECTRONICS_THRESHOLD_J,
-    TORPEDO_WARHEAD_THRESHOLD_J,
 )
 from src.projectile import KineticProjectile
 from src.simulation import (
@@ -98,6 +95,12 @@ def _salvo_against_screen(fleet_data, n_escorts, salvo=6, evading=False, seed=23
     return sim
 
 
+def _rounds(sim, event):
+    """Ids of the torpedoes that had this happen to them."""
+    kind = getattr(SimulationEventType, event)
+    return {e.data["torpedo_id"] for e in sim.events if e.event_type == kind}
+
+
 class TestPointDefenseBooksWhatItActuallyDid:
 
     def test_blinding_torpedoes_is_counted(self, fleet_data):
@@ -131,37 +134,34 @@ class TestPointDefenseBooksWhatItActuallyDid:
     def test_blinded_torpedoes_that_still_hit_are_recorded(self, fleet_data):
         """
         6 torpedoes launched 450 km out against a lone, non-evading battleship:
-        its own turrets blind 2 of them, so late that both still hit, and they
-        are booked in total_torpedo_hits_after_seeker_kill.
+        its own turrets blind some of them so late that they still hit, and
+        those are booked in total_torpedo_hits_after_seeker_kill.
         """
         sim = _quiet(_salvo_against_screen, fleet_data, n_escorts=0, evading=False,
                      range_km=450)
 
-        assert sim.metrics.total_torpedo_seeker_killed == 2
-        assert sim.metrics.total_torpedo_hits_after_seeker_kill == 2, (
+        blinded, hit = _rounds(sim, "PD_TORPEDO_DISABLED"), _rounds(sim, "TORPEDO_IMPACT")
+        assert blinded & hit, "no late-blinded round hit - test case is vacuous"
+        assert sim.metrics.total_torpedo_seeker_killed == len(blinded)
+        assert sim.metrics.total_torpedo_hits == len(hit)
+        assert sim.metrics.total_torpedo_hits_after_seeker_kill == len(blinded & hit), (
             "a late-blinded torpedo still hits a non-maneuvering target - say so"
         )
-        assert (sim.metrics.total_torpedo_hits_after_seeker_kill
-                <= sim.metrics.total_torpedo_hits)
-        assert (sim.metrics.total_torpedo_hits_after_seeker_kill
-                + sim.metrics.total_torpedo_neutralized
-                == sim.metrics.total_torpedo_seeker_killed)
 
-    def test_blinded_rounds_are_booked_as_hit_or_neutralized_once(self, fleet_data):
-        """An evading battleship 1200 km from the launch behind 4 and behind 8
-        escorts: every blinded round is booked exactly once, as a hit or as
-        neutralized (hits + neutralized == seeker kills)."""
-        screen = _quiet(_salvo_against_screen, fleet_data, n_escorts=4, evading=True,
-                        range_km=1200)
-        wall = _quiet(_salvo_against_screen, fleet_data, n_escorts=8, evading=True,
-                      range_km=1200)
+    @pytest.mark.parametrize("n_escorts", [4, 8])
+    def test_a_stopped_round_is_booked_as_neutralized_once(self, fleet_data, n_escorts):
+        """An evading battleship 1200 km from the launch behind its escorts:
+        every round that point defence blinded or blew up counts once as
+        neutralized unless it hit, also one that was blinded first and blew
+        up later."""
+        sim = _quiet(_salvo_against_screen, fleet_data, n_escorts=n_escorts, evading=True,
+                     range_km=1200)
 
-        for sim, hits, neutralized in ((screen, 1, 5), (wall, 0, 6)):
-            m = sim.metrics
-            assert m.total_torpedo_seeker_killed == 6
-            assert m.total_torpedo_hits + m.total_torpedo_neutralized \
-                == m.total_torpedo_seeker_killed
-            assert (m.total_torpedo_hits, m.total_torpedo_neutralized) == (hits, neutralized)
+        stopped = _rounds(sim, "PD_TORPEDO_DISABLED") | _rounds(sim, "PD_TORPEDO_DESTROYED")
+        assert _rounds(sim, "PD_TORPEDO_DISABLED") & _rounds(sim, "PD_TORPEDO_DESTROYED"), (
+            "no blinded round blew up later - test case is vacuous")
+        assert sim.metrics.total_torpedo_neutralized == len(
+            stopped - _rounds(sim, "TORPEDO_IMPACT"))
 
     def test_disable_event_is_emitted_once_per_torpedo(self, fleet_data):
         """
@@ -184,14 +184,8 @@ class TestPointDefenseBooksWhatItActuallyDid:
         assert "still hit" in summary
 
 
-class TestBothPointDefencePathsBookTheSameWay:
-    """
-    _pd_dwell_torpedo (the battle loop) and _pd_engage_torpedo (the one-call
-    burst API) differ only in how much beam energy they deliver. What a
-    delivered joule DOES to a torpedo must not depend on which one delivered
-    it, so they share _apply_pd_torpedo_result. These tests fail if either
-    path grows its own private copy of the bookkeeping again.
-    """
+class TestWhatADwellIsBookedAs:
+    """Blinding a round and setting off its fuel are two different things."""
 
     def _rig(self, fleet_data, n_turrets=4):
         sim = CombatSimulation(seed=11, time_step=1.0)
@@ -217,26 +211,12 @@ class TestBothPointDefencePathsBookTheSameWay:
         torp = Torpedo(specs=specs, position=Vector3D(5_000, 0, 0),
                        velocity=Vector3D(-50, 0, 0), target_id="d")
         torp.armed = True
-        torp.fuel_exhausted = True
         torp.guidance_mode = GuidanceMode.COAST
         tf = TorpedoInFlight(torpedo_id="t", torpedo=torp, source_ship_id="x")
         sim.torpedoes.append(tf)
         return sim, ship, tf
 
-    def test_legacy_burst_path_books_the_seeker_kill(self, fleet_data):
-        sim, ship, tf = self._rig(fleet_data)
-        # Park the torpedo just under the seeker threshold so a single burst
-        # from this path carries it over: the assertion under test is the
-        # bookkeeping, not how many bursts the capacitor allows.
-        tf.heat_absorbed_j = TORPEDO_ELECTRONICS_THRESHOLD_J * 0.999
-        _quiet(sim._pd_engage_torpedo, ship, ship.point_defense[0], tf, 1.0)
-
-        assert tf.is_disabled, "burst path must be able to blind a torpedo"
-        assert sim.metrics.total_torpedo_seeker_killed == 1
-        assert ship.pd_seeker_kills == 1
-        assert sim.metrics.total_torpedo_intercepted == 0
-
-    def test_dwell_path_books_the_seeker_kill(self, fleet_data):
+    def test_a_dwell_books_the_seeker_kill(self, fleet_data):
         sim, ship, tf = self._rig(fleet_data)
         for _ in range(40):
             _quiet(sim.step)
@@ -245,25 +225,20 @@ class TestBothPointDefencePathsBookTheSameWay:
         assert tf.is_disabled
         assert sim.metrics.total_torpedo_seeker_killed == 1
         assert ship.pd_seeker_kills == 1
+        assert sim.metrics.total_torpedo_intercepted == ship.pd_intercepts == 0
 
-    def test_a_structural_kill_still_books_an_interception(self, fleet_data):
-        """
-        The hard-kill path is real, just unreachable through normal dwell. Drive
-        it directly so the interception counter keeps a live regression guard.
-        """
+    def test_setting_off_the_fuel_books_an_interception(self, fleet_data):
+        """A live round whose tank wall is about to give: it goes up in one
+        piece, and is not also booked as blinded."""
         sim, ship, tf = self._rig(fleet_data)
-        destroyed = tf.absorb_pd_heat(TORPEDO_WARHEAD_THRESHOLD_J)
-        assert destroyed
-        _quiet(sim._apply_pd_torpedo_result, ship, ship.point_defense[0], tf, destroyed)
+        wall = sim._torpedo_body(tf)._patch("fwd_tank", 0)
+        wall.wall_k, wall.radius_m = 860.0, 0.6
+        _quiet(sim.step)
 
         assert sim.metrics.total_torpedo_intercepted == 1
         assert ship.pd_intercepts == 1
         assert tf not in sim.torpedoes
-        # A hard kill is not also a seeker kill.
         assert sim.metrics.total_torpedo_seeker_killed == 0
-
-    def test_thresholds_are_ordered_as_the_metrics_assume(self):
-        assert TORPEDO_ELECTRONICS_THRESHOLD_J < TORPEDO_WARHEAD_THRESHOLD_J
 
 
 # =============================================================================

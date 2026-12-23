@@ -356,7 +356,7 @@ class TestAdmiralPromptSelfConsistency:
             snapshot_t_zero=_admiral_snapshot(), personality=None,
             fleet_data=mutated, phase="full", battle_classes=self.TORPEDO_BATTLE,
         )
-        assert "333 km laser range" in prompt
+        assert "Laser range is 333 km" in " ".join(prompt.split())
 
 
 class TestAdmiralPromptIsCacheable:

@@ -433,7 +433,7 @@ class Wave:
     target: Optional[str]
     target_name: str
     n_live: int
-    n_blind: int             # unguided: blinded seeker, dry, or target lost
+    n_blind: int             # unguided: blinded, dry, or target lost
     eta: Optional[float]      # first impact (s)
     new: bool                 # a round launched since the previous checkpoint
     rounds: List[Tuple[float, float, float, bool]]   # km xyz, blind

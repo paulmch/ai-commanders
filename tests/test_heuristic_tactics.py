@@ -701,7 +701,11 @@ def test_the_formation_throttle_is_what_the_ship_flies():
 # (Re-pinned 2026-12-23 for point defence that blinds a torpedo at 25 MJ and
 # stays on it until it is sure to miss, the random fault kick, tank breaches
 # and the terminal burn; the legacy captain itself is unchanged.)
-LEGACY_GOLDEN_SHA256 = "10a2c86834aaa579668718e864aeb9d22121fe299fc16cde33adb4b5d998d941"
+# (Re-pinned 2026-12-23 for the torpedo as a body (src/torpedo_body.py): beams heat
+# the skin, tank walls and electronics they fall on, blinded rounds fly on whatever
+# stuck, tubes fire 1 s apart and rounds can touch; the legacy captain itself is
+# unchanged. Same hash on Python 3.11, 3.12 and 3.13.)
+LEGACY_GOLDEN_SHA256 = "32798051a9607d20e18c457ef78b7a76a8780db68aa87ffa0f44e21f92a5ce3f"
 
 
 def test_legacy_battle_event_stream_is_pinned(tmp_path):

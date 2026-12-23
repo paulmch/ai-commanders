@@ -161,6 +161,8 @@ const NORMALIZE = new Map(Object.entries({
   'render/Hulls.js|tbn * vec3(plateSlope, 1.0)': 'orthonormal frame, z = 1 (three zeroes T and B, never N, when the UVs are degenerate)',
   'render/PostFX.js|p + 1e-5': 'flare: screen offset from the optical centre (zero on one exact texel)',
   'render/PostFX.js|s + 1e-5': 'flare: sun offset from the optical centre (zero on one exact texel)',
+  'render/TorpedoModel.js|normal + 0.1 * (1.0 - bare) * lean': 'unit normal plus a vector shorter than 0.09',
+  'render/TorpedoModel.js|vRay.xyz': 'view vector (zero only at the camera)',
   'render/Tracks.js|aTangent': 'zero for coincident samples: NaN side vector falls back (length test)',
   'render/Tracks.js|cameraPosition - wp': 'view vector (zero only at the camera)',
   'render/Tracks.js|normalMatrix * normal': 'normal attribute',

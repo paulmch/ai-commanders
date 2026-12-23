@@ -206,46 +206,54 @@ class TestGeometryFallbacks:
 class TestConstantsHaveOneSourceOfTruth:
     """Duplicated tuning constants silently defeat rebalancing."""
 
-    def test_torpedo_pd_thresholds_are_not_duplicated(self):
+    def test_the_battle_reads_the_torpedos_own_constants(self, fleet_data, monkeypatch):
         """
-        Regression: simulation.TorpedoInFlight carried its own copy of the PD kill
-        thresholds at 10 kJ / 100 kJ while pointdefense.py held the real values.
-        The battle loop reads the TorpedoInFlight copy, so rebalancing point
-        defense had zero effect on an actual battle - PD still one-shot-killed
-        every torpedo at any range, and torpedoes never reached a target.
+        Regression: the battle loop once carried its own copy of the values that
+        decide when a laser stops a torpedo, so rebalancing point defence had
+        no effect on an actual battle. Tougher electronics in torpedo_body must
+        last longer against the ships' turrets.
         """
-        from src.pointdefense import (
-            TORPEDO_ELECTRONICS_THRESHOLD_J,
-            TORPEDO_WARHEAD_THRESHOLD_J,
-        )
-        from src.simulation import TorpedoInFlight
+        from src import torpedo_body
+        from src.physics import Vector3D
+        from src.simulation import CombatSimulation, TorpedoInFlight, create_ship_from_fleet_data
+        from src.torpedo import GuidanceMode, Torpedo, TorpedoSpecs
 
-        assert TorpedoInFlight.ELECTRONICS_THRESHOLD_J == TORPEDO_ELECTRONICS_THRESHOLD_J
-        assert TorpedoInFlight.WARHEAD_THRESHOLD_J == TORPEDO_WARHEAD_THRESHOLD_J
+        def blind_after():
+            sim = CombatSimulation(time_step=0.5, decision_interval=1e9, seed=1)
+            sim.add_ship(create_ship_from_fleet_data(
+                "tg", "battleship", "alpha", fleet_data,
+                position=Vector3D(0, 0, 0), forward=Vector3D(0, 1, 0)))
+            torp = Torpedo(specs=TorpedoSpecs.trident(), position=Vector3D(120_000, 0, 0),
+                           velocity=Vector3D(-500, 0, 0), target_id="tg",
+                           guidance_mode=GuidanceMode.COAST)
+            flight = TorpedoInFlight(torpedo_id="t", torpedo=torp, source_ship_id="foe")
+            sim.torpedoes.append(flight)
+            while not flight.is_disabled:
+                sim.step()
+                assert sim.current_time < 100.0
+            return sim.current_time
 
-    def test_a_torpedo_survives_long_range_point_defense(self):
+        before = blind_after()
+        monkeypatch.setattr(torpedo_body, "GUIDANCE_HEAT_J_K", 30.0 * torpedo_body.GUIDANCE_HEAT_J_K)
+        assert blind_after() > before + 1.0
+
+    def test_a_torpedo_survives_long_range_point_defense(self, fleet_data):
         """
-        A single PD burst at the edge of the envelope must not kill a multi-tonne
+        A single PD burst at the edge of the envelope must not stop a multi-tonne
         torpedo - otherwise torpedoes can never cross the envelope at all.
         """
-        import math
+        from src.simulation import create_ship_from_fleet_data
+        from src.torpedo_body import guidance_fluence
 
-        from src.pointdefense import (
-            PD_ABSORPTIVITY, PD_POINTING_JITTER_RAD,
-            TORPEDO_ELECTRONICS_THRESHOLD_J,
-        )
-
-        power_w, dwell_s, range_km = 5e6, 5.0, 250.0
-        spot_radius = PD_POINTING_JITTER_RAD * range_km * 1000
-        spot_area = math.pi * spot_radius ** 2
-        effective = power_w if spot_area <= 1.0 else power_w * (1.0 / spot_area)
-        delivered = effective * dwell_s * PD_ABSORPTIVITY
-
-        assert delivered < TORPEDO_ELECTRONICS_THRESHOLD_J, (
-            f"one PD burst at {range_km:.0f} km delivers {delivered/1e6:.1f} MJ vs a "
-            f"{TORPEDO_ELECTRONICS_THRESHOLD_J/1e6:.0f} MJ seeker threshold - point "
-            f"defense is back to one-shot-killing torpedoes"
-        )
+        ship = create_ship_from_fleet_data("s", "battleship", "alpha", fleet_data)
+        for pd in ship.point_defense:
+            burst = pd.laser.irradiance(pd.laser.range_km) * pd.laser.cooldown_s
+            for from_ahead in (True, False):
+                assert burst < 0.5 * guidance_fluence(from_ahead), (
+                    f"one PD burst at {pd.laser.range_km:.0f} km puts {burst/1e6:.1f} MJ/m2 on a "
+                    f"round that takes {guidance_fluence(from_ahead)/1e6:.0f} - point "
+                    f"defense is back to one-shot-killing torpedoes"
+                )
 
 
 class TestMultiLauncherHulls:
@@ -354,6 +362,7 @@ class TestTorpedoTerminalBurn:
             position=Vector3D(300_000, 0, 0), velocity=Vector3D(target_v, 0, 0),
             forward=Vector3D(-1, 0, 0),
         )
+        target.point_defense = []       # the guidance is under test, not its loss
         sim.add_ship(shooter)
         sim.add_ship(target)
         assert sim.inject_command("alpha", {"type": "launch_torpedo", "target_id": "beta"})

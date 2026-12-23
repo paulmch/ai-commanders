@@ -35,6 +35,7 @@ from .tools import (
     without_admiral_texts)
 from .admiral_tools import DISCUSS_WITH_ADMIRAL_TOOL
 from .maneuver_orders import maneuver_label
+from .torpedo_doctrine import ROUND_GONE, round_stopped_by
 
 from .captain_status import _CaptainStatusMixin
 from .captain_tools import _CaptainToolsMixin
@@ -157,30 +158,6 @@ def _plume_status_lines(simulation, ship):
     except ImportError:  # imported as a top-level module
         from drive_plume import plume_status_lines
     return plume_status_lines(simulation, ship)
-
-
-def pd_turrets_needed(rep_laser: Any, torp_flight: Any, dist_km: float,
-                      closing_ms: float) -> Optional[int]:
-    """
-    Turrets needed to seeker-kill a torpedo before impact (one PD laser as the
-    representative). A fuelled round is floored at the guidance closure
-    MIN_CLOSING_SPEED_KPS (see the THREATS TO ME triage): flooring scored 30
-    of 31 live checkpoints where the instantaneous speed scored 24.
-    """
-    from ..torpedo import MIN_CLOSING_SPEED_KPS
-    if rep_laser is None or closing_ms <= 0:
-        return None
-    try:
-        torp = getattr(torp_flight, 'torpedo', None)
-        fuelled = not getattr(torp, 'fuel_exhausted', True)
-        effective_ms = (max(closing_ms, MIN_CLOSING_SPEED_KPS * 1000.0) if fuelled else closing_ms)
-        e = rep_laser.energy_before_impact_j(dist_km, effective_ms)
-        heat_to_kill = max(0.0, torp_flight.ELECTRONICS_THRESHOLD_J - torp_flight.heat_absorbed_j)
-        if e <= 0:
-            return 99
-        return max(1, math.ceil(heat_to_kill / e))
-    except (AttributeError, TypeError):
-        return None
 
 
 def _strike_radius_km(ship: Any) -> Optional[float]:
@@ -1989,15 +1966,15 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
     def _launch_outcomes(self, simulation: Any) -> Dict[str, Dict[str, Any]]:
         """
         torpedo_id -> {t, target_id, outcome, gj} for every round THIS ship
-        launched, from the simulation's own event log (impact > PD-destroyed
-        > blinded > fuel out > retargeted > in flight).
+        launched, from the simulation's own event log (impact > gone in
+        flight > blinded > fuel out > retargeted > in flight).
         """
         ship_id = getattr(self, "ship_id", None)
         events = getattr(simulation, "events", None) if simulation is not None else None
         if not ship_id or not events:
             return {}
-        rank = {"in flight": 0, "retargeted": 1, "fuel out": 2, "blinded": 3,
-                "destroyed by PD": 4, "destroyed by blast": 4, "hit": 5}
+        rank = {"in flight": 0, "retargeted": 1, "fuel out": 2, "blinded": 3, "hit": 5}
+        rank.update((gone, 4) for gone in ROUND_GONE)
         out: Dict[str, Dict[str, Any]] = {}
         for ev in events:
             kind = getattr(getattr(ev, "event_type", None), "name", "")
@@ -2013,11 +1990,8 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
             rec = out.get(tid)
             if rec is None:
                 continue
-            outcome = {"TORPEDO_IMPACT": "hit", "PD_TORPEDO_DESTROYED": "destroyed by PD",
-                       # a reactor blast caught it (src/battle_damage.py)
-                       "TORPEDO_INTERCEPTED": "destroyed by blast",
-                       "PD_TORPEDO_DISABLED": "blinded", "TORPEDO_FUEL_EXHAUSTED": "fuel out",
-                       "TORPEDO_RETARGETED": "retargeted"}.get(kind)
+            outcome = {"TORPEDO_IMPACT": "hit", "TORPEDO_FUEL_EXHAUSTED": "fuel out",
+                       "TORPEDO_RETARGETED": "retargeted"}.get(kind) or round_stopped_by(kind, data)
             if outcome is None:
                 continue
             if outcome == "hit":
@@ -2153,8 +2127,8 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
                     tally = []
                     if hits:
                         tally.append(f"{len(hits)} hit {sum(r['gj'] for r in hits):.0f} GJ")
-                    for outcome in ("destroyed by PD", "destroyed by blast", "blinded",
-                                    "fuel out", "retargeted", "in flight"):
+                    for outcome in (*ROUND_GONE, "blinded", "fuel out", "retargeted",
+                                    "in flight"):
                         n = sum(1 for r in rounds if r["outcome"] == outcome)
                         if n:
                             tally.append(f"{n} {outcome}")
@@ -2408,7 +2382,7 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
         elif count + sol.friendly_inbound < sol.salvo_to_saturate:
             self._record_tool_note(
                 f"launch_torpedo x{count} -> {ref} launched: TRICKLE - {sol.pd_cover} PD turrets "
-                f"cover him; rounds arriving alone get blinded (salvo >= "
+                f"cover him and blind rounds that arrive alone (salvo >= "
                 f"{sol.salvo_to_saturate} together needed, {sol.friendly_inbound} already inbound)")
         return True
 

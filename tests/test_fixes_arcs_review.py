@@ -121,30 +121,27 @@ class TestRollGoalDoesNotHunt:
 
     @pytest.mark.xfail(strict=True, reason=(
         "engine roll planner (CombatSimulation._arcs_plan_roll), PD-first branch: under a "
-        "swarm of 7-10 inbound torpedoes a flanking destroyer (seed 103, beta_6) sets its "
-        "goal -45 -> -24 -> 7 -> -21 deg (t = 70, 85, 100, 115 s) while its orders are "
-        "constant (same gun target, same HEADING toward_point): scored on only the 7 "
-        "torpedoes present at both t = 100 and 115 the best roll still moves 7 -> -21, so "
-        "it is the torpedoes' geometry, not attrition; a PD gain skips the goal_eta wait, "
-        "each re-plan comes before the hull (roll -23 -> -21) gets anywhere near the goal. "
-        "Shown since 2026-12-23 (25 MJ seeker kill) by seed 101, beta_5: goal 15 -> -75 -> "
-        "-19 -> -75 deg at t = 85, 100, 115 s, the hull at -34 when it first turns back. "
+        "swarm of 7-10 inbound torpedoes a hull sets its goal 15 -> 48 -> 13 deg (seed 102, "
+        "alpha_1, t = 25 and 40 s) although none of the torpedoes it rolled for is gone: the "
+        "best roll moves with the torpedoes' geometry, a PD gain skips the goal_eta wait, and "
+        "each re-plan comes before the hull gets anywhere near the goal. Which hull shows it "
+        "changes with every change to the torpedo model (seeds 105, 106 and 110 show it too). "
         "Owner: the arcs/roll code, not the bots."))
     def test_pd_first_goal_does_not_reverse_under_a_torpedo_swarm(self, monkeypatch):
-        """Smallest reproduction: seed 101 (budget 200, default doctrine) to 120 s,
-        beta_5 only."""
+        """Smallest reproduction: seed 102 (budget 200, default doctrine) to 60 s,
+        alpha_1 only."""
         changes = []
         plan = CombatSimulation._arcs_plan_roll
 
         def logged(self, ship, arcs):
             before = arcs.roll_goal
             plan(self, ship, arcs)
-            if ship.ship_id == "beta_5" and arcs.roll_goal != before:
+            if ship.ship_id == "alpha_1" and arcs.roll_goal != before:
                 changes.append((self.current_time, before, arcs.roll_goal))
 
         monkeypatch.setattr(CombatSimulation, "_arcs_plan_roll", logged)
-        _draft_battle(101, time_limit=120.0, doctrine="tactical")
-        assert changes, "beta_5 never re-planned its roll - the scenario moved"
+        _draft_battle(102, time_limit=60.0, doctrine="tactical")
+        assert changes, "alpha_1 never re-planned its roll - the scenario moved"
         for (t0, a, b), (t1, b2, c) in zip(changes, changes[1:]):
             assert not (t1 - t0 <= self.ABA_WINDOW_S
                         and abs(math.degrees(b - a)) > self.SAME_GOAL_DEG
@@ -517,20 +514,29 @@ class TestCommanderNumbersUnderArcs:
         assert plan.salvos[0].saturating is (plan.salvos[0].available >= need)
 
     @pytest.mark.parametrize("hull", ["battleship", "dreadnought"])
-    def test_three_fitted_turrets_are_not_three_that_bear(self, fleet, hull):
-        """Counterpart of test_turrets_it_takes_to_blind_a_round (all-round fire:
-        3 turrets blind a round launched while closing at 20 km/s). The doctrine
+    def test_three_fitted_turrets_are_not_three_that_bear(self, fleet, hull, monkeypatch):
+        """Counterpart of test_doctrine_accuracy's
+        test_the_table_is_what_the_engine_does (all-round fire). The doctrine
         counts turrets that BEAR: head-on, at most two of a battleship's three or
-        a dreadnought's four bear on the round at the end, and it is not blinded."""
-        from tests.test_doctrine_accuracy import _torpedo_run
+        a dreadnought's four bear on the round at the end, and at the closing
+        speed the table gives the fitted number it is blinded clearly later
+        than with all of them on it (or not at all)."""
+        from src.llm.prompts import pd_doctrine_numbers
+        from tests.test_doctrine_accuracy import _blinded_before_impact_s, _torpedo_run
         counts = []
-        blinded, fitted = _torpedo_run(
+        _, fitted = _torpedo_run(
             fleet, hull, 500.0, 20.0, seed=11,
             sample=lambda sim, target, tf: counts.append(
                 _bearing_on(sim, target, tf.torpedo.position)))
         assert fitted >= 3 and counts
         assert max(counts[-10:]) < 3
-        assert blinded is False
+        closing = next(r["closing_kps"] for r in pd_doctrine_numbers(fleet)["closing_table"]
+                       if r["turrets"] == fitted)
+        under_arcs = _blinded_before_impact_s(fleet, hull, closing)
+        monkeypatch.setenv("AIC_WEAPON_ARCS", "0")
+        all_round = _blinded_before_impact_s(fleet, hull, closing)
+        assert all_round is not None
+        assert under_arcs is None or under_arcs < all_round - 0.4, (under_arcs, all_round)
         if hull == "battleship":
             # the figure the PD doctrine quotes
             from src.llm import prompts

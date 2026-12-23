@@ -58,6 +58,24 @@ export const HEAT_GLSL = /* glsl */`
   }
 `;
 
+/** Heat ramp value of metal at a known temperature: nothing below 800 K, dull red at 900, white at 2000. */
+const KELVIN_STOPS = [[800, 0], [900, 0.15], [1100, 0.35], [1400, 0.6], [1700, 0.9], [2000, 1.4]];
+export function kelvinHeat(k) {
+  for (let i = KELVIN_STOPS.length - 1; i > 0; i--) {
+    const [k0, h0] = KELVIN_STOPS[i - 1], [k1, h1] = KELVIN_STOPS[i];
+    if (k >= k0) return h0 + (h1 - h0) * Math.min(1, (k - k0) / (k1 - k0));
+  }
+  return 0;
+}
+export const KELVIN_GLSL = /* glsl */`
+  float kelvinHeat(float k) {
+    return ${KELVIN_STOPS.slice(1).map(([k1, h1], i) => {
+    const [k0, h0] = KELVIN_STOPS[i];
+    return `${(h1 - h0).toFixed(3)} * clamp((k - ${k0.toFixed(1)}) / ${(k1 - k0).toFixed(1)}, 0.0, 1.0)`;
+  }).join('\n      + ')};
+  }
+`;
+
 // ---------------------------------------------------------------------------
 // Shards: tileable cellular texture
 // ---------------------------------------------------------------------------

@@ -216,7 +216,7 @@ def return_to_archive(page, chromium):
         }""")
     page.locator("#loadNewBtn").tap()
     page.locator("#fileSelector").wait_for()
-    assert page.locator("#fileSelector nav a").count() == 7
+    assert page.locator("#fileSelector nav a").count() == 8
     if chromium:
         session = page.context.new_cdp_session(page)
         try:
@@ -269,7 +269,7 @@ def check(page, base, out, chromium):
     page.goto(base)
     page.wait_for_function("""() => {
       const images = [...document.querySelectorAll('#fileSelector nav img')];
-      return images.length === 7 && images.every(img => img.naturalWidth > 0);
+      return images.length === 8 && images.every(img => img.naturalWidth > 0);
     }""")
     assert page.evaluate("!window.visualizer && !document.querySelector('.url-input-group').offsetWidth")
     shot("archive")

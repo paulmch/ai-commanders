@@ -53,9 +53,10 @@ function torpedoSkin(bodies) {
  * Sweep the mesh vertices parallel to the incoming ray, retaining the
  * first point to meet plating. Work in the torpedo's frame at contact:
  * the hull translates along -d and all points share the same ray direction.
- * One set of barycentric tests per nearby triangle, once per impact.
+ * One set of barycentric tests per nearby triangle, once per impact. Of a
+ * round that broke up only what lies ahead of `aft` (model z) is left.
  */
-export function torpedoEntry(parts, bodies, entry, direction, rotation, scale) {
+export function torpedoEntry(parts, bodies, entry, direction, rotation, scale, aft = -Infinity) {
   const { groups, radius, half } = torpedoSkin(bodies);
   const inverse = rotation.clone().invert();
   const d = direction.clone().applyQuaternion(inverse);
@@ -98,6 +99,7 @@ export function torpedoEntry(parts, bodies, entry, direction, rotation, scale) {
           || w.dot(center) - span(w) > 1 + u0 + v0) continue;
         for (let j = 0; j < points.length; j += 3) {
           const x = points[j], y = points[j + 1], z = points[j + 2];
+          if (z < aft) continue;
           const travel = plane - (n.x * x + n.y * y + n.z * z);
           if (travel >= first) continue;
           const s = u.x * x + u.y * y + u.z * z - u0;

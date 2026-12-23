@@ -602,6 +602,7 @@ class _RunnerRecordingMixin:
                 **({"launch_phase": torp.launch_seq.phase,
                     "nose": torp.launch_seq.nose.to_tuple()}
                    if getattr(torp, "in_launch_sequence", False) else {}),
+                **self._torpedo_condition(torp_flight),
             })
 
         self._enrich_trace_ships(ships)
@@ -614,6 +615,25 @@ class _RunnerRecordingMixin:
             torpedoes=torpedoes,
             relay_pt_s=(tracker.alpha_point_seconds, tracker.beta_point_seconds) if tracker else None,
         )
+
+    @staticmethod
+    def _torpedo_condition(torp_flight: Any) -> Dict[str, Any]:
+        """Heat, leaks and the attitude of a round nobody steers any more
+        (src/torpedo_body.py); empty for a healthy one."""
+        body = torp_flight.body
+        if body is None:
+            return {}
+        out: Dict[str, Any] = {}
+        hot = body.glow()
+        if hot:
+            out["hot"] = hot
+        if body.leaks or body.pressure < 0.95:
+            out["pressure"] = body.pressure
+        if (hot or torp_flight.is_disabled) and body.nose is not None:
+            out["nose"], out["up"] = body.nose.to_tuple(), body.up.to_tuple()
+            if torp_flight.is_disabled and body.omega.magnitude > 1e-4:
+                out["spin"] = body.omega.to_tuple()
+        return out
 
     def _enrich_trace_ships(self, ships: Dict[str, Dict[str, Any]]) -> None:
         """Add kinematics + the predicted checkpoint plan to trace entries."""
@@ -1248,6 +1268,8 @@ class _RunnerRecordingMixin:
                 target_id=target_id or "unknown",
                 torpedo_id=data.get("torpedo_id", "unknown"),
                 total_heat_absorbed_j=data.get("total_heat_absorbed_j", 0),
+                **{k: data[k] for k in ("cause", "fuel_kg", "position", "other_id", "speed_ms",
+                                        "section", "side") if k in data},
             )
 
         elif event_type == SimulationEventType.TORPEDO_FUEL_EXHAUSTED:
@@ -1358,11 +1380,8 @@ class _RunnerRecordingMixin:
                 mass_ablated_kg=data.get("mass_ablated_kg", 0),
                 total_ablated_kg=data.get("total_ablated_kg", 0),
                 energy_delivered_j=data.get("energy_delivered_j", 0),
-                # Torpedo engagements report absorbed HEAT, not ablated mass.
-                # These two keys were never read, so every torpedo pd_fired
-                # entry in a recording read 0 - you could not tell from a
-                # recording whether PD had delivered 1 MJ or 24 MJ of the 25 MJ
-                # a seeker kill needs.
+                # Torpedo engagements report absorbed HEAT, not ablated mass
+                # (telemetry: what decides is the light per patch of skin).
                 heat_delivered_j=data.get("heat_delivered_j", 0),
                 total_heat_j=data.get("total_heat_j", 0),
             )
@@ -1390,8 +1409,9 @@ class _RunnerRecordingMixin:
                 torpedo_id=data.get("torpedo_id", "unknown"),
                 source_ship_id=data.get("source_ship", "unknown"),
                 total_heat_absorbed_j=data.get("total_heat_absorbed_j", 0),
-                kick_ms=data.get("kick_ms"),
-                push=data.get("push"),
+                cause=data.get("cause"),
+                stuck_main=data.get("stuck_main"),
+                stuck_rcs=data.get("stuck_rcs"),
             )
 
         elif event_type == SimulationEventType.PD_TORPEDO_DESTROYED:
@@ -1401,8 +1421,8 @@ class _RunnerRecordingMixin:
                 torpedo_id=data.get("torpedo_id", "unknown"),
                 source_ship_id=data.get("source_ship", "unknown"),
                 total_heat_absorbed_j=data.get("total_heat_absorbed_j", 0),
+                **{k: data[k] for k in ("cause", "section", "side", "fuel_kg", "position") if k in data},
             )
-
 
     def _record_torpedoes_in_flight(self) -> None:
         """

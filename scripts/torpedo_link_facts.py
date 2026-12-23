@@ -44,6 +44,7 @@ PAIRS = [("swarm", "b3_beta"), ("swarm", "gunline"), ("torpedo", "b3_beta"),
          ("torpedo", "gunline"), ("b3_alpha", "b3_beta"), ("screen", "gunline")]
 
 
+MIN_DIVERTED = 20      # diverted reserve rounds below which no hit rate is quoted
 LAUNCHERS = {"rest": 0.0, "closing3": 3.0, "opening1": -1.0}
 
 
@@ -111,9 +112,10 @@ def _battle_summary(res: list) -> dict:
             "pct_reassigned_hit": round(100 * c["retargeted_hit_new_target"] / c["retargeted"]),
             "pct_pd_blinded_sprint": round(100 * c["pd_blinded"] / c["launched"]),
             "pct_pd_blinded_reserve": round(100 * r["pd_blinded"] / r["launched"]),
-            # None when no round was diverted: not a 0 % hit rate
+            "diverted_reserve": r.get("diverted_surplus", 0),
+            # None when fewer than MIN_DIVERTED rounds were: no rate to quote
             "pct_diverted_hit_reserve": (round(100 * r.get("diverted_surplus_hit", 0) / r["diverted_surplus"])
-                                         if r.get("diverted_surplus") else None)}
+                                         if r.get("diverted_surplus", 0) >= MIN_DIVERTED else None)}
 
 
 def main() -> int:

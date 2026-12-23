@@ -132,7 +132,7 @@ def apply_option(option: str) -> None:
             torp = tf.torpedo
             reserve_full = max(self.RETARGET_MIN_RESERVE_KPS,
                                torp.specs.total_delta_v_kps * self.RETARGET_RESERVE_FRACTION)
-            heat = tf.heat_absorbed_j / tf.ELECTRONICS_THRESHOLD_J
+            heat = tf.burn_fraction
             hurried = heat >= self.RETARGET_HURRY_HEAT_FRACTION
             best, best_score = None, -float("inf")
             for c in self.get_enemy_ships(tf.source_ship_id):

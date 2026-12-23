@@ -7,7 +7,7 @@ import {
   RIBBON_NEAR_K, ribbonVertex, ribbonFragment, flashVertex, flashFragment, markerVertex, markerFragment
 } from './WeaponShaders.js';
 import { shardTexture } from './DamageLook.js';
-import { torpedoGeometry, farTorpedoGeometry, bellGeometry, shadeBody, shadeBell } from './TorpedoModel.js';
+import { torpedoGeometry, farTorpedoGeometry, bellGeometry, shadeBody, shadeBell, MARKS } from './TorpedoModel.js';
 
 export { RIBBON_NEAR_K };
 
@@ -123,8 +123,9 @@ export class MotorPlumes extends EffectBatch {
       .translate(0, 0.5, 0).rotateX(Math.PI / 2);
   }
 
+  /** `gain` below 0: the same fan of cold gas, a leak in sunlight. */
   add(from, axis, length, neck, radius, gain, seed) {
-    if (!(length > 0 && neck > 0 && gain > 0)) return;
+    if (!(length > 0 && neck > 0) || !gain) return;
     this.reserve();
     const i = this.count++, a = this.geometry.attributes;
     a.aFrom.setXYZ(i, from.x, from.y, from.z);
@@ -184,6 +185,7 @@ export class WeaponMarkers extends EffectBatch {
 
 const NEG_Z = new THREE.Vector3(0, 0, -1);
 const UNIT = new THREE.Vector3(1, 1, 1);
+const GONE = new THREE.Vector3(0, 0, 0);
 
 /**
  * Launched units: body + gimballed bell instanced for the ones that resolve,
@@ -246,10 +248,18 @@ export class TorpedoBodies {
     let first = this.hits[0];
     for (const hit of this.hits) if (hit.distance < first.distance) first = hit;
     out.copy(first.point);
-    const { aScorchA: a, aScorchB: b } = this.geometry.attributes;
+    const { aMark0: a, aMark1: b } = this.geometry.attributes;
     const slot = a.getW(i) <= b.getW(i) ? a : b;
     if (slot.getW(i) < heat) slot.setXYZW(i, out.x, out.y, out.z, heat);
     return true;
+  }
+
+  /** Recorded hot patches of body i (TorpedoBody.patchesAt). */
+  patches(i, list) {
+    for (let k = 0; k < list.length; k++) {
+      const p = list[k];
+      this.geometry.attributes[MARKS[k]].setXYZW(i, 100 + p.code, p.kelvin, p.state, p.radius);
+    }
   }
 
   /** A bigger copy of an instanced geometry with this frame's instance data kept. */
@@ -266,12 +276,13 @@ export class TorpedoBodies {
    * (radians; the bell exit swings toward that side). `scale` is the draw
    * scale (scene km per kit unit, render/Scale.js): the body is modelled
    * in kit units like the hulls. `side` 1 alpha / 2 beta picks the livery,
-   * `lamp` drives the running lights, `glow` the light of its own torch.
+   * `lamp` drives the running lights (-1: dead electronics), `glow` the light of its own torch.
+   * `half` 1 draws only the front half of a round that broke up, 2 the rear one with the bell.
    */
-  add(position, quaternion, tiltX = 0, tiltY = 0, scale = 1, heat = 0, aperture = 0, side = 1, lamp = 0, glow = 0) {
+  add(position, quaternion, tiltX = 0, tiltY = 0, scale = 1, heat = 0, aperture = 0, side = 1, lamp = 0, glow = 0, half = 0) {
     if (this.mesh.count === this.capacity) {
       this.capacity *= 2;
-      this.skin.geometry = this.geometry = this.regrow(torpedoGeometry, this.geometry, ['aScorchA', 'aScorchB', 'aUnit'], this.capacity);
+      this.skin.geometry = this.geometry = this.regrow(torpedoGeometry, this.geometry, [...MARKS, 'aUnit'], this.capacity);
       this.mesh = this.instanced(this.geometry, this.material, this.capacity, this.mesh);
       this.bellGeometry = this.regrow(bellGeometry, this.bellGeometry, ['aBellState'], this.capacity);
       this.bell = this.instanced(this.bellGeometry, this.bellMaterial, this.capacity, this.bell);
@@ -279,9 +290,8 @@ export class TorpedoBodies {
     this.pose.compose(position, quaternion, scale === 1 ? UNIT : this.s.setScalar(scale));
     const i = this.mesh.count++;
     this.mesh.setMatrixAt(i, this.pose);
-    this.geometry.attributes.aScorchA.setXYZW(i, 0, 0, 0, 0);
-    this.geometry.attributes.aScorchB.setXYZW(i, 0, 0, 0, 0);
-    this.geometry.attributes.aUnit.setXYZ(i, side, lamp, glow);
+    for (const name of MARKS) this.geometry.attributes[name].setXYZW(i, 0, 0, 0, 0);
+    this.geometry.attributes.aUnit.setXYZ(i, side + 4 * half, lamp, glow);
     const angle = Math.hypot(tiltX, tiltY);
     if (angle > 1e-6) {
       const k = Math.sin(angle) / angle;
@@ -289,7 +299,7 @@ export class TorpedoBodies {
     } else {
       this.tilt.identity();
     }
-    this.local.compose(this.pivot, this.tilt, UNIT).premultiply(this.pose);
+    this.local.compose(this.pivot, this.tilt, half === 1 ? GONE : UNIT).premultiply(this.pose);
     this.bell.setMatrixAt(i, this.local);
     this.bellGeometry.attributes.aBellState.setXY(i, heat, aperture);
     this.bell.count = this.mesh.count;
@@ -297,7 +307,7 @@ export class TorpedoBodies {
   }
 
   /** The same unit when it is only a few pixels long: one small mesh, no gimbal. */
-  addFar(position, quaternion, scale = 1, side = 1, glow = 0) {
+  addFar(position, quaternion, scale = 1, side = 1, glow = 0, half = 0) {
     if (this.far.count === this.farCapacity) {
       this.farCapacity *= 2;
       this.farGeometry = this.regrow(farTorpedoGeometry, this.farGeometry, ['aUnit'], this.farCapacity);
@@ -306,7 +316,7 @@ export class TorpedoBodies {
     this.pose.compose(position, quaternion, this.s.setScalar(scale));
     const i = this.far.count++;
     this.far.setMatrixAt(i, this.pose);
-    this.farGeometry.attributes.aUnit.setXYZ(i, side, 0, glow);
+    this.farGeometry.attributes.aUnit.setXYZ(i, side + 4 * half, 0, glow);
   }
 
   end() {
@@ -318,8 +328,7 @@ export class TorpedoBodies {
       uploadPrefix(this.farGeometry.attributes.aUnit, far);
     }
     if (!n) return;
-    uploadPrefix(this.geometry.attributes.aScorchA, n);
-    uploadPrefix(this.geometry.attributes.aScorchB, n);
+    for (const name of MARKS) uploadPrefix(this.geometry.attributes[name], n);
     uploadPrefix(this.geometry.attributes.aUnit, n);
     uploadPrefix(this.bellGeometry.attributes.aBellState, n);
     uploadPrefix(this.mesh.instanceMatrix, n);

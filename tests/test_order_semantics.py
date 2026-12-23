@@ -484,6 +484,7 @@ def _flank_torpedo_hit(maneuver):
             forward=Vector3D(*fwd))
         ships[sid].name = sid
         sim.add_ship(ships[sid])
+    ships["tgt"].point_defense = []     # its lasers would stop the round before it lands
     sim.inject_command("tgt", replace(maneuver, start_time=0.0, duration=0.0,
                                       burn_start_time=None))
     sim.inject_command("atk", Maneuver(ManeuverType.MAINTAIN, start_time=0.0))

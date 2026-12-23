@@ -113,7 +113,7 @@ BOAT_NO_GUNS_RANGE_KM = 150.0
 TORPEDO_LAUNCH_RANGE_KM = 600.0
 # ...and fires whatever it has at a gun ship that got this close anyway.
 TORPEDO_PANIC_RANGE_KM = 170.0
-# Extra rounds on top of the computed saturating salvo (seeker losses).
+# Extra rounds on top of the computed saturating salvo (rounds blinded).
 SALVO_MARGIN_ROUNDS = 1
 # Leftover tube capacity may open a second salvo on another target.
 MAX_SALVOS_PER_CHECKPOINT = 2

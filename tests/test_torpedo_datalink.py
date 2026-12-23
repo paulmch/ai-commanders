@@ -614,3 +614,80 @@ class TestSurrenderReleasesRounds:
             s.is_surrendered = True
         _steps(sim, 3)
         assert not _rt(sim)
+
+
+# =============================================================================
+# What stopped a round, in commanders' words (src/llm/torpedo_doctrine.py)
+# =============================================================================
+
+class TestWhatStoppedARound:
+    """The captain's launch history and the fleet datalink name how each round
+    ended: blinded, fuel blown up, a collision or a neighbour's explosion."""
+
+    EVENTS = [
+        ("t1", "PD_TORPEDO_DISABLED", {}, "blinded"),
+        ("t2", "PD_TORPEDO_DESTROYED", {"cause": "tank_explosion"}, "blown up by PD"),
+        ("t3", "TORPEDO_INTERCEPTED", {"cause": "collision"}, "lost in a collision with another round"),
+        ("t4", "TORPEDO_INTERCEPTED", {"cause": "fragments"}, "destroyed by a neighbour's explosion"),
+        ("t5", "TORPEDO_INTERCEPTED", {"cause": "reactor_blast"}, "destroyed by blast"),
+        ("t6", "TORPEDO_DAMAGE", {"what": "guidance", "cause": "fragments"}, "blinded"),
+        ("t7", "TORPEDO_DAMAGE", {"what": "hole"}, None),
+    ]
+
+    def _fly(self):
+        sim = _sim()
+        _ship(sim, "a", "cruiser_torpedo", "alpha", Vector3D(0, 0, 0))
+        _ship(sim, "a2", "corvette", "alpha", Vector3D(0, 5_000, 0))
+        _ship(sim, "b", "battleship", "beta", Vector3D(500_000, 0, 0))
+        for tid, *_ in self.EVENTS:
+            sim._log_event(SimulationEventType.TORPEDO_LAUNCHED, "a", "b", {"torpedo_id": tid})
+        return sim
+
+    def _end(self, sim):
+        for tid, kind, data, _ in self.EVENTS:
+            sim._log_event(SimulationEventType[kind], "a", "b", {"torpedo_id": tid, **data})
+
+    def test_the_launch_history_names_each_outcome(self):
+        from src.llm.captain import LLMCaptain, LLMCaptainConfig
+        sim = self._fly()
+        self._end(sim)
+        captain = LLMCaptain(LLMCaptainConfig(name="T", ship_name="T"), client=None)
+        captain.ship_id = "a"
+        got = {tid: row["outcome"] for tid, row in captain._launch_outcomes(sim).items()}
+        assert got == {tid: words or "in flight" for tid, _, _, words in self.EVENTS}
+
+    def test_the_datalink_tells_the_fleet_once(self):
+        from src.llm.communication import FleetCommunicationChannel
+        from src.llm.fleet_comms import EngineDatalink
+        sim = self._fly()
+        channel = FleetCommunicationChannel()
+        for sid, faction in (("a", "alpha"), ("a2", "alpha"), ("b", "beta")):
+            channel.register_ship(sid, f"Cpt {sid}", f"Ship {sid}", faction)
+        link, ids = EngineDatalink(), iter(range(100))
+
+        def collect(checkpoint):
+            out = link.collect(sim, channel, {"alpha", "beta"}, checkpoint, 30.0 * checkpoint,
+                               lambda s: f"m{next(ids)}")
+            return [m for m in out if m.kind == "ROUNDS"]
+        assert collect(1) == []                  # launched, nothing stopped yet
+        self._end(sim)
+        msg, = collect(2)                        # launched one checkpoint, stopped in the next
+        assert msg.faction == "alpha" and set(msg.recipient_ids) == {"a", "a2"}
+        assert msg.structured["rounds"] == 6
+        assert msg.structured["stopped_by"]["blinded"] == 2
+        assert msg.text.startswith("6 of our rounds at Ship b: 2 blinded, ")
+        for _, _, _, words in self.EVENTS:
+            assert words is None or words in msg.text
+        assert collect(3) == []
+
+    def test_a_blinded_round_that_hit_is_not_reported_as_stopped(self):
+        from src.llm.communication import FleetCommunicationChannel
+        from src.llm.fleet_comms import EngineDatalink
+        sim = self._fly()
+        channel = FleetCommunicationChannel()
+        for sid, faction in (("a", "alpha"), ("b", "beta")):
+            channel.register_ship(sid, f"Cpt {sid}", f"Ship {sid}", faction)
+        sim._log_event(SimulationEventType.PD_TORPEDO_DISABLED, "b", None, {"torpedo_id": "t1"})
+        sim._log_event(SimulationEventType.TORPEDO_IMPACT, "a", "b", {"torpedo_id": "t1"})
+        out = EngineDatalink().collect(sim, channel, {"alpha", "beta"}, 1, 30.0, lambda s: "m")
+        assert not [m for m in out if m.kind == "ROUNDS"]

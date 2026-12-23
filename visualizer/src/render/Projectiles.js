@@ -16,7 +16,8 @@ import {
   CELL_LEAD_S, FROST_S, SPARK_LEAD_S, runningLight, drawCell, drawRelease, drawSunGlint, drawLamps,
   drawCrackle, drawIgnition
 } from './LaunchFX.js';
-import { drawFaults } from './TorpedoFaults.js';
+import { drawLeaks, drawStuckThrusters, drawSpray, drawBurst, BURST_S, REAR_S } from './TorpedoFaults.js';
+import { blindAttitude, guidedRoll, patchesAt, pressureAt, sputter, skinRadius, sectionMiddle, aimAt, frontOrigin, rearOrigin, BREAK, BREAK_SPIN } from './TorpedoBody.js';
 import { washAt, worldToLocalDir } from '../DamageTimeline.js';
 import {
   RCS_LAYOUT, ENGINE, PULSE, JET_COUNT, attitudeAt, jetLevels, makePulses, pulsesAt, tickAt
@@ -41,6 +42,8 @@ const ROLL_RATE = 1.1;
 const SPIN_RATE = Math.hypot(TUMBLE_RATE, ROLL_RATE);
 /** The terminal surge lasts this long. */
 const TERMINAL_KICK_S = 0.55;
+/** What drawBurst shows of a round that spins itself apart with its tanks all but empty. */
+const BREAKUP_PUFF = { fuelKg: 5, shards: 9, seed: 0 };
 // Keep a small marker at fleet range. Once the opening resolves, the
 // emissive mesh and plume provide the light, with no camera-facing halo.
 const bellMarker = (scale, pixel) => 1 - THREE.MathUtils.smoothstep(ENGINE.exitRadius * scale / pixel, 0.6, 2.4);
@@ -99,7 +102,7 @@ export class Projectiles {
     // Torpedo thrusters: body frame, bell axis, per-jet scratch
     this.bodyQ = new THREE.Quaternion(); this.rollQ = new THREE.Quaternion();
     this.ex = new THREE.Vector3(); this.ey = new THREE.Vector3(); this.bellAxis = new THREE.Vector3();
-    this.nose = new THREE.Vector3(); this.fanEnd = new THREE.Vector3();
+    this.patches = []; this.fanEnd = new THREE.Vector3();
     this.jetP = new THREE.Vector3(); this.jetD = new THREE.Vector3(); this.jetQ = new THREE.Vector3();
     this.pulses = makePulses(); this.gimbal = { x: 0, y: 0, z: 0, angle: 0 };
     this.jetLv = new Float32Array(JET_COUNT);
@@ -135,6 +138,7 @@ export class Projectiles {
     }
     for (const tr of this.torpedoes) {
       tr.position = new THREE.Vector3();
+      tr.shift = new THREE.Vector3();      // drawn centre of a broken round off its recorded place (kit units)
       const src = tr.samples[0]?.state.source || '';
       tr.source = src; tr.lift = true;
       tr.nozzle = new THREE.Vector3();
@@ -204,6 +208,12 @@ export class Projectiles {
     if (!tr || !sampleTrack(tr, tr.end, this.probe)) return null;
     this.noseAt(tr, tr.end, this.probe, this.s3);
     return this.bodyRotation(tr, tr.end, this.s3);
+  }
+
+  /** Model z behind which nothing is left of a round that hits (undefined: it is whole). */
+  brokenAt(id) {
+    const tr = this.timeline?.torpedoes.get(id);
+    return tr?.body?.broken?.t < tr?.end ? BREAK.cut : undefined;
   }
 
   /** Resolve the entry once, then carry it with the drawn scale of the target. */
@@ -288,6 +298,7 @@ export class Projectiles {
    * recordings, as before).
    */
   noseAt(tr, t, sample, out) {
+    if (tr.body?.keys && t >= tr.disabledAt) return out.copy(Z).applyQuaternion(blindAttitude(tr.body.keys, t, this.rollQ));
     if (tr.thrusters?.tele) return attitudeAt(tr.thrusters, t, out);
     out.fromArray(sample.vel);
     return out.lengthSq() < 1e-10 ? out.set(0, 0, 1) : out.normalize();
@@ -401,7 +412,7 @@ export class Projectiles {
       // radian per displayed body length on the last stretch, with the
       // correction limited to the immediate vicinity of the target.
       if (w && tr.back && t >= tr.disabledAt && t < tr.end) {
-        const extra = 4 * SPIN_RATE * tr.impactK - tr.closingSpeed * SCALE;
+        const extra = 4 * (tr.body ? BREAK_SPIN : SPIN_RATE) * tr.impactK - tr.closingSpeed * SCALE;
         if (extra > 0) {
           const limit = 3 * tr.impactK;
           p.addScaledVector(tr.back, w * limit * Math.tanh(extra * (tr.end - t) / limit));
@@ -649,6 +660,11 @@ export class Projectiles {
   // Use the identical roll and tumble for a mesh and for the local
   // coordinates of a cooling mark left by an earlier beam.
   bodyRotation(tr, time, nose) {
+    // A recorded attitude, on recordings that have one
+    if (tr.body) {
+      if (tr.body.keys && time >= tr.disabledAt) return blindAttitude(tr.body.keys, time, this.bodyQ);
+      return this.bodyQ.setFromUnitVectors(Z, nose).multiply(this.rollQ.setFromAxisAngle(Z, guidedRoll(tr.body, time, nose)));
+    }
     const roll = tr.seed * 6.28 + (time >= tr.disabledAt ? (time - tr.disabledAt) * ROLL_RATE : 0);
     this.bodyQ.setFromUnitVectors(Z, nose).multiply(this.rollQ.setFromAxisAngle(Z, roll));
     if (time >= tr.disabledAt) {
@@ -675,9 +691,13 @@ export class Projectiles {
     // a miss flies on past its closest approach (as recorded: lit or dark), fading out
     const mf = torpedoMissOpacity(time - tr.missAt);
     const th = tr.thrusters;
-    const power = this.burnPower(tr, st, this.sample);
+    const { body } = tr, blind = !!body?.keys && time >= tr.disabledAt;
+    const broken = body?.broken && time >= body.broken.t ? body.broken : null;
+    const pressure = body?.leaks.length ? pressureAt(body, st) : 1;
+    // (a motor starved of fuel coughs before it goes out)
+    const cough = blind ? sputter(pressure, st, tr.seed) : 1;
+    const power = cough > 0.02 ? this.burnPower(tr, st, this.sample) : 0;
     tr.power = power;
-    this.nose.copy(this.dir);   // before any tumble
     this.bodyRotation(tr, time, this.dir);
     if (time >= tr.disabledAt) this.dir.copy(Z).applyQuaternion(this.bodyQ);
     this.ex.copy(X).applyQuaternion(this.bodyQ);
@@ -687,20 +707,33 @@ export class Projectiles {
     // The round is modelled in kit units like the hulls: tk scene km per
     // kit unit here (render/Scale.js: a nominal hull's scale at this point)
     const tk = this.torpK(tr, st, this.a);
+    if (body) tr.shift.set(0, 0, 0);
+    if (broken) {
+      // Only the front half is left, and it turns about its own centre
+      frontOrigin(broken, time - broken.t, this.dir, tr.shift, this.contactWeight(tr, st));
+      this.a.addScaledVector(tr.shift, tk);
+    }
     const bodyPx = 1.8 * tk / this.pixelAt(this.a);
-    const vis = disabled ? 0 : THREE.MathUtils.smoothstep(bodyPx, 5, 16);
+    const vis = disabled && !blind ? 0 : THREE.MathUtils.smoothstep(bodyPx, 5, 16);
     pulsesAt(th, st, tr.seed * PULSE.period, this.pulses, this.gimbal);
     // Gimbal: the bell exit swings toward the side the nose is pushed.
     const g = power > 0 ? this.gimbal.angle : 0;
-    const gx = g * (this.gimbal.x * this.ex.x + this.gimbal.y * this.ex.y + this.gimbal.z * this.ex.z);
-    const gy = g * (this.gimbal.x * this.ey.x + this.gimbal.y * this.ey.y + this.gimbal.z * this.ey.z);
+    const bell = blind ? body.bell : null;
+    const gx = bell ? bell.x : g * (this.gimbal.x * this.ex.x + this.gimbal.y * this.ex.y + this.gimbal.z * this.ex.z);
+    const gy = bell ? bell.y : g * (this.gimbal.x * this.ey.x + this.gimbal.y * this.ey.y + this.gimbal.z * this.ey.z);
     const tick = tickAt(th, st);
-    const thr = th.tele && tick >= 0 ? th.thr[tick] : 1;
+    let thr = th.tele && tick >= 0 ? th.thr[tick] : 1;
+    if (blind && tick >= 0) {
+      // Losing pressure, the thrust slides from one recorded second to the next
+      const later = th.thr[tick + 1];
+      if (pressure < 1 && later > 0) thr += (later - thr) * (st - th.start[tick]) / (th.end[tick] - th.start[tick]);
+      thr *= cough;
+    }
     tr.bodyIndex = -1;
     tr.drawScale = tk;
     // Below modelPx the unit is the far mesh, which carries no contact marks
     tr.detail = THREE.MathUtils.smoothstep(bodyPx, this.modelPx, this.modelPx + 24);
-    const lamp = disabled ? 0 : runningLight(st, tr);
+    const lamp = blind ? -1 : disabled ? 0 : runningLight(st, tr);
     // The full marker already represents tiny rounds. Keep the actual
     // model during separation, in clean shots and as the marker fades.
     const separating = tr.launch && time < tr.ignitionAt + 1;
@@ -713,9 +746,11 @@ export class Projectiles {
     if (mf > 0.3 && (bodyPx > 8 || separating || this.manager.cleanView)) {
       if (bodyPx > this.modelPx) {
         const heat = bellHeatAt(tr, st, tick);
-        tr.bodyIndex = this.bodies.add(this.a, this.bodyQ, gx, gy, tk, heat, power > 0 ? 0.5 + 0.5 * thr : 0, tr.side, lamp, glow);
+        tr.bodyIndex = this.bodies.add(this.a, this.bodyQ, gx, gy, tk, heat, power > 0 ? 0.5 + 0.5 * thr : 0, tr.side, lamp, glow, broken ? 1 : 0);
+        if (body) this.bodies.patches(tr.bodyIndex, patchesAt(body, this.sample.state, this.sample.next, this.sample.f, this.patches));
+        if (broken) this.rearHalf(tr, broken, time - broken.t, tk, heat);
       } else {
-        this.bodies.addFar(this.a, this.bodyQ, tk, tr.side, glow);
+        this.bodies.addFar(this.a, this.bodyQ, tk, tr.side, glow, broken ? 1 : 0);
       }
     }
     if (power > 0) {
@@ -747,11 +782,12 @@ export class Projectiles {
       this.motorFan(this.b, this.bellAxis, ENGINE.exitRadius, length, gain, tr.seed, tk,
         terminal ? 3.6 : 2.6, (terminal ? 1.25 : 0.95) * Math.max(size, 0.6) * mf);
     }
-    if (tr.misfire || tr.leak) drawFaults(this, tr, time, this.a, this.nose, tk, bodyPx, mf);
     if (near > 0.01) {
+      if (body?.leaks.length && !broken) drawLeaks(this, tr, time, this.a, tk, near, mf);
+      if (blind) drawStuckThrusters(this, tr, time, near, tk);
       this.rcsJets(tr, time, near, tk);
       drawSunGlint(this, tr, this.a, this.dir, tk, near);
-      drawLamps(this, tr, this.a, this.ey, this.dir, tk, lamp, near);
+      drawLamps(this, tr, this.a, this.ey, this.dir, tk, Math.max(0, lamp), near);
     }
     // Next to a hull big on screen the unit needs no arrow to be found
     let nearHull = 0;
@@ -776,6 +812,15 @@ export class Projectiles {
     }
   }
 
+  /** The rear half of a round that broke up, until it is out of the way. */
+  rearHalf(tr, broken, age, tk, heat) {
+    if (age >= REAR_S) return;
+    rearOrigin(broken, age, this.q2, this.b).multiplyScalar(tk).add(tr.position);
+    const size = 1 - THREE.MathUtils.smoothstep(age, 0.7 * REAR_S, REAR_S);
+    const i = this.bodies.add(this.b, this.q2, tr.body.bell?.x, tr.body.bell?.y, tk * size, heat, 0, tr.side, -1, 0, 2);
+    this.bodies.patches(i, this.patches);
+  }
+
   /**
    * The motor's exhaust out of an opening of radius `neck` (kit units, like
    * `length`; `tk` scene km per kit unit). The gas fans out round the lip at one
@@ -797,6 +842,10 @@ export class Projectiles {
 
   burnPower(tr, t, probe) {
     const s = probe.state;
+    if (tr.body?.keys && t >= tr.disabledAt) {
+      if (t >= tr.samples.at(-1).t || t >= tr.body.broken?.t) return 0;
+      return probe.next.thr > 0 ? (tr.body.terminal ? 1 : 0.42) : 0;
+    }
     if (!s || s.disabled || t >= tr.disabledAt || t < tr.ignitionAt) return 0;
     // The sample ending the tick owns the burn, including the very first
     // tick of a track whose launch predates its first frame.
@@ -898,20 +947,24 @@ export class Projectiles {
       this.netJets(Math.min(time, pulse.end - 1e-4));
       jetLevels(this.ex, this.ey, pulse.thrust, pulse.push, lv);
       const phase = over > 0 ? 1 + over / PULSE.collapse : pulsePhase(time - pulse.start, pulse.end - pulse.start);
-      for (let k = 0; k < JET_COUNT; k++) {
-        const level = lv[k] * pulse.level * this.jetNet[k];
-        if (level < 0.05) continue;
-        const phi = RCS_LAYOUT.phase + (k & 3) * Math.PI / 2;
-        this.jetD.copy(this.ex).multiplyScalar(Math.cos(phi)).addScaledVector(this.ey, Math.sin(phi));
-        this.jetP.copy(this.a).addScaledVector(this.dir, RCS_LAYOUT.rings[k >> 2] * tk).addScaledVector(this.jetD, RCS_LAYOUT.radius * tk);
-        const seed = tr.seed + k * 0.013;
-        const len = 0.28 + 0.46 * level;
-        this.jetQ.copy(this.jetP).addScaledVector(this.jetD, len * tk);
-        this.ribbons.add(this.jetP, this.jetQ, 0.27 * len * tk, 1.25 * (0.45 + 0.55 * level) * vis, RIBBON.THRUSTER, seed, phase, phase);
-        const lit = Math.max(0, 1 - Math.max(0, phase - 1) * 2.6);
-        this.flashes.add(this.jetP, this.jetD, (0.13 + 0.09 * level) * tk, 1.15 * lit * level * vis, FLASH.GLINT, GLINT_TINT.plasma);
-      }
+      for (let k = 0; k < JET_COUNT; k++) this.thrusterJet(tr, k, lv[k] * pulse.level * this.jetNet[k], phase, vis, tk);
     }
+  }
+
+  /** Share 0..1 each nozzle gives to a push and a turn (world vectors) of the posed torpedo. */
+  thrusterLevels(thrust, push) { return jetLevels(this.ex, this.ey, thrust, push, this.jetLv); }
+
+  /** The lance out of nozzle k of the torpedo posed by this.a/dir/ex/ey. */
+  thrusterJet(tr, k, level, phase, vis, tk) {
+    if (level < 0.05) return;
+    const phi = RCS_LAYOUT.phase + (k & 3) * Math.PI / 2;
+    this.jetD.copy(this.ex).multiplyScalar(Math.cos(phi)).addScaledVector(this.ey, Math.sin(phi));
+    this.jetP.copy(this.a).addScaledVector(this.dir, RCS_LAYOUT.rings[k >> 2] * tk).addScaledVector(this.jetD, RCS_LAYOUT.radius * tk);
+    const len = 0.28 + 0.46 * level;
+    this.jetQ.copy(this.jetP).addScaledVector(this.jetD, len * tk);
+    this.ribbons.add(this.jetP, this.jetQ, 0.27 * len * tk, 1.25 * (0.45 + 0.55 * level) * vis, RIBBON.THRUSTER, tr.seed + k * 0.013, phase, phase);
+    const lit = Math.max(0, 1 - Math.max(0, phase - 1) * 2.6);
+    this.flashes.add(this.jetP, this.jetD, (0.13 + 0.09 * level) * tk, 1.15 * lit * level * vis, FLASH.GLINT, GLINT_TINT.plasma);
   }
 
   /** Loader torpedo moments rendered here instead of SceneManager flares. */
@@ -960,9 +1013,28 @@ export class Projectiles {
     return true;
   }
 
+  /**
+   * Where a beam along this.dir lands on a round, from the patch it was
+   * recorded to be held on: that station of the body, on the side the beam
+   * comes from. Offset from the round's centre (kit units, world axes) into out.
+   */
+  aimPoint(tr, aim, time, out) {
+    this.timeline.sample(tr, time, this.history);
+    const q = this.bodyRotation(tr, time, this.noseAt(tr, time, this.history, this.axis));
+    const from = this.t1.copy(this.dir).negate().applyQuaternion(this.q2.copy(q).invert());
+    if (aim.face === 'front' && from.z > 0.15) out.set(0, 0, 0.93);
+    else {
+      const z = sectionMiddle(aim.section), r = Math.hypot(from.x, from.y) || 1;
+      out.set(from.x / r, from.y / r, 0).multiplyScalar(skinRadius(z)).setZ(z);
+    }
+    out.applyQuaternion(q);
+    return tr.body ? out.add(tr.shift) : out;
+  }
+
   beam(seg, time) {
     const torpedo = seg.targetType === 'torpedo';
     const age = time - (seg.end + 1);
+    if (age >= 0 && seg.aims) return;      // the heat it left is recorded on the round
     if (age >= 0 && age < SCORCH_FADE_S && torpedo) {
       const tr = this.timeline.torpedoes.get(seg.targetId);
       if (tr?.visible && tr.detail && tr.bodyIndex >= 0) this.scorchAt(tr, seg, time);
@@ -1013,8 +1085,10 @@ export class Projectiles {
     this.dir.subVectors(target, this.a).normalize();
     // Burn spot on the facing surface of the round, not hidden at its centre.
     const rk = torpedo ? tr.drawScale : this.freeK(target);
-    const marked = torpedo && tr.detail && tr.bodyIndex >= 0 && this.scorchAt(tr, seg, time);
-    if (!marked) this.surfaceOffset(tr, torpedo, time, this.d);
+    const aim = seg.aims && aimAt(seg.aims, time);
+    if (aim) this.aimPoint(tr, aim, time, this.d);
+    const marked = torpedo && tr.detail && tr.bodyIndex >= 0 && (aim ? true : this.scorchAt(tr, seg, time));
+    if (!marked && !aim) this.surfaceOffset(tr, torpedo, time, this.d);
     this.d.multiplyScalar(rk);
     this.b.copy(target).add(this.d);
     // Once the beam is finer than a pixel its floor width would keep it as
@@ -1027,9 +1101,12 @@ export class Projectiles {
     this.flashes.add(this.a, this.dir, Math.min(0.30 * hk, lensPx * 26), 0.85 * intensity, FLASH.LENS, seed);
     // Where it bites: a white-hot pit, the longer the dwell the hotter,
     // boiling off a thin plume straight back up the beam.
-    const marker = marked ? 1 - tr.detail : 1;
+    const marker = !marked ? 1 : aim ? 1 - 0.7 * tr.detail : 1 - tr.detail;
     const dwell = THREE.MathUtils.clamp((time - seg.start) / Math.max(DWELL_GLOW_S, seg.end - seg.start), 0, 1);
-    this.flashes.add(this.b, this.dir, 0.15 * (1 + 0.8 * dwell) * rk, 0.8 * intensity * (0.5 + 0.9 * dwell) * marker, FLASH.HIT, seed);
+    // (lifted off the skin toward the eye, or the round would cut the flash in two)
+    this.c.copy(this.b);
+    if (aim) this.c.add(this.t1.copy(this.manager.camera.position).sub(this.b).setLength(0.15 * rk));
+    this.flashes.add(this.c, this.dir, 0.15 * (1 + 0.8 * dwell) * rk, 0.8 * intensity * (0.5 + 0.9 * dwell) * marker, FLASH.HIT, seed);
     if (marked) {
       this.c.copy(this.b).addScaledVector(this.dir, -(0.16 + 0.22 * dwell) * rk);
       this.ribbons.add(this.b, this.c, 0.075 * rk, 0.9 * intensity * (0.4 + 0.6 * dwell) * tr.detail, RIBBON.GAS, (seed + Math.floor(time * 24) * 0.137) % 1, 0.1, 0.1);
@@ -1278,7 +1355,7 @@ export class Projectiles {
     if (m.kind === 'ignition' && m.track.launch?.state && age > -CELL_LEAD_S && age < FROST_S) {
       this.dir.copy(Z);
       drawCell(this, m, age);
-    } else if (age >= IMPACT_LIFE && m.kind !== 'retarget') return;
+    } else if (age >= (m.kind === 'burst' || m.kind === 'breakup' ? BURST_S : IMPACT_LIFE) && m.kind !== 'retarget') return;
     if (age < 0) return;
     if (m.kind === 'retarget') {
       const target = this.manager.ships.get(m.target);
@@ -1353,10 +1430,31 @@ export class Projectiles {
       this.flashes.add(this.a, this.dir, 3 * px, 1.3 * Math.exp(-age * 7) * life * stutter * marker, 1, m.seed);
       return;
     }
+    if (k === 'burst') { drawBurst(this, m, age, this.a, mk, this.pixelAt(this.a)); return; }
+    if (k === 'breakup') {
+      if (!m.track.visible) return;
+      // Puff and shards keep the course the whole round had
+      const tk = m.track.drawScale;
+      this.b.copy(m.track.position).addScaledVector(m.track.body.broken.fling, (BREAK.whole - BREAK.front) * age * tk);
+      BREAKUP_PUFF.seed = m.seed;
+      drawBurst(this, BREAKUP_PUFF, age, this.b, tk, this.pixelAt(this.b));
+      return;
+    }
+    if (k === 'burnt') {
+      if (!m.track.visible) return;
+      const tk = m.track.drawScale, at = this.b.copy(m.track.position);
+      if (m.track.body) at.addScaledVector(m.track.shift, tk);
+      this.timeline.sample(m.track, time, this.sample);
+      this.noseAt(m.track, time, this.sample, this.dir);
+      this.bodyRotation(m.track, time, this.dir);
+      drawSpray(this, m, age, at, this.axis, tk);
+      return;
+    }
     if (k === 'seeker') {
-      // Seeker burned out by PD. The motor misfires with it (TorpedoFaults.js);
-      // a recording that does not say so shows an arc ring around the body.
-      if (!m.track.misfire) this.flashes.add(this.a, this.dir, (0.35 + age * 2.2) * mk, 1.6 * life * life, 0, m.seed);
+      // Seeker burned out. What breaks then is recorded and drawn on the round
+      // itself (TorpedoFaults.js); older recordings show an arc ring around it.
+      if (m.track.body) return;
+      this.flashes.add(this.a, this.dir, (0.35 + age * 2.2) * mk, 1.6 * life * life, 0, m.seed);
       this.flashes.add(this.a, this.dir, 0.3 * mk, 1.4 * Math.exp(-age * 12) * life, 1, m.seed);
       this.sparks(this.a, this.dir, this.axis, age, IMPACT_LIFE, 0.5 * mk, m.seed, 14, 1);
       return;

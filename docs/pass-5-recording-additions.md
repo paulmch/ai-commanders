@@ -1363,34 +1363,74 @@ rail rounds, a 3 s, 4 s and an 8 s timeout ignition in the first 20 s).
 - The tube's reload cycle starts at ejection (unchanged); a tube wrecked after
   the round left does not take it.
 
-## Laser faults on torpedoes (2026-12-23)
+## The torpedo as a body: heat, faults, collisions (2026-12-23)
 
-What a point-defence beam does to a round besides blinding it
-(`src/sim_pointdefense.py`, constants in `src/pointdefense.py`,
-`tests/test_torpedo_laser_faults.py`). All rolls come from
-`CombatSimulation._damage_rng`, never from the battle RNG.
+A round is modelled as an object with materials, temperatures and an attitude
+(`src/torpedo_body.py`; who shoots at what: `src/sim_pointdefense.py`). All rolls
+come from `CombatSimulation._damage_rng`, never from the battle RNG. Every field and
+event below is absent on older recordings.
 
-### `pd_torpedo_disabled`: `kick_ms`, `push`
+### The body the fields refer to
+
+9.1 m long, 1.2 m across, stations in metres forward of the nozzle exit:
+
+| section | from-to | skin | behind it |
+|---|---|---|---|
+| `engine` | 0 - 2.2 | bare titanium | motor, gimbal, aft thruster ring |
+| `aft_tank` | 2.2 - 4.0 | white ceramic tile | Al-Li pressure wall, fuel |
+| `fwd_tank` | 4.35 - 6.25 | white ceramic tile | Al-Li pressure wall, fuel (empties first) |
+| `guidance` | 6.25 - 9.1 | silvered titanium | forward thruster ring, electronics, tungsten rod |
+
+A face is `"front"` (seen from ahead) or a side `0..3`: the outward normal of side 0
+is `up`, 1 is `nose x up`, 2 is `-up`, 3 is `-(nose x up)`.
+
+### Torpedo frame fields
+
+Each only when there is something to say; a healthy round has none of them.
 
 | field | type | meaning |
 |---|---|---|
-| `kick_ms` | number, optional | speed in m/s at which the dying electronics threw the round off its course, in a random direction. 0-60 with fuel left (the fuel it burns is gone), 0-15 when dry. Absent on older recordings |
-| `push` | [x, y, z], optional | unit vector (world frame) of that change: the misfiring motor burned the other way |
+| `nose`, `up` | [x, y, z] | unit vectors, world frame: the attitude of a round that is hot or blind. A blind round tumbles, so its nose is not its course. (`nose` alone, with `ph`, is the launch sequence) |
+| `spin` | [x, y, z] | angular velocity in rad/s, world frame, blind rounds only. Up to 25 rad/s, four turns between two frames, so interpolate with it, not between the two attitudes |
+| `hot` | list of [section, face, kelvin, state, radius_m] | patches above 350 K or damaged. `state` 0 skin whole, 1 mirror or tile gone, 2 burnt through. `radius_m` is the hot spot. Titanium melts at 1900 K, tile at 2100 K, the mirror fails at 950 K, and a tank wall gives way at 635 K at full pressure |
+| `p` | 0..1 | tank pressure, once it has a leak (or a hot tank is over pressure: then > 1). Motor and thrusters lose thrust with it and stop at 0.15 |
+| `thr`, `fwd`, `rcs` | as before | also for a blind round: what its stuck motor and thrusters really do |
 
-### `torpedo_tank_breach`
+### Events
 
-A beam that strikes the round from the side heats its tank by the sine of the
-angle off its nose. At 10 MJ (`TORPEDO_TANK_BREACH_J`) the tank melts through,
-once per round: 5-35% of the propellant left escapes toward the laser at 3 km/s
-and pushes the round the other way. A round that still sees steers back and pays
-for it in delta-v; a head-on beam never breaches the tank. `ship_id` is the ship
-whose turret did it, `target_id` the round's target.
+`pd_torpedo_disabled`: the guidance is dead, the round flies on.
 
 | field | type | meaning |
 |---|---|---|
-| `torpedo_id` | string | the round |
-| `source_ship` | string | the ship that launched it |
-| `vented_kg` | number | propellant lost |
-| `kick_ms` | number | speed change in m/s, away from the turret |
-| `push` | [x, y, z] | unit vector (world frame) of that change: the propellant escapes the other way |
+| `cause` | string | `burn_through` (beam reached the electronics), `overheat` (soaked through whole armour), `tumbling` (a leak turned it faster than its thrusters could hold) |
+| `stuck_main` | 0..1 | throttle at which the motor stays open, 0 = shut |
+| `stuck_rcs` | int | thruster rings that stay open |
+
+`torpedo_damage` (`what`): `hole` (`section`, `side`, `radius_m`: burnt through),
+`motor` (the motor is dead), `breakup` (`spin` in rad/s: a blind round spun itself apart
+at the joint between the tanks, 4.2 m from the tail; the fuel is gone, and from then on
+the track is the front half with the tungsten rod, which can still hit), `guidance` (`cause: "fragments"`, `stuck_main`,
+`stuck_rcs`: blinded by a neighbour's fragments).
+
+`torpedo_tank_breach`: a tank leaks.
+
+| field | type | meaning |
+|---|---|---|
+| `section`, `side`, `radius_m` | | where, and the size of the hole |
+| `pressure`, `fuel_kg` | number | tank pressure and fuel at that moment |
+| `push` | [x, y, z] | unit vector of the push on the round: the fuel escapes the other way. The round turns afterwards: draw the jet from the hole (`section`, `side`, `nose`, `up`) for as long as `p` > 0 |
 | `blinded` | bool | the round was already blind |
+
+`pd_torpedo_destroyed`: its fuel went up: `cause: "tank_explosion"`, `section`, `side`,
+`fuel_kg`, `position`.
+
+`torpedo_intercepted` now carries `cause`: `reactor_blast` (as before), `collision` (ran
+into another round: `other_id`, `speed_ms`) or `fragments` (a neighbour's explosion set its
+fuel off), with `fuel_kg` and `position`. `torpedo_bump` (`other_id`, `speed_ms`): two rounds
+touched slowly and flew on.
+
+### Staggered launches
+
+A ship's tubes fire, and its rounds light up, at least 1 s apart
+(`TUBE_STAGGER_S`), so a salvo arrives as a string ~10 km apart instead of a bunch
+whose members destroy each other.

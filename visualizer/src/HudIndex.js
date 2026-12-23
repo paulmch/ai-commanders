@@ -22,7 +22,7 @@
  *
  * All text here is plain data; renderers must write it with textContent.
  */
-import { eventId } from './DecisionIndex.js';
+import { eventId, torpedoFate } from './DecisionIndex.js';
 import { FittingFold } from './FittingsIndex.js';
 import { blastFrameTime } from './DamageTimeline.js';
 
@@ -726,9 +726,17 @@ export function formatLogEvent(e, ships = {}) {
         : d.reason === 'target_surrendered' ? ` (datalink: ${n(d.old_target_id)} surrendered${d.group_size > 1 ? `, group of ${d.group_size}` : ''})` : '';
       return { cls: 'torpedo', cat: 'fire', text: `RETARGET: torpedo from ${n(e.ship_id)} swings onto ${n(d.new_target_id)}${why}` };
     }
-    // kick_ms (older recordings lack it): how hard the dying electronics threw the round off its course
-    case 'pd_torpedo_disabled': return { cls: 'pd', cat: 'pd', text: `SEEKER KILL: ${n(e.ship_id)} PD blinds inbound torpedo${d.kick_ms >= 1 ? ` (veers off at ${Math.round(d.kick_ms)} m/s)` : ''}` };
-    case 'torpedo_tank_breach': return { cls: 'pd', cat: 'pd', text: `TANK BREACH: ${n(e.ship_id)} PD burns through a torpedo's tank (${Math.round(d.vented_kg || 0)} kg of fuel lost, thrown aside at ${Math.round(d.kick_ms || 0)} m/s)` };
+    case 'pd_torpedo_disabled': return { cls: 'pd', cat: 'pd', text: torpedoFate(e)
+      ? `TORPEDO BLINDED: ${n(e.ship_id)} PD: ${torpedoFate(e).replace('blind, ', '')}`
+      : `SEEKER KILL: ${n(e.ship_id)} PD blinds inbound torpedo` };
+    case 'pd_torpedo_destroyed': return torpedoFate(e) ? { cls: 'destroyed', cat: 'pd', text: `TORPEDO KILLED: ${n(e.ship_id)} PD: ${torpedoFate(e)}` } : null;
+    case 'torpedo_tank_breach': return { cls: 'pd', cat: 'pd', text: `TORPEDO HIT: ${torpedoFate(e) || 'fuel tank leaks'}` };
+    case 'torpedo_damage':
+      // A hole in the nose is told by the blinding it causes, one in a tank by its leak
+      if (d.what === 'hole' && d.section !== 'engine') return null;
+      return torpedoFate(e) ? { cls: 'pd', cat: 'pd', text: `TORPEDO ${d.what === 'breakup' ? 'WRECKED' : 'HIT'}: ${torpedoFate(e)}` } : null;
+    case 'torpedo_intercepted': return torpedoFate(e) ? { cls: 'destroyed', cat: 'fire', text: `TORPEDO LOST: ${torpedoFate(e)}` } : null;
+    case 'torpedo_bump': return { cls: 'torpedo', cat: 'fire', text: `TORPEDO: ${torpedoFate(e)}` };
     case 'pd_slug_destroyed': return { cls: 'pd', cat: 'pd', text: `PD KILL: ${n(e.ship_id)} vaporizes incoming slug` };
     case 'penetration': return { cls: 'destroyed', cat: 'fire', text: `ARMOR BREACH: ${n(e.ship_id)} ${d.location || ''}` };
     case 'radiator_change': return { cls: 'info', cat: 'info', text: `${n(e.ship_id)} ${d.extended ? 'extends' : 'retracts'} radiators` };

@@ -89,12 +89,42 @@ closing speed adds to it (measured, at a 2 g hull, 400 km launch unless noted):
 | closing at 12 km/s | ~15.7 km/s | ~31 GJ |
 | head-on at 26 km/s | ~27 km/s | ~93 GJ |
 
-Point defence blinds a round at 25 MJ of absorbed beam: two turrets that bear do it to a
-normal launch, three to one launched at 20 km/s of closure. The burning
-electronics then throw it off course by a random 0-60 m/s, and turrets no live round
-needs stay on it until its course misses every friendly ship. A beam that strikes the round
-from the side can also melt through its tank (once per round): 5-35% of the fuel left
-escapes and pushes the round away from the laser, typically ~80 m/s, more with a full tank.
+The round is a physical object (`src/torpedo_body.py`), 9.1 m long and 1.2 m across:
+
+| Part | Metres from the tail | Skin |
+|------|---------------------:|------|
+| Engine bay | 0 - 2.2 | 2 mm bare titanium |
+| Two fuel tanks, 2,950 kg of metallic-hydrogen slush | 2.2 - 6.25 | 1.5 mm white ceramic tile on a 3 mm aluminium-lithium wall |
+| Guidance, with the 250 kg tungsten rod on the axis | 6.25 - 9.1 | silver mirror on 1 mm titanium, pointed |
+
+Point defence heats the spot it is aimed at. The mirror throws back 88% of the light
+until it blisters off, then the metal melts and is blown away:
+
+- **Nose burnt through, or the bay too hot:** the round is blind. Motor and thrusters
+  stay as they were, or are opened by the dying electronics, and it tumbles off course.
+- **Tank wall soft or open:** it bursts, or leaks. A leak pushes and turns the round, and
+  motor and thrusters fade with the pressure until they stop. A beam that keeps shining
+  into a hole, also through the wrecked nose, sets the fuel off.
+- **Engine bay burnt through:** the motor is dead.
+- **Spinning faster than 4 turns a second:** it breaks at the joint between the tanks, and
+  the front half with the rod flies on.
+
+It takes 63 MJ per m2 of beam from ahead to blind a round and 28 from the side, so an
+escort beside its course is worth more than the ship it is flying at. Range at which a round
+coming straight in goes blind (`scripts/torpedo_laser_lab.py`):
+
+| Closing speed | 1 turret | 2 turrets | 4 turrets | 8 turrets |
+|---------------|---------:|----------:|----------:|----------:|
+| 8 km/s | 44 km | 68 km | 84 km | 92 km |
+| 12 km/s | 28 km | 52 km | 76 km | 88 km |
+| 17 km/s | 15 km | 49 km | 66 km | 83 km |
+| 26 km/s | hits | 22 km | 48 km | 74 km |
+
+Turrets that no live round needs stay on a blind one until its course misses every
+friendly ship. Rounds are solid to each other: two that touch at more than 20 m/s wreck
+each other, and one that explodes showers its neighbours with fragments. A ship therefore
+fires its tubes, and its rounds light their motors, at least 1 s apart, which keeps a salvo
+about 10 km apart in flight.
 
 ---
 
@@ -297,8 +327,9 @@ Same hull and drive as the Cruiser, but it carries no guns at all: the gun batte
 and part of their ammunition were traded for 4 torpedo launchers and extra armor mass
 (1,467 vs 1,296 tons). It closes under its nose armor and delivers saturation salvos -
 4 launchers with 12 rounds each fire 12 torpedoes per 30s decision cycle. On an attack
-run (closing at 5 km/s or more) seven rounds kill a lone dreadnought; launched from rest
-it takes sixteen, and a few escorts stop most of those.
+run (launched 1200 km out, closing at 5 km/s) five rounds kill a lone dreadnought;
+launched from rest at 450 km it takes nine, and a few escorts stop most of those
+(`src/llm/torpedo_facts.json`, "sizing").
 This assumes loaded, ready tubes at the start: launches occur at 0, 12 and 24 seconds.
 
 **Armor Sections:**

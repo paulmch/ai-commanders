@@ -57,7 +57,7 @@ CAPTAIN_TOOLS_BASE = [
                             "matches his burn and buys time instead of closing). "
                             "EVADE holds throttle and weaves about the initial nose direction. "
                             "With burn_mode=auto only, the autopilot jinks vs gun fire; vs guided "
-                            "torpedoes auto-RUNS (cuts closure, buys PD dwell) and in the "
+                            "torpedoes auto-RUNS (cuts closure, buys PD time) and in the "
                             "final seconds auto-PRESENTS your thickest armor. Dodges blinded "
                             "torpedoes - use it (or evade on another maneuver) under torpedo "
                             "fire. With no threat it weaves around your CURRENT course: never "
@@ -510,7 +510,7 @@ TORPEDO_TOOL = {
             "ESCAPABLE (he only has to EVADE), TOO CLOSE and OVERKILL launches waste rounds. "
             "The engine flies the round before launching: a round that misses even if an "
             "OPENING target holds course is REFUSED; other doubtful launches go ahead and "
-            "the warning is shown to you next turn. Ready tubes fire together, the rest "
+            "the warning is shown to you next turn. Ready tubes fire in quick succession, the rest "
             "queue for reload and expire at the next checkpoint; rounds arriving together "
             "split enemy point defense - salvo, don't trickle."
         ),

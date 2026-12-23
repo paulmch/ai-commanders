@@ -1619,6 +1619,8 @@ def _scripted_torpedo_duel(max_t=200.0, seed=7,
     sim.add_event_callback(sim_events.append)
 
     alpha, beta = sim.get_ship("alpha"), sim.get_ship("beta")
+    # Only alpha has point defence: beta's rounds are shot at, alpha's land.
+    beta.point_defense = []
     for ship in (alpha, beta):
         ship.current_maneuver = Maneuver(
             maneuver_type=ManeuverType.EVASIVE, start_time=0.0,

@@ -498,6 +498,7 @@ def _salvo(hull, seed=23, range_km=450):
     sim = CombatSimulation(seed=seed, time_step=0.5, decision_interval=1e9)
     sim.echo = False
     victim = tda._build(sim, "victim", hull, "alpha", data, 0, 0, 1)
+    victim.point_defense = []       # which way it turns is under test: every round arrives
     tda._evade(victim)
     tda._build(sim, "att", "cruiser_torpedo", "beta", data, range_km, 0, -1)
     launched, modes, struck = 0, [], []

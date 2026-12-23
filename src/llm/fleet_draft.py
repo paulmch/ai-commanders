@@ -27,7 +27,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .client import LLMCallError
-from .torpedo_doctrine import LINK_FACT, PROFILE_FACT
+from .torpedo_doctrine import (
+    LINK_FACT, PROFILE_FACT, closing_table_text, draft_defence_fact)
 
 try:
     from ..drive_plume import formation_plume_conflicts
@@ -113,15 +114,16 @@ GUN_POINTS_PER_GJ_PER_S = 8.0
 # unscreened gunlines/battlelines) while costing real draft budget (2.52 pts/rd
 # on cruiser_torpedo, 3.38 pts/rd on corvette) so all 8 archetypes stay distinct
 # and competitive at both 150 and 200 pts.
-# 2026-12-23: 0.105 -> 0.07: cruiser_torpedo 121 -> 91, corvette 27 -> 22. A
-# round is now blinded at 25 MJ of beam (50 before) and PD stays on it until it
-# is sure to miss, so what it destroys depends on how it is flown and at whom:
-# ~1.3 pts of enemy hulls per launched round for the standoff heuristic fleet
-# (2.9 before), ~2.2 for a lone torpedo cruiser on an attack run at unescorted
-# dreadnoughts. A round costs 1.9 pts on the cruiser, 2.8 on the corvette. At
-# 150 pts the torpedo fleet scores 29 % of its games at 0.105 and 55 % at 0.07
-# (60 % before the change) - see the "2026-12-23" section of docs/draft_mode.md.
-TORPEDO_POINTS_PER_GJ = 0.07
+# 2026-12-23: 0.105 -> 0.055: cruiser_torpedo 121 -> 78, corvette 27 -> 20. The
+# torpedo became an object that lasers burn, blind and blow up
+# (src/torpedo_body.py). What a round destroys now depends on how it is flown and
+# at whom: ~0.5 pts of enemy hulls for the standoff heuristic fleet (2.9 before),
+# ~2.7 for a lone torpedo cruiser on an attack run at unescorted dreadnoughts. A
+# round costs 1.6 pts on the cruiser, 2.5 on the corvette. The dial hardly moves
+# the verdicts any more: at 150 pts the torpedo fleet scores 39 / 33 / 43 % of its
+# games at 0.07 / 0.055 / 0.045 (+-7 %), because point defence is what limits it -
+# see the "2026-12-23" section of docs/draft_mode.md.
+TORPEDO_POINTS_PER_GJ = 0.055
 
 
 def _load_ship_specs() -> Dict[str, Any]:
@@ -805,6 +807,8 @@ def _selection_prompt(admiral_name: str, faction: str, budget: int,
             if captain_model else
             "Your ships will be flown by competent-but-simple AI captains that "
             "follow your checkpoint orders - draft a fleet whose plan survives simple execution.")
+    from .prompts_shared import pd_doctrine_numbers
+    pd_table = closing_table_text(pd_doctrine_numbers(_load_ship_specs()))
     return f"""You are {admiral_name}, fleet admiral of the {faction.upper()} force.
 
 Before battle you must BUY YOUR FLEET. You have {budget} POINTS and may field
@@ -818,9 +822,9 @@ DOCTRINE NOTES:
 - Coilguns: spinal mounts hit hard but need the nose on target; turrets cover
   the front hemisphere. Gun accuracy rises steeply as range drops below
   ~300 km.
-- Torpedoes: 12g guided rounds. Point defense needs 3+ turrets dwelling on a
-  round to blind its seeker, so SATURATION (many rounds arriving together)
-  beats trickled launches. {LINK_FACT} Launch profiles: {PROFILE_FACT}
+- Torpedoes: 12g guided rounds. Point defense lasers burn out their guidance
+  (turrets needed per round by its closing speed: {pd_table}),
+  so SATURATION (many rounds arriving together) beats trickled launches. {LINK_FACT} Launch profiles: {PROFILE_FACT}
   Torpedo hulls die fast if caught alone.
 - Point defense also shaves incoming coilgun slugs. Ships with 3-4 PD turrets
   anchor a defensive wall.
@@ -853,26 +857,20 @@ TORPEDO FLIGHT PROFILE (what a defender exploits):
   whether your best full-lateral burn could still build miss distance
   faster than its remaining thrust authority and fuel can null. Once you
   cannot, it commits - dumping every spare m/s into MORE closing speed
-  (impact energy scales as v^2, and a shorter run gives PD fewer dwell
-  windows), holding back only a ~0.5 km/s reserve for final corrections.
+  (impact energy scales as v^2, and a shorter run gives PD less time),
+  holding back only a ~0.5 km/s reserve for final corrections.
 - So the fight against a torpedo is won EARLY or not at all: hard evasion
   and low closure before the NEZ force it to burn its budget in the
   chase, and a dry round is a ballistic miss. PD blinding is inherently a
-  terminal-window affair (laser coupling only bites in roughly the last
-  110 km, by which point the round is usually committed) - one ship's PD
-  thins a salvo, only several ships' turrets together stop one.
+  terminal-window affair (most of a laser's effect comes in the last 100 km,
+  when the round is usually committed) - one ship's PD thins a salvo, only
+  several ships' turrets together stop one. A blinded round can still hit a
+  ship that stays on its line.
 
 TORPEDO COUNTERPLAY (seeded runs: a 4 battlecruiser + 2 destroyer + 2 frigate
 gun wall against 5 corvettes + 3 frigates, 40 rounds):
-- From 500 km a nose-on wall took 2% of the rounds (on the nose) and lost 0
-  of 8 hulls; burning straight away it took 3% (on the flank and tail, ~6% less
-  energy each) and lost 1 of 8; charging it took 1% and lost 0 of 8. From
-  1000 km: nose-on lost 0 of 8, burning away 4 of 8, charging 4 of 8 (and
-  killed 2.7 boats). Those boats launched from a standoff. What breaks a wall
-  is closing speed at launch and more rounds at once than its turrets blind: a
-  battleship behind 4 destroyers survives 12 rounds launched from rest and dies
-  to 12 launched closing at 10 km/s. An emptied torpedo hull mounts no guns: it
-  dies to whatever can catch it afterward.
+- {draft_defence_fact()}
+- An emptied torpedo hull mounts no guns: it dies to whatever can catch it afterward.
 - A fleet only kites as fast as its slowest hull. Mixing 3g screens with
   <=1g capitals means choosing between abandoning the capitals or eating
   the waves at capital speed - commit to one doctrine, not half of each.

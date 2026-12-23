@@ -94,8 +94,7 @@ def _launches(sim, ship_id):
 def _torpedo(sim, torpedo_id, position, velocity, target_id, source_id):
     torp = Torpedo(specs=TRIDENT, position=position, velocity=velocity, target_id=target_id)
     torp.armed = True
-    torp.fuel_exhausted = True
-    torp.guidance_mode = GuidanceMode.COAST
+    torp.guidance_mode = GuidanceMode.COAST     # a live round that flies straight on
     flight = TorpedoInFlight(torpedo_id=torpedo_id, torpedo=torp, source_ship_id=source_id)
     sim.torpedoes.append(flight)
     return flight
@@ -423,15 +422,17 @@ class TestPointDefenceArcs:
         return sim, flight, engaged
 
     def test_only_the_turret_that_bears_engages(self):
-        sim, flight, engaged = self._approach(side_y_m=200_000, ticks=12)       # from port
+        # 5 s: the mirror finish still holds, so what a round takes in is in
+        # proportion to the light on it.
+        sim, flight, engaged = self._approach(side_y_m=200_000, ticks=5)        # from port
         states = [m.state for m in sim.ships["d"].arcs.pd]
         assert flight.heat_absorbed_j > 0
         assert states[0] == wa.ON_TARGET and states[1] == wa.MASKED
-        sim2, flight2, _ = self._approach(side_y_m=-200_000, ticks=12)          # from starboard
+        sim2, flight2, _ = self._approach(side_y_m=-200_000, ticks=5)           # from starboard
         states2 = [m.state for m in sim2.ships["d"].arcs.pd]
         assert states2[1] == wa.ON_TARGET and states2[0] == wa.MASKED
         # one turret of two: half the energy of the unmasked pair
-        _, both, _ = self._approach(side_y_m=200_000, arcs=False, ticks=12)
+        _, both, _ = self._approach(side_y_m=200_000, arcs=False, ticks=5)
         assert not both.is_disabled
         assert flight.heat_absorbed_j == pytest.approx(0.5 * both.heat_absorbed_j, rel=0.02)
         assert flight2.heat_absorbed_j == pytest.approx(flight.heat_absorbed_j, rel=1e-9)

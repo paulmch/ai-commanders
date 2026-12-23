@@ -277,21 +277,23 @@ class TestTorpedoVerdicts:
         """
         'salvo >= N together': every turrets_to_blind_at_floor turrets blind one
         round, so N = cover // that + 1 - the same closed form the PD doctrine
-        quotes (2 turrets per round at the guidance floor).
+        quotes.
         """
-        per = pd_doctrine_numbers(fleet)["turrets_to_blind_at_floor"]
-        assert per == 2
-        assert salvo_to_saturate(0, per) == 1
-        assert salvo_to_saturate(1, per) == 1
-        assert salvo_to_saturate(4, per) == 3
-        assert salvo_to_saturate(10, per) == 6
+        pd = pd_doctrine_numbers(fleet)
+        per = pd["turrets_to_blind_at_floor"]
+        assert per == next(r["turrets"] for r in pd["closing_table"]
+                           if r["closing_kps"] >= pd["closure_floor_kps"])
+        for turrets_per_round in (1, 2, 3):
+            for cover in (0, 1, 4, 10):
+                need = salvo_to_saturate(cover, turrets_per_round)
+                assert (need - 1) * turrets_per_round <= cover < need * turrets_per_round
 
         sim, sh, tg = _duel(fleet, 400.0, 0.0)
         _ship(sim, fleet, "beta_2", "battleship", "beta", 0.0, y_km=100.0)   # escort, 3 PD
         _ship(sim, fleet, "beta_3", "battleship", "beta", 0.0, y_km=900.0)   # too far to cover
         sol = torpedo_solution(sim, sh, tg, fleet)
         assert (sol.pd_target, sol.pd_escorts) == (2, 3)
-        assert sol.salvo_to_saturate == salvo_to_saturate(5, per) == 3
+        assert sol.salvo_to_saturate == salvo_to_saturate(5, per) == 5 // per + 1
 
     def test_solutions_are_memoised_per_decision(self, fleet):
         sim, sh, tg = _duel(fleet, 400.0, 0.0)

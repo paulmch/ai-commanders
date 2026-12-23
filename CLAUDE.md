@@ -83,6 +83,7 @@ ai-commanders/
 │   ├── physics.py          # Newtonian mechanics, trajectories, rotation
 │   ├── combat.py           # Weapons, armor, damage resolution
 │   ├── torpedo.py          # APN guidance, No-Escape-Zone, terminal burn
+│   ├── torpedo_body.py     # the round as an object: materials, heat, faults, free flight
 │   ├── pointdefense.py     # Continuous-dwell PD lasers, per-turret capacitors
 │   ├── projectile.py / firecontrol.py / targeting.py / maneuvers.py
 │   ├── damage.py / modules.py / geometry.py / thermal.py / power.py
@@ -113,6 +114,9 @@ ai-commanders/
 │   ├── render_readme_media.py  # every README picture and clip (table of recording, time, camera)
 │   ├── mcp_battle.py       # CLI for MCP-controlled battles
 │   ├── refine_commander.py # Post-battle lesson distillation + rematch gating
+│   ├── torpedo_laser_lab.py    # what N turrets do to one round, by range, speed and side
+│   ├── torpedo_attack_run.py   # one torpedo cruiser against five dreadnoughts
+│   ├── make_demo_recordings.py # regenerates the free demo recordings (never the paid ones)
 │   ├── fire_control_calibration.py  # gun P(hit) vs engine outcomes (recordings + seeded harness)
 │   ├── perf_check.py       # engine speed + bit-equality: seeded battles and a calibration
 │   │                       # slice hashed against perf_check_golden.json, CPU time per case,
@@ -131,7 +135,9 @@ ai-commanders/
                             # plating maps), HullDressing (pipes, hatches), Nozzle,
                             # FireVolume, DamageLook (shared heat/shard look),
                             # Discharge (gun firing), LaunchFX, TorpedoModel,
-                            # TorpedoFaults (blinded / leaking rounds),
+                            # TorpedoBody (a damaged round as recorded: patches,
+                            # attitude, breakup), TorpedoFaults (leaks, burn-through
+                            # spray, explosion),
                             # WeaponShaders, RigidBatch, FrameGovernor; src/ holds the
                             # spectator HUD (HudIndex, Scoreboard, KillFeed,
                             # CommsFeed, TimelineMarkers, Registry, FittingsIndex
@@ -150,14 +156,26 @@ ai-commanders/
 - Trident torpedo: 250 kg penetrator, 14 km/s delta-v, 12g; guidance holds a
   ~12 km/s closure floor and dumps remaining delta-v in the terminal burn (~22 GJ
   launched from rest, ~40 from 800+ km out while closing at 5 km/s)
-- PD laser: 250 km envelope, continuous dwell; a round is blinded at 25 MJ, one turret
-  blinds ~10 km/s of closure. A blinded round is thrown off course by a random 0-60 m/s;
-  a side-on beam can breach the tank (`torpedo_tank_breach`), pushing the round away from
-  the laser. Both roll on `_damage_rng` (`src/sim_pointdefense.py`,
-  `tests/test_torpedo_laser_faults.py`) and record their direction (`push`), which the
-  viewer draws (`render/TorpedoFaults.js`). Turret order: live rounds that can still be
+- PD laser: 250 km envelope, continuous dwell, 5 MW beam; light per m2 falls with the spot
+  (1.5 / 6.1 / 24.5 MW/m2 at 200 / 100 / 50 km). Turret order: live rounds that can still be
   stopped, then blinded rounds until their course misses every friendly hull
-  (`PD_BALLISTIC_MISS_M`), then surplus beams on live rounds, then slugs
+  (`PD_BALLISTIC_MISS_M`, `_round_eta_s`), then surplus beams on live rounds, then slugs. All
+  beams of a tick are laid on first, then each lit round heats once (`_heat_torpedoes`)
+- Torpedo body (`src/torpedo_body.py`, `tests/test_torpedo_body.py`,
+  `tests/test_torpedo_collisions.py`, recorded per `docs/pass-5-recording-additions.md`
+  "The torpedo as a body"): engine 0-2.2 m from the tail, two tanks to 6.25 m (white tile on
+  Al-Li), mirrored titanium guidance bay to 9.1 m. Per-patch temperature and ablation; the
+  side agrees on one patch per round and tick (`TorpedoBody.aims`). Guidance dies by
+  burn-through or heat: motor and thrusters stay stuck or open at random and the round is a
+  free rigid body (`fly`). Tanks leak (push, torque, falling feed pressure) or explode; over
+  25 rad/s it breaks at the tank joint. 63 MJ/m2 from ahead or 28 from the side blinds it.
+  Fault rolls use `_damage_rng`. Constants marked (balance) are tuned with
+  `scripts/torpedo_laser_lab.py` (one round) and `scripts/torpedo_attack_run.py` (a cruiser
+  against five dreadnoughts); after a change run both, `tests/test_doctrine_accuracy.py` and
+  the tournament
+- Rounds collide (`CombatSimulation._torpedo_collisions`): touching at >= 20 m/s wrecks both,
+  slower is a bump, an exploding round throws fragments at its neighbours. Tubes of one ship
+  fire, and its rounds light up, >= `TUBE_STAGGER_S` (1 s) apart
 - Coilguns fire Terra Invicta salvos: batteries 5 shots 10 s apart then 20 s
   cooldown (5 per 60 s), spinals 5 per 72 s, siege coiler 3-shot salvo
 - Heat (TI-derived): Mk3 guns 0.7 efficient (coil 0.31 / heavy 0.52 / spinal
@@ -464,7 +482,8 @@ hashed by the perf harness) is unchanged.
   new orders apply, `stale` marks them until then); header `decision_interval_s`.
   Torpedo frames add thruster telemetry `thr`, `fwd` (engine burning) and
   `rcs` (lateral RCS thrust vector, rare: only small precision trims) -
-  recording only, never read by guidance/physics. Torpedoes have no fins.
+  never read by guidance, but a round that is blinded keeps them as its stuck settings
+  (`src/torpedo_body.py`). Torpedoes have no fins.
   Every consumer (TrajectoryPredictor, Rcs) must fall back gracefully on old
   recordings without them. Prediction must never draw from the battle RNG or
   change results - `tests/test_trajectory_prediction.py` pins seeded on/off

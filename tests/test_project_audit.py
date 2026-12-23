@@ -22,6 +22,7 @@ from src.projectile import KineticProjectile
 from src.simulation import (CombatSimulation, Maneuver, ManeuverType, ProjectileInFlight,
                             SimulationEventType, create_ship_from_fleet_data)
 from src.targeting import LeadCalculator
+from src.torpedo_body import TUBE_STAGGER_S
 
 
 @pytest.fixture(scope="module")
@@ -137,7 +138,10 @@ def test_salvo_launches_requested_rounds_across_reload(fleet, ship_type, count):
         sim.step()
     launches = [e for e in sim.events if e.event_type == SimulationEventType.TORPEDO_LAUNCHED]
     assert len(launches) == count
-    assert sorted({e.timestamp for e in launches}) == [0, 12, 24]
+    # Three waves, a reload apart; the tubes of a wave fire one after another.
+    tubes = count // 3
+    assert [e.timestamp for e in launches] == [
+        reload_s + tube * TUBE_STAGGER_S for reload_s in (0, 12, 24) for tube in range(tubes)]
 
 
 def test_salvo_capacity_counts_each_tubes_magazine_and_reload(fleet):
