@@ -255,13 +255,11 @@ def main():
     for wtype in weapon_types:
         weapons[wtype] = create_weapon_from_fleet_data(fleet_data, wtype)
 
-    # Add torpedoes at representative closing speeds.
-    #
-    # A single "@ 5 km/s" row badly understated them: the Trident carries 14 km/s
-    # of its own delta-v, so 5 km/s is slower than it arrives against a STATIONARY
-    # target, and impact energy goes as v^2. In a head-on pass the closing speeds
-    # of both ships add on top, which is where torpedoes earn their place.
-    weapons["torpedo_14kps"] = create_torpedo_weapon(fleet_data, 14.0)   # vs stationary
+    # Add torpedoes at the impact speeds the guidance law delivers (measured,
+    # 400 km launch: tests/test_doctrine_accuracy.py): ~9 km/s launched from
+    # rest, ~14 launched while closing at 5 km/s, ~26 on a head-on pass.
+    weapons["torpedo_9kps"] = create_torpedo_weapon(fleet_data, 9.0)
+    weapons["torpedo_14kps"] = create_torpedo_weapon(fleet_data, 14.0)
     weapons["torpedo_26kps"] = create_torpedo_weapon(fleet_data, 26.0)   # head-on pass
 
     # Hit locations

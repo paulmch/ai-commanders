@@ -516,14 +516,14 @@ class TestCommanderNumbersUnderArcs:
 
     @pytest.mark.parametrize("hull", ["battleship", "dreadnought"])
     def test_three_fitted_turrets_are_not_three_that_bear(self, fleet, hull):
-        """Counterpart of test_one_and_two_turret_hulls_do_not_blind_a_normal_launch
-        (all-round fire: 3 turrets blind a 500 km launch). The doctrine counts
-        turrets that BEAR: head-on, at most two of a battleship's three or a
-        dreadnought's four bear on the round at the end, and it is not blinded."""
+        """Counterpart of test_turrets_it_takes_to_blind_a_round (all-round fire:
+        3 turrets blind a round launched while closing at 5 km/s). The doctrine
+        counts turrets that BEAR: head-on, at most two of a battleship's three or
+        a dreadnought's four bear on the round at the end, and it is not blinded."""
         from tests.test_doctrine_accuracy import _torpedo_run
         counts = []
         blinded, fitted = _torpedo_run(
-            fleet, hull, 500.0, seed=11,
+            fleet, hull, 500.0, 5.0, seed=11,
             sample=lambda sim, target, tf: counts.append(
                 _bearing_on(sim, target, tf.torpedo.position)))
         assert fitted >= 3 and counts

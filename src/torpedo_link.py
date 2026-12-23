@@ -53,15 +53,16 @@ except ImportError:  # pragma: no cover - script-style imports
 # What a target needs
 # =============================================================================
 
-# Rounds a target needs to die, from the measured salvo doctrine ("4 rounds
-# kill a destroyer; 6 rounds kill anything up to a dreadnought" -
-# ADMIRAL_DOCTRINE, re-measured by tests/test_doctrine_accuracy.py).
+# Rounds a target needs to die, from the measured salvo doctrine ("launched
+# closing at 5 km/s, 5 rounds kill a destroyer and 7 anything up to a
+# dreadnought; launched from rest it takes 12 and 16" - ADMIRAL_DOCTRINE,
+# re-measured by tests/test_doctrine_accuracy.py).
 KILL_ROUNDS_LIGHT = 5
 KILL_ROUNDS_HEAVY = 7
 LIGHT_HULLS = frozenset({"corvette", "frigate", "destroyer"})
-# The per-round impact energy those counts were measured at ("SIZING at
-# moderate closure (~22 GJ/round ...)"). A slower round needs proportionally
-# more company - a lower bound, since a weak round also penetrates worse.
+# The per-round impact energy those counts hold down to. A slower round needs
+# proportionally more company: ~10 GJ from rest gives 11 and 16 (measured: 12
+# and 16; a lower bound, since a weak round also penetrates worse).
 KILL_ROUNDS_REF_GJ = 22.0
 # Hull below this percentage counts as crippled: half the rounds (min 2).
 KILL_ROUNDS_CRIPPLED_HULL_PCT = 50.0

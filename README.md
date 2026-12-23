@@ -465,13 +465,13 @@ It is a tactical game simulation: ordinary steps are one second, and gun hit res
 | --- | ---: | --- |
 | Frigate | 7 | Fast, lightly armored gunboat |
 | Destroyer | 18 | General-purpose gun platform |
+| Corvette | 22 | Fast torpedo boat |
 | Battlecruiser | 25 | Fast capital gunship |
-| Corvette | 27 | Fast torpedo boat |
 | Cruiser | 29 | Heavier armored gunship |
 | Battleship | 43 | Line-of-battle capital |
 | Dreadnought | 55 | Heavy fleet anchor |
 | Siege dreadnought | 56 | Dreadnought with a siege spinal weapon |
-| Torpedo cruiser | 121 | Four launchers, deep magazines, and escort point defense |
+| Torpedo cruiser | 91 | Four launchers, deep magazines, and escort point defense |
 
 Costs are derived from the current ship data and scoring formula. [Ship reference](docs/ships.md) · [Draft rules and cost model](docs/draft_mode.md)
 

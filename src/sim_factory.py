@@ -133,10 +133,10 @@ def _build_torpedo_specs(torpedo_data: dict) -> TorpedoSpecs:
     TorpedoSpecs.from_fleet_data, silently dropping the JSON's
     exhaust_velocity_kps / delta_v_kps / acceleration_g. The 50 km/s default
     exhaust velocity then gave every torpedo ~60 km/s of delta-v (an ~8.8 GW
-    drive on a 3.6 t torpedo) instead of the documented 14 km/s.
+    drive on a 3.6 t torpedo) instead of the documented figure.
     """
     exhaust_velocity_kps = torpedo_data.get("exhaust_velocity_kps", 8.0)
-    delta_v_kps = torpedo_data.get("delta_v_kps", 14.0)
+    delta_v_kps = torpedo_data.get("delta_v_kps", 10.0)
 
     # Invert the Tsiolkovsky equation so the built torpedo's delta-v budget
     # matches the JSON: dv = ve * ln(1 / (1 - pf))  ->  pf = 1 - exp(-dv/ve)

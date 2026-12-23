@@ -726,7 +726,9 @@ export function formatLogEvent(e, ships = {}) {
         : d.reason === 'target_surrendered' ? ` (datalink: ${n(d.old_target_id)} surrendered${d.group_size > 1 ? `, group of ${d.group_size}` : ''})` : '';
       return { cls: 'torpedo', cat: 'fire', text: `RETARGET: torpedo from ${n(e.ship_id)} swings onto ${n(d.new_target_id)}${why}` };
     }
-    case 'pd_torpedo_disabled': return { cls: 'pd', cat: 'pd', text: `SEEKER KILL: ${n(e.ship_id)} PD blinds inbound torpedo` };
+    // kick_ms (since the 10 km/s Trident): how hard the dying electronics threw the round off its course
+    case 'pd_torpedo_disabled': return { cls: 'pd', cat: 'pd', text: `SEEKER KILL: ${n(e.ship_id)} PD blinds inbound torpedo${d.kick_ms >= 1 ? ` (veers off at ${Math.round(d.kick_ms)} m/s)` : ''}` };
+    case 'torpedo_tank_breach': return { cls: 'pd', cat: 'pd', text: `TANK BREACH: ${n(e.ship_id)} PD burns through a torpedo's tank (${Math.round(d.vented_kg || 0)} kg of fuel lost, thrown aside at ${Math.round(d.kick_ms || 0)} m/s)` };
     case 'pd_slug_destroyed': return { cls: 'pd', cat: 'pd', text: `PD KILL: ${n(e.ship_id)} vaporizes incoming slug` };
     case 'penetration': return { cls: 'destroyed', cat: 'fire', text: `ARMOR BREACH: ${n(e.ship_id)} ${d.location || ''}` };
     case 'radiator_change': return { cls: 'info', cat: 'info', text: `${n(e.ship_id)} ${d.extended ? 'extends' : 'retracts'} radiators` };

@@ -345,3 +345,10 @@ test('the HUD index is rebuilt on live append and matches the loader events', ()
   assert.equal(loader.hud.comms.at(-1).text, 'Reloading.');
   assert.deepEqual(buildHudIndex(loader).log.map(r => r.id), loader.hud.log.map(r => r.id));
 });
+
+test('the log says how hard a blinded torpedo veers off, and names a breached tank', () => {
+  const row = (event_type, data) => formatLogEvent({ event_type, ship_id: 'alpha_1', timestamp: 5, data }).text;
+  assert.match(row('pd_torpedo_disabled', { torpedo_id: 't', kick_ms: 41.6 }), /blinds inbound torpedo \(veers off at 42 m\/s\)$/);
+  assert.match(row('pd_torpedo_disabled', { torpedo_id: 't' }), /blinds inbound torpedo$/);   // older recordings
+  assert.match(row('torpedo_tank_breach', { torpedo_id: 't', vented_kg: 210.4, kick_ms: 83.2 }), /210 kg of fuel lost, thrown aside at 83 m\/s/);
+});

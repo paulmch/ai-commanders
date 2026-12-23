@@ -8,7 +8,7 @@ and how many friendly rounds are already on their way to it.
 Torpedo flight has no honest closed form: guidance holds a closure floor,
 burns its surplus inside the no-escape zone, fights an evading target and
 dumps what is left in a terminal burn, and range matters enormously (a
-zero-closure launch from 15 km lands ~0.5 GJ, from 400 km ~22 GJ). So the
+zero-closure launch from 15 km lands ~0.5 GJ, from 400 km ~10 GJ). So the
 estimate FLIES the round: ``fly_torpedo`` runs the real engine
 (CombatSimulation + TorpedoGuidance) on a private two-ship shadow - shooter
 and target cloned at their current position, velocity and attitude, point
@@ -52,7 +52,7 @@ SHADOW_DT_MAX_S = 1.0
 # Below this impact energy a torpedo is not worth its tube: about one spinal
 # coilgun round (4.3 GJ). Measured on the engine: zero-closure launches from
 # 15 / 40 / 100 km land ~0.5 / ~1.6 / ~5 GJ - guidance needs room to build
-# speed - against ~19-22 GJ from 250-400 km.
+# speed - against ~10 GJ from 250-400 km.
 LOW_YIELD_GJ = 5.0
 
 

@@ -31,8 +31,10 @@ from .torpedo_doctrine import LINK_FACT, PROFILE_FACT
 
 try:
     from ..drive_plume import formation_plume_conflicts
+    from ..torpedo import MIN_CLOSING_SPEED_KPS
 except ImportError:  # pragma: no cover - script-style import path
     from drive_plume import formation_plume_conflicts
+    from torpedo import MIN_CLOSING_SPEED_KPS
 
 # ---------------------------------------------------------------------------
 # Point costs
@@ -51,8 +53,8 @@ except ImportError:  # pragma: no cover - script-style import path
 # the same hull, same 241cm nose and DOUBLE the PD - so 48 guided rounds
 # came to 4 points. But a Trident is not a dumb slug. It is a guided
 # fusion-torch penetrator that steers all the way in, and at the engine's
-# enforced 12 km/s closure floor (MIN_CLOSING_SPEED_KPS in src/torpedo.py)
-# a 250 kg penetrator lands 18 GJ - 4.2x a spinal coiler slug, 25x a
+# enforced closure floor (MIN_CLOSING_SPEED_KPS in src/torpedo.py, 12 km/s
+# then) a 250 kg penetrator landed 18 GJ - 4.2x a spinal coiler slug, 25x a
 # coilgun round - rising past 40 GJ head-on. Priced per GJ/s of sustained
 # output the old table read 5.0 pts per GJ/s for the torpedo cruiser
 # against 87.7 for the dreadnought: a 17.5x efficiency gap that made
@@ -111,7 +113,17 @@ GUN_POINTS_PER_GJ_PER_S = 8.0
 # unscreened gunlines/battlelines) while costing real draft budget (2.52 pts/rd
 # on cruiser_torpedo, 3.38 pts/rd on corvette) so all 8 archetypes stay distinct
 # and competitive at both 150 and 200 pts.
-TORPEDO_POINTS_PER_GJ = 0.105
+# 2026-12-23: 0.105 -> 0.14, while the yield it multiplies fell from 18 to
+# 9 GJ (closure floor 12 -> 8.5 km/s): cruiser_torpedo 121 -> 91, corvette
+# 27 -> 22. The round itself was slowed to 10 km/s of delta-v and is blinded at
+# 40 MJ, so what it destroys now depends on how it is flown: ~1.1 pts of enemy
+# hulls per launched round for the standoff heuristic fleet (2.9 before), ~3.8
+# for a lone torpedo cruiser on an attack run at unescorted dreadnoughts. A
+# round costs 1.9 pts on the cruiser and 2.8 on the corvette, between the two.
+# At 150 pts the torpedo fleet scores 71 % of its games at 0.105, 60 % at 0.13
+# (what it scored before the change) and 33 % at 0.16 - see the "2026-12-23"
+# section of docs/draft_mode.md.
+TORPEDO_POINTS_PER_GJ = 0.14
 
 
 def _load_ship_specs() -> Dict[str, Any]:
@@ -136,9 +148,9 @@ def torpedo_round_energy_gj(fleet_data: Dict[str, Any]) -> float:
     """
     spec = fleet_data.get("weapon_types", {}).get("torpedo_launcher", {})
     mass_kg = spec.get("penetrator_mass_kg", 250.0)
-    # Mirrors MIN_CLOSING_SPEED_KPS in src/torpedo.py - the floor the
-    # guidance law holds, so it is the least a round can be worth.
-    closure_ms = 12.0 * 1000.0
+    # The floor the guidance law holds, so it is the least a round can be
+    # worth; read from the engine so that a slower torpedo is a cheaper one.
+    closure_ms = MIN_CLOSING_SPEED_KPS * 1000.0
     kinetic_gj = 0.5 * mass_kg * closure_ms ** 2 / 1e9
     return kinetic_gj + spec.get("warhead_yield_gj", 0.0)
 
@@ -283,7 +295,7 @@ def build_catalog_text(fleet_data: Dict[str, Any]) -> str:
         "",
         "PRICING: a hull costs armour tonnage + PD turrets + weapon energy. "
         f"Torpedoes are priced per round on delivered yield ({round_gj:.0f} GJ "
-        "each at the 12 km/s closure floor, vs 4.3 GJ for a spinal coiler "
+        f"each at the {MIN_CLOSING_SPEED_KPS:g} km/s closure floor, vs 4.3 GJ for a spinal coiler "
         "slug), so magazine depth is the single biggest line item on a "
         "torpedo hull. Saturation is buyable, but you pay for every round.",
         "",
@@ -741,6 +753,13 @@ def auto_draft(
         spent += SHIP_POINT_COSTS[stype]
         idx += 1
 
+    # Points no doctrine hull fits any more still buy the cheapest hull: a
+    # "combined" fleet has no small hull of its own (17 of 100 points unspent).
+    filler = min(SHIP_POINT_COSTS, key=SHIP_POINT_COSTS.get)
+    while len(picked) < max_ships and SHIP_POINT_COSTS[filler] <= budget - spent:
+        picked.append(filler)
+        spent += SHIP_POINT_COSTS[filler]
+
     # The hull cap can bind long before the budget does (the gunline fielded
     # the same 144-point fleet at budgets 150 to 300). Then upgrade: swap the
     # cheapest hull for the dearest doctrine hull the remaining points allow,
@@ -821,12 +840,12 @@ WEAPON EFFECTS (calibrated from recorded battles):
   a thin facing, then penetrating hits wreck modules (bridge, magazines,
   reactor).
 - Torpedoes DO accelerate and steer all the way in (12g), so their closure
-  scaling is one-sided in the attacker's favor: ~95 GJ against a head-on
-  charge, ~23 GJ at zero closure, ~8 GJ chasing a receding ship - and a
-  receding EVADING target usually escapes the round entirely.
+  scaling is one-sided in the attacker's favor: ~93 GJ against a 26 km/s
+  head-on charge, ~23 GJ closing at 5 km/s, ~10 GJ at zero closure - and a
+  ship opening at 2.5 km/s escapes the round entirely.
 
 TORPEDO FLIGHT PROFILE (what a defender exploits):
-- Each round carries 14 km/s of delta-v at 12g (about two minutes of total
+- Each round carries 10 km/s of delta-v at 12g (under a minute of total
   burn) and flies augmented proportional navigation. It never brakes:
   braking would waste its own warhead. Outside its no-escape zone it
   spends only what steering demands - hoarding delta-v so it can reach
@@ -841,18 +860,20 @@ TORPEDO FLIGHT PROFILE (what a defender exploits):
   and low closure before the NEZ force it to burn its budget in the
   chase, and a dry round is a ballistic miss. PD blinding is inherently a
   terminal-window affair (laser coupling only bites in roughly the last
-  110 km, by which point the round is usually committed) - PD thins
-  salvos, it does not save a ship that let the geometry close.
+  110 km, by which point the round is usually committed) - one ship's PD
+  thins a salvo, only several ships' turrets together stop one.
 
 TORPEDO COUNTERPLAY (seeded runs: a 4 battlecruiser + 2 destroyer + 2 frigate
 gun wall against 5 corvettes + 3 frigates, 40 rounds):
-- From 500 km a nose-on wall took 40% of the rounds (on the nose) and lost 3
-  of 8 hulls; burning straight away it took 39% (on the thin tail, ~19% less
-  energy each) and lost 5 of 8; charging it took 35% and lost 3 of 8. From
-  1000 km: nose-on lost 0 of 8, burning away 5 of 8, charging 4 of 8 (and
-  killed 2.3 boats). Concentrated fleet PD blinds waves early so blinded rounds
-  deflect off-axis; burning away exposes the thin tail. An emptied torpedo hull
-  mounts no guns: it dies to whatever can catch it afterward.
+- From 500 km a nose-on wall took 2% of the rounds (on the nose) and lost 0
+  of 8 hulls; burning straight away it took 16% (on the thin tail, ~20% less
+  energy each) and lost 2 of 8; charging it took 6% and lost 0 of 8. From
+  1000 km: nose-on lost 0 of 8, burning away 4 of 8, charging 3 of 8 (and
+  killed 2.7 boats). Those boats launched from a standoff. What breaks a wall
+  is closing speed at launch and more rounds at once than its turrets blind: a
+  battleship behind 4 destroyers survives 12 rounds launched from rest and dies
+  to 12 launched closing at 10 km/s. An emptied torpedo hull mounts no guns: it
+  dies to whatever can catch it afterward.
 - A fleet only kites as fast as its slowest hull. Mixing 3g screens with
   <=1g capitals means choosing between abandoning the capitals or eating
   the waves at capital speed - commit to one doctrine, not half of each.

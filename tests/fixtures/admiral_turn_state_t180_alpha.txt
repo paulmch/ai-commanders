@@ -34,8 +34,8 @@ INBOUND ON YOU (can hit your hulls):
   1x Kinetic round -> TIS Dart-2 [alpha_2] from OCS Falchion-2 [beta_6]: ETA 11 s, ~1.9 GJ each
   Auto EVADE makes the engine dodge (slugs, dead rounds), RUN or PRESENT armor (torpedoes) for: TIS Dart-1 [alpha_1], TIS Dart-2 [alpha_2]
 YOURS:
-  -> OCS Lancer-1 [beta_2]: 2 guided, ETA 10-14 s, 2/2 still catch a runner
-  -> OCS Lancer-2 [beta_3]: 2 guided, ETA 12-15 s, 2/2 still catch a runner
+  -> OCS Lancer-1 [beta_2]: 2 guided, ETA 11-14 s, 2/2 still catch a runner
+  -> OCS Lancer-2 [beta_3]: 2 guided, ETA 14-16 s, 2/2 still catch a runner
   2 dead round(s) still on course for OCS Sovereign [beta_1] (passes 0.20 km in 5-6 s)
   1 dead round(s) still on course for OCS Lancer-1 [beta_2] (passes 0.13 km in 11 s)
   spent: 3 of yours and 0 of theirs are dead rounds on nobody's line - ignore them
@@ -44,8 +44,8 @@ YOURS:
 Yours: 64/64 rounds left; 24 launches possible before T+210s (reload 12 s = up to 3 per tube per checkpoint)
 Salvo vs OCS Sovereign [beta_1] (POOR): 8 PD turrets cover it -> ~8 soaked + 29 to kill at ~5 GJ each = 37 together (you can launch 24 now: not enough to kill through that PD)
 Salvo vs OCS Falchion-2 [beta_6] (POOR): 8 PD turrets cover it -> ~8 soaked + 18 to kill at ~6 GJ each = 26 together (you can launch 24 now: not enough to kill through that PD)
-Salvo vs OCS Lancer-1 [beta_2] (POOR): 7 PD turrets cover it -> ~2 soaked + 7 to kill + 1 margin (datalink board) = 10 together; 2 of yours already inbound -> 8 more
-Trickled rounds die: 1-2 rounds into 3+ turrets are blinded one by one - launch together or not at all.
+Salvo vs OCS Lancer-1 [beta_2] (POOR): 7 PD turrets cover it -> ~3 soaked + 7 to kill + 1 margin (datalink board) = 11 together; 2 of yours already inbound -> 9 more
+Trickled rounds die: 1-2 rounds into 2+ turrets are blinded one by one - launch together or not at all.
 Theirs: no torpedo launchers in their fleet - nothing to EVADE from torpedoes.
 
 === YOUR FLEET (8 ships) ===

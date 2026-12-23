@@ -270,7 +270,7 @@ def instrument(log: Dict[str, Any]) -> None:
 
     hit = CS._resolve_torpedo_hit
 
-    def _hit(self, tf, target):
+    def _hit(self, tf, target, *args, **kwargs):
         src = self.get_ship(tf.source_ship_id)
         r = rec(tf.torpedo_id)
         r["impact"] = {"t": self.current_time, "ship": target.ship_id,
@@ -280,7 +280,7 @@ def instrument(log: Dict[str, Any]) -> None:
                        "guided": not tf.is_disabled and not (
                            self.get_ship(tf.torpedo.target_id) is None
                            or self.get_ship(tf.torpedo.target_id).is_destroyed)}
-        return hit(self, tf, target)
+        return hit(self, tf, target, *args, **kwargs)
     CS._resolve_torpedo_hit = _hit
 
 

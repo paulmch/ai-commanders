@@ -9,12 +9,12 @@ Implements realistic torpedo mechanics for space combat:
 - TorpedoGuidance: Multiple guidance modes (pursuit, proportional nav, terminal)
 
 Torpedo Classes (based on Terra Invicta research):
-- Trident (default): 250 kg penetrator, 16 km/s delta-v, 12g accel (fusion torch drive)
+- Trident (default): 250 kg penetrator, 10 km/s delta-v, 12g accel (fusion torch drive)
 - Poseidon (NTR): 100 kg penetrator, 18.5 km/s delta-v, 4.9g accel (best human NTR)
 - Athena (explosive): 600 kg warhead, 12.8 km/s delta-v, 4.9g accel
 
 Performance comparison vs Alien Iridescent Star (256 kg, 14.2 km/s dv, 11.5g):
-- Trident matches or exceeds alien performance in acceleration and delta-v
+- Trident matches the alien round's acceleration with less delta-v
 
 Kinetic penetrator damage: KE = 0.5 * mass * velocity^2
 - 250 kg @ 5 km/s (tail chase) = 3.1 GJ
@@ -60,14 +60,15 @@ G0_MS2 = 9.81  # standard gravity (m/s^2)
 # Cruise closing-speed floor (km/s). Below this the torpedo prioritises
 # building closure over conserving delta-v: a slow torpedo lingers inside
 # point-defense envelopes and may never complete the intercept at all.
-# 12 km/s crosses a 100 km PD envelope in ~8 s.
-MIN_CLOSING_SPEED_KPS = 12.0
+# 8.5 km/s crosses the 250 km PD envelope in ~29 s. It is 85% of the round's
+# own delta-v, so a launch from rest can still reach it and steer.
+MIN_CLOSING_SPEED_KPS = 8.5
 
 # LAUNCH PROFILES. A commander picks one per launch (captain launch_torpedo,
 # admiral orders, MCP); the engine default is SPRINT and with nothing chosen
 # a round flies exactly as before profiles existed.
 # - sprint: build closure early up to MIN_CLOSING_SPEED_KPS (most of the
-#   14 km/s goes into speed), spend the NEZ surplus on the terminal burn.
+#   10 km/s goes into speed), spend the NEZ surplus on the terminal burn.
 # - reserve: cruise at the lower RESERVE_CRUISE_CLOSING_KPS and keep the rest
 #   of the tank until the last RESERVE_TERMINAL_WINDOW_S before impact, so a
 #   round whose target dies (or the datalink reassigns) can still steer onto
@@ -79,7 +80,7 @@ MIN_CLOSING_SPEED_KPS = 12.0
 TORPEDO_PROFILE_SPRINT = "sprint"
 TORPEDO_PROFILE_RESERVE = "reserve"
 TORPEDO_PROFILES = (TORPEDO_PROFILE_SPRINT, TORPEDO_PROFILE_RESERVE)
-RESERVE_CRUISE_CLOSING_KPS = 8.0
+RESERVE_CRUISE_CLOSING_KPS = 5.7
 RESERVE_TERMINAL_WINDOW_S = 20.0
 # The window also stretches to the time the held tank takes to burn at the
 # round's present acceleration, times this factor: a round from a closing
@@ -395,7 +396,7 @@ class TorpedoSpecs:
         Create Trident torpedo specs - advanced kinetic penetrator.
 
         Trident uses a compact fusion torch drive:
-        - Delta-V: 14.0 km/s (excellent range)
+        - Delta-V: 10.0 km/s (data/fleet_ships.json flies the same figure)
         - Acceleration: 12.0g (high-g intercept capability)
         - Exhaust velocity: 8.0 km/s (compact fusion torch)
         - Penetrator: 250 kg tungsten/DU (2.5x standard)
@@ -403,8 +404,8 @@ class TorpedoSpecs:
 
         Performance comparison:
         - Poseidon NTR: 4.9g, 18.5 km/s dv (long range, low accel)
-        - Trident: 12g, 14 km/s dv (balanced, high accel)
-        - Alien Iridescent: 11.5g, 14.2 km/s dv (matched!)
+        - Trident: 12g, 10 km/s dv (short legs, high accel)
+        - Alien Iridescent: 11.5g, 14.2 km/s dv
 
         Damage at impact:
         - 5 km/s (tail chase): 3.1 GJ
@@ -413,13 +414,13 @@ class TorpedoSpecs:
         """
         return cls.from_terra_invicta(
             name="Trident",
-            delta_v_kps=14.0,
+            delta_v_kps=10.0,
             acceleration_g=12.0,
             exhaust_velocity_kps=8.0,
             warhead_mass_kg=250,
             ammo_mass_kg=3600,
-            fuel_mass_kg=2950,
-            system_mass_kg=400,
+            fuel_mass_kg=2570,
+            system_mass_kg=780,
             warhead_class="Penetrator",
             turn_rate_deg_s=30.0
         )
@@ -879,6 +880,24 @@ class Torpedo:
             return t_intercept + hold
         # The target out-accelerates the torpedo along the line of sight.
         return float('inf')
+
+    @property
+    def propellant_kg(self) -> float:
+        """Propellant still in the tank (kg)."""
+        return max(0.0, self.current_mass_kg - self.specs.dry_mass_kg)
+
+    def lose_propellant(self, mass_kg: float) -> None:
+        """Take propellant out of the tank without steering with it (a leak, a
+        misfire): mass and the delta-v it stood for go, velocity is the
+        caller's business."""
+        left_kg = self.propellant_kg - mass_kg
+        if left_kg <= 1e-9:
+            left_kg = 0.0
+            self.fuel_exhausted = True
+            self.guidance_mode = GuidanceMode.COAST
+        self.current_mass_kg = self.specs.dry_mass_kg + left_kg
+        self.remaining_delta_v_kps = self.specs.exhaust_velocity_kps * math.log(
+            self.current_mass_kg / self.specs.dry_mass_kg)
 
     def apply_thrust(
         self,
@@ -2129,7 +2148,7 @@ class TorpedoGuidance:
         # ---- Not closing: build closure while killing drift with the same
         # velocity-error law as before (APN needs a finite t_go to operate).
         if closing_speed_mps <= 0.0:
-            # (sprint: the 12 km/s floor as before; reserve / released: the
+            # (sprint: the full floor as before; reserve / released: the
             # reserve floor - the burn is full throttle either way, this only
             # weights closure against drift)
             build_kps = max(cruise_floor_kps(torpedo), RESERVE_CRUISE_CLOSING_KPS)
@@ -2168,16 +2187,18 @@ class TorpedoGuidance:
 
         # ---- Commit logic: the NEZ is evaluated against the ASSUMED
         # worst-case target (3 g), never the observed estimate. The terminal
-        # closure burn additionally requires being on course (predicted miss
-        # inside the deadband): correct first, then spend - investing in
-        # closing speed while a real miss is outstanding shortens the very
-        # window the correction needs.
+        # closure burn gets only the thrust the lateral command leaves over
+        # (below), so it never delays a correction and needs no "on course"
+        # gate. It had one (miss inside the deadband), which a target drifting
+        # under a 5% throttle holds shut for a minute at almost no steering
+        # cost: a round fired inside ~800 km coasted in at the cruise floor
+        # with half its delta-v unspent, and closing in before launching made
+        # a torpedo WEAKER than lobbing it from 2000 km.
         nez = self.nez_status(torpedo, target_pos, target_vel)
         surplus_kps = nez.dv_margin_kps  # already net of reserve
         terminal_burn = (
             nez.inside
             and surplus_kps > TERMINAL_MIN_BURN_KPS
-            and predicted_miss_m < APN_MISS_DEADBAND_M
         )
         if (terminal_burn and torpedo.profile == TORPEDO_PROFILE_RESERVE
                 and t_go > reserve_terminal_window_s(torpedo)):

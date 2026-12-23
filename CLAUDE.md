@@ -146,9 +146,14 @@ ai-commanders/
 - Main thrust: 58.56 MN (Protium Converter Torch x6)
 - Combat thrust vectoring: 1° deflection
 - Target delta-v: 500 km/s
-- Trident torpedo: 250 kg penetrator, 14 km/s delta-v, 12g; guidance holds a
-  ~12 km/s closure floor and dumps remaining delta-v in the terminal burn
-- PD laser: 250 km envelope, continuous dwell; one turret blinds ~5 km/s of closure
+- Trident torpedo: 250 kg penetrator, 10 km/s delta-v, 12g; guidance holds a
+  ~8.5 km/s closure floor and dumps remaining delta-v in the terminal burn (~10 GJ
+  launched from rest, ~23 closing at 5 km/s: the launcher's closing speed is the warhead)
+- PD laser: 250 km envelope, continuous dwell; a round is blinded at 40 MJ, one turret
+  blinds ~6.5 km/s of closure. A blinded round is thrown off course by a random 0-60 m/s;
+  a side-on beam can breach the tank (`torpedo_tank_breach`), pushing the round away from
+  the laser. Both roll on `_damage_rng` (`src/sim_pointdefense.py`,
+  `tests/test_torpedo_laser_faults.py`)
 - Coilguns fire Terra Invicta salvos: batteries 5 shots 10 s apart then 20 s
   cooldown (5 per 60 s), spinals 5 per 72 s, siege coiler 3-shot salvo
 - Heat (TI-derived): Mk3 guns 0.7 efficient (coil 0.31 / heavy 0.52 / spinal

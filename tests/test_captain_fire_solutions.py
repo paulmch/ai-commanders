@@ -185,8 +185,8 @@ class TestTorpedoVerdicts:
         sol = torpedo_solution(sim, sh, tg, fleet)
         assert sol.verdict == "REACHABLE"
         shot = sol.best_shot
-        # The doctrine's anchor: a zero-closure launch from 400 km ~23 GJ.
-        assert 18.0 <= shot.impact_gj <= 30.0
+        # The doctrine's anchor: a zero-closure launch from 400 km ~10 GJ.
+        assert 9.0 <= shot.impact_gj <= 12.0
         assert "REACHABLE" in sol.summary() and "TOF ~" in sol.summary()
 
     def test_knife_fight_launch_is_too_close(self, fleet):
@@ -277,21 +277,21 @@ class TestTorpedoVerdicts:
         """
         'salvo >= N together': every turrets_to_blind_at_floor turrets blind one
         round, so N = cover // that + 1 - the same closed form the PD doctrine
-        quotes (3 turrets per round at the guidance floor).
+        quotes (2 turrets per round at the guidance floor).
         """
         per = pd_doctrine_numbers(fleet)["turrets_to_blind_at_floor"]
-        assert per == 3
+        assert per == 2
         assert salvo_to_saturate(0, per) == 1
-        assert salvo_to_saturate(2, per) == 1
-        assert salvo_to_saturate(4, per) == 2
-        assert salvo_to_saturate(10, per) == 4
+        assert salvo_to_saturate(1, per) == 1
+        assert salvo_to_saturate(4, per) == 3
+        assert salvo_to_saturate(10, per) == 6
 
         sim, sh, tg = _duel(fleet, 400.0, 0.0)
         _ship(sim, fleet, "beta_2", "battleship", "beta", 0.0, y_km=100.0)   # escort, 3 PD
         _ship(sim, fleet, "beta_3", "battleship", "beta", 0.0, y_km=900.0)   # too far to cover
         sol = torpedo_solution(sim, sh, tg, fleet)
         assert (sol.pd_target, sol.pd_escorts) == (2, 3)
-        assert sol.salvo_to_saturate == salvo_to_saturate(5, per) == 2
+        assert sol.salvo_to_saturate == salvo_to_saturate(5, per) == 3
 
     def test_solutions_are_memoised_per_decision(self, fleet):
         sim, sh, tg = _duel(fleet, 400.0, 0.0)

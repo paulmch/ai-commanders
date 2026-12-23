@@ -1096,6 +1096,7 @@ class TestLiveTurn:
     """The whole turn built from a live engine state."""
 
     def test_relay_outlook_uses_moving_centre_and_scoring_window_only(self):
+        from src.llm.fleet_draft import SHIP_POINT_COSTS
         from src.llm.orbital_approach import ObjectiveTracker, OrbitalObjective
         sim, me, _ = _sim_pair(400, 4)
         client, seen = _client({})
@@ -1108,7 +1109,7 @@ class TestLiveTurn:
         system, turn = seen[0]["messages"][:2]
         assert "Orbital Relay" not in system["content"]
         assert "scoring opens in 120s" in turn["content"]
-        assert "RELAY OUT (27pt)" in turn["content"]
+        assert f"RELAY OUT ({SHIP_POINT_COSTS['corvette']}pt)" in turn["content"]
         assert "closest 20.0 km in 120.0s (outside zone)" in turn["content"]
 
     def test_live_corvette_turn_has_the_new_sections(self):

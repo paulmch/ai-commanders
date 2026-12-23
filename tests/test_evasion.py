@@ -359,12 +359,14 @@ class TestDisabledTorpedoImpacts:
 
 def _run_guided_engagement(fleet_data, seed, maneuver_type,
                            attacker_pos, target_forward=Vector3D(1, 0, 0),
-                           target_type="destroyer"):
+                           target_type="destroyer", point_defense=True):
     sim = make_sim(seed)
     ship = make_ship(fleet_data, ship_type=target_type, forward=target_forward)
     atk = make_ship(fleet_data, ship_id="atk", ship_type="corvette",
                     faction="beta", position=attacker_pos,
                     forward=(Vector3D(0, 0, 0) - attacker_pos).normalized())
+    if not point_defense:
+        ship.point_defense = []
     sim.add_ship(ship)
     sim.add_ship(atk)
     sim.inject_command("tgt", Maneuver(maneuver_type, start_time=0.0,
@@ -412,11 +414,12 @@ class TestGuidedEngagementOutcomes:
     def test_presentation_shifts_flank_shot_to_thick_facing(self, fleet_data):
         """Torpedo from the flank: the passive ship takes a LATERAL hit; the
         evading ship must catch it on its thickest section (nose for every
-        fleet hull)."""
+        fleet hull). Without point defence: three turrets blind a single
+        round early enough for a destroyer that evades to be gone."""
         passive = _run_guided_engagement(
-            fleet_data, 42, ManeuverType.MAINTAIN, Vector3D(0, 400_000, 0))
+            fleet_data, 42, ManeuverType.MAINTAIN, Vector3D(0, 400_000, 0), point_defense=False)
         evasive = _run_guided_engagement(
-            fleet_data, 42, ManeuverType.EVASIVE, Vector3D(0, 400_000, 0))
+            fleet_data, 42, ManeuverType.EVASIVE, Vector3D(0, 400_000, 0), point_defense=False)
         assert passive['hit'] and evasive['hit']
         assert passive['hit_location'] == 'lateral'
         assert evasive['hit_location'] == 'nose'

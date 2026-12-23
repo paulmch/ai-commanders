@@ -365,6 +365,7 @@ class TestTorpedoesAndPointDefenceAreMirrored:
 
     def test_salvo_flight_and_pd_dwell_are_mirror_images(self):
         sim = _torpedo_exchange("alpha")
+        sim._damage_rng = _SameRolls()  # how a cooked round is thrown is a roll
         pd_kinds = {SimulationEventType.PD_ENGAGED, SimulationEventType.PD_TORPEDO_DISABLED,
                     SimulationEventType.TORPEDO_LAUNCHED}
         for _ in range(150):

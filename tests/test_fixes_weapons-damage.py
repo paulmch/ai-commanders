@@ -263,7 +263,9 @@ class TestTorpedoHonoursGuidanceCommand:
         """An RCS-only trim must cost RCS-scale delta-v, not main-engine scale."""
         specs = TorpedoSpecs.trident()
         # Geometry that produces an RCS_TRIM command: high closing speed and a
-        # small residual lateral drift the RCS has time to remove before impact.
+        # small residual lateral drift the RCS has time to remove before impact, on
+        # a round that is holding its tank (reserve): a sprint round this close to
+        # committed would already be spending its surplus on closing speed.
         def make():
             return Torpedo(
                 specs=specs,
@@ -271,6 +273,7 @@ class TestTorpedoHonoursGuidanceCommand:
                 velocity=Vector3D(20000, 100, 0),
                 target_id="t",
                 guidance_mode=GuidanceMode.COLLISION,
+                profile="reserve",
             )
 
         target_pos = Vector3D(2000000, 0, 0)

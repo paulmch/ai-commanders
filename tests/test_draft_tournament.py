@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from src.torpedo import MIN_CLOSING_SPEED_KPS
 from src.llm import fleet_draft
 from src.llm.fleet_draft import (
     AUTO_DRAFT_DOCTRINES, DEFAULT_MAX_SHIPS, SHIP_POINT_COSTS, auto_draft,
@@ -185,10 +186,10 @@ def test_score_matrix_is_antisymmetric_and_side_averaged(tourney, capsys):
 # ---------------------------------------------------------------------------
 
 TORPEDO_HULLS = ("corvette", "cruiser_torpedo")
-# Points of gun hulls one LAUNCHED round destroyed in the round-1 tournament
-# (massed salvos of 3+ boats, 150 and 200 pts): 2.2 when rounds are left over,
-# 6.1 for three boats against a battle line, 3-4 typically.
-MEASURED_POINTS_DESTROYED_PER_ROUND = (2.2, 6.1)
+# Points of enemy hulls one LAUNCHED round destroys since the 2026-12-23
+# slow-down: ~1.1 for the standoff heuristic fleet of the 150-pt tournament,
+# ~3.8 for a lone torpedo cruiser on an attack run at five dreadnoughts.
+MEASURED_POINTS_DESTROYED_PER_ROUND = (1.1, 3.8)
 
 
 def _rounds(hull, fleet_data):
@@ -209,26 +210,28 @@ def test_every_hull_is_draftable_at_the_default_budget():
 
 
 def test_torpedo_dial_prices_torpedo_hulls_honestly_while_keeping_archetypes_distinct(tourney):
-    """At DEFAULT_POINT_BUDGET=150, cruiser_torpedo + corvette still fits in a
-    150-pt torpedo draft so the torpedo and screen archetypes stay distinct,
-    while a slight price hike pushes cruiser_torpedo + corvette over 150."""
+    """At DEFAULT_POINT_BUDGET=150 a torpedo cruiser leaves room for two
+    corvettes or a frigate screen, so the torpedo and screen archetypes stay
+    distinct, and two torpedo cruisers never fit."""
     from src.llm.fleet_draft import DEFAULT_POINT_BUDGET
     assert SHIP_POINT_COSTS["cruiser_torpedo"] < DEFAULT_POINT_BUDGET
-    assert SHIP_POINT_COSTS["cruiser_torpedo"] + SHIP_POINT_COSTS["corvette"] <= DEFAULT_POINT_BUDGET
+    assert SHIP_POINT_COSTS["cruiser_torpedo"] + 2 * SHIP_POINT_COSTS["corvette"] <= DEFAULT_POINT_BUDGET
     dial = fleet_draft.TORPEDO_POINTS_PER_GJ
-    dearer = tourney.price_table({"TORPEDO_POINTS_PER_GJ": dial * 1.05})
-    assert dearer["cruiser_torpedo"] + dearer["corvette"] > DEFAULT_POINT_BUDGET
+    for step in (0.9, 1.0, 1.1):
+        costs = tourney.price_table({"TORPEDO_POINTS_PER_GJ": dial * step})
+        assert 2 * costs["cruiser_torpedo"] > DEFAULT_POINT_BUDGET
 
 
 def test_a_corvette_costs_about_what_its_magazine_destroys(fleet_data):
     lo, hi = MEASURED_POINTS_DESTROYED_PER_ROUND
     for hull in TORPEDO_HULLS:
         per_round = SHIP_POINT_COSTS[hull] / _rounds(hull, fleet_data)
-        assert lo <= per_round <= (lo + hi) / 2, f"{hull}: {per_round:.2f} pts per stowed round"
+        assert lo <= per_round <= hi, f"{hull}: {per_round:.2f} pts per stowed round"
 
 
 def test_torpedo_dial_moves_only_torpedo_hulls(tourney, fleet_data):
-    old = tourney.price_table({"TORPEDO_POINTS_PER_GJ": 0.040})
+    # 0.040 per GJ at the 18 GJ a round was priced at then (12 km/s floor).
+    old = tourney.price_table({"TORPEDO_POINTS_PER_GJ": 0.040 * (12.0 / MIN_CLOSING_SPEED_KPS) ** 2})
     for hull, cost in SHIP_POINT_COSTS.items():
         if hull in TORPEDO_HULLS:
             assert cost > old[hull]

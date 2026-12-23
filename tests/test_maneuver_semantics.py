@@ -546,9 +546,11 @@ class TestHeadingTowardShip:
 def _flank_torpedo_run(evade, seconds=400, throttle=0.5, applied=None):
     """A destroyer flying HEADING +x while a corvette 400 km off its flank
     launches one torpedo at it. ``applied`` (a list) collects the destroyer's
-    (mode, applied throttle) per step."""
+    (mode, applied throttle) per step. No point defence: three turrets blind a
+    single round, and this is about the attitude it is met with."""
     sim = CombatSimulation(time_step=1.0, decision_interval=1e9, seed=42)
     me = _ship(sim, "tgt", "destroyer", "alpha", (0, 0, 0))
+    me.point_defense = []
     atk = _ship(sim, "atk", "corvette", "beta", (0, 400, 0), fwd=(0, -1, 0))
     sim.inject_command("tgt", Maneuver(ManeuverType.HEADING, start_time=0.0, throttle=throttle,
                                        heading_direction={"x": 1, "y": 0, "z": 0}, evade=evade))

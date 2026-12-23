@@ -75,16 +75,24 @@ damage, velocity, mass, range, chipping and loadouts are unchanged.
 
 | Weapon | Penetrator Mass (kg) | Delta-V (km/s) | Accel (g) | Magazine |
 |--------|---------------------|----------------|-----------|----------|
-| Trident Torpedo | 250 | 14.0 | 12.0 | 8 (12 per launcher on the torpedo cruiser) |
+| Trident Torpedo | 250 | 10.0 | 12.0 | 8 (12 per launcher on the torpedo cruiser) |
 
 Torpedo guidance (augmented proportional navigation) holds closure at a floor of
-~12 km/s and dumps its remaining delta-v in a terminal burn, so the *minimum* realistic
-impact is ~13.5 km/s:
+~8.5 km/s and spends what is left of its delta-v on the way in. Most of a hard hit has
+to come from the launcher's own closing speed (measured, 400 km launch at a 2 g hull):
 
-**Torpedo at 13.5 km/s impact velocity (zero-closure launch):**
-- Kinetic Energy = ½ × 250 kg × (13,500 m/s)² ≈ **22.8 GJ**
+| Launched | Arrives at | Kinetic energy |
+|----------|-----------:|---------------:|
+| from rest | ~9 km/s | ~10 GJ |
+| closing at 5 km/s | ~13.5 km/s | ~23 GJ |
+| closing at 12 km/s | ~15.7 km/s | ~31 GJ |
+| head-on at 26 km/s | ~27 km/s | ~93 GJ |
 
-Launched head-on at 26 km/s closure it arrives at ~28 km/s for ~95 GJ.
+Point defence blinds a round at 40 MJ of absorbed beam: two turrets that bear do it to a
+round launched from rest, three to one launched at 5 km/s of closure. The burning
+electronics then throw it off course by a random 0-60 m/s. A beam that strikes the round
+from the side can also melt through its tank (once per round): 5-35% of the fuel left
+escapes and pushes the round away from the laser, typically ~80 m/s, more with a full tank.
 
 ---
 
@@ -286,8 +294,9 @@ Layer 9 (Tail): Main Engine Assembly
 Same hull and drive as the Cruiser, but it carries no guns at all: the gun batteries
 and part of their ammunition were traded for 4 torpedo launchers and extra armor mass
 (1,467 vs 1,296 tons). It closes under its nose armor and delivers saturation salvos -
-4 launchers with 12 rounds each fire 12 torpedoes per 30s decision cycle, enough to
-overwhelm a dreadnought's point defense in one coordinated strike.
+4 launchers with 12 rounds each fire 12 torpedoes per 30s decision cycle. On an attack
+run (closing at 5 km/s or more) seven rounds kill a lone dreadnought; launched from rest
+it takes sixteen, and a few escorts stop most of those.
 This assumes loaded, ready tubes at the start: launches occur at 0, 12 and 24 seconds.
 
 **Armor Sections:**
@@ -453,6 +462,7 @@ Ships are destroyed when:
 | Heavy Coilgun Battery Mk3 | 90 | 32 | 28 |
 | Coilgun Battery Mk3 | 128 | 51 | 43 |
 | Light Coilgun Battery Mk3 | 358 | 230 | 169 |
+| Torpedo @ 9.0 km/s | 11 | 4 | 3 |
 | Torpedo @ 14.0 km/s | 5 | 2 | 1 |
 | Torpedo @ 26.0 km/s | 2 | 1 | 1 |
 
@@ -465,6 +475,7 @@ Ships are destroyed when:
 | Heavy Coilgun Battery Mk3 | 49 | 31 | 15 |
 | Coilgun Battery Mk3 | 76 | 51 | 24 |
 | Light Coilgun Battery Mk3 | 297 | 273 | 113 |
+| Torpedo @ 9.0 km/s | 5 | 4 | 2 |
 | Torpedo @ 14.0 km/s | 3 | 2 | 1 |
 | Torpedo @ 26.0 km/s | 1 | 1 | 1 |
 
@@ -477,6 +488,7 @@ Ships are destroyed when:
 | Heavy Coilgun Battery Mk3 | 81 | 32 | 23 |
 | Coilgun Battery Mk3 | 120 | 51 | 36 |
 | Light Coilgun Battery Mk3 | 402 | 251 | 151 |
+| Torpedo @ 9.0 km/s | 9 | 4 | 3 |
 | Torpedo @ 14.0 km/s | 4 | 2 | 1 |
 | Torpedo @ 26.0 km/s | 1 | 1 | 1 |
 
@@ -489,6 +501,7 @@ Ships are destroyed when:
 | Heavy Coilgun Battery Mk3 | 106 | 45 | 31 |
 | Coilgun Battery Mk3 | 151 | 72 | 48 |
 | Light Coilgun Battery Mk3 | 451 | 337 | 184 |
+| Torpedo @ 9.0 km/s | 13 | 5 | 4 |
 | Torpedo @ 14.0 km/s | 6 | 2 | 2 |
 | Torpedo @ 26.0 km/s | 2 | 1 | 1 |
 
@@ -501,6 +514,7 @@ Ships are destroyed when:
 | Heavy Coilgun Battery Mk3 | 110 | 47 | 31 |
 | Coilgun Battery Mk3 | 157 | 75 | 48 |
 | Light Coilgun Battery Mk3 | 488 | 355 | 184 |
+| Torpedo @ 9.0 km/s | 13 | 5 | 4 |
 | Torpedo @ 14.0 km/s | 6 | 2 | 2 |
 | Torpedo @ 26.0 km/s | 2 | 1 | 1 |
 
@@ -513,6 +527,7 @@ Ships are destroyed when:
 | Heavy Coilgun Battery Mk3 | 89 | 40 | 26 |
 | Coilgun Battery Mk3 | 130 | 65 | 40 |
 | Light Coilgun Battery Mk3 | 420 | 318 | 164 |
+| Torpedo @ 9.0 km/s | 10 | 5 | 3 |
 | Torpedo @ 14.0 km/s | 5 | 2 | 1 |
 | Torpedo @ 26.0 km/s | 1 | 1 | 1 |
 
@@ -525,6 +540,7 @@ Ships are destroyed when:
 | Heavy Coilgun Battery Mk3 | 118 | 53 | 33 |
 | Coilgun Battery Mk3 | 168 | 85 | 51 |
 | Light Coilgun Battery Mk3 | >500 | 404 | 192 |
+| Torpedo @ 9.0 km/s | 14 | 6 | 4 |
 | Torpedo @ 14.0 km/s | 6 | 3 | 2 |
 | Torpedo @ 26.0 km/s | 2 | 1 | 1 |
 
@@ -537,6 +553,7 @@ Ships are destroyed when:
 | Heavy Coilgun Battery Mk3 | 117 | 50 | 34 |
 | Coilgun Battery Mk3 | 168 | 80 | 53 |
 | Light Coilgun Battery Mk3 | >500 | 383 | 210 |
+| Torpedo @ 9.0 km/s | 14 | 6 | 4 |
 | Torpedo @ 14.0 km/s | 6 | 3 | 2 |
 | Torpedo @ 26.0 km/s | 2 | 1 | 1 |
 
@@ -549,6 +566,7 @@ Ships are destroyed when:
 | Heavy Coilgun Battery Mk3 | 117 | 50 | 34 |
 | Coilgun Battery Mk3 | 168 | 80 | 53 |
 | Light Coilgun Battery Mk3 | >500 | 383 | 210 |
+| Torpedo @ 9.0 km/s | 14 | 6 | 4 |
 | Torpedo @ 14.0 km/s | 6 | 3 | 2 |
 | Torpedo @ 26.0 km/s | 2 | 1 | 1 |
 
@@ -569,13 +587,12 @@ Using Spinal Coiler Mk3 (4.29 GJ per shot):
 | Siege Dreadnought | 251/43/50 | 48 | 16 | 13 |
 
 **Torpedoes vs guns:** impact energy scales with the SQUARE of impact speed. Trident
-guidance holds closure at a floor of ~12 km/s and burns its remaining delta-v in the
-terminal phase, so even a zero-closure launch impacts at ~13.5 km/s (~23 GJ) and a
-head-on launch at 26 km/s closure arrives at ~28 km/s for ~95 GJ - roughly 20 spinal
-rounds in one hit. That is why a torpedo can kill a capital ship in 1-2 hits while a
-coilgun needs dozens. Once the torpedo's No-Escape-Zone test says a 3g-limited target
-can no longer escape, it commits and can only be shot down or tanked. The one launch
-that IS wasted is at a receding, evading ship - it outruns the round's delta-v.
+guidance holds closure at a floor of ~8.5 km/s, so a round launched from rest lands
+~10 GJ (about two spinal rounds), one launched while closing at 5 km/s ~23 GJ, and a
+head-on launch at 26 km/s closure ~93 GJ - roughly 20 spinal rounds in one hit. The
+launcher's closing speed is the warhead. Once the torpedo's No-Escape-Zone test says a
+3g-limited target can no longer escape, it commits and can only be blinded or tanked. A
+launch at a ship that opens range at 2.5 km/s or more is wasted: it outruns the round.
 Torpedo boats live or die by the geometry of the run.
 
 **Damage Path Notes:**

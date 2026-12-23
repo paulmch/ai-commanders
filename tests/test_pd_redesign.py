@@ -484,9 +484,7 @@ class TestWallOfShips:
                 forward=Vector3D(1, 0, 0))
             sim.add_ship(esc)
         # Launched 1200 km out: the evading battleship has time to run (which
-        # buys the wall its dwell) and turn back. From 350 km it cannot, holds
-        # its nose on the salvo, and the wall blinds the rounds too late to
-        # dodge (prompts: "Returns need mass AND time").
+        # buys the wall its dwell) and turn back.
         att = create_ship_from_fleet_data(
             "att", "cruiser_torpedo", "beta", fleet_data,
             position=Vector3D(1_200_000, 0, 0), forward=Vector3D(-1, 0, 0))
@@ -503,20 +501,14 @@ class TestWallOfShips:
         return sim.metrics.total_torpedo_hits
 
     def test_leakage_decreases_with_escort_count(self, fleet_data):
-        """4-round salvo at an evading battleship, 1200 km out. Measured with
-        fleet-coordinated focus-fire PD and 11 m/s seeker-kill cutoff
-        deflection: hits behind 0 / 4 / 8 escorts are 4 / 2 / 0 (seeds 21, 29)
-        and 4 / 2 / 1 (seed 25). A lone capital ship still takes all 4; 4
-        escorts cut leakage in half and 8 escorts drop it to 0-1."""
-        expected = {21: (4, 2, 0), 25: (4, 2, 1), 29: (4, 2, 0)}
-        for seed, (alone, screen, wall) in expected.items():
-            hits_alone = self._salvo_defense(fleet_data, 0, seed=seed)
-            hits_screen = self._salvo_defense(fleet_data, 4, seed=seed)
-            hits_wall = self._salvo_defense(fleet_data, 8, seed=seed)
-            assert hits_alone == alone, "torpedoes must still get through against a lone capital ship"
-            assert hits_screen == screen
-            assert hits_wall == wall
-            assert hits_wall <= hits_alone, "an 8-escort wall must reduce leakage"
+        """12-round salvo from rest at an evading battleship, 1200 km out: hits
+        behind 0 / 2 / 4 / 8 destroyers. A lone capital ship still takes most of
+        them, every pair of escorts cuts the leakage, 8 let nothing through."""
+        expected = {21: (8, 6, 1, 0), 25: (10, 7, 2, 0), 29: (11, 4, 0, 0)}
+        for seed, hits in expected.items():
+            got = tuple(self._salvo_defense(fleet_data, n, salvo=12, seed=seed)
+                        for n in (0, 2, 4, 8))
+            assert got == hits, f"seed {seed}"
 
     @pytest.mark.usefixtures("all_round_fire")  # head-on scenario; see tests/conftest.py
     def test_multiple_hulls_concentrate_on_one_torpedo(self, fleet_data):
@@ -534,9 +526,9 @@ class TestWallOfShips:
             torp = _ballistic_trident(80_000, 100, "s0")
             tf = TorpedoInFlight(torpedo_id="t", torpedo=torp, source_ship_id="e")
             sim.torpedoes.append(tf)
-            # 5 s window: 3 hulls deliver ~45 MJ, still below the 50 MJ
+            # 4 s window: 3 hulls deliver ~36 MJ, still below the 40 MJ
             # disable threshold, so the rate comparison is not clipped.
-            for _ in range(5):
+            for _ in range(4):
                 sim.step()
             return tf.heat_absorbed_j
 

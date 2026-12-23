@@ -47,7 +47,9 @@ try:
     from .pointdefense import PDLaser, PDEngagement, EngagementOutcome
     from .pointdefense import (
         PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY, TORPEDO_CROSS_SECTION_M2,
-        PD_ABLATION_EXHAUST_VELOCITY_MS,
+        PD_ABLATION_EXHAUST_VELOCITY_MS, TORPEDO_FAULT_KICK_MAX_MS,
+        TORPEDO_FAULT_KICK_DRY_MAX_MS, TORPEDO_TANK_BREACH_J,
+        TORPEDO_TANK_VENT_SHARE, TORPEDO_TANK_VENT_VELOCITY_MS,
         MATERIAL_VAPORIZATION_ENERGY, TargetMaterial, estimate_cross_section_m2,
         dwell_coupling_fraction,
     )
@@ -98,7 +100,9 @@ except ImportError:
     from pointdefense import PDLaser, PDEngagement, EngagementOutcome
     from pointdefense import (
         PD_ABSORPTIVITY, PD_WALLPLUG_EFFICIENCY, TORPEDO_CROSS_SECTION_M2,
-        PD_ABLATION_EXHAUST_VELOCITY_MS,
+        PD_ABLATION_EXHAUST_VELOCITY_MS, TORPEDO_FAULT_KICK_MAX_MS,
+        TORPEDO_FAULT_KICK_DRY_MAX_MS, TORPEDO_TANK_BREACH_J,
+        TORPEDO_TANK_VENT_SHARE, TORPEDO_TANK_VENT_VELOCITY_MS,
         MATERIAL_VAPORIZATION_ENERGY, TargetMaterial, estimate_cross_section_m2,
         dwell_coupling_fraction,
     )
@@ -129,7 +133,7 @@ class _SimPointDefenseMixin:
 
     # Target type priorities (lower = higher priority)
     # PD target priorities (lower = engaged first). Torpedoes strictly outrank
-    # kinetic slugs: a torpedo dies at the 50 MJ seeker threshold, while a slug
+    # kinetic slugs: a torpedo dies at the 40 MJ seeker threshold, while a slug
     # must be PHYSICALLY vaporised (60 MJ/kg tungsten: 600 MJ for even the
     # 10 kg light-coilgun round, 3 GJ for a 50 kg heavy slug) - 12x to ~800x
     # more energy than a seeker kill. Burning dwell on a slug while any
@@ -140,16 +144,15 @@ class _SimPointDefenseMixin:
     PD_PRIORITY_TORPEDO_SAVABLE_SELF = 1   # Savable torpedo threatening us
     PD_PRIORITY_TORPEDO_SAVABLE_ALLY = 2   # Savable torpedo threatening an ally
     PD_PRIORITY_TORPEDO_UNSAVABLE = 3      # Torpedo that cannot be stopped in time
+    PD_PRIORITY_TORPEDO_BLIND = 3.5        # Blinded round still on a collision course
     PD_PRIORITY_SLUG_INTERCEPT = 4         # Slug on collision course with us
     PD_PRIORITY_SLUG_ALLY = 5              # Slug headed for an allied ship
 
-    # Transverse deflection impulse (m/s) imparted when a PD laser cooks a
-    # torpedo's seeker & guidance computer (50 MJ absorbed): represents brief
-    # uncontrolled attitude/cutoff transient & asymmetric tank/shroud venting
-    # (~0.18 s of 12g torch/vent asymmetry). Blinded early (5+ s out), this
-    # pushes the round clear of the hull; blinded point-blank (<1 s out), it
-    # still hits. Never triggers unless PD reaches the 50 MJ seeker threshold.
-    PD_SEEKER_KILL_DEFLECTION_MS = 11.0
+    # A blinded round is worth more beam time while its straight course passes
+    # this close to a friendly hull (centre to line, m) within this time (s):
+    # recoil and a breached tank can still push it clear.
+    PD_BLIND_ENGAGE_MISS_M = 200.0
+    PD_BLIND_ENGAGE_HORIZON_S = 30.0
 
     def _update_point_defense(self, dt: float) -> None:
         """
@@ -345,7 +348,7 @@ class _SimPointDefenseMixin:
 
         # Pass 1: Focus-fire savable live torpedoes across the fleet. Within
         # each arrival wave (~6 s time-to-impact bucket), finish the round
-        # closest to the 50 MJ seeker-kill threshold first so the fleet never
+        # closest to the 40 MJ seeker-kill threshold first so the fleet never
         # thrashes between equal-ETA rounds in a salvo and blinds each one as
         # early as possible. Only stop assigning turrets to a torpedo on the
         # tick that finishes its remaining seeker-kill heat so excess beams
@@ -410,7 +413,22 @@ class _SimPointDefenseMixin:
                         cycle += offset + 1
                         break
 
-        # Pass 3: Slugs (per ship, only when that ship has no live torpedo in
+        # Pass 3: turrets no live torpedo can use stay on blinded rounds that
+        # are still going to hit, the soonest first.
+        for _s_idx, ship, pd_idx, pd in avail_turrets if blind_torps else ():
+            key = (ship.ship_id, pd_idx)
+            if key in used_turrets:
+                continue
+            for meta in sorted(blind_torps.values(), key=lambda x: (
+                    round(x['time_to_impact'], 6), round(x['min_dist_km'], 6), x['order'])):
+                t_info = ship_target_map[ship.ship_id].get(meta['target_id'])
+                if t_info is not None and ship_reaches[ship.ship_id](pd, t_info):
+                    assigned[key] = t_info
+                    used_turrets.add(key)
+                    t_info['turrets_assigned'] += 1
+                    break
+
+        # Pass 4: Slugs (per ship, only when that ship has no live torpedo in
         # its envelope).
         for _s_idx, ship, pd_idx, pd in avail_turrets:
             key = (ship.ship_id, pd_idx)
@@ -494,8 +512,8 @@ class _SimPointDefenseMixin:
 
         # Assess all torpedoes
         for torp_flight in self.torpedoes:
-            # (blinded rounds and rounds still in their launch sequence are not PD targets)
-            if torp_flight.is_disabled or torp_flight.torpedo.in_launch_sequence:
+            # (rounds still in their launch sequence are not PD targets)
+            if torp_flight.torpedo.in_launch_sequence:
                 continue
 
             # Don't target own faction's torpedoes
@@ -506,6 +524,29 @@ class _SimPointDefenseMixin:
             torp = torp_flight.torpedo
             distance_m = torp.position.distance_to(ship.position)
             distance_km = distance_m / 1000
+
+            if torp_flight.is_disabled:
+                # A dead seeker flies straight: only a round that will pass
+                # through a friendly hull is still worth a beam, and only one
+                # that no live torpedo needs.
+                eta_s = self._blind_round_eta_s(torp, [ship] + allied_ships)
+                if eta_s is not None and distance_km <= own_envelope_km:
+                    targets.append({
+                        'target_type': 'torpedo',
+                        'target': torp_flight,
+                        'target_id': torp_flight.torpedo_id,
+                        'priority': self.PD_PRIORITY_TORPEDO_BLIND,
+                        'distance_km': distance_km,
+                        'time_to_impact': eta_s,
+                        'heat_to_kill': max(0.0, torp_flight.WARHEAD_THRESHOLD_J
+                                            - torp_flight.heat_absorbed_j),
+                        'turrets_needed_kill': len(ship.point_defense),
+                        'savable': False,
+                        'is_blind': True,
+                        'turrets_assigned': 0,
+                        'allied_target': None,
+                    })
+                continue
 
             # Check if torpedo threatens this ship or allies
             threatens_self = self._threatens_ship(
@@ -794,7 +835,7 @@ class _SimPointDefenseMixin:
             if t['target_type'] == 'torpedo'
             and any(reaches(pd, t) for pd in available_turrets)
         ]
-        pile_on = torpedo_targets or [
+        pile_on = [t for t in torpedo_targets if not t.get('is_blind')] or torpedo_targets or [
             t for t in targets
             if t['target_type'] == 'projectile'
             and any(reaches(pd, t) for pd in available_turrets)
@@ -1031,7 +1072,93 @@ class _SimPointDefenseMixin:
             'recoil_dv_ms': recoil_dv_ms,
         })
 
+        if not destroyed:
+            self._pd_heat_tank(ship, torp_flight, heat_delivered)
         self._apply_pd_torpedo_result(ship, pd, torp_flight, destroyed)
+
+    def _blind_round_eta_s(self, torp: Torpedo, friendlies: list) -> Optional[float]:
+        """Seconds until a ballistic round passes through (or skims) the first of
+        these hulls; None when it clears them all."""
+        best = None
+        for hull in friendlies:
+            if hull.is_destroyed:
+                continue
+            rel = torp.position - hull.position
+            vel = torp.velocity - hull.velocity
+            speed_sq = vel.dot(vel)
+            if speed_sq < 1e-6:
+                continue
+            eta_s = -rel.dot(vel) / speed_sq
+            if (0.0 < eta_s <= self.PD_BLIND_ENGAGE_HORIZON_S
+                    and (rel + vel * eta_s).magnitude <= self.PD_BLIND_ENGAGE_MISS_M
+                    and (best is None or eta_s < best)):
+                best = eta_s
+        return best
+
+    def _torpedo_nose(self, torp: Torpedo) -> Optional[Vector3D]:
+        """Where the round points: along its course relative to its target."""
+        target = self.get_ship(torp.target_id)
+        course = torp.velocity - target.velocity if target is not None else torp.velocity
+        return course.normalized() if course.magnitude > 1e-6 else None
+
+    def _pd_heat_tank(self, ship: ShipCombatState, torp_flight: TorpedoInFlight,
+                      heat_j: float) -> None:
+        """Beam heat on the flank reaches the tank; once it melts through, some
+        of the remaining propellant boils out toward the turret and throws the
+        round the other way (TORPEDO_TANK_BREACH_J). Once per round."""
+        torp = torp_flight.torpedo
+        if torp_flight.tank_breached or torp.propellant_kg <= 0.0:
+            return
+        nose = self._torpedo_nose(torp)
+        beam = torp.position - ship.position
+        if nose is None or beam.magnitude < 1e-6:
+            return
+        beam = beam.normalized()
+        across = beam - nose * beam.dot(nose)
+        torp_flight.tank_heat_j += heat_j * across.magnitude
+        if torp_flight.tank_heat_j < TORPEDO_TANK_BREACH_J:
+            return
+        torp_flight.tank_breached = True
+        low, high = TORPEDO_TANK_VENT_SHARE
+        vented_kg = torp.propellant_kg * (low + (high - low) * self._damage_rng.random())
+        torp.lose_propellant(vented_kg)
+        kick_ms = TORPEDO_TANK_VENT_VELOCITY_MS * vented_kg / torp.current_mass_kg
+        torp.velocity = torp.velocity + across.normalized() * kick_ms
+        self._log_event(SimulationEventType.TORPEDO_TANK_BREACH, ship.ship_id, torp.target_id, {
+            'torpedo_id': torp_flight.torpedo_id,
+            'source_ship': torp_flight.source_ship_id,
+            'vented_kg': round(vented_kg, 1),
+            'kick_ms': round(kick_ms, 1),
+            'blinded': torp_flight.is_disabled,
+        })
+
+    def _seeker_fault_kick(self, torp: Torpedo) -> float:
+        """Throw a freshly blinded round in a random direction by a random speed
+        (TORPEDO_FAULT_KICK_MAX_MS); returns that speed in m/s."""
+        ahead = self._torpedo_nose(torp)
+        if ahead is None:
+            return 0.0
+        # Axes that turn with the engagement, so mirrored rolls stay mirrored.
+        side = ahead.cross(Vector3D(0.0, 0.0, 1.0))
+        if side.magnitude < 1e-6:
+            side = ahead.cross(Vector3D(0.0, 1.0, 0.0))
+        side = side.normalized()
+        up = ahead.cross(side)
+        rng = self._damage_rng
+        fuelled = torp.propellant_kg > 0.0
+        kick_ms = rng.random() * (TORPEDO_FAULT_KICK_MAX_MS if fuelled
+                                  else TORPEDO_FAULT_KICK_DRY_MAX_MS)
+        cos_off = 2.0 * rng.random() - 1.0
+        sin_off = math.sqrt(max(0.0, 1.0 - cos_off * cos_off))
+        around = 2.0 * math.pi * rng.random()
+        if fuelled:
+            kick_ms = min(kick_ms, torp.remaining_delta_v_kps * 1000.0)
+            torp.lose_propellant(torp.current_mass_kg * (
+                1.0 - math.exp(-kick_ms / (torp.specs.exhaust_velocity_kps * 1000.0))))
+        torp.velocity = torp.velocity + (
+            ahead * cos_off + side * (sin_off * math.cos(around))
+            + up * (sin_off * math.sin(around))) * kick_ms
+        return kick_ms
 
     def _apply_pd_torpedo_result(
         self,
@@ -1053,10 +1180,10 @@ class _SimPointDefenseMixin:
 
           destroyed (1 GJ structural)  - the torpedo is gone. Counted in
             metrics.total_torpedo_intercepted / ship.pd_intercepts.
-          blinded (50 MJ electronics)  - the seeker is dead. Cooking the
-            guidance electronics also imparts a brief cutoff/venting transverse
-            deflection (PD_SEEKER_KILL_DEFLECTION_MS), so rounds blinded early
-            drift off-axis while point-blank blinds still threaten the hull.
+          blinded (40 MJ electronics)  - the seeker is dead. The burning
+            electronics also misfire the motor in a random direction
+            (_seeker_fault_kick), so rounds blinded early mostly drift clear
+            while point-blank blinds still threaten the hull.
             Counted in metrics.total_torpedo_seeker_killed /
             ship.pd_seeker_kills, once per torpedo.
         """
@@ -1076,45 +1203,12 @@ class _SimPointDefenseMixin:
 
         elif torp_flight.is_disabled and not torp_flight.seeker_kill_logged:
             torp_flight.seeker_kill_logged = True
-            # Seeker-kill thermal-shock / uncontrolled cutoff deflection.
-            # Deterministic & 180°-Z mirror-symmetric: prefers the transverse
-            # component of the killing laser beam (oblique escorts kick the
-            # round cleanly sideways), falling back to v_rel x z_hat if dead
-            # head-on.
-            if not torp_flight.blast_blinded and self.PD_SEEKER_KILL_DEFLECTION_MS > 0.0:
-                torp = torp_flight.torpedo
-                target = self.get_ship(torp.target_id)
-                v_rel = (
-                    torp.velocity - target.velocity
-                    if target is not None else torp.velocity
-                )
-                v_mag = v_rel.magnitude
-                if v_mag > 1e-6:
-                    v_hat = v_rel / v_mag
-                    beam = torp.position - ship.position
-                    b_mag = beam.magnitude
-                    deflect_dir = None
-                    if b_mag > 1e-6:
-                        b_hat = beam / b_mag
-                        perp = b_hat - v_hat * b_hat.dot(v_hat)
-                        if perp.magnitude > 0.05:
-                            deflect_dir = perp.normalized()
-                    if deflect_dir is None:
-                        # Dead head-on beam: deterministic Z-mirror-symmetric transverse
-                        ref = Vector3D(0.0, 0.0, 1.0)
-                        cross = v_hat.cross(ref)
-                        if cross.magnitude < 1e-6:
-                            cross = v_hat.cross(Vector3D(0.0, 1.0, 0.0))
-                        if cross.magnitude > 1e-6:
-                            deflect_dir = cross.normalized()
-                    if deflect_dir is not None:
-                        torp.velocity = (
-                            torp.velocity + deflect_dir * self.PD_SEEKER_KILL_DEFLECTION_MS
-                        )
+            kick_ms = self._seeker_fault_kick(torp_flight.torpedo)
             self._log_event(SimulationEventType.PD_TORPEDO_DISABLED, ship.ship_id, data={
                 'torpedo_id': torp_flight.torpedo_id,
                 'source_ship': torp_flight.source_ship_id,
-                'total_heat_absorbed_j': torp_flight.heat_absorbed_j
+                'total_heat_absorbed_j': torp_flight.heat_absorbed_j,
+                'kick_ms': round(kick_ms, 1),
             })
             self.metrics.total_torpedo_seeker_killed += 1
             ship.pd_seeker_kills += 1
@@ -1385,6 +1479,8 @@ class _SimPointDefenseMixin:
             'total_heat_j': torp_flight.heat_absorbed_j
         })
 
+        if not destroyed:
+            self._pd_heat_tank(ship, torp_flight, heat_delivered)
         self._apply_pd_torpedo_result(ship, pd, torp_flight, destroyed)
 
     def _pd_engage_projectile(

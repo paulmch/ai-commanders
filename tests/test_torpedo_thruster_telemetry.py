@@ -114,6 +114,8 @@ class TestSimulationTicks:
 
     def test_each_tick_reports_exactly_the_impulse_it_applied(self):
         sim, torp = _duel_with_torpedo()
+        for ship in sim.ships.values():
+            ship.point_defense = []  # the beam's own push is not the thrusters'
         commands = []
         orig = TorpedoGuidance._collision_course_guidance
 

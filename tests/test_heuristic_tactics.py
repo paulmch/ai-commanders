@@ -698,7 +698,10 @@ def test_the_formation_throttle_is_what_the_ship_flies():
 # Sub-tick contacts and rolled hull coordinates first add surface/time
 # data at T+68. Torpedo damage also carries its ordnance ID. All 1,672
 # event types, ship IDs and ticks match b2377a01.
-LEGACY_GOLDEN_SHA256 = "46243fbd5bfec26498ac7b8ca7a6384f88ab2fefa04055f4bcf538ad8d216eb7"
+# (Re-pinned 2026-12-23 for the slower torpedo - 10 km/s of delta-v, 8.5 km/s
+# floor, seeker kill at 40 MJ, random fault kick, tank breaches; the legacy
+# captain itself is unchanged.)
+LEGACY_GOLDEN_SHA256 = "b79683df025c42da57279263152db421fbc9ca9105ff9e741b951982809c7a54"
 
 
 def test_legacy_battle_event_stream_is_pinned(tmp_path):

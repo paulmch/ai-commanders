@@ -550,333 +550,332 @@
   "cells": {
    "torpedo|500|static": {
     "battles": 3,
-    "launched": 168,
-    "impacts": 79,
-    "impact_gj": 2006.8667505444043,
-    "impact_kps_median": 14.491633199018896,
-    "wall_lost": 19,
+    "launched": 192,
+    "impacts": 28,
+    "impact_gj": 322.4649648190896,
+    "impact_kps_median": 9.68469131116487,
+    "wall_lost": 0,
     "wall_total": 24,
-    "boats_lost": 0,
-    "boats_total": 6,
+    "boats_lost": 2,
+    "boats_total": 15,
     "wall_wins": 3,
-    "median_first_loss_s": 88.0,
+    "median_first_loss_s": null,
     "impact_loc": {
-     "nose": 79
+     "nose": 25,
+     "lateral": 3
     }
    },
    "torpedo|500|static_dodge": {
     "battles": 3,
-    "launched": 168,
-    "impacts": 81,
-    "impact_gj": 2063.371965199305,
-    "impact_kps_median": 14.518602139348772,
-    "wall_lost": 20,
+    "launched": 192,
+    "impacts": 22,
+    "impact_gj": 255.57878093906908,
+    "impact_kps_median": 9.744462021636842,
+    "wall_lost": 0,
     "wall_total": 24,
-    "boats_lost": 0,
-    "boats_total": 6,
+    "boats_lost": 3,
+    "boats_total": 15,
     "wall_wins": 3,
-    "median_first_loss_s": 88.0,
+    "median_first_loss_s": null,
     "impact_loc": {
-     "nose": 81
+     "nose": 22
     }
    },
    "torpedo|500|open": {
     "battles": 3,
-    "launched": 160,
-    "impacts": 50,
-    "impact_gj": 1010.8204073112689,
-    "impact_kps_median": 12.78607907379703,
-    "wall_lost": 18,
+    "launched": 192,
+    "impacts": 37,
+    "impact_gj": 351.52396059558635,
+    "impact_kps_median": 8.667341401672468,
+    "wall_lost": 12,
     "wall_total": 24,
     "boats_lost": 0,
-    "boats_total": 6,
-    "wall_wins": 1,
-    "median_first_loss_s": 88.0,
+    "boats_total": 15,
+    "wall_wins": 0,
+    "median_first_loss_s": 129.0,
     "impact_loc": {
-     "tail": 50
+     "tail": 36,
+     "lateral": 1
     }
    },
    "torpedo|500|open_full": {
     "battles": 3,
-    "launched": 160,
-    "impacts": 40,
-    "impact_gj": 794.7605709715208,
-    "impact_kps_median": 12.54789143734302,
-    "wall_lost": 12,
+    "launched": 192,
+    "impacts": 68,
+    "impact_gj": 636.5142999862878,
+    "impact_kps_median": 8.59466123531399,
+    "wall_lost": 6,
     "wall_total": 24,
     "boats_lost": 0,
-    "boats_total": 6,
-    "wall_wins": 1,
-    "median_first_loss_s": 78.0,
+    "boats_total": 15,
+    "wall_wins": 0,
+    "median_first_loss_s": 112.0,
     "impact_loc": {
-     "tail": 33,
-     "lateral": 7
+     "lateral": 54,
+     "tail": 14
     }
    },
    "torpedo|500|charge": {
     "battles": 3,
-    "launched": 168,
-    "impacts": 82,
-    "impact_gj": 2270.4076158089547,
-    "impact_kps_median": 14.840551584160997,
-    "wall_lost": 24,
+    "launched": 192,
+    "impacts": 75,
+    "impact_gj": 1151.0798873260032,
+    "impact_kps_median": 11.008531723263406,
+    "wall_lost": 3,
     "wall_total": 24,
-    "boats_lost": 0,
-    "boats_total": 6,
-    "wall_wins": 0,
-    "median_first_loss_s": 85.0,
+    "boats_lost": 4,
+    "boats_total": 15,
+    "wall_wins": 2,
+    "median_first_loss_s": 182.0,
     "impact_loc": {
-     "nose": 70,
-     "lateral": 12
+     "nose": 64,
+     "lateral": 11
     }
    },
    "torpedo|1000|static": {
     "battles": 3,
-    "launched": 168,
-    "impacts": 56,
-    "impact_gj": 1575.0177843122347,
-    "impact_kps_median": 15.167600403826393,
-    "wall_lost": 9,
+    "launched": 192,
+    "impacts": 3,
+    "impact_gj": 39.00939389309646,
+    "impact_kps_median": 10.131926299709383,
+    "wall_lost": 0,
     "wall_total": 24,
     "boats_lost": 0,
-    "boats_total": 6,
-    "wall_wins": 3,
-    "median_first_loss_s": 343.0,
+    "boats_total": 15,
+    "wall_wins": 0,
+    "median_first_loss_s": null,
     "impact_loc": {
-     "nose": 38,
-     "lateral": 18
+     "nose": 3
     }
    },
    "torpedo|1000|static_dodge": {
     "battles": 3,
-    "launched": 168,
-    "impacts": 62,
-    "impact_gj": 1751.6147040920812,
-    "impact_kps_median": 14.998252212906067,
-    "wall_lost": 12,
+    "launched": 192,
+    "impacts": 3,
+    "impact_gj": 41.454346495166845,
+    "impact_kps_median": 10.580328213700735,
+    "wall_lost": 0,
     "wall_total": 24,
     "boats_lost": 0,
-    "boats_total": 6,
-    "wall_wins": 2,
-    "median_first_loss_s": 400.0,
+    "boats_total": 15,
+    "wall_wins": 0,
+    "median_first_loss_s": null,
     "impact_loc": {
-     "nose": 49,
-     "tail": 9,
-     "lateral": 4
+     "nose": 3
     }
    },
    "torpedo|1000|open": {
     "battles": 3,
-    "launched": 48,
-    "impacts": 20,
-    "impact_gj": 543.5366310151944,
-    "impact_kps_median": 14.75769132684885,
-    "wall_lost": 9,
+    "launched": 60,
+    "impacts": 6,
+    "impact_gj": 64.45167043969104,
+    "impact_kps_median": 8.833183499098665,
+    "wall_lost": 2,
     "wall_total": 24,
     "boats_lost": 0,
-    "boats_total": 6,
+    "boats_total": 15,
     "wall_wins": 0,
-    "median_first_loss_s": 291.0,
+    "median_first_loss_s": 378.0,
     "impact_loc": {
-     "tail": 20
+     "tail": 6
     }
    },
    "torpedo|1000|open_full": {
     "battles": 3,
-    "launched": 36,
-    "impacts": 19,
-    "impact_gj": 483.49871814728976,
-    "impact_kps_median": 14.166720645019634,
-    "wall_lost": 7,
+    "launched": 72,
+    "impacts": 20,
+    "impact_gj": 202.17786530597144,
+    "impact_kps_median": 8.99765579117991,
+    "wall_lost": 0,
     "wall_total": 24,
     "boats_lost": 0,
-    "boats_total": 6,
+    "boats_total": 15,
     "wall_wins": 0,
-    "median_first_loss_s": 329.0,
+    "median_first_loss_s": null,
     "impact_loc": {
-     "tail": 13,
-     "lateral": 6
+     "tail": 4,
+     "lateral": 16
     }
    },
    "torpedo|1000|charge": {
     "battles": 3,
-    "launched": 141,
-    "impacts": 60,
-    "impact_gj": 2010.3984511755143,
-    "impact_kps_median": 16.32059671620771,
-    "wall_lost": 21,
+    "launched": 164,
+    "impacts": 70,
+    "impact_gj": 1239.2943812059698,
+    "impact_kps_median": 12.069585088154497,
+    "wall_lost": 12,
     "wall_total": 24,
-    "boats_lost": 0,
-    "boats_total": 6,
+    "boats_lost": 6,
+    "boats_total": 15,
     "wall_wins": 0,
-    "median_first_loss_s": 272.0,
+    "median_first_loss_s": 278.0,
     "impact_loc": {
-     "nose": 60
+     "lateral": 18,
+     "nose": 51,
+     "tail": 1
     }
    },
    "torpedo_boats|500|static": {
     "battles": 3,
     "launched": 120,
-    "impacts": 48,
-    "impact_gj": 1174.5844839474007,
-    "impact_kps_median": 14.093596238745475,
-    "wall_lost": 9,
+    "impacts": 3,
+    "impact_gj": 36.11636645680632,
+    "impact_kps_median": 9.720563813960249,
+    "wall_lost": 0,
     "wall_total": 24,
     "boats_lost": 5,
     "boats_total": 24,
-    "wall_wins": 1,
-    "median_first_loss_s": 95.0,
+    "wall_wins": 3,
+    "median_first_loss_s": null,
     "impact_loc": {
-     "nose": 47,
-     "lateral": 1
+     "nose": 3
     }
    },
    "torpedo_boats|500|static_dodge": {
     "battles": 3,
     "launched": 120,
-    "impacts": 52,
-    "impact_gj": 1267.0886451074973,
-    "impact_kps_median": 13.901636637894486,
-    "wall_lost": 6,
+    "impacts": 3,
+    "impact_gj": 35.52121125548147,
+    "impact_kps_median": 9.676994377952237,
+    "wall_lost": 0,
     "wall_total": 24,
-    "boats_lost": 5,
+    "boats_lost": 3,
     "boats_total": 24,
     "wall_wins": 3,
-    "median_first_loss_s": 95.0,
+    "median_first_loss_s": null,
     "impact_loc": {
-     "nose": 52
+     "nose": 2,
+     "lateral": 1
     }
    },
    "torpedo_boats|500|open": {
     "battles": 3,
     "launched": 120,
-    "impacts": 47,
-    "impact_gj": 931.2067988358585,
-    "impact_kps_median": 12.769791513528336,
-    "wall_lost": 16,
+    "impacts": 19,
+    "impact_gj": 182.17125835971265,
+    "impact_kps_median": 8.718947338128919,
+    "wall_lost": 7,
     "wall_total": 24,
     "boats_lost": 0,
     "boats_total": 24,
     "wall_wins": 0,
-    "median_first_loss_s": 86.0,
+    "median_first_loss_s": 157.0,
     "impact_loc": {
-     "tail": 47
+     "tail": 17,
+     "lateral": 2
     }
    },
    "torpedo_boats|500|open_full": {
     "battles": 3,
     "launched": 120,
-    "impacts": 55,
-    "impact_gj": 1066.281812582211,
-    "impact_kps_median": 12.678496990483907,
-    "wall_lost": 15,
+    "impacts": 44,
+    "impact_gj": 415.1935310862953,
+    "impact_kps_median": 8.692298349897237,
+    "wall_lost": 3,
     "wall_total": 24,
     "boats_lost": 0,
     "boats_total": 24,
     "wall_wins": 0,
-    "median_first_loss_s": 77.0,
+    "median_first_loss_s": 135.0,
     "impact_loc": {
-     "tail": 42,
-     "lateral": 13
+     "lateral": 35,
+     "tail": 9
     }
    },
    "torpedo_boats|500|charge": {
     "battles": 3,
     "launched": 120,
-    "impacts": 42,
-    "impact_gj": 1126.0272778177557,
-    "impact_kps_median": 14.736583166648945,
-    "wall_lost": 8,
+    "impacts": 7,
+    "impact_gj": 105.45080726127992,
+    "impact_kps_median": 11.005379331650246,
+    "wall_lost": 0,
     "wall_total": 24,
     "boats_lost": 4,
     "boats_total": 24,
-    "wall_wins": 0,
-    "median_first_loss_s": 144.0,
+    "wall_wins": 3,
+    "median_first_loss_s": null,
     "impact_loc": {
-     "nose": 42
+     "nose": 6,
+     "lateral": 1
     }
    },
    "torpedo_boats|1000|static": {
     "battles": 3,
     "launched": 120,
-    "impacts": 12,
-    "impact_gj": 308.04190529410164,
-    "impact_kps_median": 14.480795988296425,
+    "impacts": 0,
+    "impact_gj": 0.0,
+    "impact_kps_median": 0.0,
     "wall_lost": 0,
     "wall_total": 24,
     "boats_lost": 0,
     "boats_total": 24,
-    "wall_wins": 0,
+    "wall_wins": 3,
     "median_first_loss_s": null,
-    "impact_loc": {
-     "nose": 12
-    }
+    "impact_loc": {}
    },
    "torpedo_boats|1000|static_dodge": {
     "battles": 3,
     "launched": 120,
-    "impacts": 9,
-    "impact_gj": 226.2008733403044,
-    "impact_kps_median": 13.860627661242328,
+    "impacts": 0,
+    "impact_gj": 0.0,
+    "impact_kps_median": 0.0,
     "wall_lost": 0,
     "wall_total": 24,
     "boats_lost": 0,
     "boats_total": 24,
-    "wall_wins": 0,
+    "wall_wins": 3,
     "median_first_loss_s": null,
-    "impact_loc": {
-     "nose": 9
-    }
+    "impact_loc": {}
    },
    "torpedo_boats|1000|open": {
     "battles": 3,
     "launched": 102,
     "impacts": 35,
-    "impact_gj": 760.110697580028,
-    "impact_kps_median": 13.799904853395885,
-    "wall_lost": 15,
+    "impact_gj": 415.33366729444947,
+    "impact_kps_median": 9.788496443012216,
+    "wall_lost": 12,
     "wall_total": 24,
     "boats_lost": 0,
     "boats_total": 24,
     "wall_wins": 0,
-    "median_first_loss_s": 286.0,
+    "median_first_loss_s": 308.0,
     "impact_loc": {
      "tail": 35
     }
    },
    "torpedo_boats|1000|open_full": {
     "battles": 3,
-    "launched": 90,
-    "impacts": 40,
-    "impact_gj": 796.5923510735051,
-    "impact_kps_median": 13.435537310615999,
-    "wall_lost": 12,
+    "launched": 120,
+    "impacts": 57,
+    "impact_gj": 609.0580709075625,
+    "impact_kps_median": 9.183578480072995,
+    "wall_lost": 7,
     "wall_total": 24,
     "boats_lost": 0,
     "boats_total": 24,
     "wall_wins": 0,
-    "median_first_loss_s": 316.0,
+    "median_first_loss_s": 361.0,
     "impact_loc": {
-     "tail": 31,
-     "lateral": 9
+     "lateral": 44,
+     "tail": 13
     }
    },
    "torpedo_boats|1000|charge": {
     "battles": 3,
-    "launched": 58,
-    "impacts": 28,
-    "impact_gj": 768.3807886970983,
-    "impact_kps_median": 15.01986561148296,
-    "wall_lost": 11,
+    "launched": 90,
+    "impacts": 55,
+    "impact_gj": 875.9466782095454,
+    "impact_kps_median": 10.057387150512005,
+    "wall_lost": 10,
     "wall_total": 24,
-    "boats_lost": 7,
+    "boats_lost": 8,
     "boats_total": 24,
     "wall_wins": 0,
-    "median_first_loss_s": 284.0,
+    "median_first_loss_s": 295.0,
     "impact_loc": {
-     "tail": 12,
-     "nose": 10,
-     "lateral": 6
+     "tail": 6,
+     "nose": 35,
+     "lateral": 14
     }
    }
   }
@@ -941,70 +940,88 @@
    }
   },
   "wall_static_torpedo_boats_d500_s1": {
-   "winner": "alpha",
+   "winner": "beta",
    "bands": {
     "200-300": {
-     "shots": 42,
-     "hits": 16,
+     "shots": 44,
+     "hits": 15,
      "pen": 0,
      "hull_gj": 0.0,
-     "ke_gj": 39.78258367091007
+     "ke_gj": 47.13292486922667
     },
     "150-200": {
-     "shots": 64,
-     "hits": 25,
-     "pen": 7,
-     "hull_gj": 8.524445534183615,
-     "ke_gj": 55.15723801596447
+     "shots": 87,
+     "hits": 28,
+     "pen": 5,
+     "hull_gj": 7.245989735882718,
+     "ke_gj": 53.953009203493785
     },
     "100-150": {
-     "shots": 58,
-     "hits": 26,
-     "pen": 2,
-     "hull_gj": 2.2485727248839127,
-     "ke_gj": 48.832354881652805
+     "shots": 77,
+     "hits": 31,
+     "pen": 1,
+     "hull_gj": 3.5268502320482886,
+     "ke_gj": 57.74351951868333
     },
     "50-100": {
-     "shots": 72,
-     "hits": 41,
+     "shots": 89,
+     "hits": 53,
      "pen": 11,
-     "hull_gj": 8.83930053018456,
-     "ke_gj": 74.53113709230924
+     "hull_gj": 19.128325687856503,
+     "ke_gj": 111.84213675508873
     },
     "25-50": {
-     "shots": 27,
-     "hits": 22,
-     "pen": 9,
-     "hull_gj": 9.052698497405903,
-     "ke_gj": 43.06684295690903
+     "shots": 30,
+     "hits": 19,
+     "pen": 5,
+     "hull_gj": 8.855415188347951,
+     "ke_gj": 38.22928337124886
     },
     "0-25": {
-     "shots": 16,
-     "hits": 13,
-     "pen": 2,
-     "hull_gj": 1.9467829562198702,
-     "ke_gj": 26.402806821942296
+     "shots": 6,
+     "hits": 5,
+     "pen": 1,
+     "hull_gj": 1.2152759348205833,
+     "ke_gj": 17.11971578460933
     }
    },
    "dead": {
-    "beta_5": 145.0,
-    "alpha_7": 432.0
+    "alpha_7": 430.0,
+    "alpha_6": 561.0
    },
    "torpedo": {
     "launched": 40,
-    "impacts": 15,
-    "impact_gj": 364.2413312868152,
-    "impact_loc": {
-     "nose": 13,
-     "lateral": 2
-    }
+    "impacts": 0,
+    "impact_gj": 0.0,
+    "impact_loc": {}
    }
   },
   "wall_open_torpedo_boats_d500_s1": {
    "winner": "alpha",
    "bands": {
     "300+": {
-     "shots": 6,
+     "shots": 25,
+     "hits": 5,
+     "pen": 1,
+     "hull_gj": 0.25105297439147173,
+     "ke_gj": 5.519800237424449
+    },
+    "200-300": {
+     "shots": 24,
+     "hits": 10,
+     "pen": 9,
+     "hull_gj": 8.01510433025208,
+     "ke_gj": 11.143032793706796
+    },
+    "150-200": {
+     "shots": 19,
+     "hits": 5,
+     "pen": 5,
+     "hull_gj": 4.215087561536033,
+     "ke_gj": 4.962165923955956
+    },
+    "100-150": {
+     "shots": 4,
      "hits": 0,
      "pen": 0,
      "hull_gj": 0.0,
@@ -1012,19 +1029,16 @@
     }
    },
    "dead": {
-    "beta_3": 77.0,
-    "beta_2": 99.0,
-    "beta_1": 108.0,
-    "beta_4": 109.0,
-    "beta_5": 138.0,
-    "beta_6": 153.0
+    "beta_1": 288.0,
+    "beta_4": 332.0,
+    "beta_2": 411.0
    },
    "torpedo": {
     "launched": 40,
-    "impacts": 10,
-    "impact_gj": 200.47073404258563,
+    "impacts": 6,
+    "impact_gj": 57.911445912920684,
     "impact_loc": {
-     "tail": 10
+     "tail": 6
     }
    }
   }

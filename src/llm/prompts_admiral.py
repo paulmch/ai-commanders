@@ -185,22 +185,23 @@ HOW POINT DEFENSE ACTUALLY WORKS:
 - All PD is automatic. Turrets triage savable torpedoes first (own ship, then allies),
   so overlapping coverage genuinely stacks: every friendly turret within its envelope
   (~{pd_range_km:.0f} km laser range) of a torpedo's path adds dwell against it.
-- PD BLINDS torpedoes (seeker kill); the dead round then coasts in a straight line and
-  hits only a hull whose path that line crosses - one flying straight at it. Measured
-  (6-round salvos launched 1200 km out, 3 seeds): behind 8 escorts PD blinded all 18
-  rounds; of those, 3 hit a non-evading battleship (a round starts a few metres off its
-  line, so a blinded one mostly passes by) and the same attack on an evading one landed
-  9/18. A ship with torpedoes INBOUND (see ORDNANCE) that does not EVADE can still be hit
-  by the rounds PD blinded; one that EVADEs dodges dead rounds and turns its nose
+- PD BLINDS torpedoes (seeker kill): the burning electronics throw the round off course by
+  a random 0-60 m/s, and it coasts on in a straight line. Blinded early it misses; blinded
+  in the last seconds it can still hit. Lasers from the SIDE (escorts abeam of the target)
+  also melt through its tank: escaping fuel throws it sideways once (typically ~80 m/s,
+  several hundred with a full tank); a round that still sees steers back, paying in fuel.
+  A ship with torpedoes INBOUND (see ORDNANCE) that does not EVADE can still be hit
+  by the rounds PD blinded late; one that EVADEs dodges dead rounds and turns its nose
   (thickest armor) onto live ones - with the evade field on a burning order, only as far as its swing cone
   (20° off the burn line) allows. A dead round on nobody's line needs nothing.
 - DWELL IS SET BY THE TORPEDO'S CLOSING SPEED, NOT BY FLEET-TO-FLEET CLOSURE. Guidance
-  holds a fuelled round at >={pd_closure_floor_kps:.0f} km/s however slowly the fleets
+  holds a fuelled round at >={pd_closure_floor_kps:g} km/s however slowly the fleets
   approach, so it crosses the envelope in ~{pd_envelope_crossing_s:.0f}s and eats only
   ~{pd_mj_per_turret:.0f} MJ per turret against a {pd_seeker_kill_mj:.0f} MJ seeker
-  kill: {pd_turrets_to_blind} turrets must bear on ONE round to blind it (impacts land
-  at 13-28 km/s). A 1-2 turret hull never blinds a normally launched torpedo alone:
-  turrets massed on the corridor are what PD can do. Range and posture change how many
+  kill: {pd_turrets_to_blind} turrets must bear on ONE round to blind it, 3 when the
+  launcher was closing at 5 km/s (impacts land at 9-27 km/s). A 1-turret hull never blinds
+  a torpedo alone and a capital ship alone stops single rounds, not salvos: turrets massed
+  on the corridor are what PD can do. Range and posture change how many
   rounds arrive, how fast and on which face (TORPEDO DEFENCE, MEASURED, below).
 - PD cost is small (see HEAT: no thrust loss). Never restructure the fleet to "save" PD
   capacity.
@@ -209,53 +210,55 @@ FORMATIONS FOR PD (what actually moves the numbers):
 - TURRET COUNT on the threat corridor is everything; ring radius is not - escort
   rings at 15, 30 and 120 km measured identically. Place escorts anywhere inside
   laser range of the axis the torpedoes come down; don't micro-manage spacing.
-- Returns need mass AND time: vs a 6-round simultaneous salvo launched 1200 km out, an
-  evading battleship leaked 18/18 alone, 18/18 with 4 destroyer escorts, 9/18 with 8.
-  Launched 450 km out (~70 s of flight) it leaked 18/18 alone, 17/18 behind 4 and 8/18
-  behind 8: a 1g hull cannot turn away to run and back in time, so it holds its nose
-  armour on the salvo, and the escorts blind the rounds only in the last ~10 s - too late
-  to dodge. Survival still follows the wall: alone the battleship died in 3 of 3 runs at
-  either range, behind 4 escorts in 1 of 3 (1200 km) and none (450 km), behind 8 in none
-  at either range. 4 escorts stopped almost no round -
-  concentrate the fleet or accept the hits.
-- The wall only protects ships that EVADE inside it (see blinding, above).
+- A few escorts change everything: a 6-round simultaneous salvo at an evading battleship,
+  3 runs each. Launched from rest, 14/18 (1200 km) and 18/18 (450 km) hit it alone and
+  0/18 behind 4 destroyer escorts. Launched while closing at 5 km/s, 18/18 hit it alone,
+  4/18 (1200 km) and 1/18 (450 km) behind 4 escorts, 2/18 and 0/18 behind 8. A capital
+  ship away from its escorts is what a torpedo hull looks for.
+- The wall is beaten by closing speed and by more rounds at once than its turrets can
+  blind. A battleship in the wall, torpedo cruisers launching 600 km out, 3 runs each: behind
+  4 escorts, 12 rounds from one cruiser killed it 0 times from rest, 1 time closing at
+  5 km/s, 3 times at 10 km/s; behind 8, 24 rounds closing at 5 km/s killed it 0 times from
+  one cruiser and 3 times from three launching together.
 
 TORPEDO DEFENCE, MEASURED (seeded runs on this engine: a 4 battlecruiser + 2 destroyer +
 2 frigate gun wall against 5 corvettes + 3 frigates = 40 rounds, the wall's posture fixed
 from the first checkpoint; per battle, 3 seeds each):
-- start 500 km: nose-on PADLOCK - 40% of rounds hit (nearly all on the nose, ~14.1 km/s, ~25 GJ
-  each), 3 of 8 hulls lost; burning straight away - 39% hit (all on the TAIL, ~12.8 km/s,
-  ~20 GJ), 5 of 8 lost; the same burn with evade full - 46% hit, 5 of 8 lost (on the
-  tail and flank: the overlay keeps the burn and turns no nose round); charging
-  (INTERCEPT) - 35% hit (~14.7 km/s, ~27 GJ), 3 of 8 lost. First loss ~95 s nose-on,
-  ~144 s charging (rounds launched at the first checkpoint, at battle start).
-- start 1000 km: nose-on - 10% hit, 0 of 8 lost (all 40 rounds blinded by fleet PD); burning away - 34%
-  hit, 5 of 8 lost (first at ~286 s); charging - 48% hit, 4 of 8 lost. The wall killed
-  2.3 boats per battle charging, 0 nose-on, 0 burning away.
-- Burning away lowers impact speed a little and leaves more rounds blinded or dry; the
-  rounds that still hit land on the thin tail. Closing raises impact energy and shortens
-  the boats' launch window. Neither side of that trade is free.
+- start 500 km: nose-on PADLOCK - 2% of rounds hit (nearly all on the nose, ~9.7 km/s, ~12 GJ
+  each), 0 of 8 hulls lost; burning straight away - 16% hit (nearly all on the TAIL, ~8.7 km/s,
+  ~10 GJ), 2 of 8 lost; the same burn with evade full - 37% hit, 1 of 8 lost (on the
+  flank and tail: the overlay keeps the burn and turns no nose round); charging
+  (INTERCEPT) - 6% hit (~11.0 km/s, ~15 GJ), 0 of 8 lost.
+- start 1000 km: nose-on - 0% hit, 0 of 8 lost (every round blinded by fleet PD); burning away - 34%
+  hit, 4 of 8 lost (first at ~308 s); charging - 61% hit, 3 of 8 lost. The wall killed
+  2.7 boats per battle charging, 0 nose-on, 0 burning away.
+- These boats launched from a standoff. A wall that keeps its nose and its turrets on such
+  rounds blinds nearly all of them; turning away masks turrets, scatters the wall and
+  offers the thin tail. Closing makes every round that arrives hit harder.
 """
 
 # Included when YOUR fleet mounts launchers.
 ADMIRAL_TORPEDO_DOCTRINE = """
 WHEN TO COMMIT TRIDENTS:
-- A closing launch vs a lone ship connects ~100% (12g guidance,
-  <=3g targets): ~23 GJ per round at low closure, ~95 GJ launched head-on at 26 km/s
-  (a spinal gun round is 4.3 GJ). A receding evading ship outruns the round's
+- YOUR CLOSING SPEED AT LAUNCH IS THE WARHEAD. Per round, 400 km launch: ~10 GJ from rest,
+  ~23 GJ closing at 5 km/s, ~31 GJ at 12 km/s, ~93 GJ head-on at 26 km/s (a spinal gun
+  round is 4.3 GJ). An attack run - close first, then launch - is worth more than twice
+  the same salvo lobbed while drifting. A ship opening at 2.5 km/s outruns the round's
   delta-v: the round is lost. The THREAT TABLE's torpedo verdict does this math
   (GOOD / POOR / NO, legend above).
 - TIME-ON-TARGET: rounds arriving together split PD dwell;
-  trickled rounds are blinded one at a time, early enough to dodge. Measured vs 4
-  turrets: 4 simultaneous -> 24/24 through (99 GJ); same 4 spaced 30s -> 12/24 (42 GJ).
+  trickled rounds are blinded one at a time. Measured vs 4 turrets, closing 12 km/s:
+  4 simultaneous -> 23/24 through (117 GJ); same 4 spaced 30s -> 6/24 (31 GJ).
   Use torpedo_salvo on issue_order to synchronize launches ACROSS ships.
-- SIZING at moderate closure (~22 GJ/round, evading targets): 5 rounds kill a
-  destroyer; 7 rounds kill anything up to a dreadnought; 1-2 rounds wound only.
+- SIZING vs lone evading targets, all rounds together: launched closing at 5 km/s
+  (~25 GJ/round), 5 rounds kill a destroyer and 7 anything up to a dreadnought;
+  launched from rest (~10 GJ/round) it takes 12 and 16; 1-2 rounds wound only.
   Against an escort wall, add the rounds the PD around the target soaks (TORPEDO
   ECONOMY works it out per target: turrets in cover / {pd_turrets_to_blind} per round).
   Do not pile more rounds onto a hull that already has enough inbound.
-- RANGE: any closing launch 200-2400 km connects; longer = harder impact but minutes
-  in flight (~400 km lands in 30-60s - about one decision cycle).
+- RANGE: closing at 5 km/s, salvos connect from 200 to 2400 km, but at 200 km a round has
+  no room to build speed (~10 GJ). From rest an evading 2g hull outruns anything launched
+  beyond ~1000 km.
 - MAGAZINES ARE FINITE: {magazine_line}. Reload {reload_s:.0f}s -> at most
   {launches_per_tube} launches per tube per {decision_interval_s:g}s checkpoint.
 - LAUNCH PROFILES (torpedo_profile on issue_order, profile in salvo_plan): """ + PROFILE_FACT + """

@@ -111,8 +111,9 @@ def _battle_summary(res: list) -> dict:
             "pct_reassigned_hit": round(100 * c["retargeted_hit_new_target"] / c["retargeted"]),
             "pct_pd_blinded_sprint": round(100 * c["pd_blinded"] / c["launched"]),
             "pct_pd_blinded_reserve": round(100 * r["pd_blinded"] / r["launched"]),
-            "pct_diverted_hit_reserve": round(100 * r.get("diverted_surplus_hit", 0)
-                                              / max(1, r.get("diverted_surplus", 0)))}
+            # None when no round was diverted: not a 0 % hit rate
+            "pct_diverted_hit_reserve": (round(100 * r.get("diverted_surplus_hit", 0) / r["diverted_surplus"])
+                                         if r.get("diverted_surplus") else None)}
 
 
 def main() -> int:

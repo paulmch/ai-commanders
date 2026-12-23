@@ -47,7 +47,7 @@ tactical manual before they spend a point:
   ratings are muzzle energy - mutual closure multiplies, mutual recession
   bleeds off); torpedoes accelerate and steer all the way in, so their
   closure scaling is one-sided in the attacker's favor.
-- **Torpedo flight profile**: 14 km/s at 12g, augmented proportional
+- **Torpedo flight profile**: 10 km/s at 12g, augmented proportional
   navigation, never brakes; hoards delta-v outside its no-escape zone,
   then commits everything above a ~0.5 km/s reserve into closing speed.
 - **Counterplay**: kiting drains magazines and PD-farms seekers before the
@@ -64,13 +64,14 @@ the rest go to the least over-subscribed reachable hull. Reachable: the
 engine's `can_intercept`, the steer flown as a finite burn, and at least
 `0.25 + 0.02 * t_go` km/s (cap 1.12) left after it. Fresh seekers keep the
 most fuel, PD-singed ones take the fastest intercept. A sprint round from a
-launcher at rest reaches ~16 km abeam when its target is lost 200 km out; a
-`reserve` round keeps ~6 km/s until its last 20 s (~106 km abeam), less from
-a closing launcher (~52 km), and reserve rounds beyond what their target
+launcher at rest reaches ~12 km abeam when its target is lost 200 km out; a
+`reserve` round holds its tank until its last 20 s (~103 km abeam, ~91 km from
+a closing launcher), and reserve rounds beyond what their target
 needs are diverted before it dies. The captain's OVERKILL line and the
 admiral's economy quote the same board. Measured in seeded rule-based
-battles: 54% of rounds lost their target in flight, 66% of those were
-reassigned, 56% of the reassigned hit; 74% of diverted reserve rounds hit.
+battles since the 2026-12-23 slow-down: 9% of rounds lost their target in
+flight, 29% of those were reassigned, 65% of the reassigned hit; no reserve
+round was diverted (pass 5: 54%, 66%, 56%, and 74% of diverted rounds hit).
 Before pass 5 the per-round rule recovered about 39% of orphans (52% of those
 hit); in one LLM battle (p5w5_b3) 8 of 28. Spacing units beyond an orphan's
 steering envelope still turns enemy overkill back into waste.
@@ -85,31 +86,29 @@ hull's armour or magazine and its price follows. A hull pays for:
 | armour | 1 pt / 55 t | how hard it is to kill |
 | PD turret | 1 pt each | active defence |
 | gun mounts | 8 pts per GJ/s | sustained energy throughput |
-| torpedo rounds | 0.105 pts per stowed GJ (1.89 per round) | **magazine depth x per-round yield** |
+| torpedo rounds | 0.14 pts per stowed GJ (1.26 per round) | **magazine depth x per-round yield** |
 
 Gun throughput is `salvo_size * kinetic_energy_gj / (cooldown_s +
 (salvo_size - 1) * intra_salvo_cooldown_s)`. TI Mk3 timing gives batteries
 5 shots per 60s, spinals 5 per 72s, and siege coilers 3 per 60s, retaining
 our per-shot damage. The Cost column below includes this timing update.
 
-| Hull | Cost | 2026-11-15 r2 | 2026-11-15 r1 | 2026-09-27 | 2026-08-13 | Original | Notes |
-|------|-----:|-----:|-----:|-----:|-----:|----:|-------|
-| frigate | 7 | 7 | 7 | 7 | 7 | 8 | thin-skinned escort gunboat |
-| destroyer | 18 | 18 | 18 | 18 | 18 | 16 | workhorse gun platform |
-| corvette | 27 | 24 | 27 | 18 | 17 | 10 | 3g torpedo boat, 8 rounds (144 GJ) |
-| battlecruiser | 25 | 25 | 25 | 25 | 24 | 22 | cruiser guns, lighter armor |
-| cruiser | 29 | 29 | 29 | 29 | 28 | 26 | heavy combatant |
-| battleship | 43 | 43 | 43 | 43 | 42 | 40 | line of battle |
-| dreadnought | 55 | 55 | 55 | 55 | 53 | 55 | mobile fortress |
-| dreadnought_siege | 56 | 56 | 56 | 56 | 54 | 58 | 7.25 GJ siege spinal |
-| cruiser_torpedo | 121 | 100 | 119 | 65 | 58 | 30 | 4 launchers, 48 rounds (864 GJ) |
+| Hull | Cost | 2026-12-05 | 2026-11-15 r2 | 2026-11-15 r1 | 2026-09-27 | 2026-08-13 | Original | Notes |
+| ------ | -----: | -----: | -----: | -----: | -----: | -----: | ----: | ------- |
+| frigate | 7 | 7 | 7 | 7 | 7 | 7 | 8 | thin-skinned escort gunboat |
+| destroyer | 18 | 18 | 18 | 18 | 18 | 18 | 16 | workhorse gun platform |
+| corvette | 22 | 27 | 24 | 27 | 18 | 17 | 10 | 3g torpedo boat, 8 rounds (72 GJ) |
+| battlecruiser | 25 | 25 | 25 | 25 | 25 | 24 | 22 | cruiser guns, lighter armor |
+| cruiser | 29 | 29 | 29 | 29 | 29 | 28 | 26 | heavy combatant |
+| battleship | 43 | 43 | 43 | 43 | 43 | 42 | 40 | line of battle |
+| dreadnought | 55 | 55 | 55 | 55 | 55 | 53 | 55 | mobile fortress |
+| dreadnought_siege | 56 | 56 | 56 | 56 | 56 | 54 | 58 | 7.25 GJ siege spinal |
+| cruiser_torpedo | 91 | 121 | 100 | 119 | 65 | 58 | 30 | 4 launchers, 48 rounds (434 GJ) |
 
-The Cost column reflects the 2026-12-05 rebalance (`TORPEDO_POINTS_PER_GJ = 0.105`,
-`DEFAULT_POINT_BUDGET = 150`), paired with fleet-coordinated PD focus-fire,
-torpedo laser-ablation recoil, and an 11 m/s seeker-kill cutoff deflection so
-individual torpedo salvos stay lethal while torpedo hulls carry honest draft
-cost (`corvette` 27 pts / 3.38 per round; `cruiser_torpedo` 121 pts / 2.52 per
-round). The same points are also what a hull is worth in a time-limit verdict
+The Cost column reflects the [2026-12-23 torpedo slow-down](#2026-12-23-a-slower-torpedo-0105---014)
+(`TORPEDO_POINTS_PER_GJ = 0.14` on a round worth 9 GJ; `corvette` 22 pts / 2.75 per
+round, `cruiser_torpedo` 91 pts / 1.90 per round). The 2026-12-05 column was
+0.105 on 18 GJ. The same points are also what a hull is worth in a time-limit verdict
 (`ship_class_value` in `src/llm/battle_runner.py`). Earlier measurements are in
 [2026-11-15: pass-5 tournament](#2026-11-15-pass-5-tournament-0040---0102)
 and [round 2](#2026-11-15-round-2-mechanics-then-0102---0080) below.
@@ -121,7 +120,7 @@ nose, 1.5g. The torpedo variant swaps guns for 4 launchers and doubles the PD,
 and used to cost 4 points more. So 48 guided rounds were nearly free.
 
 They should not have been. A Trident is a guided fusion-torch penetrator that
-steers all the way in, and at the engine's enforced 12 km/s closure floor
+steers all the way in, and at the engine's then 12 km/s closure floor
 (`MIN_CLOSING_SPEED_KPS`, `src/torpedo.py`) a 250 kg penetrator lands **18 GJ** -
 4.2x a spinal coiler slug, 25x a coilgun round - rising past 40 GJ head-on.
 Priced per GJ/s of sustained output, the old table read:
@@ -806,6 +805,55 @@ Why the two mechanics that would matter were not changed in this round:
 Until one of those lands, torpedo hulls are under-priced at any price that
 keeps them draftable, and the honest reading of the cost table is: the gun
 hulls are priced against each other, the torpedo hulls are capped.
+
+### 2026-12-23: a slower torpedo (0.105 -> 0.14)
+
+One torpedo cruiser that only cruised toward five unescorted dreadnoughts killed
+four of them (docs/torpedo-balance.md). Both levers named above were pulled:
+
+| | before | now |
+|---|---:|---:|
+| delta-v | 14 km/s | 10 km/s |
+| closure floor (`MIN_CLOSING_SPEED_KPS`) | 12 km/s | 8.5 km/s |
+| seeker kill (`TORPEDO_ELECTRONICS_THRESHOLD_J`) | 50 MJ | 40 MJ |
+| turrets that blind a round launched from rest | 3 | 2 |
+| impact, launched from rest / closing at 5 / 12 / 26 km/s | 22 / 23 / 24 / 87 GJ | 10 / 23 / 31 / 93 GJ |
+
+Two effects are new: a blinded round is thrown off course by a random 0-60 m/s,
+and a beam from the side can melt through the tank, whose escaping fuel pushes
+the round away from the laser. The terminal burn no longer waits for a perfect
+course, so a round fired on an attack run spends its tank. Before, closing first bought
+nothing below about 12 km/s; now it is worth more than twice the energy.
+
+The same tournament as before (`scripts/draft_tournament.py --budget 150 --seeds 3`,
+field score = wins + half the draws, 42 battles per archetype):
+
+| archetype | 2026-12-05 engine and prices | 0.105 (20 / 76) | 0.13 (22 / 87) | **0.14 (22 / 91)** | 0.16 (24 / 100) |
+|---|---:|---:|---:|---:|---:|
+| torpedo | 60% | 71% | 60% | **57%** | 33% |
+| gunline | 56% | 74% | 76% | **76%** | 81% |
+| combined | 33% | 25% | 30% | **30%** | 35% |
+| flagship | 25% | 21% | 38% | **37%** | 48% |
+| battleline | 23% | 33% | 33% | **38%** | 38% |
+| escort | 87% | 90% | 96% | **96%** | 96% |
+| swarm | 71% | 25% | 2% | **2%** | 5% |
+| screen | 45% | 60% | 64% | **63%** | 64% |
+
+(Column heads give the corvette and torpedo cruiser price.) What to read in it:
+
+- **Corvettes alone no longer win.** The rule-based captains hold a standoff and
+  launch from there, which is now the weakest way to use a torpedo: six
+  corvettes still destroy more than twice what they lose, then stand there with
+  empty tubes and are ruled combat-ineffective. A swarm needs gun hulls with it,
+  or captains who close first.
+- **A launched round destroys ~1.1 pts of enemy hulls in the torpedo fleet
+  (2.9 before)** and ~3.8 when a lone torpedo cruiser makes an attack run at
+  unescorted dreadnoughts. 1.9 pts per round sits between the two.
+- **Escorts work.** The escort archetype stays on top, as before.
+- **At 200 points the torpedo fleet still leads.** A torpedo cruiser, four corvettes
+  and three frigates (exactly 200 pts) score 88% (81% before; without the swarm
+  pairing, 86% against 94%). They win on points at the time limit now, not by
+  annihilation. The default budget is 150.
 
 ## Cheap AI captains (src/llm/heuristic_captain.py)
 

@@ -539,7 +539,8 @@ def test_slow_hull_presents_its_nose_instead_of_starting_a_flip_it_cannot_finish
 
 def test_fast_hull_still_runs_and_turns_back_before_impact():
     """A frigate can afford the round trip: it runs first, then presents,
-    and the salvo strikes the nose."""
+    and the first wave strikes the nose (four tubes; once that has stripped
+    the nose bare it meets the second wave with a side that still has armour)."""
     victim, modes, struck = _salvo("frigate")
     # (the tick the first torch lights the victim still weaves: it reacts
     # from the next one)
@@ -547,7 +548,7 @@ def test_fast_hull_still_runs_and_turns_back_before_impact():
     assert names[0] == "RUN", modes
     run_until = min(t for t, m in modes if m == "PRESENT")
     assert run_until >= 15.0, modes            # a real run, not a twitch
-    assert struck and set(struck) == {"nose"}, struck
+    assert len(struck) >= 4 and set(struck[:4]) == {"nose"}, struck
 
 
 # A ship spun out of the turn's plane and then ordered far round: the

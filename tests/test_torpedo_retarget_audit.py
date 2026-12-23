@@ -267,7 +267,7 @@ class TestAfterRetarget:
 
     def test_accepted_retarget_onto_a_passive_still_target_hits(self):
         """Control for the cruise-floor xfail below: the same steer against a
-        target the round already closes on at ~12 km/s lands."""
+        target the round already closes on at its cruise floor lands."""
         sim, flight, cand = _cruise_floor_scenario(Vector3D(0, 0, 0))
         _steps(sim, 1)
         assert _retargets(sim) == [("b1", "b2")]
@@ -276,14 +276,14 @@ class TestAfterRetarget:
 
     def test_accepted_retarget_onto_a_passive_receding_target_hits(self):
         """Was the audit's DEFECT (xfail): the pre-link rule accepted the
-        swing because can_intercept said the lateral steer left >= the 1.12
-        km/s reserve, but the COLLISION guidance first burned the round back
-        up to its 12 km/s cruise floor along the line of sight (~1.6 km/s
-        here) and arrived dry - an 8.7 km miss on a target that never moved.
+        swing because can_intercept said the lateral steer left >= the reserve,
+        but the COLLISION guidance first burned the round back up to its
+        cruise floor along the line of sight (~1.1 km/s here) and arrived dry -
+        a km-scale miss on a target that never moved.
         A datalink reassignment sets the cruise floor to the closure the
         round has plus its spare beyond the reserve (torpedo.cruise_floor_kps),
         so it never burns the reserve to regain speed."""
-        sim, flight, cand = _cruise_floor_scenario(Vector3D(1_600, 0, 0))
+        sim, flight, cand = _cruise_floor_scenario(Vector3D(1_130, 0, 0))
         torp = flight.torpedo
         reserve = max(sim.RETARGET_MIN_RESERVE_KPS,
                       SPECS.total_delta_v_kps * sim.RETARGET_RESERVE_FRACTION)
@@ -303,7 +303,7 @@ class TestAfterRetarget:
     def test_pre_link_rule_still_misses_the_receding_target(self):
         """The measurement switch (torpedo_datalink = False) keeps the old
         per-round rule exactly - including its cruise-floor miss."""
-        sim, flight, cand = _cruise_floor_scenario(Vector3D(1_600, 0, 0))
+        sim, flight, cand = _cruise_floor_scenario(Vector3D(1_130, 0, 0))
         sim.torpedo_datalink = False
         _steps(sim, 1)
         assert _retargets(sim) == [("b1", "b2")]
@@ -313,15 +313,16 @@ class TestAfterRetarget:
 
 
 def _cruise_floor_scenario(cand_velocity):
-    """A 12 km/s round with 2.3 km/s left whose target just died; one other
-    enemy (passive, no orders, PD off) ~250 km downrange and slightly abeam.
-    Still: closure ~12 km/s. Receding at 1.6 km/s: closure ~10.4 km/s."""
+    """An 8.5 km/s round (the cruise floor) with 1.76 km/s left whose target
+    just died; one other enemy (passive, no orders, PD off) ~250 km downrange
+    and slightly abeam. Still: closure ~8.5 km/s. Receding at 1.13 km/s:
+    closure ~7.4 km/s."""
     sim = _sim()
     _ship(sim, "a", "corvette", "alpha", Vector3D(-2_000e3, 0, 0))
     b1 = _ship(sim, "b1", "battlecruiser", "beta", Vector3D(150e3, -40e3, 0))
     y = 25e3 if cand_velocity.x else 21.7e3
     cand = _ship(sim, "b2", "frigate", "beta", Vector3D(250e3, y, 0), cand_velocity)
-    flight = _round(sim, "b1", 2.3)
+    flight = _round(sim, "b1", 1.76, velocity=Vector3D(8_500, 0, 0))
     b1.is_destroyed = True
     return sim, flight, cand
 

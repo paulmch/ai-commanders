@@ -819,7 +819,7 @@ Why these rates: a PD director must hand over between the rounds of one salvo (a
 degrees: free) and swing onto a second salvo from another quarter inside a tick or two;
 at 120 deg/s and the 1 s engine tick any retarget within 120 degrees costs no dwell and
 the far side costs one tick (5 % of the ~20 s a round spends in the 250 km envelope at
-the 12 km/s closure floor), so the pinned per-turret PD figures hold for a turret that
+the 12 km/s closure floor of that engine; ~29 s at today's 8.5), so the pinned per-turret PD figures hold for a turret that
 bears. A battery (30 deg/s, 90 degrees in 3 s) loses at most one round of its 10 s salvo
 cadence to a 90 degree retarget; a heavy battery (15 deg/s, 90 degrees in 6 s) gives up
 most of a round and still out-turns every hull that carries it. Spinals have no traverse:
@@ -1150,9 +1150,9 @@ acceleration `burn x sin(cone)` (m/s^2), present only when > 0
 |---|---|---|
 | `profile` | string, only when not the default | the round's launch profile, `"reserve"`. Absent = `"sprint"` (the default, and every recording made before profiles existed), so a sprint launch is byte-identical to before. |
 
-`sprint` builds closure early up to the 12 km/s cruise floor
+`sprint` builds closure early up to the 8.5 km/s cruise floor
 (`MIN_CLOSING_SPEED_KPS`); `reserve` cruises at `RESERVE_CRUISE_CLOSING_KPS`
-(8 km/s) and keeps the rest of its delta-v until `RESERVE_TERMINAL_WINDOW_S`
+(5.7 km/s) and keeps the rest of its delta-v until `RESERVE_TERMINAL_WINDOW_S`
 (20 s) before impact. Trace frames carry the round's `dv_remaining` as before,
 so a viewer can show the held tank.
 
@@ -1362,3 +1362,33 @@ rail rounds, a 3 s, 4 s and an 8 s timeout ignition in the first 20 s).
   its sequence coasts and never strikes its own launcher.
 - The tube's reload cycle starts at ejection (unchanged); a tube wrecked after
   the round left does not take it.
+
+## Laser faults on torpedoes (2026-12-23)
+
+What a point-defence beam does to a round besides blinding it
+(`src/sim_pointdefense.py`, constants in `src/pointdefense.py`,
+`tests/test_torpedo_laser_faults.py`). All rolls come from
+`CombatSimulation._damage_rng`, never from the battle RNG.
+
+### `pd_torpedo_disabled.kick_ms`
+
+| field | type | meaning |
+|---|---|---|
+| `kick_ms` | number, optional | speed in m/s at which the dying electronics threw the round off its course, in a random direction. 0-60 with fuel left (the fuel it burns is gone), 0-15 when dry. Absent on older recordings |
+
+### `torpedo_tank_breach`
+
+A beam that strikes the round from the side heats its tank by the sine of the
+angle off its nose. At 10 MJ (`TORPEDO_TANK_BREACH_J`) the tank melts through,
+once per round: 5-35% of the propellant left escapes toward the laser at 3 km/s
+and pushes the round the other way. A round that still sees steers back and pays
+for it in delta-v; a head-on beam never breaches the tank. `ship_id` is the ship
+whose turret did it, `target_id` the round's target.
+
+| field | type | meaning |
+|---|---|---|
+| `torpedo_id` | string | the round |
+| `source_ship` | string | the ship that launched it |
+| `vented_kg` | number | propellant lost |
+| `kick_ms` | number | speed change in m/s, away from the turret |
+| `blinded` | bool | the round was already blind |

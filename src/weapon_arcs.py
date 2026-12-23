@@ -46,9 +46,9 @@ from typing import Dict, List, Optional
 # onto a second salvo from another quarter within one engine tick or two.
 # 120 deg/s crosses a full hemisphere in 1.5 s; at the 1 s engine tick any
 # retarget inside 120 deg costs no dwell at all and the far side costs one
-# tick - 5% of the ~20 s a round spends inside the 250 km envelope at the
-# 12 km/s closure floor. The pinned per-turret figures (one turret blinds
-# ~5 km/s of closure) therefore hold for a turret that BEARS.
+# tick - 3% of the ~29 s a round spends inside the 250 km envelope at the
+# 8.5 km/s closure floor. The pinned per-turret figures (one turret blinds
+# ~6.5 km/s of closure) therefore hold for a turret that BEARS.
 PD_TRAVERSE_DEG_S = 120.0
 # Coilgun battery (80 t house): 90 degrees in 3 s. Fast against the 10 s
 # in-salvo cadence - a battery that has to swing 90 degrees onto a new target

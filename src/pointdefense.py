@@ -57,7 +57,7 @@ MATERIAL_DENSITY_KG_M3: dict[TargetMaterial, float] = {
 # of steel; the target is a ~3600 kg torpedo carrying a 250 kg tungsten
 # penetrator. Scale the thresholds to the mass that must actually be ablated
 # (~30 MJ/kg): ~1.5 kg to wreck the seeker, ~30 kg to break up the body.
-TORPEDO_ELECTRONICS_THRESHOLD_J = 50_000_000.0    # 50 MJ - guidance/seeker kill
+TORPEDO_ELECTRONICS_THRESHOLD_J = 40_000_000.0    # 40 MJ - guidance/seeker kill
 TORPEDO_WARHEAD_THRESHOLD_J = 1_000_000_000.0     # 1 GJ - structural kill
 
 # Fraction of incident beam energy actually absorbed rather than reflected or
@@ -90,6 +90,27 @@ PD_WALLPLUG_EFFICIENCY = 0.25
 # away from the shooter along the beam axis:
 #     dv = m_ablated * v_exhaust / m_remaining
 PD_ABLATION_EXHAUST_VELOCITY_MS = 3000.0
+
+# What a cooked torpedo does besides going blind (src/sim_pointdefense.py).
+#
+# Seeker fault: burning electronics leave the motor and its valves to random
+# signals for a moment. The round is thrown in a RANDOM direction by a random
+# speed, uniform from nothing to the maximum: half a second of its 12 g torch
+# while it still has propellant (which the misfire burns), a burst seeker bay
+# when it is dry.
+TORPEDO_FAULT_KICK_MAX_MS = 60.0
+TORPEDO_FAULT_KICK_DRY_MAX_MS = 15.0
+
+# Tank breach: only light that falls on the FLANK reaches the tank, so each
+# dwell counts with the sine of the angle between beam and nose - a turret on
+# the round's own target heats nothing but the nose, an escort off to the side
+# does. Melting through ~3 mm of aluminium skin under a ~1 m^2 spot (8 kg at
+# ~1.2 MJ/kg) takes about 10 MJ. The hole faces the turret and a random share
+# of the REMAINING propellant boils out of it, pushing the round away from the
+# beam: dv = v_vent * m_vented / m_left. A dry round has nothing to vent.
+TORPEDO_TANK_BREACH_J = 10_000_000.0
+TORPEDO_TANK_VENT_SHARE = (0.05, 0.35)
+TORPEDO_TANK_VENT_VELOCITY_MS = 3000.0
 
 # Cross-section a torpedo presents to the beam. A Trident-class torpedo is
 # ~3.6 t: a ~0.6-0.8 m diameter body several metres long. Nose-on it presents
