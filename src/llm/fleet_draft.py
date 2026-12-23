@@ -113,17 +113,15 @@ GUN_POINTS_PER_GJ_PER_S = 8.0
 # unscreened gunlines/battlelines) while costing real draft budget (2.52 pts/rd
 # on cruiser_torpedo, 3.38 pts/rd on corvette) so all 8 archetypes stay distinct
 # and competitive at both 150 and 200 pts.
-# 2026-12-23: 0.105 -> 0.14, while the yield it multiplies fell from 18 to
-# 9 GJ (closure floor 12 -> 8.5 km/s): cruiser_torpedo 121 -> 91, corvette
-# 27 -> 22. The round itself was slowed to 10 km/s of delta-v and is blinded at
-# 40 MJ, so what it destroys now depends on how it is flown: ~1.1 pts of enemy
-# hulls per launched round for the standoff heuristic fleet (2.9 before), ~3.8
-# for a lone torpedo cruiser on an attack run at unescorted dreadnoughts. A
-# round costs 1.9 pts on the cruiser and 2.8 on the corvette, between the two.
-# At 150 pts the torpedo fleet scores 71 % of its games at 0.105, 60 % at 0.13
-# (what it scored before the change) and 33 % at 0.16 - see the "2026-12-23"
-# section of docs/draft_mode.md.
-TORPEDO_POINTS_PER_GJ = 0.14
+# 2026-12-23: 0.105 -> 0.07: cruiser_torpedo 121 -> 91, corvette 27 -> 22. A
+# round is now blinded at 25 MJ of beam (50 before) and PD stays on it until it
+# is sure to miss, so what it destroys depends on how it is flown and at whom:
+# ~1.3 pts of enemy hulls per launched round for the standoff heuristic fleet
+# (2.9 before), ~2.2 for a lone torpedo cruiser on an attack run at unescorted
+# dreadnoughts. A round costs 1.9 pts on the cruiser, 2.8 on the corvette. At
+# 150 pts the torpedo fleet scores 29 % of its games at 0.105 and 55 % at 0.07
+# (60 % before the change) - see the "2026-12-23" section of docs/draft_mode.md.
+TORPEDO_POINTS_PER_GJ = 0.07
 
 
 def _load_ship_specs() -> Dict[str, Any]:
@@ -149,7 +147,7 @@ def torpedo_round_energy_gj(fleet_data: Dict[str, Any]) -> float:
     spec = fleet_data.get("weapon_types", {}).get("torpedo_launcher", {})
     mass_kg = spec.get("penetrator_mass_kg", 250.0)
     # The floor the guidance law holds, so it is the least a round can be
-    # worth; read from the engine so that a slower torpedo is a cheaper one.
+    # worth; read from the engine so that a change of speed moves the price.
     closure_ms = MIN_CLOSING_SPEED_KPS * 1000.0
     kinetic_gj = 0.5 * mass_kg * closure_ms ** 2 / 1e9
     return kinetic_gj + spec.get("warhead_yield_gj", 0.0)
@@ -841,11 +839,12 @@ WEAPON EFFECTS (calibrated from recorded battles):
   reactor).
 - Torpedoes DO accelerate and steer all the way in (12g), so their closure
   scaling is one-sided in the attacker's favor: ~93 GJ against a 26 km/s
-  head-on charge, ~23 GJ closing at 5 km/s, ~10 GJ at zero closure - and a
-  ship opening at 2.5 km/s escapes the round entirely.
+  head-on charge, ~40 GJ launched 800+ km out while closing at 5 km/s, ~22 GJ
+  at zero closure - and an evading ship opening at 3 km/s escapes the round
+  entirely.
 
 TORPEDO FLIGHT PROFILE (what a defender exploits):
-- Each round carries 10 km/s of delta-v at 12g (under a minute of total
+- Each round carries 14 km/s of delta-v at 12g (about two minutes of total
   burn) and flies augmented proportional navigation. It never brakes:
   braking would waste its own warhead. Outside its no-escape zone it
   spends only what steering demands - hoarding delta-v so it can reach
@@ -866,9 +865,9 @@ TORPEDO FLIGHT PROFILE (what a defender exploits):
 TORPEDO COUNTERPLAY (seeded runs: a 4 battlecruiser + 2 destroyer + 2 frigate
 gun wall against 5 corvettes + 3 frigates, 40 rounds):
 - From 500 km a nose-on wall took 2% of the rounds (on the nose) and lost 0
-  of 8 hulls; burning straight away it took 16% (on the thin tail, ~20% less
-  energy each) and lost 2 of 8; charging it took 6% and lost 0 of 8. From
-  1000 km: nose-on lost 0 of 8, burning away 4 of 8, charging 3 of 8 (and
+  of 8 hulls; burning straight away it took 3% (on the flank and tail, ~6% less
+  energy each) and lost 1 of 8; charging it took 1% and lost 0 of 8. From
+  1000 km: nose-on lost 0 of 8, burning away 4 of 8, charging 4 of 8 (and
   killed 2.7 boats). Those boats launched from a standoff. What breaks a wall
   is closing speed at launch and more rounds at once than its turrets blind: a
   battleship behind 4 destroyers survives 12 rounds launched from rest and dies

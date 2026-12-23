@@ -554,7 +554,7 @@ class TestMultiplePDTurrets:
         #
         # This assertion used to sit behind `if destroyed_events:` and was
         # measured to be VACUOUS: six turrets at 5 km against a 50 m/s torpedo
-        # cross the 40 MJ seeker threshold at once and the round is past the
+        # cross the 25 MJ seeker threshold at once and the round is past the
         # ship long before the 1 GJ structural threshold, so the guarded block
         # never ran and the intercept counters were never actually checked.
         # Assert what this scenario really produces - a seeker kill - and keep

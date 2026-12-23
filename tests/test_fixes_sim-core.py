@@ -78,7 +78,7 @@ def _events_of(sim, event_type):
 def test_torpedo_specs_use_fleet_drive_data():
     specs = _build_torpedo_specs(FLEET["weapon_types"]["torpedo_launcher"])
     assert specs.exhaust_velocity_kps == pytest.approx(8.0)
-    assert specs.total_delta_v_kps == pytest.approx(10.0, rel=0.02)
+    assert specs.total_delta_v_kps == pytest.approx(14.0, rel=0.02)
     accel_g = specs.thrust_n / (specs.mass_kg * 9.81)
     assert accel_g == pytest.approx(12.0, rel=0.02)
 

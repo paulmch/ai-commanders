@@ -7,6 +7,17 @@ import { shipHermite } from './LaunchSequence.js';
 import { REAL_LENGTH_M } from '../TrackDisplay.js';
 
 export const ION_LIFE = 1;
+/** A laser fault of this size is drawn at full strength: kick (m/s) of a misfire, fuel (kg) out of a tank (src/pointdefense.py). */
+const FULL_KICK = 60, FULL_VENT_KG = 40;
+
+/** {t, push: unit vector, size 0..1} of a recorded fault, or null when the recording does not say which way it pushed. */
+export function faultOf(event) {
+  const d = event.data || {}, p = d.push;
+  if (!Array.isArray(p) || !(Math.hypot(...p) > 0.5) || !(d.kick_ms > 0)) return null;
+  const size = event.event_type === 'torpedo_tank_breach' ? (d.vented_kg || 0) / FULL_VENT_KG : d.kick_ms / FULL_KICK;
+  return { t: event.timestamp, push: [...p], size: Math.min(1, Math.max(0, size)), jet: null };
+}
+
 export const MISS_LIFE = 6;
 /**
  * A torpedo that misses is resolved by the engine at its closest approach
@@ -590,8 +601,10 @@ export class WeaponTimeline {
       }
       if (e.event_type === 'pd_torpedo_disabled') {
         tr.disabledAt = e.timestamp;
+        tr.misfire = faultOf(e);
         this.moments.push({ time: e.timestamp, kind: 'seeker', track: tr, seed: tr.seed });
       }
+      if (e.event_type === 'torpedo_tank_breach') tr.leak = faultOf(e);
       if (e.event_type === 'pd_torpedo_destroyed' || e.event_type === 'torpedo_intercepted' || e.event_type === 'pd_slug_destroyed') {
         tr.end = e.timestamp;
         this.moments.push({ time: tr.end, kind: 'pop', track: tr, seed: tr.seed });

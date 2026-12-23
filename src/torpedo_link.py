@@ -60,9 +60,9 @@ except ImportError:  # pragma: no cover - script-style imports
 KILL_ROUNDS_LIGHT = 5
 KILL_ROUNDS_HEAVY = 7
 LIGHT_HULLS = frozenset({"corvette", "frigate", "destroyer"})
-# The per-round impact energy those counts hold down to. A slower round needs
-# proportionally more company: ~10 GJ from rest gives 11 and 16 (measured: 12
-# and 16; a lower bound, since a weak round also penetrates worse).
+# The per-round impact energy those counts were measured at. A slower round
+# needs proportionally more company (a lower bound, since a weak round also
+# penetrates worse); a faster one less (~42 GJ: 3 and 4), which is not credited.
 KILL_ROUNDS_REF_GJ = 22.0
 # Hull below this percentage counts as crippled: half the rounds (min 2).
 KILL_ROUNDS_CRIPPLED_HULL_PCT = 50.0

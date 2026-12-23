@@ -6,7 +6,8 @@ TORPEDO_FAULT_KICK_* / TORPEDO_TANK_*, src/sim_pointdefense.py):
   random direction, paid for in propellant;
 - a beam on the flank melts through the tank: some of the remaining propellant
   boils out toward the turret and pushes the round the other way;
-- turrets no live torpedo needs stay on blinded rounds that will still hit.
+- a round that cannot steer any more keeps drawing fire until it is sure to miss,
+  from the turrets that live rounds which can still be stopped do not need.
 """
 
 import json
@@ -113,6 +114,7 @@ class TestSeekerFaultKick:
             sim.step()
         (event,) = _events(sim, SimulationEventType.PD_TORPEDO_DISABLED)
         assert 0.0 <= event.data["kick_ms"] <= TORPEDO_FAULT_KICK_MAX_MS
+        assert math.hypot(*event.data["push"]) == pytest.approx(1.0, abs=2e-3)
 
 
 class TestTankBreach:
@@ -139,6 +141,7 @@ class TestTankBreach:
         (event,) = _events(sim, SimulationEventType.TORPEDO_TANK_BREACH)
         assert event.data["kick_ms"] == pytest.approx(dv.magnitude, abs=0.1)
         assert event.data["torpedo_id"] == "r1"
+        assert event.data["push"] == pytest.approx([0.0, -1.0, 0.0], abs=1e-3)
 
     def test_only_once_per_round(self):
         sim, flight, _, _ = self._heat((10_000, 0, 0), 1.1 * TORPEDO_TANK_BREACH_J)
@@ -182,10 +185,41 @@ class TestPointDefenceOnBlindedRounds:
         _round(sim, pos=(100_000, 5_000, 0), blind=True)
         assert self._engaged(sim) == []
 
-    def test_live_round_comes_first(self):
-        """Every turret a live round can use goes to it, though the wreck
-        arrives sooner."""
+    def test_fire_stops_once_its_course_is_sure_to_miss(self):
+        """The same round, before and after it is pushed off the hull."""
         sim = _sim()
+        flight = _round(sim, pos=(150_000, 0, 0), blind=True)
+        assert set(self._engaged(sim)) == {"r1"}
+        flight.torpedo.velocity = flight.torpedo.velocity + Vector3D(0, 60, 0)
+        shots = len(_events(sim, SimulationEventType.PD_ENGAGED))
+        assert len(self._engaged(sim)) == shots
+
+    def test_dry_round_that_misses_is_left_alone(self):
+        """An empty tank cannot steer back, seeker or not."""
+        sim = _sim()
+        _round(sim, pos=(100_000, 5_000, 0), dry=True)
+        assert self._engaged(sim) == []
+        sim = _sim()
+        _round(sim, dry=True)
+        assert set(self._engaged(sim)) == {"r1"}
+
+    @pytest.mark.parametrize("ships", [
+        (("tg", (0, 0, 0)),),
+        (("tg", (0, 0, 0)), ("esc", (0, 20_000, 0))),
+    ])
+    def test_live_round_gets_what_it_needs_then_the_wreck(self, ships):
+        """Beams a live round does not need this tick go to the wreck still on
+        its way in, not to more beams on the live one."""
+        sim = _sim(ships=ships)
         _round(sim, pos=(60_000, 0, 0), blind=True, name="wreck")
-        _round(sim, pos=(90_000, 0, 0), name="live")
+        live = _round(sim, pos=(90_000, 0, 0), name="live")
+        live.heat_absorbed_j = 0.98 * TORPEDO_ELECTRONICS_THRESHOLD_J
+        engaged = self._engaged(sim)
+        assert set(engaged) == {"live", "wreck"}
+        assert engaged.count("live") == 1
+
+    def test_live_round_that_can_be_stopped_takes_every_beam_it_needs(self):
+        sim = _sim(ships=(("tg", (0, 0, 0)), ("esc", (0, 20_000, 0))))
+        _round(sim, pos=(150_000, 0, 0), blind=True, name="wreck")
+        _round(sim, pos=(220_000, 0, 0), name="live")
         assert set(self._engaged(sim)) == {"live"}

@@ -391,7 +391,7 @@ class TestOutsideNEZCanMiss:
         non-increasing in lead time) - and must actually change across the
         sweep so the assertion is not vacuous.
         """
-        onsets = [0.0, 160.0, 240.0]
+        onsets = [0.0, 120.0, 160.0]
         seeds = [1, 2]
         rates = []
         for onset in onsets:

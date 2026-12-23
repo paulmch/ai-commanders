@@ -16,6 +16,7 @@ import {
   CELL_LEAD_S, FROST_S, SPARK_LEAD_S, runningLight, drawCell, drawRelease, drawSunGlint, drawLamps,
   drawCrackle, drawIgnition
 } from './LaunchFX.js';
+import { drawFaults } from './TorpedoFaults.js';
 import { washAt, worldToLocalDir } from '../DamageTimeline.js';
 import {
   RCS_LAYOUT, ENGINE, PULSE, JET_COUNT, attitudeAt, jetLevels, makePulses, pulsesAt, tickAt
@@ -98,6 +99,7 @@ export class Projectiles {
     // Torpedo thrusters: body frame, bell axis, per-jet scratch
     this.bodyQ = new THREE.Quaternion(); this.rollQ = new THREE.Quaternion();
     this.ex = new THREE.Vector3(); this.ey = new THREE.Vector3(); this.bellAxis = new THREE.Vector3();
+    this.nose = new THREE.Vector3(); this.fanEnd = new THREE.Vector3();
     this.jetP = new THREE.Vector3(); this.jetD = new THREE.Vector3(); this.jetQ = new THREE.Vector3();
     this.pulses = makePulses(); this.gimbal = { x: 0, y: 0, z: 0, angle: 0 };
     this.jetLv = new Float32Array(JET_COUNT);
@@ -675,6 +677,7 @@ export class Projectiles {
     const th = tr.thrusters;
     const power = this.burnPower(tr, st, this.sample);
     tr.power = power;
+    this.nose.copy(this.dir);   // before any tumble
     this.bodyRotation(tr, time, this.dir);
     if (time >= tr.disabledAt) this.dir.copy(Z).applyQuaternion(this.bodyQ);
     this.ex.copy(X).applyQuaternion(this.bodyQ);
@@ -740,23 +743,11 @@ export class Projectiles {
       const kick = terminal ? time - tr.terminalAt : Infinity;
       const surge = kick >= 0 ? 1 - THREE.MathUtils.smoothstep(kick, 0, TERMINAL_KICK_S) : 0;
       const length = (terminal ? 9.5 : 6) * size * (1 + 0.17 * surge) * (0.12 + 0.88 * ramp);
-      // The gas fans out round the lip at one angle, whatever the thrust
-      // (render/MotorPlume.js).
-      const radius = ENGINE.exitRadius + length * FAN;
-      const pixel = this.pixelAt(this.b);
       const gain = (terminal ? 1.34 : 1) * (0.5 + 0.5 * size) * mf * (1 + 0.2 * surge);
-      // Resolve the volume even if the projected axis is a single point.
-      // Only a distant fan small enough for a fleet marker uses a strip.
-      const volume = THREE.MathUtils.smoothstep(radius * tk / pixel, 5, 12);
-      this.plumes.add(this.b, this.bellAxis, length * tk, ENGINE.exitRadius * tk, radius * tk, gain * volume, tr.seed);
-      if (volume < 1) {
-        this.c.copy(this.b).addScaledVector(this.bellAxis, length * tk);
-        const neck = ENGINE.exitRadius / radius;
-        this.ribbons.add(this.b, this.c, radius * tk, gain * (1 - volume), RIBBON.PLUME, tr.seed, neck, neck);
-      }
-      const marker = bellMarker(tk, pixel) * Math.max(size, 0.6) * mf;
-      this.flashes.add(this.b, this.bellAxis, pixel * (terminal ? 3.6 : 2.6), (terminal ? 1.25 : 0.95) * marker, FLASH.GLOW, MOTOR_GLOW);
+      this.motorFan(this.b, this.bellAxis, ENGINE.exitRadius, length, gain, tr.seed, tk,
+        terminal ? 3.6 : 2.6, (terminal ? 1.25 : 0.95) * Math.max(size, 0.6) * mf);
     }
+    if (tr.misfire || tr.leak) drawFaults(this, tr, time, this.a, this.nose, tk, bodyPx, mf);
     if (near > 0.01) {
       this.rcsJets(tr, time, near, tk);
       drawSunGlint(this, tr, this.a, this.dir, tk, near);
@@ -783,6 +774,25 @@ export class Projectiles {
       this.vel.fromArray(this.sample.vel);
       this.markers.add(this.a, this.vel.lengthSq() > 1 ? this.vel : this.dir, mark * mf, tr.faction, disabled ? 5 : 7);
     }
+  }
+
+  /**
+   * The motor's exhaust out of an opening of radius `neck` (kit units, like
+   * `length`; `tk` scene km per kit unit). The gas fans out round the lip at one
+   * angle, whatever the thrust (render/MotorPlume.js). From afar a dot of
+   * `markerPx` pixels and brightness `marker` stands for it.
+   */
+  motorFan(from, axis, neck, length, gain, seed, tk, markerPx, marker = gain) {
+    const radius = neck + length * FAN, pixel = this.pixelAt(from);
+    // Resolve the volume even if the projected axis is a single point.
+    // Only a distant fan small enough for a fleet marker uses a strip.
+    const volume = THREE.MathUtils.smoothstep(radius * tk / pixel, 5, 12);
+    this.plumes.add(from, axis, length * tk, neck * tk, radius * tk, gain * volume, seed);
+    if (volume < 1) {
+      this.fanEnd.copy(from).addScaledVector(axis, length * tk);
+      this.ribbons.add(from, this.fanEnd, radius * tk, gain * (1 - volume), RIBBON.PLUME, seed, neck / radius, neck / radius);
+    }
+    this.flashes.add(from, axis, pixel * markerPx, marker * bellMarker(tk, pixel), FLASH.GLOW, MOTOR_GLOW);
   }
 
   burnPower(tr, t, probe) {
@@ -1344,8 +1354,9 @@ export class Projectiles {
       return;
     }
     if (k === 'seeker') {
-      // Seeker burned out by PD: an electrical arc ring around the body.
-      this.flashes.add(this.a, this.dir, (0.35 + age * 2.2) * mk, 1.6 * life * life, 0, m.seed);
+      // Seeker burned out by PD. The motor misfires with it (TorpedoFaults.js);
+      // a recording that does not say so shows an arc ring around the body.
+      if (!m.track.misfire) this.flashes.add(this.a, this.dir, (0.35 + age * 2.2) * mk, 1.6 * life * life, 0, m.seed);
       this.flashes.add(this.a, this.dir, 0.3 * mk, 1.4 * Math.exp(-age * 12) * life, 1, m.seed);
       this.sparks(this.a, this.dir, this.axis, age, IMPACT_LIFE, 0.5 * mk, m.seed, 14, 1);
       return;

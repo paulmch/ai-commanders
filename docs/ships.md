@@ -75,22 +75,24 @@ damage, velocity, mass, range, chipping and loadouts are unchanged.
 
 | Weapon | Penetrator Mass (kg) | Delta-V (km/s) | Accel (g) | Magazine |
 |--------|---------------------|----------------|-----------|----------|
-| Trident Torpedo | 250 | 10.0 | 12.0 | 8 (12 per launcher on the torpedo cruiser) |
+| Trident Torpedo | 250 | 14.0 | 12.0 | 8 (12 per launcher on the torpedo cruiser) |
 
 Torpedo guidance (augmented proportional navigation) holds closure at a floor of
-~8.5 km/s and spends what is left of its delta-v on the way in. Most of a hard hit has
-to come from the launcher's own closing speed (measured, 400 km launch at a 2 g hull):
+~12 km/s and spends what is left of its delta-v on the way in; the launcher's own
+closing speed adds to it (measured, at a 2 g hull, 400 km launch unless noted):
 
 | Launched | Arrives at | Kinetic energy |
 |----------|-----------:|---------------:|
-| from rest | ~9 km/s | ~10 GJ |
+| from rest | ~13.3 km/s | ~22 GJ |
 | closing at 5 km/s | ~13.5 km/s | ~23 GJ |
+| closing at 5 km/s, from 800-1600 km | ~18 km/s | ~40 GJ |
 | closing at 12 km/s | ~15.7 km/s | ~31 GJ |
 | head-on at 26 km/s | ~27 km/s | ~93 GJ |
 
-Point defence blinds a round at 40 MJ of absorbed beam: two turrets that bear do it to a
-round launched from rest, three to one launched at 5 km/s of closure. The burning
-electronics then throw it off course by a random 0-60 m/s. A beam that strikes the round
+Point defence blinds a round at 25 MJ of absorbed beam: two turrets that bear do it to a
+normal launch, three to one launched at 20 km/s of closure. The burning
+electronics then throw it off course by a random 0-60 m/s, and turrets no live round
+needs stay on it until its course misses every friendly ship. A beam that strikes the round
 from the side can also melt through its tank (once per round): 5-35% of the fuel left
 escapes and pushes the round away from the laser, typically ~80 m/s, more with a full tank.
 
@@ -587,12 +589,12 @@ Using Spinal Coiler Mk3 (4.29 GJ per shot):
 | Siege Dreadnought | 251/43/50 | 48 | 16 | 13 |
 
 **Torpedoes vs guns:** impact energy scales with the SQUARE of impact speed. Trident
-guidance holds closure at a floor of ~8.5 km/s, so a round launched from rest lands
-~10 GJ (about two spinal rounds), one launched while closing at 5 km/s ~23 GJ, and a
-head-on launch at 26 km/s closure ~93 GJ - roughly 20 spinal rounds in one hit. The
-launcher's closing speed is the warhead. Once the torpedo's No-Escape-Zone test says a
+guidance holds closure at a floor of ~12 km/s, so a round launched from rest lands
+~22 GJ (about five spinal rounds), one launched 800 km or more out while closing at
+5 km/s ~40 GJ, and a head-on launch at 26 km/s closure ~93 GJ - roughly 20 spinal
+rounds in one hit. Once the torpedo's No-Escape-Zone test says a
 3g-limited target can no longer escape, it commits and can only be blinded or tanked. A
-launch at a ship that opens range at 2.5 km/s or more is wasted: it outruns the round.
+launch at an evading ship that opens range at 3 km/s or more is wasted: it outruns the round.
 Torpedo boats live or die by the geometry of the run.
 
 **Damage Path Notes:**

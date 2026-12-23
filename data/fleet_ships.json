@@ -151,10 +151,10 @@
       "pivot_range_deg": 180,
       "is_turreted": true,
       "type": "kinetic_penetrator",
-      "delta_v_kps": 10.0,
+      "delta_v_kps": 14.0,
       "acceleration_g": 12.0,
       "exhaust_velocity_kps": 8.0,
-      "notes": "250 kg penetrator, 12g accel, 10 km/s dv: a human round, below the 14 km/s of Terra Invicta's alien Iridescent. See docs/torpedo-balance.md"
+      "notes": "Compact fusion torch: 250kg penetrator, 12g accel, 14 km/s dv (matches alien Iridescent)"
     },
     "pd_laser": {
       "name": "PD Laser Turret",

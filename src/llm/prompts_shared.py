@@ -40,9 +40,9 @@ except ImportError:  # pragma: no cover - script-style imports
 
 
 # Closing speeds tabulated for the captain's PD block: a slow round, the
-# guidance closure floor (what a round launched from rest arrives at), a round
-# from a launcher closing at ~5 km/s, and a head-on one.
-PD_DWELL_TABLE_KPS = (4.0, MIN_CLOSING_SPEED_KPS, 14.0, 20.0)
+# guidance closure floor (what a normally launched round crosses the envelope
+# at), a round from a fast attack run, and a head-on one.
+PD_DWELL_TABLE_KPS = (4.0, MIN_CLOSING_SPEED_KPS, 18.0, 26.0)
 
 
 def pd_doctrine_numbers(fleet_data: Optional[Dict[str, Any]]) -> Dict[str, float]:
@@ -55,7 +55,7 @@ def pd_doctrine_numbers(fleet_data: Optional[Dict[str, Any]]) -> Dict[str, float
         power_mw: beam power per turret
         full_coupling_km: range inside which the whole beam lands on a torpedo
         blind_closure_kps_per_turret: max closure ONE turret can seeker-kill
-            (40 MJ) dwelling continuously from envelope entry to impact
+            (25 MJ) dwelling continuously from envelope entry to impact
         seeker_kill_mj: absorbed energy for a guidance kill
         waste_heat_mw: heat rejected into own hull per firing turret
     """
@@ -466,7 +466,7 @@ def format_weapon_groups_for_prompt(weapons: List[Dict], weapon_types: Dict[str,
         lines.append(
             f"    A round launched from rest arrives at ~{floor:g} km/s = "
             f"~{pd['mj_per_turret_at_floor']:.0f} MJ per turret, so {need} turrets must "
-            f"bear on ONE round (a launcher closing at 5 km/s: ~14 km/s, 3 turrets). You "
+            f"bear on ONE round (a launcher closing at 20 km/s: 3 turrets). You "
             f"have {count}: you {verdict}. Allied turrets within "
             f"{pd['range_km']:.0f} km stack - the only way a small hull gets a kill."
         )
@@ -787,30 +787,31 @@ TORPEDOES ({n}x {wt.get('name', 'launcher')}) - your decisive weapon:
 - Magazine: {magazine} rounds per launcher ({total_rounds} total). Reload {cooldown}s
   -> up to {per_decision} launches per {decision_interval_s:g}s decision if all tubes start ready.
   Ready tubes fire together; additional rounds launch as each tube reloads.
-- DAMAGE SCALES WITH THE SQUARE OF CLOSING SPEED, and the round's own delta-v is small:
-  most of it must come from YOUR closing speed at launch. Guidance never lets closure
-  drop below ~{pd['closure_floor_kps']:g} km/s and spends what is left on the way in.
+- DAMAGE SCALES WITH THE SQUARE OF CLOSING SPEED, so YOUR closing speed at launch is
+  part of the warhead. Guidance never lets closure drop below
+  ~{pd['closure_floor_kps']:g} km/s and spends what is left on the way in.
   Measured against a 2g hull (400 km launch):
-      launched with zero closure     -> impacts ~9 km/s    = ~{ke(9.1):.0f} GJ
+      launched with zero closure     -> impacts ~13.3 km/s = ~{ke(13.3):.0f} GJ
       launched closing 5 km/s        -> impacts ~13.5 km/s = ~{ke(13.5):.0f} GJ
       launched closing 12 km/s       -> impacts ~15.7 km/s = ~{ke(15.7):.0f} GJ
       launched closing 26 km/s       -> impacts ~27 km/s   = ~{ke(27.3):.0f} GJ
-      lobbed at a RECEDING ship      -> a miss: a target opening at 2.5 km/s outlasts the
-      round's delta-v even if it only coasts. No tail chases.
-  (A spinal gun round is ~4.3 GJ: launched from rest = ~2 gun hits, closing 5 km/s ~5.)
+      closing 5 km/s from 800-1600 km -> impacts ~18 km/s  = ~{ke(18):.0f} GJ (room to use the tank)
+      lobbed at a RECEDING ship      -> a miss: a target opening at 3 km/s that evades, or at
+      5 km/s that only coasts, outlasts the round's delta-v. No tail chases.
+  (A spinal gun round is ~4.3 GJ: launched from rest = ~5 gun hits, head-on ~20.)
 - A lone round is stopped by a big hull, a SALVO is not. No hull (<=3g) out-turns
   {accel}g guidance, but a round launched from rest crosses their point defense envelope
   at ~{pd['closure_floor_kps']:g} km/s and takes ~{pd['mj_per_turret_at_floor']:.0f} MJ per
   defending turret against a {pd['seeker_kill_mj']:.0f} MJ seeker kill:
   {pd['turrets_to_blind_at_floor']} turrets bearing on it blind it, 3 if you were closing
-  at 5 km/s. Expect near-100% on 1-turret hulls and stragglers, near-0 for single rounds
+  at 20 km/s. Expect near-100% on 1-turret hulls and stragglers, near-0 for single rounds
   at capital ships and for small salvos into an escort screen.
 - SALVO TIMING IS DECISIVE: rounds arriving TOGETHER split enemy PD dwell; the same
   rounds trickled out are blinded one by one. Measured vs 4 PD turrets (closing
-  12 km/s): 4 simultaneous -> 23/24 through; the same 4 spaced 30s -> 6/24.
-- LAUNCH RANGE: closing at 5 km/s every round of a 4-round salvo connects from 200 to
-  2400 km, but from 200 km there is no room to build speed (~10 GJ instead of ~25).
-  From rest an evading 2g hull outruns anything launched beyond ~1000 km.
+  12 km/s): 4 simultaneous -> 23/24 through; the same 4 spaced 30s -> 0/24.
+- LAUNCH RANGE: closing at 5 km/s a 4-round salvo connects from 200 to 2400 km (9 to 12
+  of 12 rounds), but from 200 km there is no room to build speed (~10 GJ).
+  From rest it connects to 1600 km; at 2400 km an evading 2g hull outruns it.
 """
 
 
@@ -1198,17 +1199,18 @@ MANEUVERS:
 {tactics_block}
 
 === TORPEDO DEFENSE (act on this the moment ordnance is inbound) ===
-- Your PD is automatic; it BLINDS torpedoes (seeker kill at 40 MJ absorbed beam), it
+- Your PD is automatic; it BLINDS torpedoes (seeker kill at 25 MJ absorbed beam), it
   does not vaporise them. A blinded round is thrown off course by a random 0-60 m/s and
   coasts on: blinded early it drifts clear, blinded in the last seconds it STILL HITS a
-  ship flying straight. EVADE is what makes the late ones miss.
+  ship flying straight. Turrets no live round needs stay on it until its course misses
+  every friendly ship; EVADE is what makes the late ones miss.
 - THE CLOSURE THAT SIZES YOUR PD IS THE TORPEDO'S, NOT THE ENEMY SHIP'S. Two hulls
-  drifting together at 1 km/s still take rounds crossing the PD envelope at 8.5+ km/s
-  and landing at 9-27 km/s: guidance holds a closure floor whatever the ships do. Judge PD
+  drifting together at 1 km/s still take rounds crossing the PD envelope at 12+ km/s
+  and landing at 13-27 km/s: guidance holds a closure floor whatever the ships do. Judge PD
   by the "closing X km/s" on the INBOUND ORDNANCE line against the MJ-per-turret table
   in your PD spec - never by your range rate. Measured: 1 turret does NOT blind a
-  round launched from rest (~30 of the 40 MJ needed); 2 turrets that BEAR on it do,
-  3 for one launched while closing at 5 km/s (count the ARCS PD line, not the turrets
+  normal launch (~22 of the 25 MJ needed); 2 turrets that BEAR on it do,
+  3 for one launched while closing at 20 km/s (count the ARCS PD line, not the turrets
   fitted: head-on, 2 of a battleship's 3 bear). A lone ship stops single rounds, never a
   salvo - EVADE, nose armor, kill the shooter.
 - A CLOSING torpedo is inside its No-Escape Zone almost from launch: no hull (max 3g)

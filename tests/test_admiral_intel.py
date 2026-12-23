@@ -278,7 +278,7 @@ class TestTorpedoSolution:
         assert "OCS Falchion-2 [beta_6] DD" in msgs[1]["content"]
 
     @pytest.mark.parametrize("closing_kps,lo,hi", [
-        (0.0, 8.6, 9.8),      # 'launched with zero closure -> impacts ~9 km/s'
+        (0.0, 12.5, 14.5),    # 'launched with zero closure -> impacts ~13.3 km/s'
         (5.0, 13.0, 14.5),    # 'launched closing 5 km/s -> impacts ~13.5 km/s'
         (12.0, 15.0, 17.0),   # 'launched closing 12 km/s -> impacts ~15.7 km/s'
         (26.0, 26.0, 29.0),   # 'launched closing 26 km/s -> impacts ~27 km/s'
@@ -364,10 +364,10 @@ class TestTorpedoSolution:
         from src.llm.prompts import ADMIRAL_TORPEDO_DOCTRINE
         from src.torpedo_link import kill_rounds_at
         text = " ".join(ADMIRAL_TORPEDO_DOCTRINE.split())
-        assert (f"(~25 GJ/round), {intel.KILL_ROUNDS_LIGHT} rounds kill a destroyer and "
+        assert (f"(~{intel.KILL_ROUNDS_REF_GJ:.0f} GJ/round), {intel.KILL_ROUNDS_LIGHT} rounds kill a destroyer and "
                 f"{intel.KILL_ROUNDS_HEAVY} anything") in text
-        # The per-target math rescales those counts by energy to what the
-        # doctrine measured from rest: 12 and 16 rounds at ~10 GJ.
+        # The per-target math asks for more rounds when they land softer, and
+        # keeps the measured counts when they land harder.
         assert intel.KILL_ROUNDS_REF_GJ == 22.0
         assert kill_rounds_at(intel.KILL_ROUNDS_LIGHT, 25.0) == intel.KILL_ROUNDS_LIGHT
         assert kill_rounds_at(intel.KILL_ROUNDS_LIGHT, 10.0) == pytest.approx(12, abs=1)
@@ -375,8 +375,8 @@ class TestTorpedoSolution:
 
     def test_verdict_thresholds_sit_between_the_doctrine_anchors(self):
         ke = lambda v_kps: 0.5 * 250 * (v_kps * 1000) ** 2 / 1e9  # noqa: E731
-        assert intel.GOOD_ENERGY_GJ < ke(13.5)        # launched closing at 5 km/s: GOOD
-        assert intel.NO_ENERGY_GJ < ke(9.1) < intel.GOOD_ENERGY_GJ  # lobbed from rest: POOR
+        assert intel.GOOD_ENERGY_GJ < ke(13.3)        # a zero-closure launch is GOOD
+        assert intel.NO_ENERGY_GJ < ke(8) < intel.GOOD_ENERGY_GJ  # a slow late catch is POOR
 
     def test_in_flight_rounds_report_whether_they_still_catch_a_runner(self):
         _, _, snap, msgs = battle_a_turn("alpha", t=180)

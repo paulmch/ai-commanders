@@ -77,12 +77,11 @@ def test_torpedo_cost_scales_with_warhead_yield(fleet_data):
 
 
 def test_torpedo_round_energy_matches_engine_closure_floor(fleet_data):
-    """9 GJ = 250 kg at the 8.5 km/s floor the guidance law holds; a slower
-    torpedo is a cheaper one."""
+    """18 GJ = 250 kg at the 12 km/s floor the guidance law holds; a slower
+    torpedo would be a cheaper one."""
     from src.torpedo import MIN_CLOSING_SPEED_KPS
-    assert MIN_CLOSING_SPEED_KPS == 8.5
-    assert torpedo_round_energy_gj(fleet_data) == pytest.approx(
-        0.5 * 250.0 * (MIN_CLOSING_SPEED_KPS * 1000.0) ** 2 / 1e9)
+    assert MIN_CLOSING_SPEED_KPS == 12.0
+    assert torpedo_round_energy_gj(fleet_data) == pytest.approx(18.0, rel=1e-3)
 
 
 def test_torpedo_armament_is_not_nearly_free(fleet_data):

@@ -133,7 +133,7 @@ class _SimPointDefenseMixin:
 
     # Target type priorities (lower = higher priority)
     # PD target priorities (lower = engaged first). Torpedoes strictly outrank
-    # kinetic slugs: a torpedo dies at the 40 MJ seeker threshold, while a slug
+    # kinetic slugs: a torpedo dies at the 25 MJ seeker threshold, while a slug
     # must be PHYSICALLY vaporised (60 MJ/kg tungsten: 600 MJ for even the
     # 10 kg light-coilgun round, 3 GJ for a 50 kg heavy slug) - 12x to ~800x
     # more energy than a seeker kill. Burning dwell on a slug while any
@@ -143,16 +143,16 @@ class _SimPointDefenseMixin:
     # are already unkillable in the remaining time.
     PD_PRIORITY_TORPEDO_SAVABLE_SELF = 1   # Savable torpedo threatening us
     PD_PRIORITY_TORPEDO_SAVABLE_ALLY = 2   # Savable torpedo threatening an ally
+    PD_PRIORITY_TORPEDO_BLIND = 2.5        # Blinded round still on a collision course
     PD_PRIORITY_TORPEDO_UNSAVABLE = 3      # Torpedo that cannot be stopped in time
-    PD_PRIORITY_TORPEDO_BLIND = 3.5        # Blinded round still on a collision course
     PD_PRIORITY_SLUG_INTERCEPT = 4         # Slug on collision course with us
     PD_PRIORITY_SLUG_ALLY = 5              # Slug headed for an allied ship
 
-    # A blinded round is worth more beam time while its straight course passes
-    # this close to a friendly hull (centre to line, m) within this time (s):
-    # recoil and a breached tank can still push it clear.
-    PD_BLIND_ENGAGE_MISS_M = 200.0
-    PD_BLIND_ENGAGE_HORIZON_S = 30.0
+    # A round that can no longer steer (blinded, or its tank is dry) is a target
+    # until it is sure to miss: while its straight course passes this close to a
+    # friendly hull (centre to line, m). Recoil and a breached tank can still
+    # push it clear.
+    PD_BALLISTIC_MISS_M = 200.0
 
     def _update_point_defense(self, dt: float) -> None:
         """
@@ -168,10 +168,10 @@ class _SimPointDefenseMixin:
         tick instead of every hull independently piling all turrets onto the
         first torpedo in a wave. Pass 1 covers savable live torpedoes across
         the salvo (closest/highest-coupling bearing turrets first); Pass 2
-        piles leftover turrets onto live torpedoes (savable first, then
-        unsavable); Pass 3 continues engaging blinded torpedoes that are still
-        on a collision course (ablation deflection + thermal breakup); Pass 4
-        assigns remaining turrets on ships with no live torpedo in envelope to
+        stays on blinded torpedoes until their course misses every friendly
+        hull (ablation deflection, tank breach, thermal breakup); Pass 3 piles
+        leftover turrets onto live torpedoes (savable first, then unsavable);
+        Pass 4 assigns remaining turrets on ships with no live torpedo in envelope to
         incoming slugs.
         """
         by_faction: dict[str, list[ShipCombatState]] = {}
@@ -348,7 +348,7 @@ class _SimPointDefenseMixin:
 
         # Pass 1: Focus-fire savable live torpedoes across the fleet. Within
         # each arrival wave (~6 s time-to-impact bucket), finish the round
-        # closest to the 40 MJ seeker-kill threshold first so the fleet never
+        # closest to the 25 MJ seeker-kill threshold first so the fleet never
         # thrashes between equal-ETA rounds in a salvo and blinds each one as
         # early as possible. Only stop assigning turrets to a torpedo on the
         # tick that finishes its remaining seeker-kill heat so excess beams
@@ -387,7 +387,26 @@ class _SimPointDefenseMixin:
                     * PD_ABSORPTIVITY
                 )
 
-        # Pass 2: Pile leftover turrets onto live torpedoes (savable first,
+        # Pass 2: a blinded round keeps drawing fire until its course misses every
+        # friendly hull (_ballistic_round_eta_s), the soonest first. Ahead of the
+        # pile-on below: these turrets are surplus to what the live rounds that can
+        # still be stopped need. Giving a blinded round equal rank instead let more
+        # live ones through (docs/torpedo-balance.md).
+        blind_sorted = sorted(blind_torps.values(), key=lambda x: (
+            round(x['time_to_impact'], 6), round(x['min_dist_km'], 6), x['order']))
+        for _s_idx, ship, pd_idx, pd in avail_turrets if blind_sorted else ():
+            key = (ship.ship_id, pd_idx)
+            if key in used_turrets:
+                continue
+            for meta in blind_sorted:
+                t_info = ship_target_map[ship.ship_id].get(meta['target_id'])
+                if t_info is not None and ship_reaches[ship.ship_id](pd, t_info):
+                    assigned[key] = t_info
+                    used_turrets.add(key)
+                    t_info['turrets_assigned'] += 1
+                    break
+
+        # Pass 3: Pile leftover turrets onto live torpedoes (savable first,
         # round-robin; then unsavable only if no savable torpedo is reachable
         # by that turret). This accelerates blinding for earlier deflection and
         # ensures single-torpedo scenarios still get full fleet concentration.
@@ -412,21 +431,6 @@ class _SimPointDefenseMixin:
                         t_info['turrets_assigned'] += 1
                         cycle += offset + 1
                         break
-
-        # Pass 3: turrets no live torpedo can use stay on blinded rounds that
-        # are still going to hit, the soonest first.
-        for _s_idx, ship, pd_idx, pd in avail_turrets if blind_torps else ():
-            key = (ship.ship_id, pd_idx)
-            if key in used_turrets:
-                continue
-            for meta in sorted(blind_torps.values(), key=lambda x: (
-                    round(x['time_to_impact'], 6), round(x['min_dist_km'], 6), x['order'])):
-                t_info = ship_target_map[ship.ship_id].get(meta['target_id'])
-                if t_info is not None and ship_reaches[ship.ship_id](pd, t_info):
-                    assigned[key] = t_info
-                    used_turrets.add(key)
-                    t_info['turrets_assigned'] += 1
-                    break
 
         # Pass 4: Slugs (per ship, only when that ship has no live torpedo in
         # its envelope).
@@ -525,12 +529,13 @@ class _SimPointDefenseMixin:
             distance_m = torp.position.distance_to(ship.position)
             distance_km = distance_m / 1000
 
+            if torp_flight.is_disabled or torp.fuel_exhausted:
+                # It flies straight now: no beam for one that is sure to miss.
+                eta_s = self._ballistic_round_eta_s(torp, [ship] + allied_ships)
+                if eta_s is None:
+                    continue
             if torp_flight.is_disabled:
-                # A dead seeker flies straight: only a round that will pass
-                # through a friendly hull is still worth a beam, and only one
-                # that no live torpedo needs.
-                eta_s = self._blind_round_eta_s(torp, [ship] + allied_ships)
-                if eta_s is not None and distance_km <= own_envelope_km:
+                if distance_km <= own_envelope_km:
                     targets.append({
                         'target_type': 'torpedo',
                         'target': torp_flight,
@@ -1076,7 +1081,7 @@ class _SimPointDefenseMixin:
             self._pd_heat_tank(ship, torp_flight, heat_delivered)
         self._apply_pd_torpedo_result(ship, pd, torp_flight, destroyed)
 
-    def _blind_round_eta_s(self, torp: Torpedo, friendlies: list) -> Optional[float]:
+    def _ballistic_round_eta_s(self, torp: Torpedo, friendlies: list) -> Optional[float]:
         """Seconds until a ballistic round passes through (or skims) the first of
         these hulls; None when it clears them all."""
         best = None
@@ -1089,8 +1094,8 @@ class _SimPointDefenseMixin:
             if speed_sq < 1e-6:
                 continue
             eta_s = -rel.dot(vel) / speed_sq
-            if (0.0 < eta_s <= self.PD_BLIND_ENGAGE_HORIZON_S
-                    and (rel + vel * eta_s).magnitude <= self.PD_BLIND_ENGAGE_MISS_M
+            if (eta_s > 0.0
+                    and (rel + vel * eta_s).magnitude <= self.PD_BALLISTIC_MISS_M
                     and (best is None or eta_s < best)):
                 best = eta_s
         return best
@@ -1123,12 +1128,14 @@ class _SimPointDefenseMixin:
         vented_kg = torp.propellant_kg * (low + (high - low) * self._damage_rng.random())
         torp.lose_propellant(vented_kg)
         kick_ms = TORPEDO_TANK_VENT_VELOCITY_MS * vented_kg / torp.current_mass_kg
-        torp.velocity = torp.velocity + across.normalized() * kick_ms
+        push = across.normalized()
+        torp.velocity = torp.velocity + push * kick_ms
         self._log_event(SimulationEventType.TORPEDO_TANK_BREACH, ship.ship_id, torp.target_id, {
             'torpedo_id': torp_flight.torpedo_id,
             'source_ship': torp_flight.source_ship_id,
             'vented_kg': round(vented_kg, 1),
             'kick_ms': round(kick_ms, 1),
+            'push': [round(c, 3) for c in (push.x, push.y, push.z)],
             'blinded': torp_flight.is_disabled,
         })
 
@@ -1180,7 +1187,7 @@ class _SimPointDefenseMixin:
 
           destroyed (1 GJ structural)  - the torpedo is gone. Counted in
             metrics.total_torpedo_intercepted / ship.pd_intercepts.
-          blinded (40 MJ electronics)  - the seeker is dead. The burning
+          blinded (25 MJ electronics)  - the seeker is dead. The burning
             electronics also misfire the motor in a random direction
             (_seeker_fault_kick), so rounds blinded early mostly drift clear
             while point-blank blinds still threaten the hull.
@@ -1203,12 +1210,15 @@ class _SimPointDefenseMixin:
 
         elif torp_flight.is_disabled and not torp_flight.seeker_kill_logged:
             torp_flight.seeker_kill_logged = True
+            before = torp_flight.torpedo.velocity
             kick_ms = self._seeker_fault_kick(torp_flight.torpedo)
+            push = (torp_flight.torpedo.velocity - before).normalized()
             self._log_event(SimulationEventType.PD_TORPEDO_DISABLED, ship.ship_id, data={
                 'torpedo_id': torp_flight.torpedo_id,
                 'source_ship': torp_flight.source_ship_id,
                 'total_heat_absorbed_j': torp_flight.heat_absorbed_j,
                 'kick_ms': round(kick_ms, 1),
+                'push': [round(c, 3) for c in (push.x, push.y, push.z)],
             })
             self.metrics.total_torpedo_seeker_killed += 1
             ship.pd_seeker_kills += 1

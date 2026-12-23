@@ -1143,9 +1143,11 @@ class BattleRecorder:
         source_ship_id: str,
         total_heat_absorbed_j: float = 0.0,
         kick_ms: Optional[float] = None,
+        push: Optional[List[float]] = None,
     ) -> None:
         """Record PD disabling a torpedo (seeker kill - the round still coasts,
-        thrown off its course by ``kick_ms`` in a random direction)."""
+        thrown off its course by ``kick_ms`` along ``push``, a random world
+        direction)."""
         self._record_event(BattleEvent(
             timestamp=timestamp,
             event_type=EventType.PD_TORPEDO_DISABLED,
@@ -1155,6 +1157,7 @@ class BattleRecorder:
                 "source_ship_id": source_ship_id,
                 "total_heat_absorbed_j": total_heat_absorbed_j,
                 **({} if kick_ms is None else {"kick_ms": kick_ms}),
+                **({} if push is None else {"push": push}),
             }
         ))
 

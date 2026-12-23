@@ -276,7 +276,7 @@ class TestTorpedoHonoursGuidanceCommand:
                 profile="reserve",
             )
 
-        target_pos = Vector3D(2000000, 0, 0)
+        target_pos = Vector3D(3000000, 0, 0)  # further off than the held tank takes to burn
         target_vel = Vector3D(0, 0, 0)
 
         command = TorpedoGuidance().update_guidance_command(

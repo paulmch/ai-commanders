@@ -73,10 +73,9 @@ BALLISTIC_MIN_REL_SPEED_MPS = 100.0
 SOLUTION_HORIZON_S = 900.0
 SOLUTION_STEP_S = 0.5
 # Verdict thresholds on the impact energy of a round whose target RUNS. A
-# launch closing at 5 km/s lands ~23 GJ, one from rest ~10 GJ (doctrine
-# anchors). GOOD needs at least GOOD_ENERGY_GJ (~3.5 spinal hits), so a lob
-# from rest reads POOR; below NO_ENERGY_GJ (about one spinal hit) the round is
-# not worth its magazine slot.
+# zero-closure launch lands ~13.3 km/s = ~22 GJ (doctrine anchor). GOOD needs
+# at least GOOD_ENERGY_GJ (~3.5 spinal hits); below NO_ENERGY_GJ (about one
+# spinal hit) the round is not worth its magazine slot.
 GOOD_ENERGY_GJ = 15.0
 NO_ENERGY_GJ = 5.0
 # Opening faster than this counts as receding (the doctrine's "never launch

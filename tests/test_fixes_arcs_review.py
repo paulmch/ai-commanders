@@ -127,22 +127,24 @@ class TestRollGoalDoesNotHunt:
         "torpedoes present at both t = 100 and 115 the best roll still moves 7 -> -21, so "
         "it is the torpedoes' geometry, not attrition; a PD gain skips the goal_eta wait, "
         "each re-plan comes before the hull (roll -23 -> -21) gets anywhere near the goal. "
+        "Shown since 2026-12-23 (25 MJ seeker kill) by seed 101, beta_5: goal 15 -> -75 -> "
+        "-19 -> -75 deg at t = 85, 100, 115 s, the hull at -34 when it first turns back. "
         "Owner: the arcs/roll code, not the bots."))
     def test_pd_first_goal_does_not_reverse_under_a_torpedo_swarm(self, monkeypatch):
-        """Smallest reproduction: seed 103 (budget 200, default doctrine) to 120 s,
-        beta_6 only."""
+        """Smallest reproduction: seed 101 (budget 200, default doctrine) to 120 s,
+        beta_5 only."""
         changes = []
         plan = CombatSimulation._arcs_plan_roll
 
         def logged(self, ship, arcs):
             before = arcs.roll_goal
             plan(self, ship, arcs)
-            if ship.ship_id == "beta_6" and arcs.roll_goal != before:
+            if ship.ship_id == "beta_5" and arcs.roll_goal != before:
                 changes.append((self.current_time, before, arcs.roll_goal))
 
         monkeypatch.setattr(CombatSimulation, "_arcs_plan_roll", logged)
-        _draft_battle(103, time_limit=120.0, doctrine="tactical")
-        assert changes, "beta_6 never re-planned its roll - the scenario moved"
+        _draft_battle(101, time_limit=120.0, doctrine="tactical")
+        assert changes, "beta_5 never re-planned its roll - the scenario moved"
         for (t0, a, b), (t1, b2, c) in zip(changes, changes[1:]):
             assert not (t1 - t0 <= self.ABA_WINDOW_S
                         and abs(math.degrees(b - a)) > self.SAME_GOAL_DEG
@@ -517,13 +519,13 @@ class TestCommanderNumbersUnderArcs:
     @pytest.mark.parametrize("hull", ["battleship", "dreadnought"])
     def test_three_fitted_turrets_are_not_three_that_bear(self, fleet, hull):
         """Counterpart of test_turrets_it_takes_to_blind_a_round (all-round fire:
-        3 turrets blind a round launched while closing at 5 km/s). The doctrine
+        3 turrets blind a round launched while closing at 20 km/s). The doctrine
         counts turrets that BEAR: head-on, at most two of a battleship's three or
         a dreadnought's four bear on the round at the end, and it is not blinded."""
         from tests.test_doctrine_accuracy import _torpedo_run
         counts = []
         blinded, fitted = _torpedo_run(
-            fleet, hull, 500.0, 5.0, seed=11,
+            fleet, hull, 500.0, 20.0, seed=11,
             sample=lambda sim, target, tf: counts.append(
                 _bearing_on(sim, target, tf.torpedo.position)))
         assert fitted >= 3 and counts

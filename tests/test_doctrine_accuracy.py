@@ -237,10 +237,10 @@ class TestPDDoctrineNumbers:
             "update the PD optics line in the capabilities block"
         )
 
-    def test_one_turret_blinds_about_6_5_kps_of_closure(self, fleet):
+    def test_one_turret_blinds_about_10_kps_of_closure(self, fleet):
         """
-        The closed form: one turret seeker-kills ~6.5 km/s of closure (~5 before
-        the seeker kill went from 50 to 40 MJ).
+        The closed form: one turret seeker-kills ~10 km/s of closure (~5 before
+        the seeker kill went from 50 to 25 MJ).
 
         REWRITTEN (was: asserted the literal '~5 km/s' phrasing appeared in both
         doctrines). The figure was correct but 'closure' was unqualified, and
@@ -253,7 +253,7 @@ class TestPDDoctrineNumbers:
         """
         pd = pd_doctrine_numbers(fleet)
         per = pd["blind_closure_kps_per_turret"]
-        assert 6.0 <= per <= 7.0, (
+        assert 9.5 <= per <= 11.0, (
             f"one turret now blinds {per:.2f} km/s of closure - the MJ-per-turret "
             "table in the PD block is derived from this and is now stale"
         )
@@ -284,7 +284,7 @@ class TestPDDoctrineNumbers:
 
     def test_closure_floor_is_what_pd_actually_faces(self, fleet):
         """
-        Doctrine: 'guidance holds a fuelled round at >=8.5 km/s however slowly the
+        Doctrine: 'guidance holds a fuelled round at >=12 km/s however slowly the
         two ships approach'. Measured on the engine, not asserted from the
         constant: launch at 500 km with the two hulls at rest relative to each
         other and check the speed the round crosses the PD envelope at.
@@ -317,16 +317,14 @@ class TestPDDoctrineNumbers:
         pd = pd_doctrine_numbers(fleet)
         mj = pd["mj_per_turret_at_floor"]
         need = pd["turrets_to_blind_at_floor"]
-        assert 28.0 <= mj <= 33.0, (
+        assert 18.0 <= mj <= 24.0, (
             f"one turret now lands {mj:.1f} MJ against a round at the closure "
             "floor - the MJ/turret table in the PD block is stale"
         )
         assert need == 2, (
-            f"a round launched from rest now needs {need} turrets, not 2 - both "
+            f"a normally launched round now needs {need} turrets, not 2 - both "
             "doctrines need re-measuring"
         )
-        # '3 for one launched while closing at 5 km/s' (it arrives at ~14 km/s)
-        assert {r["closing_kps"]: r["turrets_to_blind"] for r in pd["dwell_table"]}[14.0] == 3
         text = build_ship_capabilities_from_fleet(
             ship_name="TIS Wasp", ship_type="corvette", fleet_data=fleet,
             hull_integrity=100, heat_percent=0, delta_v_remaining=500,
@@ -343,8 +341,8 @@ class TestPDDoctrineNumbers:
     @pytest.mark.usefixtures("all_round_fire")  # head-on scenario; see tests/conftest.py
     def test_turrets_it_takes_to_blind_a_round(self, fleet):
         """
-        Doctrine: '1 turret does NOT blind a round launched from rest; 2 turrets
-        that BEAR on it do, 3 for one launched while closing at 5 km/s.'
+        Doctrine: '1 turret does NOT blind a normal launch; 2 turrets that BEAR
+        on it do, 3 for one launched while closing at 20 km/s.'
 
         Measured end-to-end on the engine at a 500 km launch, with all-round
         fire so every fitted turret bears (the per-turret claim); that the
@@ -352,9 +350,9 @@ class TestPDDoctrineNumbers:
         tests/test_fixes_arcs_review.py::TestCommanderNumbersUnderArcs.
         """
         text = " ".join(CAPTAIN_DOCTRINE.split())
-        assert "1 turret does NOT blind a round launched from rest" in text
-        assert "2 turrets that BEAR on it do, 3 for one launched while closing at 5 km/s" in text
-        for closing_kps, needed in ((0.0, 2), (5.0, 3)):
+        assert "1 turret does NOT blind a normal launch" in text
+        assert "2 turrets that BEAR on it do, 3 for one launched while closing at 20 km/s" in text
+        for closing_kps, needed in ((0.0, 2), (12.0, 2), (20.0, 3)):
             for target_type in ('corvette', 'destroyer', 'battleship'):
                 blinded, n_turrets = _torpedo_run(
                     fleet, target_type, 500.0, closing_kps, seed=11)
@@ -385,7 +383,7 @@ class TestPDDoctrineNumbers:
         )
 
     def test_closed_form_matches_engine_kill_ranges(self, fleet):
-        """The ~6.5 km/s rule must hold in the real engine, not just on paper:
+        """The ~10 km/s rule must hold in the real engine, not just on paper:
         one turret kills a 4 km/s ballistic Trident and leaks a 12 km/s one."""
         results = {}
         for closure_kps in (4.0, 12.0):
@@ -405,10 +403,10 @@ class TestPDDoctrineNumbers:
             "the doctrine says; re-measure and rewrite the tables"
         )
 
-    def test_seeker_kill_threshold_is_40_mj(self):
-        """Doctrine: 'seeker kill at 40 MJ absorbed beam'."""
-        assert TORPEDO_ELECTRONICS_THRESHOLD_J == 40e6
-        assert "seeker kill at 40 MJ" in CAPTAIN_DOCTRINE
+    def test_seeker_kill_threshold_is_25_mj(self):
+        """Doctrine: 'seeker kill at 25 MJ absorbed beam'."""
+        assert TORPEDO_ELECTRONICS_THRESHOLD_J == 25e6
+        assert "seeker kill at 25 MJ" in CAPTAIN_DOCTRINE
 
     def test_what_a_blinded_round_does_is_quoted_from_the_engine(self):
         """'thrown off course by a random 0-60 m/s' (both roles)."""
@@ -435,8 +433,8 @@ class TestPDDoctrineNumbers:
             pd["waste_heat_mw"])
         assert "{pd_heat_mw:.0f} MW hull heat per firing turret" in ADMIRAL_DOCTRINE
 
-    def test_guided_arrival_band_9_to_27_kps(self, fleet):
-        """Doctrine: 'guided torpedoes arrive at 9-27 km/s'. Anchored by the
+    def test_guided_arrival_band_13_to_27_kps(self, fleet):
+        """Doctrine: 'guided torpedoes arrive at 13-27 km/s'. Anchored by the
         band's two ends: a zero-closure launch and a 26 km/s head-on."""
         impacts_slow, _ = _run_torpedo_engagement(
             fleet, 'destroyer', 400, 0.0, True, 1, seed=101)
@@ -445,10 +443,10 @@ class TestPDDoctrineNumbers:
         assert impacts_slow and impacts_fast, "reference launches must connect"
         v_slow = impacts_slow[0]['impact_speed_kps']
         v_fast = impacts_fast[0]['impact_speed_kps']
-        assert 8.5 <= v_slow <= 10.0, f"slow-end anchor moved: {v_slow:.1f} km/s"
+        assert 12.5 <= v_slow <= 14.5, f"slow-end anchor moved: {v_slow:.1f} km/s"
         assert 25.0 <= v_fast <= 29.0, f"fast-end anchor moved: {v_fast:.1f} km/s"
-        assert "9-27 km/s" in CAPTAIN_DOCTRINE
-        assert "9-27 km/s" in ADMIRAL_DOCTRINE
+        assert "13-27 km/s" in CAPTAIN_DOCTRINE
+        assert "13-27 km/s" in ADMIRAL_DOCTRINE
 
 
 # =============================================================================
@@ -465,9 +463,9 @@ class TestTorpedoDoctrineNumbers:
         assert f"{wt['magazine']} rounds per launcher" in text
 
     def test_cruise_floor_quoted_matches_guidance_constant(self, corvette_capabilities):
-        """Block: 'Guidance never lets closure drop below ~8.5 km/s'."""
-        assert MIN_CLOSING_SPEED_KPS == 8.5
-        assert "drop below ~8.5 km/s" in corvette_capabilities
+        """Block: 'Guidance never lets closure drop below ~12 km/s'."""
+        assert MIN_CLOSING_SPEED_KPS == 12.0
+        assert "drop below ~12 km/s" in " ".join(corvette_capabilities.split())
 
     def test_impact_energy_anchors_match_ke_formula(self, fleet, corvette_capabilities):
         """The GJ figures are computed from 0.5*m*v^2 at the measured speeds,
@@ -477,13 +475,13 @@ class TestTorpedoDoctrineNumbers:
         def ke(v_kps):
             return 0.5 * pen * (v_kps * 1000) ** 2 / 1e9
 
-        for v_kps, gj in ((9.1, 10), (13.5, 23), (15.7, 31), (27.3, 93)):
+        for v_kps, gj in ((13.3, 22), (13.5, 23), (15.7, 31), (27.3, 93), (18.0, 40)):
             assert round(ke(v_kps)) == gj
             assert f"km/s = ~{gj} GJ" in re.sub(r" +", " ", corvette_capabilities)
             assert f"~{gj} GJ" in ADMIRAL_DOCTRINE
 
     @pytest.mark.parametrize("closing_kps,quoted_gj", [
-        (0.0, 10), (5.0, 23), (12.0, 31), (26.0, 93)])
+        (0.0, 22), (5.0, 23), (12.0, 31), (26.0, 93)])
     def test_the_quoted_energies_are_what_a_launch_lands(self, fleet, closing_kps, quoted_gj):
         """Block and admiral doctrine: the impact energy by closing speed at
         launch, 400 km at a 2g hull - real engine."""
@@ -493,11 +491,12 @@ class TestTorpedoDoctrineNumbers:
         assert impacts[0]['total_damage_gj'] == pytest.approx(quoted_gj, rel=0.1)
 
     def test_receding_evader_escapes(self, fleet):
-        """Block: 'a target opening at 2.5 km/s outlasts the round's delta-v even
-        if it only coasts' (0 of 8 seeds hit either way; at 2 km/s 1 of 8 did)."""
-        for evading in (True, False):
+        """Block: 'a target opening at 3 km/s that evades, or at 5 km/s that only
+        coasts, outlasts the round's delta-v' (0 of 8 seeds hit either; evading at
+        2 km/s 3 of 8 did, coasting at 4 km/s 2 of 8)."""
+        for evading, opening_kps in ((True, 3.0), (False, 5.0)):
             impacts, target = _run_torpedo_engagement(
-                fleet, 'destroyer', 400, -2.5, evading, 1, seed=111, max_t=350.0)
+                fleet, 'destroyer', 400, -opening_kps, evading, 1, seed=111, max_t=600.0)
             assert impacts == [], "receding targets no longer escape - retune doctrine"
             assert not target.is_destroyed
 
@@ -522,7 +521,7 @@ class TestTorpedoDoctrineNumbers:
         )
         assert len(sim_impacts) > len(seq_impacts), (
             "sequential launches now match simultaneous ones - the salvo-timing "
-            "doctrine (23/24 vs 6/24) is stale"
+            "doctrine (23/24 vs 0/24) is stale"
         )
 
 
@@ -666,16 +665,16 @@ class TestFormationDoctrine:
     def test_escort_wall_reduces_leakage(self, fleet):
         """Admiral doctrine: a few escorts stop most of a salvo. Measured, 6
         rounds launched together at an evading battleship, seeds 21-23:
-          from rest           alone 14/18 (1200 km), 18/18 (450 km)
-                              behind 4 destroyers 0/18 at either range
-          closing at 5 km/s   alone 18/18 at either range
-                              behind 4: 4/18 and 1/18; behind 8: 2/18 and 0/18
+          from rest           alone 18/18 at either range
+                              behind 4 destroyers 1/18 (1200 km), 0/18 (450 km)
+          closing at 5 km/s   alone 14/18 (1200 km, killed 3 of 3), 18/18 (450 km)
+                              behind 4: 2/18 and 0/18; behind 8: 0/18 at either
         Pinned on seed 23."""
         text = " ".join(ADMIRAL_DOCTRINE.split())
-        assert ("Launched from rest, 14/18 (1200 km) and 18/18 (450 km) hit it alone and "
+        assert ("Launched from rest, 18/18 hit it alone from 1200 and from 450 km, 1/18 and "
                 "0/18 behind 4 destroyer escorts") in text
-        assert ("Launched while closing at 5 km/s, 18/18 hit it alone, 4/18 (1200 km) and "
-                "1/18 (450 km) behind 4 escorts, 2/18 and 0/18 behind 8") in text
+        assert ("Launched 1200 km out while closing at 5 km/s, 14/18 hit it alone and killed "
+                "it in all 3 runs, 2/18 behind 4 escorts and 0/18 behind 8") in text
 
         def wall(n_escorts, range_km, closing_kps):
             sim = CombatSimulation(seed=23, time_step=0.5, decision_interval=1e9)
@@ -702,7 +701,7 @@ class TestFormationDoctrine:
                     break
             return hits
 
-        for closing_kps, behind_4 in ((0.0, 0), (5.0, 1)):
+        for closing_kps, behind_4 in ((0.0, 0), (5.0, 0)):
             alone, walled = wall(0, 450, closing_kps), wall(4, 450, closing_kps)
             assert alone == 6, f"closing {closing_kps:g}: {alone}/6 hit a lone battleship"
             assert walled <= behind_4, (
@@ -712,7 +711,7 @@ class TestFormationDoctrine:
 
     def test_what_beats_the_escort_wall(self, fleet):
         """Admiral doctrine: closing speed beats a small wall, a massed launch a
-        big one. Seeds 21-23, 600 km launches, battleship kills of 3: 12 rounds
+        big one. Seeds 21-23, 1200 km launches, battleship kills of 3: 12 rounds
         through 4 escorts 0 / 1 / 3 at 0 / 5 / 10 km/s of closure; 24 rounds at
         5 km/s through 8 escorts 0 from one cruiser, 3 from three. Pinned on
         seed 21."""
@@ -735,7 +734,7 @@ class TestFormationDoctrine:
             for c in range(cruisers):
                 sim.add_ship(create_ship_from_fleet_data(
                     f'att{c}', 'cruiser_torpedo', 'beta', fleet,
-                    position=Vector3D(600_000, c * 15_000, 0),
+                    position=Vector3D(1_200_000, c * 15_000, 0),
                     velocity=Vector3D(-half, 0, 0), forward=Vector3D(-1, 0, 0)))
             launched = 0
             for _ in range(1200):
@@ -759,23 +758,23 @@ class TestFormationDoctrine:
 class TestTorpedoSizingDoctrine:
     def test_salvo_sizing(self, fleet):
         """Admiral doctrine SIZING against lone evading targets, all rounds
-        together from 450 km. Measured seeds 21-23, kills of 3: launched closing
-        at 5 km/s (~25 GJ/round) 2 rounds 0 on a destroyer, 5 rounds 3 on a
-        destroyer and 0 on a cruiser, battleship or dreadnought, 7 rounds 3 on
-        each; from rest (~10 GJ/round) 12 rounds 3 on a destroyer and 0 on the
-        others, 16 rounds 3 on each (a dying hulk counts once its fuse runs
-        out). Pinned on seed 23."""
+        together. Measured seeds 21-23, kills of 3: from 450 km at rest
+        (~22 GJ/round) 2 rounds 0 on a destroyer, 5 rounds 3 on a destroyer and
+        0 on a cruiser, battleship or dreadnought, 7 rounds 3 on each; from
+        1200 km closing at 5 km/s (~42 GJ/round) 2 rounds 0, 3 rounds 3 on a
+        destroyer and 0 on the others, 4 rounds 3 on each (a dying hulk counts
+        once its fuse runs out). Pinned on seed 23."""
         from src.llm.prompts import ADMIRAL_TORPEDO_DOCTRINE
         text = " ".join(ADMIRAL_TORPEDO_DOCTRINE.split())
-        assert ("launched closing at 5 km/s (~25 GJ/round), 5 rounds kill a destroyer and 7 "
-                "anything up to a dreadnought; launched from rest (~10 GJ/round) it takes "
-                "12 and 16; 1-2 rounds wound only") in text
+        assert ("launched 450 km out (~22 GJ/round), 5 rounds kill a destroyer and 7 "
+                "anything up to a dreadnought; launched 1200 km out closing at 5 km/s "
+                "(~42 GJ/round), 3 and 4 do; 1-2 rounds wound only") in text
 
-        def salvo(hull, rounds, closing_kps=5.0):
+        def salvo(hull, rounds, range_km=450, closing_kps=0.0):
             sim = CombatSimulation(seed=23, time_step=0.5, decision_interval=1e9)
             victim = _build(sim, 'victim', hull, 'alpha', fleet, 0, closing_kps / 2, 1)
             _evade(victim)
-            _build(sim, 'att', 'cruiser_torpedo', 'beta', fleet, 450, -closing_kps / 2, -1)
+            _build(sim, 'att', 'cruiser_torpedo', 'beta', fleet, range_km, -closing_kps / 2, -1)
             launched, gj = 0, []
             for _ in range(3000):
                 if launched < rounds:
@@ -796,15 +795,15 @@ class TestTorpedoSizingDoctrine:
 
         gj, killed = salvo('destroyer', 2)
         assert len(gj) == 2 and not killed
-        assert all(22.0 < g < 28.0 for g in gj), gj
+        assert all(19.0 < g < 25.0 for g in gj), gj
         assert salvo('destroyer', 5)[1]
         assert not salvo('cruiser', 5)[1]
         for hull in ('cruiser', 'battleship', 'dreadnought'):
             assert salvo(hull, 7)[1], hull
-        gj, killed = salvo('dreadnought', 12, 0.0)
-        assert not killed and all(8.0 < g < 13.0 for g in gj), gj
-        assert salvo('destroyer', 12, 0.0)[1]
-        assert salvo('dreadnought', 16, 0.0)[1]
+        gj, killed = salvo('dreadnought', 3, 1200, 5.0)
+        assert not killed and all(38.0 < g < 46.0 for g in gj), gj
+        assert salvo('destroyer', 3, 1200, 5.0)[1]
+        assert salvo('dreadnought', 4, 1200, 5.0)[1]
 
 
 # =============================================================================
@@ -1380,11 +1379,11 @@ class TestMeasuredExchangeDoctrine:
         import re
         quoted = {
             ("500", "static"): r"start 500 km: nose-on PADLOCK - (\d+)% of rounds hit .*?(\d) of 8 hulls lost",
-            ("500", "open"): r"burning straight away - (\d+)% hit \(nearly all on the TAIL.*?(\d) of 8 lost",
+            ("500", "open"): r"burning straight away - (\d+)% hit \(on the flank and tail.*?(\d) of 8 lost",
             ("500", "open_full"): r"with evade full - (\d+)% hit, (\d) of 8 lost",
             ("500", "charge"): r"charging \(INTERCEPT\) - (\d+)% hit .*?(\d) of 8 lost",
             ("1000", "static"): r"start 1000 km: nose-on - (\d+)% hit, (\d) of 8 lost",
-            ("1000", "open"): r"burning away - (\d+)% hit, (\d) of 8 lost \(first at",
+            ("1000", "open"): r"burning away - (\d+)% hit \(all on the TAIL\), (\d) of 8 lost \(first at",
             ("1000", "charge"): r"charging - (\d+)% hit, (\d) of 8 lost\.",
         }
         for (dist, mode), pattern in quoted.items():
@@ -1394,9 +1393,10 @@ class TestMeasuredExchangeDoctrine:
             assert int(m.group(1)) == pytest.approx(hit(c), abs=1.0), (dist, mode)
             assert int(m.group(2)) == pytest.approx(lost(c), abs=0.5), (dist, mode)
         static, away = cell("500", "static"), cell("500", "open")
-        # "nearly all" (3 of 3 on the nose; 17 of 19 on the tail, two on the flank)
-        assert static["impact_loc"].get("nose", 0) >= 0.95 * static["impacts"]
-        assert away["impact_loc"].get("tail", 0) >= 0.85 * away["impacts"]
+        assert static["impact_loc"] == {"nose": static["impacts"]}
+        assert set(away["impact_loc"]) == {"lateral", "tail"}
+        far = cell("1000", "open")
+        assert far["impact_loc"] == {"tail": far["impacts"]}
         assert f"~{static['impact_kps_median']:.1f} km/s" in text
         assert f"~{away['impact_kps_median']:.1f} km/s" in text
         assert f"{cell('1000', 'charge')['boats_lost'] / 3:.1f} boats per battle charging" in text
@@ -1707,8 +1707,8 @@ class TestTorpedoLinkDoctrine:
                     assert got["tof_s"] == ref[f"tof_500_{lname}_s"]
                     assert got["impact_gj"] == pytest.approx(ref[f"gj_500_{lname}"], abs=0.2)
         finally:
-            mod._set((5.7, 20.0))
-        assert (T.RESERVE_CRUISE_CLOSING_KPS, T.RESERVE_TERMINAL_WINDOW_S) == (5.7, 20.0)
+            mod._set((8.0, 20.0))
+        assert (T.RESERVE_CRUISE_CLOSING_KPS, T.RESERVE_TERMINAL_WINDOW_S) == (8.0, 20.0)
 
     def test_launch_fact_is_measured_on_this_engine(self, facts):
         """LAUNCH_FACT (one sentence, src/llm/torpedo_doctrine.py) quotes the

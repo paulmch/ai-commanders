@@ -13,44 +13,48 @@ cold. Dreadnoughts killed, mean of 8 seeds, dreadnoughts coasting / dodging:
 
 | Approach | Closing speed at launch | Before | Now |
 |---|---:|---:|---:|
-| Cruise, fire from 2000 km | 3.7 km/s | 4.0 / 4.0 | **0.6 / 0.5** |
-| Cruise, fire from 1200 km | 3.7 km/s | 5.0 / 5.0 | **0.9 / 0.8** |
-| Attack run, fire from 1200 km | 7.0 km/s | 5.0 / 3.0 | **3.6 / 3.1** |
+| Cruise, fire from 2000 km | 3.7 km/s | 4.0 / 4.0 | **0.6 / 0.4** |
+| Cruise, fire from 1200 km | 3.7 km/s | 5.0 / 5.0 | **0.0 / 0.0** |
+| Attack run, fire from 1200 km | 7.0 km/s | 5.0 / 3.0 | **2.0 / 1.8** |
 
-Why cruising was enough: the round brought its own speed. It landed 22 GJ
-launched from rest and 24 GJ launched while closing at 12 km/s, so an attack run
-bought nothing. The same launches now land 10 and 31 GJ.
+The round is as fast as it was: 14 km/s of delta-v, impacts at about 17 km/s when
+cruising and 19 km/s on an attack run. Lasers do more to it instead.
 
-- **Slower round.** 10 km/s of delta-v (was 14), and guidance holds 8.5 km/s of
-  closure (was 12). Cruising impacts fell from 17 to 12.9 km/s.
-- **Easier to blind.** 40 MJ of beam instead of 50, so two turrets that bear blind
-  a round launched from rest (was three).
+- **Easier to blind.** 25 MJ of beam instead of 50, so two turrets that bear blind
+  a normal launch (was three). At 40 MJ, cruising still killed four of the five;
+  at 30 MJ, two or three.
 - **A blinded round goes wild.** Its electronics fail in a random direction at a
   random 0-60 m/s (was a fixed 11 m/s), and the fuel that takes is gone.
+- **Lasers stay on it until it misses.** Turrets first give every live round what
+  it takes to stop it, then fire on blinded ones until their straight course misses
+  every friendly ship, and only then double up on live rounds. A round with a dry
+  tank is left alone once it is sure to miss. Giving blinded and live rounds the
+  same priority was worse: 1.6 dreadnoughts lost to the 2000 km cruise, not 0.6.
 - **Lasers push.** A beam from the side heats the tank; once it melts through,
   5-35% of the fuel left escapes toward the laser and throws the round the other
   way, typically by ~80 m/s. Recoil from ablated casing stays as it was.
 - **The attack run pays.** The last burn no longer waits for a perfect course, so a
-  round fired at close range or high speed spends its tank before it hits.
+  round fired at close range or high speed spends its tank before it hits. With the
+  old rule an attack run hit at 14.4 km/s, slower than a cruise.
 - **Price.** Torpedo cruiser 121 -> 91 points, corvette 27 -> 22
-  ([draft rules](draft_mode.md#2026-12-23-a-slower-torpedo-0105---014)).
+  ([draft rules](draft_mode.md#2026-12-23-lasers-that-finish-a-torpedo-0105---007)).
+- **The replay shows it.** A blinded round's motor sputters against the direction it
+  is thrown, and a breached tank blows a jet of fuel out of its side
+  (`visualizer/src/render/TorpedoFaults.js`). Replays recorded before this change
+  lack the direction and keep the old effect.
 
 RCS translation cannot dodge a blinded round: a dreadnought moves about 7 mm in
 the 3 s it has. Turning the drive on (EVADE) can.
 
 ## What is still open
 
-- Corvettes without gun hulls score 2% in the 150-point tournament (71% before).
-  The rule-based captains launch from a standoff, which is now the weakest way to
-  use a torpedo. Captains that close first would show what the hull is worth.
+- Eight gun hulls that stay together blind nearly every round a rule-based torpedo
+  fleet launches from a standoff. In the 150-point tournament the escort and
+  gunline fleets win 96% and 85%.
 - Launch range still costs an attacker nothing but time.
-- At 200 points the rule-based torpedo fleet still wins 88% (81% before).
 - Commanders have not flown this yet. All numbers here are scripted or rule-based.
 - Report ship survival, relay presence and match wins separately. In the replay
   below a ship could survive and still earn no points.
-- Check whether the replay makes the difference between *blinded*, *missed* and
-  *destroyed* clear to a player. The event log now says how hard a blinded round
-  veers off and when a tank is breached; the 3D view does not show either.
 
 ## What happened at Relay Alpha-7
 

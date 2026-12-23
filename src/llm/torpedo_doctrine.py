@@ -20,15 +20,15 @@ except ImportError:  # pragma: no cover - script-style imports
 # opening 1 km/s, at a frigate running away at 3 g, and the gated, flown reach
 # of a reassignment 200 km out; seeded rule-based battles (link on).
 FACTS = {
-    "sprint": {"tof_500_rest_s": 86, "gj_500_rest": 11, "tof_500_closing3_s": 64,
-               "gj_500_closing3": 19, "tof_500_opening1_s": 92, "gj_500_opening1": 10,
-               "runner_ff_gj": 6, "reach_200_km": 12, "reach_200_closing3_km": 17},
-    "reserve": {"tof_500_rest_s": 104, "gj_500_rest": 11, "tof_500_closing3_s": 78,
-                "gj_500_closing3": 19, "tof_500_opening1_s": 111, "gj_500_opening1": 9,
-                "runner_ff_gj": 4, "reach_200_km": 103, "reach_200_closing3_km": 91},
+    "sprint": {"tof_500_rest_s": 76, "gj_500_rest": 22, "tof_500_closing3_s": 61,
+               "gj_500_closing3": 33, "tof_500_opening1_s": 81, "gj_500_opening1": 19,
+               "runner_ff_gj": 17, "reach_200_km": 15, "reach_200_closing3_km": 9},
+    "reserve": {"tof_500_rest_s": 85, "gj_500_rest": 22, "tof_500_closing3_s": 62,
+                "gj_500_closing3": 33, "tof_500_opening1_s": 91, "gj_500_opening1": 19,
+                "runner_ff_gj": 14, "reach_200_km": 102, "reach_200_closing3_km": 50},
     "launch": {"ahead_s": 5, "half_round_s": 7},
-    "battles": {"pct_orphaned": 9, "pct_reassigned": 29, "pct_reassigned_hit": 65,
-                "pct_pd_blinded_sprint": 78, "pct_pd_blinded_reserve": 79,
+    "battles": {"pct_orphaned": 4, "pct_reassigned": 37, "pct_reassigned_hit": 12,
+                "pct_pd_blinded_sprint": 100, "pct_pd_blinded_reserve": 99,
                 "pct_diverted_hit_reserve": None},
 }
 
@@ -58,15 +58,16 @@ PROFILE_FACT = (
     f"launcher at rest - sprint ~{_S['tof_500_rest_s']} s ~{_S['gj_500_rest']} GJ, reserve "
     f"~{_R['tof_500_rest_s']} s ~{_R['gj_500_rest']} GJ; launcher closing 3 km/s - "
     f"~{_S['tof_500_closing3_s']} s vs ~{_R['tof_500_closing3_s']} s, "
-    f"~{_S['gj_500_closing3']} vs ~{_R['gj_500_closing3']} GJ; launcher opening 1 km/s - "
-    f"~{_S['tof_500_opening1_s']} s vs ~{_R['tof_500_opening1_s']} s, ~{_S['gj_500_opening1']} vs "
-    f"~{_R['gj_500_opening1']} GJ; on a 3 g hull "
+    f"~{_S['gj_500_closing3']} GJ both; launcher opening 1 km/s - ~{_S['tof_500_opening1_s']} s "
+    f"vs ~{_R['tof_500_opening1_s']} s, ~{_S['gj_500_opening1']} GJ both; on a 3 g hull "
     f"running away {_S['runner_ff_gj']} vs {_R['runner_ff_gj']} GJ. A round whose target is "
     f"lost 200 km out can still be swung ~{_S['reach_200_km']} km abeam (sprint) or "
     f"~{_R['reach_200_km']} km (reserve) from a launcher at rest, "
     f"~{_S['reach_200_closing3_km']} vs ~{_R['reach_200_closing3_km']} km from one closing "
-    f"3 km/s. Point defence blinded {_B['pct_pd_blinded_sprint']}% of the sprint rounds and "
-    f"{_B['pct_pd_blinded_reserve']}% of the reserve rounds launched in seeded rule-based battles."
+    f"3 km/s (its tank is already burning). "
+    f"Point defence blinded {_B['pct_pd_blinded_sprint']}% of the sprint rounds and "
+    f"{_B['pct_pd_blinded_reserve']}% of the reserve rounds that rule-based torpedo fleets launched "
+    f"from a standoff at eight-hull gun fleets."
 )
 
 LINK_FACT = (

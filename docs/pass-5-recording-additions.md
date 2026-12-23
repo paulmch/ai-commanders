@@ -1150,9 +1150,9 @@ acceleration `burn x sin(cone)` (m/s^2), present only when > 0
 |---|---|---|
 | `profile` | string, only when not the default | the round's launch profile, `"reserve"`. Absent = `"sprint"` (the default, and every recording made before profiles existed), so a sprint launch is byte-identical to before. |
 
-`sprint` builds closure early up to the 8.5 km/s cruise floor
+`sprint` builds closure early up to the 12 km/s cruise floor
 (`MIN_CLOSING_SPEED_KPS`); `reserve` cruises at `RESERVE_CRUISE_CLOSING_KPS`
-(5.7 km/s) and keeps the rest of its delta-v until `RESERVE_TERMINAL_WINDOW_S`
+(8 km/s) and keeps the rest of its delta-v until `RESERVE_TERMINAL_WINDOW_S`
 (20 s) before impact. Trace frames carry the round's `dv_remaining` as before,
 so a viewer can show the held tank.
 
@@ -1370,11 +1370,12 @@ What a point-defence beam does to a round besides blinding it
 `tests/test_torpedo_laser_faults.py`). All rolls come from
 `CombatSimulation._damage_rng`, never from the battle RNG.
 
-### `pd_torpedo_disabled.kick_ms`
+### `pd_torpedo_disabled`: `kick_ms`, `push`
 
 | field | type | meaning |
 |---|---|---|
 | `kick_ms` | number, optional | speed in m/s at which the dying electronics threw the round off its course, in a random direction. 0-60 with fuel left (the fuel it burns is gone), 0-15 when dry. Absent on older recordings |
+| `push` | [x, y, z], optional | unit vector (world frame) of that change: the misfiring motor burned the other way |
 
 ### `torpedo_tank_breach`
 
@@ -1391,4 +1392,5 @@ whose turret did it, `target_id` the round's target.
 | `source_ship` | string | the ship that launched it |
 | `vented_kg` | number | propellant lost |
 | `kick_ms` | number | speed change in m/s, away from the turret |
+| `push` | [x, y, z] | unit vector (world frame) of that change: the propellant escapes the other way |
 | `blinded` | bool | the round was already blind |

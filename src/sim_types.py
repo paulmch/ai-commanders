@@ -1163,7 +1163,7 @@ class ShipCombatState:
     damage_dealt_gj: float = 0.0
     damage_taken_gj: float = 0.0
     pd_intercepts: int = 0  # Torpedoes/slugs this ship's PD physically DESTROYED
-    # Distinct torpedoes this ship's PD blinded (40 MJ seeker kill). Tracked
+    # Distinct torpedoes this ship's PD blinded (25 MJ seeker kill). Tracked
     # apart from pd_intercepts because a blinded torpedo is still inbound on a
     # ballistic course and still kills a target that does not maneuver.
     pd_seeker_kills: int = 0
@@ -1519,7 +1519,7 @@ class TorpedoInFlight:
     fuel_exhausted_logged: bool = False
     # Once-only latch for the seeker kill. Several turrets are deliberately
     # assigned to the same torpedo in one tick, so the tick that crosses the
-    # 40 MJ electronics threshold used to emit PD_TORPEDO_DISABLED once per
+    # 25 MJ electronics threshold used to emit PD_TORPEDO_DISABLED once per
     # remaining turret. Measured: 6 torpedoes produced 8 disable events behind
     # an 8-escort screen. The latch makes the event - and the seeker-kill
     # metric built on it - count torpedoes, not turret-ticks.
@@ -1577,7 +1577,7 @@ class EngagementMetrics:
         total_torpedo_hits: Total torpedo impacts.
         total_torpedo_intercepted: Torpedoes PD physically DESTROYED (the 1 GJ
             structural threshold). A destroyed torpedo leaves the simulation.
-        total_torpedo_seeker_killed: Distinct torpedoes PD blinded (the 40 MJ
+        total_torpedo_seeker_killed: Distinct torpedoes PD blinded (the 25 MJ
             electronics threshold). A blinded torpedo is NOT intercepted: it
             keeps its velocity and still hits a target that does not maneuver.
             These are counted separately precisely so PD's contribution is not

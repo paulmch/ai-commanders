@@ -9,12 +9,12 @@ Implements realistic torpedo mechanics for space combat:
 - TorpedoGuidance: Multiple guidance modes (pursuit, proportional nav, terminal)
 
 Torpedo Classes (based on Terra Invicta research):
-- Trident (default): 250 kg penetrator, 10 km/s delta-v, 12g accel (fusion torch drive)
+- Trident (default): 250 kg penetrator, 14 km/s delta-v, 12g accel (fusion torch drive)
 - Poseidon (NTR): 100 kg penetrator, 18.5 km/s delta-v, 4.9g accel (best human NTR)
 - Athena (explosive): 600 kg warhead, 12.8 km/s delta-v, 4.9g accel
 
 Performance comparison vs Alien Iridescent Star (256 kg, 14.2 km/s dv, 11.5g):
-- Trident matches the alien round's acceleration with less delta-v
+- Trident matches or exceeds alien performance in acceleration and delta-v
 
 Kinetic penetrator damage: KE = 0.5 * mass * velocity^2
 - 250 kg @ 5 km/s (tail chase) = 3.1 GJ
@@ -60,15 +60,14 @@ G0_MS2 = 9.81  # standard gravity (m/s^2)
 # Cruise closing-speed floor (km/s). Below this the torpedo prioritises
 # building closure over conserving delta-v: a slow torpedo lingers inside
 # point-defense envelopes and may never complete the intercept at all.
-# 8.5 km/s crosses the 250 km PD envelope in ~29 s. It is 85% of the round's
-# own delta-v, so a launch from rest can still reach it and steer.
-MIN_CLOSING_SPEED_KPS = 8.5
+# 12 km/s crosses the 250 km PD envelope in ~21 s.
+MIN_CLOSING_SPEED_KPS = 12.0
 
 # LAUNCH PROFILES. A commander picks one per launch (captain launch_torpedo,
 # admiral orders, MCP); the engine default is SPRINT and with nothing chosen
 # a round flies exactly as before profiles existed.
 # - sprint: build closure early up to MIN_CLOSING_SPEED_KPS (most of the
-#   10 km/s goes into speed), spend the NEZ surplus on the terminal burn.
+#   14 km/s goes into speed), spend the NEZ surplus on the terminal burn.
 # - reserve: cruise at the lower RESERVE_CRUISE_CLOSING_KPS and keep the rest
 #   of the tank until the last RESERVE_TERMINAL_WINDOW_S before impact, so a
 #   round whose target dies (or the datalink reassigns) can still steer onto
@@ -80,7 +79,7 @@ MIN_CLOSING_SPEED_KPS = 8.5
 TORPEDO_PROFILE_SPRINT = "sprint"
 TORPEDO_PROFILE_RESERVE = "reserve"
 TORPEDO_PROFILES = (TORPEDO_PROFILE_SPRINT, TORPEDO_PROFILE_RESERVE)
-RESERVE_CRUISE_CLOSING_KPS = 5.7
+RESERVE_CRUISE_CLOSING_KPS = 8.0
 RESERVE_TERMINAL_WINDOW_S = 20.0
 # The window also stretches to the time the held tank takes to burn at the
 # round's present acceleration, times this factor: a round from a closing
@@ -396,7 +395,7 @@ class TorpedoSpecs:
         Create Trident torpedo specs - advanced kinetic penetrator.
 
         Trident uses a compact fusion torch drive:
-        - Delta-V: 10.0 km/s (data/fleet_ships.json flies the same figure)
+        - Delta-V: 14.0 km/s (excellent range)
         - Acceleration: 12.0g (high-g intercept capability)
         - Exhaust velocity: 8.0 km/s (compact fusion torch)
         - Penetrator: 250 kg tungsten/DU (2.5x standard)
@@ -404,8 +403,8 @@ class TorpedoSpecs:
 
         Performance comparison:
         - Poseidon NTR: 4.9g, 18.5 km/s dv (long range, low accel)
-        - Trident: 12g, 10 km/s dv (short legs, high accel)
-        - Alien Iridescent: 11.5g, 14.2 km/s dv
+        - Trident: 12g, 14 km/s dv (balanced, high accel)
+        - Alien Iridescent: 11.5g, 14.2 km/s dv (matched!)
 
         Damage at impact:
         - 5 km/s (tail chase): 3.1 GJ
@@ -414,13 +413,13 @@ class TorpedoSpecs:
         """
         return cls.from_terra_invicta(
             name="Trident",
-            delta_v_kps=10.0,
+            delta_v_kps=14.0,
             acceleration_g=12.0,
             exhaust_velocity_kps=8.0,
             warhead_mass_kg=250,
             ammo_mass_kg=3600,
-            fuel_mass_kg=2570,
-            system_mass_kg=780,
+            fuel_mass_kg=2950,
+            system_mass_kg=400,
             warhead_class="Penetrator",
             turn_rate_deg_s=30.0
         )
@@ -2148,7 +2147,7 @@ class TorpedoGuidance:
         # ---- Not closing: build closure while killing drift with the same
         # velocity-error law as before (APN needs a finite t_go to operate).
         if closing_speed_mps <= 0.0:
-            # (sprint: the full floor as before; reserve / released: the
+            # (sprint: the 12 km/s floor as before; reserve / released: the
             # reserve floor - the burn is full throttle either way, this only
             # weights closure against drift)
             build_kps = max(cruise_floor_kps(torpedo), RESERVE_CRUISE_CLOSING_KPS)

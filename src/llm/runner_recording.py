@@ -1361,7 +1361,7 @@ class _RunnerRecordingMixin:
                 # Torpedo engagements report absorbed HEAT, not ablated mass.
                 # These two keys were never read, so every torpedo pd_fired
                 # entry in a recording read 0 - you could not tell from a
-                # recording whether PD had delivered 1 MJ or 39 MJ of the 40 MJ
+                # recording whether PD had delivered 1 MJ or 24 MJ of the 25 MJ
                 # a seeker kill needs.
                 heat_delivered_j=data.get("heat_delivered_j", 0),
                 total_heat_j=data.get("total_heat_j", 0),
@@ -1391,6 +1391,7 @@ class _RunnerRecordingMixin:
                 source_ship_id=data.get("source_ship", "unknown"),
                 total_heat_absorbed_j=data.get("total_heat_absorbed_j", 0),
                 kick_ms=data.get("kick_ms"),
+                push=data.get("push"),
             )
 
         elif event_type == SimulationEventType.PD_TORPEDO_DESTROYED:

@@ -185,8 +185,8 @@ class TestTorpedoVerdicts:
         sol = torpedo_solution(sim, sh, tg, fleet)
         assert sol.verdict == "REACHABLE"
         shot = sol.best_shot
-        # The doctrine's anchor: a zero-closure launch from 400 km ~10 GJ.
-        assert 9.0 <= shot.impact_gj <= 12.0
+        # The doctrine's anchor: a zero-closure launch from 400 km ~22 GJ.
+        assert 18.0 <= shot.impact_gj <= 26.0
         assert "REACHABLE" in sol.summary() and "TOF ~" in sol.summary()
 
     def test_knife_fight_launch_is_too_close(self, fleet):

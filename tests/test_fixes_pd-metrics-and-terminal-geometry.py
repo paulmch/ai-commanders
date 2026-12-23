@@ -4,7 +4,7 @@ Regression tests for three defects found by measuring the shipped simulation.
 1. Point defense booked NOTHING when it blinded a torpedo. The only counter,
    metrics.total_torpedo_intercepted, was gated on the 1 GJ structural kill,
    which the live dwell path practically never reached (a torpedo is blinded at
-   40 MJ and the turrets turn to the next live round). Blinds and
+   25 MJ and thrown off its course). Blinds and
    hard kills are now counted separately - deliberately NOT summed, because a
    blinded torpedo still hits a target that does not maneuver.
 
@@ -130,16 +130,15 @@ class TestPointDefenseBooksWhatItActuallyDid:
 
     def test_blinded_torpedoes_that_still_hit_are_recorded(self, fleet_data):
         """
-        6 torpedoes launched 450 km out against a non-evading battleship behind
-        a 4-destroyer screen: all 6 are blinded and 5 of them thrown clear, while
-        1 blinded late still hits and is booked in
-        total_torpedo_hits_after_seeker_kill.
+        6 torpedoes launched 450 km out against a lone, non-evading battleship:
+        its own turrets blind 2 of them, so late that both still hit, and they
+        are booked in total_torpedo_hits_after_seeker_kill.
         """
-        sim = _quiet(_salvo_against_screen, fleet_data, n_escorts=4, evading=False,
+        sim = _quiet(_salvo_against_screen, fleet_data, n_escorts=0, evading=False,
                      range_km=450)
 
-        assert sim.metrics.total_torpedo_seeker_killed == 6
-        assert sim.metrics.total_torpedo_hits_after_seeker_kill == 1, (
+        assert sim.metrics.total_torpedo_seeker_killed == 2
+        assert sim.metrics.total_torpedo_hits_after_seeker_kill == 2, (
             "a late-blinded torpedo still hits a non-maneuvering target - say so"
         )
         assert (sim.metrics.total_torpedo_hits_after_seeker_kill
@@ -149,15 +148,15 @@ class TestPointDefenseBooksWhatItActuallyDid:
                 == sim.metrics.total_torpedo_seeker_killed)
 
     def test_blinded_rounds_are_booked_as_hit_or_neutralized_once(self, fleet_data):
-        """A non-maneuvering battleship behind 4 escorts (450 km launch) and an
-        evading one behind 8 (1200 km): every blinded round is booked exactly
-        once, as a hit or as neutralized (hits + neutralized == seeker kills)."""
-        still = _quiet(_salvo_against_screen, fleet_data, n_escorts=4, evading=False,
-                       range_km=450)
-        moving = _quiet(_salvo_against_screen, fleet_data, n_escorts=8, evading=True,
+        """An evading battleship 1200 km from the launch behind 4 and behind 8
+        escorts: every blinded round is booked exactly once, as a hit or as
+        neutralized (hits + neutralized == seeker kills)."""
+        screen = _quiet(_salvo_against_screen, fleet_data, n_escorts=4, evading=True,
                         range_km=1200)
+        wall = _quiet(_salvo_against_screen, fleet_data, n_escorts=8, evading=True,
+                      range_km=1200)
 
-        for sim, hits, neutralized in ((still, 1, 5), (moving, 0, 6)):
+        for sim, hits, neutralized in ((screen, 1, 5), (wall, 0, 6)):
             m = sim.metrics
             assert m.total_torpedo_seeker_killed == 6
             assert m.total_torpedo_hits + m.total_torpedo_neutralized \

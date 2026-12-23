@@ -186,10 +186,11 @@ def test_score_matrix_is_antisymmetric_and_side_averaged(tourney, capsys):
 # ---------------------------------------------------------------------------
 
 TORPEDO_HULLS = ("corvette", "cruiser_torpedo")
-# Points of enemy hulls one LAUNCHED round destroys since the 2026-12-23
-# slow-down: ~1.1 for the standoff heuristic fleet of the 150-pt tournament,
-# ~3.8 for a lone torpedo cruiser on an attack run at five dreadnoughts.
-MEASURED_POINTS_DESTROYED_PER_ROUND = (1.1, 3.8)
+# Points of enemy hulls one LAUNCHED round destroys since the seeker kill went
+# to 25 MJ (2026-12-23): ~1.3 for the standoff heuristic fleet of the 150-pt
+# tournament, ~2.2 for a lone torpedo cruiser on an attack run at five
+# dreadnoughts, ~2.9 for the standoff fleet before that change.
+MEASURED_POINTS_DESTROYED_PER_ROUND = (1.3, 2.9)
 
 
 def _rounds(hull, fleet_data):

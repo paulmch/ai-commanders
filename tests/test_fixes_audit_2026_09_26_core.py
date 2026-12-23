@@ -184,7 +184,7 @@ class TestRetargetResetsEngagementState:
         sim = CombatSimulation(time_step=1.0, seed=5)
         _ship(sim, "a", "corvette", "alpha", Vector3D(-400e3, 0, 0))
         b1 = _ship(sim, "b1", "destroyer", "beta", Vector3D(0, 0, 0))
-        b2 = _ship(sim, "b2", "destroyer", "beta", Vector3D(500e3, 60e3, 0))
+        b2 = _ship(sim, "b2", "destroyer", "beta", Vector3D(20e3, 120e3, 0))
         torp = _torpedo(Vector3D(-3000, 0, 0), Vector3D(12000, 0, 0), "b1")
         flight = TorpedoInFlight(torpedo_id="t1", torpedo=torp, source_ship_id="a")
         flight.min_distance_to_target = stale_min_m
@@ -207,7 +207,7 @@ class TestRetargetResetsEngagementState:
         assert flight.min_distance_to_target > 50e3
 
     def test_terminal_latch_does_not_carry_to_new_target(self):
-        # (pass 5: the datalink's burn-time check accepts a long swing a
+        # (pass 5: the datalink's burn-time check accepts the 120 km swing a
         # tick or two later than the old impulsive gate did)
         sim, flight, _ = self._scenario(150.0)
         for _ in range(4):

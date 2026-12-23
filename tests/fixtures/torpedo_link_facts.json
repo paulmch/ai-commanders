@@ -2,7 +2,7 @@
  "about": "Measured facts behind src/llm/torpedo_doctrine.py (torpedo launch profiles and the datalink), bound by tests/test_doctrine_accuracy.py. Regenerate with the command below after a change to torpedo guidance, the datalink or point defence.",
  "command": "uv run python scripts/torpedo_link_facts.py --seeds 3 --workers 12 --fixture tests/fixtures/torpedo_link_facts.json",
  "constants": {
-  "RESERVE_CRUISE_CLOSING_KPS": 5.7,
+  "RESERVE_CRUISE_CLOSING_KPS": 8.0,
   "RESERVE_TERMINAL_WINDOW_S": 20.0,
   "REASSIGN_RESERVE_BASE_KPS": 0.25,
   "REASSIGN_RESERVE_PER_S_KPS": 0.02,
@@ -11,26 +11,26 @@
  },
  "profiles": {
   "sprint": {
-   "tof_500_rest_s": 86.0,
-   "gj_500_rest": 11.1,
-   "tof_500_closing3_s": 64.0,
-   "gj_500_closing3": 19.0,
-   "tof_500_opening1_s": 92.0,
-   "gj_500_opening1": 9.8,
-   "runner_ff_gj": 6.3,
-   "reach_200_km": 11.7,
-   "reach_200_closing3_km": 17.2
+   "tof_500_rest_s": 76.0,
+   "gj_500_rest": 22.4,
+   "tof_500_closing3_s": 61.0,
+   "gj_500_closing3": 33.0,
+   "tof_500_opening1_s": 81.0,
+   "gj_500_opening1": 19.0,
+   "runner_ff_gj": 16.6,
+   "reach_200_km": 14.8,
+   "reach_200_closing3_km": 9.4
   },
   "reserve": {
-   "tof_500_rest_s": 104.0,
-   "gj_500_rest": 10.8,
-   "tof_500_closing3_s": 78.0,
-   "gj_500_closing3": 19.2,
-   "tof_500_opening1_s": 111.0,
-   "gj_500_opening1": 8.9,
-   "runner_ff_gj": 4.5,
-   "reach_200_km": 103.1,
-   "reach_200_closing3_km": 90.6
+   "tof_500_rest_s": 85.0,
+   "gj_500_rest": 22.1,
+   "tof_500_closing3_s": 62.0,
+   "gj_500_closing3": 33.2,
+   "tof_500_opening1_s": 91.0,
+   "gj_500_opening1": 19.0,
+   "runner_ff_gj": 14.5,
+   "reach_200_km": 102.3,
+   "reach_200_closing3_km": 50.0
   }
  },
  "launch": {
@@ -63,14 +63,14 @@
  "battles": {
   "battles": 36,
   "launched": 1872,
-  "orphaned": 161,
-  "reassigned": 46,
-  "reassigned_hit": 30,
-  "pct_orphaned": 9,
-  "pct_reassigned": 29,
-  "pct_reassigned_hit": 65,
-  "pct_pd_blinded_sprint": 78,
-  "pct_pd_blinded_reserve": 79,
+  "orphaned": 67,
+  "reassigned": 25,
+  "reassigned_hit": 3,
+  "pct_orphaned": 4,
+  "pct_reassigned": 37,
+  "pct_reassigned_hit": 12,
+  "pct_pd_blinded_sprint": 100,
+  "pct_pd_blinded_reserve": 99,
   "pct_diverted_hit_reserve": null
  }
 }

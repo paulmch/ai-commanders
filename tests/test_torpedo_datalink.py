@@ -100,7 +100,7 @@ class TestProfiles:
 
     def test_profile_constants(self):
         assert T.TORPEDO_PROFILES == ("sprint", "reserve")
-        assert T.RESERVE_CRUISE_CLOSING_KPS == 5.7
+        assert T.RESERVE_CRUISE_CLOSING_KPS == 8.0
         assert T.RESERVE_TERMINAL_WINDOW_S == 20.0
         assert T.normalize_torpedo_profile("RESERVE") == "reserve"
         assert T.normalize_torpedo_profile(None) == "sprint"
@@ -136,12 +136,12 @@ class TestProfiles:
 
     def test_reserve_keeps_its_tank_and_pays_in_time(self):
         """Measured (scripts/torpedo_profile_sweep.py): from 500 km sprint
-        lands at ~86 s with ~1.3 km/s left at 60 s; reserve ~104 s with ~4 km/s
+        lands at ~72 s with ~1.4 km/s left at 60 s; reserve ~81 s with ~6 km/s
         left at 60 s, and its terminal burn brings the impact energy back to
         sprint's (+-5 %)."""
         t_s, gj_s, dv_s = self._fly("sprint")
         t_r, gj_r, dv_r = self._fly("reserve")
-        assert dv_s < 2.0 and dv_r > 3.5
+        assert dv_s < 2.0 and dv_r > 5.5
         assert t_r >= t_s + 5
         assert abs(gj_r - gj_s) / gj_s < 0.05
 
@@ -428,9 +428,9 @@ class TestOneNeedEstimate:
         row = next(r for r in snap.enemy_ships if r.ship_id == "beta_1")
         assert sol.rounds_needed == board["keep"] == row.board_keep
         assert board["keep"] == board["need"].total + L.LINK_KILL_MARGIN_ROUNDS
-        # 8 rounds on a battlecruiser (+ PD soak and margin): the estimate stays
-        # about a dozen, never the 23-110 the old current-closure sizing gave
-        assert board["keep"] <= 12
+        # 7 rounds on a battlecruiser (+2 margin): the estimate stays a handful,
+        # never the 23-110 the old current-closure sizing gave
+        assert board["keep"] <= 10
         assert (sol.verdict == "OVERKILL") == (len(board["rounds"]) >= board["keep"])
 
     @pytest.mark.parametrize("profile", ["sprint", "reserve"])

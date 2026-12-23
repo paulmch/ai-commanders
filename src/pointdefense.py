@@ -56,8 +56,8 @@ MATERIAL_DENSITY_KG_M3: dict[TargetMaterial, float] = {
 # envelope and torpedoes were effectively decorative. 100 kJ vaporises about 3 g
 # of steel; the target is a ~3600 kg torpedo carrying a 250 kg tungsten
 # penetrator. Scale the thresholds to the mass that must actually be ablated
-# (~30 MJ/kg): ~1.5 kg to wreck the seeker, ~30 kg to break up the body.
-TORPEDO_ELECTRONICS_THRESHOLD_J = 40_000_000.0    # 40 MJ - guidance/seeker kill
+# (~30 MJ/kg): ~0.8 kg to wreck the seeker, ~30 kg to break up the body.
+TORPEDO_ELECTRONICS_THRESHOLD_J = 25_000_000.0    # 25 MJ - guidance/seeker kill
 TORPEDO_WARHEAD_THRESHOLD_J = 1_000_000_000.0     # 1 GJ - structural kill
 
 # Fraction of incident beam energy actually absorbed rather than reflected or
