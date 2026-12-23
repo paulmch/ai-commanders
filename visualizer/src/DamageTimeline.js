@@ -405,10 +405,32 @@ export function breachBurn(mark, age, fail = 0) {
   return burn < 0.02 ? 0 : burn;
 }
 
-/** Glare of a reactor breach: a 50 ms peak, half of it gone at 0.14 s, clear by 0.35 s. */
-export function reactorFlash(age) {
-  if (!(age >= 0 && age < 0.40)) return 0;
-  const t = Math.max(0, age - 0.05) / 0.11;
+/** What a reactor shot to pieces still puts into its flash; an intact one gives 1. */
+export const FLASH_FLOOR = 0.4;
+
+/**
+ * Strength of the detonation flash from the health (0..1) of the main reactor
+ * just before it let go. An intact one runs away with its whole plasma in the
+ * chamber, a holed one has been losing it. Unknown (older recordings): 1.
+ */
+export function reactorFlashPower(health) {
+  return Number.isFinite(health) ? FLASH_FLOOR + (1 - FLASH_FLOOR) * clamp01(health) : 1;
+}
+
+/** Whether a recorded module name is the reactor itself, not its bulkheads or the auxiliary one. */
+export function isMainReactor(name) {
+  return /reactor/i.test(name || '') && !/bulkhead|armou?r|secondary/i.test(name);
+}
+
+/**
+ * Glare of a reactor breach. At full power peak white holds for 120 ms and
+ * clears over ~0.4 s: short, but long enough for the eye at any frame rate. A
+ * weaker flash is shorter, never under 80 ms.
+ */
+export function reactorFlash(age, power = 1) {
+  const long = 0.5 + 0.5 * power;
+  if (!(age >= 0 && age < 0.56 * long)) return 0;
+  const t = Math.max(0, age - 0.12 * long) / (0.17 * long);
   return Math.exp(-t * t);
 }
 

@@ -1696,9 +1696,10 @@ export class ShipCutaway3D {
     // 3. The same white ignition peak as the exterior, centred on the
     // cutaway's reactor and fading into the expanding amber cloud.
     if (blastAge < 2.2) {
-      const flash = reactorFlash(blastAge);
+      const power = this.reactorState?.flashPower ?? 1;
+      const flash = reactorFlash(blastAge, power);
       if (flash > 0) {
-        const radius = Math.max(w, h) * 0.42;
+        const radius = Math.max(w, h) * 0.42 * power;
         const glare = ctx.createRadialGradient(pCore.sx, pCore.sy, 0, pCore.sx, pCore.sy, radius);
         glare.addColorStop(0.24, 'rgba(255,255,255,' + flash + ')');
         glare.addColorStop(1, 'rgba(206,232,255,0)');

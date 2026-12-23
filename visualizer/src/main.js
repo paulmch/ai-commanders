@@ -1854,7 +1854,7 @@ class BattleVisualizer {
     );
     const destroyed = Boolean(shipState?.destroyed || blastAge !== null);
     const { heat, progress } = reactorFailureAt(sd, currentTime, death);
-    return { dying, destroyed, detTime, blastAge, ttd, heat, progress };
+    return { dying, destroyed, detTime, blastAge, ttd, heat, progress, flashPower: death?.flashPower ?? 1 };
   }
 
   /**

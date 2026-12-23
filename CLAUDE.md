@@ -438,7 +438,10 @@ hashed by the perf harness) is unchanged.
   `assignFireAir`): vents, flames (`breachBurn`), crater glow and embers all read what is left
   of it, so a later hole in the same section vents and burns less and nothing burns for ever;
   fuel leaks run on cold, a magazine brings its own oxidiser, smoke and sparks thin out after
-  the last hit. The wear skin stays off plating with all of its armour: a dark patch where
+  the last hit. A reactor's detonation flash is short but plain to see (peak white ~0.12 s,
+  gone at 0.56 s) and follows the condition the main reactor was in (`reactorFlashPower`, from
+  `BattleLoader.buildDeathInfo`): full when intact, 40 % when shot to pieces; cloud, wreck and
+  the recorded blast radius do not change with it. The wear skin stays off plating with all of its armour: a dark patch where
   nothing hit reads as a false shadow (`tests/damage_look.test.js`). Lines at the pixel floor need a flat antialiased profile: a soft
   one beads along its run without MSAA.
   Guns drive the slug with PLASMA (`GunLooks.js`, `Discharge.js`): light climbs the coils

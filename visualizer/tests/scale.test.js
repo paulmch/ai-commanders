@@ -13,10 +13,10 @@ import { HULL_CLASSES, assembleHull, hullSize, buildHull, buildShipMaterials } f
 import { SceneManager } from '../src/SceneManager.js';
 import { CameraController } from '../src/CameraController.js';
 import { BattleLoader } from '../src/BattleLoader.js';
-import { buildDamageTimeline, shipStateAt, localBasis, blastFront, reactorFlash } from '../src/DamageTimeline.js';
+import { buildDamageTimeline, shipStateAt, localBasis, blastFront, isMainReactor, reactorFlash, reactorFlashPower } from '../src/DamageTimeline.js';
 import { DamageFX } from '../src/render/DamageFX.js';
 import { reactorExposure } from '../src/render/PostFX.js';
-import { Blast, ShipDestruction, blastExtentOver, blastKinds, FIRE_CARD_PX, FIRE_MARCH_PX } from '../src/render/Explosion.js';
+import { Blast, ShipDestruction, blastExtentOver, blastKinds, blastLook, FIRE_CARD_PX, FIRE_MARCH_PX } from '../src/render/Explosion.js';
 import {
   WeaponTimeline, makeSample, sampleTrack, closestPass, passClearance, missClearance,
   TERMINAL_BEND_S, HULL_RADIUS_PER_LENGTH, MISS_CLEAR_RADII, MISS_CLEAR_M, clearanceRadii
@@ -403,29 +403,67 @@ test('a blast on a hull is placed and sized at the hull\'s live draw scale; the 
   for (const b of [onHull, reactor, free, plain]) b.dispose();
 });
 
-test('a reactor saturates the close camera briefly, then reveals the breakup on the battle clock', () => {
+test('the flash of a reactor follows the condition it was in', () => {
+  assert.equal(reactorFlashPower(1), 1);
+  assert.equal(reactorFlashPower(undefined), 1, 'nothing recorded: full');
+  assert.ok(reactorFlashPower(0) > 0.3 && reactorFlashPower(0) < 0.5);
+  for (let h = 0; h < 1; h += 0.1) assert.ok(reactorFlashPower(h) < reactorFlashPower(h + 0.1));
+  for (let t = 0; t < 0.6; t += 0.02) assert.ok(reactorFlash(t, 0.4) <= reactorFlash(t, 1));
+  for (const n of ['Main Reactor', 'Main Fusion Reactor']) assert.ok(isMainReactor(n));
+  for (const n of ['Secondary Reactor', 'Reactor Armored Bulkhead Aft', 'Bridge', '', undefined]) assert.ok(!isMainReactor(n));
+
+  const damaged = (id, t, health_pct, module_name = 'Main Reactor') => ({ timestamp: t, ship_id: id, event_type: 'module_damaged', data: { module_name, health_pct, destroyed: health_pct === 0 } });
+  const dead = (id, cause) => [
+    { timestamp: 20, ship_id: id, event_type: 'module_destroyed', data: { module_name: 'Main Reactor' } },
+    { timestamp: 20, ship_id: id, event_type: 'ship_destroyed', data: { cause } }];
+  const loader = Object.create(BattleLoader.prototype);
+  loader.events = [damaged('worn', 5, 80), damaged('worn', 9, 45), damaged('worn', 10, 0, 'Secondary Reactor'), damaged('shot', 20, 0),
+    ...dead('whole', 'reactor_detonation'), ...dead('worn', 'reactor_detonation'), ...dead('shot', 'reactor_destroyed')];
+  const ships = destroyed => Object.fromEntries(['whole', 'worn', 'shot'].map(id => [id, { pos: [0, 0, 0], fwd: [1, 0, 0], dying: !destroyed, destroyed }]));
+  loader.simTrace = [{ t: 19, ships: ships(false) }, { t: 20, ships: ships(true) }];
+  const info = loader.buildDeathInfo();
+  assert.equal(info.whole.flashPower, 1, 'the detonation itself is not damage');
+  near(info.worn.flashPower, reactorFlashPower(0.45));
+  assert.equal(info.shot.flashPower, reactorFlashPower(0));
+  // only the flash and its light change, not the cloud or the wreckage
+  const full = blastLook('reactor'), weak = blastLook('reactor', undefined, 0.4);
+  assert.ok(weak.light < full.light && weak.core.level < full.core.level && weak.flash < full.flash);
+  for (const k of ['sparks', 'streaks', 'fireR', 'frontR', 'duration']) assert.equal(weak[k], full[k]);
+});
+
+test('a reactor flash fills the close camera briefly, then reveals the breakup on the battle clock', () => {
   const camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.001, 1000);
   camera.updateMatrixWorld();
   const blast = { kind: 'reactor', spawnTime: 50, group: new THREE.Group(), scale: 1 };
   const measure = (age, reduced = false, blasts = [blast]) =>
     reactorExposure(camera, blasts, 50 + age, reduced, new THREE.Vector4());
   blast.group.position.set(0, 0, -4);
-  // it opens from a pinpoint, peaks at 50 ms and is all but gone at 0.3 s
+  // it opens over 50 ms, holds to 0.12 s and is gone at 0.56 s
   const peak = measure(0.05);
   near(peak.x, 0.5);
   near(peak.y, 0.5);
   near(peak.z, 1);
   assert.ok(peak.w > 0.8 && measure(0).w < 0.5 * peak.w);
-  // clipped white (PostFX composite: 1.45 z exp(-13 d^2) >= 1, d in units of
-  // w screen heights) stays far under a third of any screen, for under 0.2 s
-  const white = (m, aspect) => Math.PI * m.w * m.w * Math.max(0, Math.log(1.45 * m.z)) / 13 / aspect;
+  // clipped white (PostFX composite: the halo reaches 1, d in units of w
+  // screen heights): plain to see at 30 fps, and gone before it dazzles
+  const halo = d2 => 1.62 * Math.exp(-1.75 * d2) + 0.27 * Math.exp(-0.54 * d2);
+  const white = (m, aspect) => {
+    let d = 0;
+    while (m.z * halo((d + 0.005) ** 2) >= 1) d += 0.005;
+    return Math.PI * m.w * m.w * d * d / aspect;
+  };
+  const power = reactorFlashPower(0), wreck = { ...blast, power };
   for (const aspect of [16 / 9, 390 / 844]) {
     const c = new THREE.PerspectiveCamera(55, aspect, 0.001, 1000);
     c.updateMatrixWorld();
-    for (let t = 0; t < 0.5; t += 0.01) {
-      const share = white(reactorExposure(c, [blast], 50 + t, false, new THREE.Vector4()), aspect);
-      assert.ok(share < 0.08 && (t < 0.15 || share === 0), `${share} white at ${t}`);
+    const share = (b, t) => white(reactorExposure(c, [b], 50 + t, false, new THREE.Vector4()), aspect);
+    for (let t = 0.05; t < 0.12; t += 0.01) assert.ok(share(blast, t) > 0.3, `intact: ${share(blast, t)} white at ${t}`);
+    for (let t = 0; t < 0.6; t += 0.01) {
+      assert.ok(t < 0.3 || share(blast, t) === 0, `still ${share(blast, t)} white at ${t}`);
+      // a reactor shot to pieces: smaller and shorter, but never missed
+      assert.ok(share(wreck, t) <= 0.25 * share(blast, t));
     }
+    assert.ok(share(wreck, 0.05) > 0.03 && share(wreck, 0.08) > 0.03);
   }
   assert.deepEqual(measure(0.05, false, [blast, { ...blast, kind: 'meltdown' }]), peak);
   const second = { ...blast, group: new THREE.Group() };
@@ -436,9 +474,9 @@ test('a reactor saturates the close camera briefly, then reveals the breakup on 
     assert.deepEqual(measure(0, reduced, [blast, second]), measure(0, reduced));
   }
   assert.ok(measure(0.05, true).w < peak.w / 3);
-  assert.ok(measure(0.10).z > 0.7);
-  assert.ok(measure(0.20).z < 0.25 && measure(0.20).z > 0.05);
-  assert.ok(measure(0.32).z < 0.01);
+  assert.equal(measure(0.12).z, 1);
+  assert.ok(measure(0.25).z < 0.6 && measure(0.25).z > 0.4);
+  assert.ok(measure(0.45).z < 0.03);
   for (const t of [-1, -0.01, 0.57, Infinity, NaN]) assert.equal(reactorFlash(t), 0);
   assert.equal(measure(1).z, 0);
   assert.deepEqual(measure(0.05), peak);

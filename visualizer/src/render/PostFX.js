@@ -403,17 +403,17 @@ const COMPOSITE_FRAG = /* glsl */`
     }
     col += g;
 
-    // Reactor breach: the lens stops down instead of the frame going white.
-    // Everything sinks for a moment around one small clipped source with a
-    // blue halo and a thin streak. Applied after grading, so an LDR phone
-    // shows the same picture.
+    // Reactor breach: terawatts let go at once. The glare clips to white
+    // round the reactor, blue at its edge, with a streak across the frame;
+    // its reach carries the strength (reactorExposure). Applied after
+    // grading, so an LDR phone shows the same picture.
     if (uReactorFlash.z > 0.0) {
       vec2 p = (uv - uReactorFlash.xy) * vec2(uAspect, 1.0) / uReactorFlash.w;
       float d2 = dot(p, p);
-      float halo = 0.42 / (1.0 + 16.0 * d2) + 0.75 * exp(-p.y * p.y * 1500.0 - p.x * p.x * 1.3);
-      col *= 1.0 - 0.55 * uReactorFlash.z;
-      col += (1.0 - col) * vec3(0.62, 0.80, 1.0) * uReactorFlash.z * halo;
-      col = mix(col, vec3(1.0), min(1.0, uReactorFlash.z * 1.45 * exp(-13.0 * d2)));
+      float halo = 1.62 * exp(-1.75 * d2) + 0.27 * exp(-0.54 * d2);
+      float glare = exp(-p.y * p.y * 620.0 - p.x * p.x * 0.84);
+      float clip = min(1.0, uReactorFlash.z * (halo + 0.55 * glare));
+      col = mix(col, mix(vec3(0.62, 0.80, 1.0), vec3(1.0), smoothstep(0.25, 0.85, clip)), clip);
     }
     gl_FragColor = vec4(col, 1.0);
   }`;
@@ -446,7 +446,8 @@ export function reactorExposure(camera, blasts, now, reduced, out) {
   out.set(0, 0, 0, 1);
   for (const blast of blasts) {
     if (blast.kind !== 'reactor' && blast.kind !== 'meltdown') continue;
-    const flash = reactorFlash(now - blast.spawnTime);
+    const power = blast.power ?? 1;
+    const flash = reactorFlash(now - blast.spawnTime, power);
     if (!flash) continue;
     const p = _flashPos.copy(blast.group.position).applyMatrix4(camera.matrixWorldInverse);
     const depth = -p.z;
@@ -458,7 +459,7 @@ export function reactorExposure(camera, blasts, now, reduced, out) {
     const level = flash * (1 - THREE.MathUtils.smoothstep(edge, 0.84, 1.12));
     const exposure = level * Math.min(1, 4 * rel);
     // It opens from a pinpoint in the first few hundredths of a second.
-    const radius = (0.024 + 0.91 * rel) * Math.min(1, camera.aspect) * (0.45 + 0.55 * Math.min(1, (now - blast.spawnTime) / 0.05));
+    const radius = (0.024 + 0.91 * rel) * power * Math.min(1, camera.aspect) * (0.45 + 0.55 * Math.min(1, (now - blast.spawnTime) / 0.05));
     // Two reactors can reach peak white on the same tick. Keep the larger
     // flash in view even if the distant ship occurs first in the recording.
     if (exposure < out.z || (exposure === out.z && radius <= out.w)) continue;

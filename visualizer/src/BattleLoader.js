@@ -2,6 +2,7 @@ import { DecisionIndex } from './DecisionIndex.js';
 import { buildHudIndex, appendHudIndex } from './HudIndex.js';
 import { getModulesForShipType } from './shipModules.js';
 import { fetchRecording } from './RecordingCodec.js';
+import { isMainReactor, reactorFlashPower } from './DamageTimeline.js';
 
 /** Absolute sub-step contact in new recordings, travel estimate for older slugs. */
 export function projectileImpactTime(hit, last) {
@@ -362,6 +363,17 @@ export class BattleLoader {
         death.reactorCause = true;
       }
     }
+    // Condition of the main reactor as it goes up: how strong the flash is.
+    // (A module_destroyed alone is the detonation itself, not damage.)
+    for (const e of this.events) {
+      const death = info[e.ship_id], d = e.data || {};
+      if (!death || e.timestamp > death.time + 0.5) continue;
+      if (e.event_type === 'module_damaged' && isMainReactor(d.module_name)) {
+        const pct = d.health_pct ?? d.health_remaining ?? (d.destroyed ? 0 : null);
+        if (Number.isFinite(pct)) death.reactorHealth = pct / 100;
+      } else if (e.event_type === 'ship_destroyed' && d.cause === 'reactor_destroyed') death.reactorHealth = 0;
+    }
+    for (const death of Object.values(info)) death.flashPower = reactorFlashPower(death.reactorHealth ?? 1);
     // Overheat meltdown (reactor_meltdown, or a kill with cause
     // reactor_overheat): an immediate reactor detonation, drawn brighter
     for (const e of this.events) {

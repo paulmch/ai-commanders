@@ -16,8 +16,9 @@ export { WRECK_DRIFT_S };
  *
  * A reactor goes in four acts, all on battle time (age = now - spawnTime), so
  * scrubbing the timeline replays the same detonation:
- *   1  flash      a pinpoint with spikes (Particles.Flare) while the lens
- *                 stops down (PostFX reactorExposure), over in ~0.3 s
+ *   1  flash      a pinpoint with spikes (Particles.Flare) while the glare
+ *                 clips the frame (PostFX reactorExposure), over in ~0.5 s;
+ *                 the better the reactor's condition, the stronger (`power`)
  *   2  shock      the plasma front running out to the recorded radius
  *                 (BlastShell.js)
  *   3  fireball   a ray-marched cloud (FireVolume.js) with burning fingers
@@ -331,8 +332,11 @@ const KINDS = {
 
 /** Per-hit copy. Keep the preset's shape, lifetime and peak particle budget
  * intact so the same event still reads correctly after seeking. */
-export function blastLook(kind, gain) {
+export function blastLook(kind, gain, power = 1) {
   const k = KINDS[kind] || KINDS.secondary;
+  // a reactor's flash and the light it throws on other hulls; the cloud and
+  // the wreck are the same whatever state it was in
+  if (power < 1) return { ...k, light: k.light * power, flash: k.flash * power, core: k.core && { life: k.core.life * (0.5 + 0.5 * power), level: k.core.level * power } };
   if (!Number.isFinite(gain)) return k;
   const count = n => n ? Math.max(1, Math.round(n * Math.min(1, gain))) : 0;
   return {
@@ -371,7 +375,8 @@ export class Blast {
     this.offset = o.anchor ? o.position.clone().sub(o.anchor) : null;
     this.kitVel = o.kitVel ? o.kitVel.clone() : null;
     this.k = 1;
-    const K = blastLook(o.kind, o.impactGain);
+    this.power = o.power ?? 1;      // strength of a reactor's flash (DamageTimeline.reactorFlashPower)
+    const K = blastLook(o.kind, o.impactGain, this.power);
     this.K = K;
     this.scale = o.scale;
     this.spawnTime = o.spawnTime;
@@ -683,6 +688,7 @@ export class ShipDestruction {
     this.blastScale = o.blastScale ?? o.scale;
     this.spawnTime = o.spawnTime;
     this.meltdown = !!o.meltdown;   // overheat: detonates as the 'meltdown' blast
+    this.flashPower = o.flashPower ?? 1;
     this.totalDuration = this.driftDuration + WRECK_LIFE;
     this.rnd = mulberry32(Math.floor(o.spawnTime * 131 + 7));
     const rnd = this.rnd;
@@ -728,7 +734,7 @@ export class ShipDestruction {
     const front = !(recorded && Math.abs(KINDS[kind].frontR * this.blastScale / recorded.radius - 1) < 0.25);
     this.ctx.spawnBlast({
       position: origin.clone().add(reactorOff), anchor: origin, shipId: this.shipId, real: true, front,
-      scale: this.blastScale, spawnTime: now, kind,
+      scale: this.blastScale, spawnTime: now, kind, power: this.flashPower,
       baseVel: this.driftVel,
       axis: new THREE.Vector3(0, 0, 1).applyQuaternion(g?.quaternion || new THREE.Quaternion())
     });

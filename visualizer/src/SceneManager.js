@@ -984,7 +984,8 @@ export class SceneManager {
     const eff = new ShipDestruction(this.fxCtx, {
       shipGroup, shipId, position, driftVel, driftDuration, scale, spawnTime,
       blastScale: this.reactorBlastScale(shipId, shipType),
-      meltdown: !!death.meltdown   // reactor_overheat: the brighter detonation variant
+      meltdown: !!death.meltdown,  // reactor_overheat: the brighter detonation variant
+      flashPower: death.flashPower // an intact reactor flashes harder than a wrecked one
     });
     this.destructionEffects.push(eff);
     return eff;
