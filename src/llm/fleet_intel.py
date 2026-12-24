@@ -1300,6 +1300,50 @@ def time_limit_scores(alpha_ships: Iterable[Any], beta_ships: Iterable[Any]) -> 
     return alpha_score, beta_score
 
 
+@dataclass
+class GunOutlook:
+    """What a fleet's guns can do to one enemy now (gun_outlook)."""
+    hit_probability: float      # per shot, mean over the shots of the next orders
+    bearing: int                # gun mounts that point at him now
+    total: int                  # working gun mounts
+    dodges: bool                # he moves off rounds fired at him
+
+
+def gun_outlook(sim: Any, own_ships: Sequence[Any], enemy: Any) -> Optional[GunOutlook]:
+    """
+    The fleet's P(hit) on one enemy, from the engine's own gate
+    (CombatSimulation.gun_firing_solution: the number his captains read per gun):
+    the mean over the shots the mounts that bear can fire until the next
+    checkpoint, over all mounts when none bears. None for a fleet without guns.
+
+    An admiral without it kept a whole fleet on the one ship that dodged:
+    138 rounds from beyond 300 km, no hit (opus_vs_neon).
+    """
+    from .arcs_status import gun_report
+    window_s = float(getattr(sim, "decision_interval", 30.0))
+    on: List[Tuple[int, float]] = []
+    off: List[Tuple[int, float]] = []
+    for ship in own_ships:
+        report = gun_report(sim, ship, enemy)
+        masked = {row["slot"] for row in report["mounts"] if not row["bears"]} if report else set()
+        line = (enemy.position - ship.position).normalized()
+        for slot, ws in (getattr(ship, "weapons", None) or {}).items():
+            gun = ws.weapon
+            if gun.is_missile or gun.muzzle_velocity_kps <= 0 or not ws.is_operational:
+                continue
+            solution = sim.gun_firing_solution(ship, enemy, ws)
+            shot = (ws.shots_in_window(window_s), solution.hit_probability if solution.can_fire else 0.0)
+            bears = slot not in masked and ws.is_target_in_arc(ship.forward, line)
+            (on if bears else off).append(shot)
+    guns = on or off
+    if not guns:
+        return None
+    shots = sum(n for n, _ in guns)
+    mean = (sum(n * p for n, p in guns) / shots if shots
+            else sum(p for _, p in guns) / len(guns))
+    return GunOutlook(mean, len(on), len(on) + len(off), sim.target_motion(enemy).dodges)
+
+
 def relay_status(sim: Any, ship: Any = None, fleet: Optional[Sequence[Any]] = None) -> str:
     """Mission context for the directive (fleet: the admiral's live ships, one line
     each) and for a ship-specific command turn (ship)."""

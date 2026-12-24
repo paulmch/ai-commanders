@@ -1224,7 +1224,7 @@ def _format_geometry(snapshot: Any) -> str:
         band, hit = measured_hit_rate(info.range_km)
         near = GUN_EXCHANGE_BANDS[0]
         return (f"measured hit rate at {info.range_km:.0f} km (the {band} km band) ~{hit}%, "
-                f"{near[1]}% at {near[0]} km (GUN EXCHANGE)")
+                f"{near[1]}% at {near[0]} km (GUN EXCHANGE; mean of all targets)")
 
     for info in groups[:4]:
         members = [enemies.get(sid) for sid in info.ship_ids]
@@ -1304,6 +1304,10 @@ def _format_threat_table(snapshot: Any) -> str:
         face = _facing_text(getattr(e, "facing", None))
         if face:
             parts.append(f"shows you {face}")
+        guns = getattr(e, "gun_outlook", None)
+        if guns is not None:
+            parts.append(f"your P(hit) {guns.hit_probability:.0%}, {guns.bearing}/{guns.total} guns bear"
+                         + (", he DODGES" if guns.dodges else ""))
         if e.nearest_own_id:
             parts.append(f"nearest {_lbl(snapshot, e.nearest_own_id)} "
                          f"{e.distance_from_closest_friendly_km:.0f} km")

@@ -436,6 +436,7 @@ class EnemyShipSnapshot:
     targeting_id: Optional[str] = None
     dealt_hits: int = 0
     dealt_gj: float = 0.0
+    gun_outlook: Any = None       # fleet_intel.GunOutlook: our guns on it now
     solution: Any = None          # fleet_intel.TorpedoSolution from our launchers
     solution_reserve: Any = None  # the same launch on the reserve profile
     our_rounds_inbound: int = 0   # our guided rounds homing on it now
@@ -1684,6 +1685,8 @@ Be authentic to how you would command a fleet as {model_name}."""
             row.dealt_gj = float(hit.get("gj", 0.0))
             row.torpedoes_launched = int(hit.get("torpedoes_launched", 0))
             row.our_rounds_inbound = inbound_ours.get(row.ship_id, 0)
+            if live_own and intel.is_live(enemy):
+                row.gun_outlook = intel.gun_outlook(simulation, live_own, enemy)
             entry = link_board.get(row.ship_id)
             if entry is not None:
                 row.board_keep = entry["keep"]

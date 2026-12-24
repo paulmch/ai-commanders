@@ -28,7 +28,7 @@ from src.llm.prompts import (
     build_admiral_static, format_admiral_orders_for_captain, format_admiral_turn_state,
 )
 from src.physics import Vector3D
-from src.simulation import CombatSimulation, SimulationEvent, SimulationEventType
+from src.simulation import CombatSimulation, Maneuver, ManeuverType, SimulationEvent, SimulationEventType
 
 from tests.test_admiral_intel import (
     FLEET, ScriptedClient, add_torpedo, battle_a_sim, captains_for, make_admiral, ship,
@@ -83,6 +83,41 @@ class TestEnemyFacing:
             admiral_name="A", ship_name="TIS alpha_1", ship_type="destroyer", captain_name="C",
             fleet_directive="x", snapshot=snap, ship_id="alpha_1", ship_view=view)
         assert "shows it SIDE 30cm, coasting" in order[1]["content"]
+
+    def test_threat_table_gives_the_hit_chance_on_each_enemy_and_who_dodges(self):
+        """opus_vs_neon: 138 rounds at the ships that dodged, from beyond 300 km, no hit;
+        only the captains had the number that says so."""
+        sim = CombatSimulation(seed=1)
+        for i, y in ((1, 0), (2, 40)):
+            ship(sim, f"alpha_{i}", "dreadnought", "alpha", (0, y, 0))
+        for i, evade in ((1, "dodge"), (2, None)):
+            him = ship(sim, f"beta_{i}", "battleship", "beta", (400, 40 * (i - 1), 0), fwd=(-1, 0, 0))
+            him.current_maneuver = Maneuver(ManeuverType.PADLOCK, start_time=0.0, duration=999.0,
+                                            target_id="alpha_1", evade=evade)
+        snap, msgs = directive_turn(make_admiral("alpha"), sim)
+        looks = {e.ship_id: e.gun_outlook for e in snap.enemy_ships}
+        assert looks["beta_1"].dodges and not looks["beta_2"].dodges
+        assert looks["beta_1"].hit_probability < 0.05 < 0.10 < looks["beta_2"].hit_probability
+        rows = {i: next(l for l in msgs[1]["content"].splitlines()
+                         if l.startswith(f"OCS beta_{i} [beta_{i}] BB")) for i in (1, 2)}
+        for i, tail in ((1, ", he DODGES |"), (2, " |")):
+            look = looks[f"beta_{i}"]
+            assert (f"your P(hit) {look.hit_probability:.0%}, {look.bearing}/{look.total} guns bear{tail}") in rows[i]
+        # the fleet's number is the mean of what its captains' guns get, per shot
+        shots = [(ws.shots_in_window(sim.decision_interval), sim.gun_firing_solution(s, sim.ships["beta_2"], ws))
+                 for s in (sim.ships["alpha_1"], sim.ships["alpha_2"]) for ws in s.weapons.values()]
+        chances = [f.hit_probability for _, f in shots]
+        assert min(chances) <= looks["beta_2"].hit_probability <= max(chances)
+
+    def test_guns_that_do_not_bear_are_counted_out(self):
+        sim = CombatSimulation(seed=1)
+        ship(sim, "alpha_1", "destroyer", "alpha", (0, 0, 0), fwd=(-1, 0, 0))     # spinal points away
+        him = ship(sim, "beta_1", "battleship", "beta", (200, 0, 0))
+        look = intel.gun_outlook(sim, [sim.ships["alpha_1"]], him)
+        assert look.total == 2 and look.bearing <= 1 and look.hit_probability > 0
+        for ws in sim.ships["alpha_1"].weapons.values():
+            ws.is_operational = False
+        assert intel.gun_outlook(sim, [sim.ships["alpha_1"]], him) is None
 
     def test_him_after_angle_is_the_geometry(self):
         """A 60 s full burn at 1 g straight across the line moves you 17.65 km

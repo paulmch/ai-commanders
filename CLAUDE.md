@@ -572,7 +572,9 @@ hashed by the perf harness) is unchanged.
   directive lists the admiral's own ships against the relay (`ObjectiveTracker.format_fleet_outlook`:
   scoring or why not, when coasting leaves the zone, where a turn and full brake stops); a ship's own
   line gives its world position, never the offset to the relay (once read as the position: 14 of 35
-  waypoints mirrored through it). Facts only. Port is +y
+  waypoints mirrored through it). The threat table gives the fleet's own P(hit) on each enemy, how many
+  guns bear and whether he dodges (`fleet_intel.gun_outlook`, the captains' gate): without it one admiral
+  kept its fleet on the ship that dodged, 138 rounds from beyond 300 km and no hit. Facts only. Port is +y
   for alpha and -y for beta, as in the body frame; approaches recorded before 2026-12-24 flew it the
   other way round (`scripts/replay_relay_movement.py` `as_flown`). An LLM admiral names its second
   group in turn 1 (`flank_ships`); a pair 75 s from a pass opens the battle for every ship
