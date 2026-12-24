@@ -4,6 +4,7 @@ the Pre-Battle Reactive Orbital Approach Phase, and the Orbital Relay Objective.
 """
 
 import json
+import math
 from types import SimpleNamespace
 import pytest
 
@@ -441,6 +442,14 @@ class TestOrbitalApproachPhase:
                 gain = (1.0 + 5.0 / gun["muzzle_velocity_kps"]) ** 2
                 assert 2.0 <= gain <= 4.5, name
         assert RADIATOR_TRANSITION_TIME_S == 30.0 and RADIATOR_PARTIAL_EXTENSION == 0.5
+        assert "a dreadnought turns 90 degrees in 50 s" in text and "a sixth of the armour of its nose" in text
+        sim = CombatSimulation(seed=1)
+        for hull in fleet_data["ships"]:
+            ship = create_ship_from_fleet_data(hull, hull, "alpha", fleet_data)
+            side, nose = (ship.armor.sections[at].thickness_cm for at in (HitLocation.LATERAL, HitLocation.NOSE))
+            assert nose / side == pytest.approx(6.0, abs=0.3), hull
+            if hull.startswith("dreadnought"):
+                assert sim._estimate_turn_time(ship, math.pi / 2, engines_on=True) == pytest.approx(50.0, abs=3.0)
         short = approach_rules(ApproachConfig(tactical_window_s=240.0))
         assert "last 240 seconds" in short and "opens 0 s after" in short
 
