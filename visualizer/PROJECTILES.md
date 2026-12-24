@@ -95,8 +95,18 @@ this module only.
   seeded list, so a low tier draws a subset of the same shot), `plumeDetail`
   (samples per ray, a uniform) and `hullDetail` (from which size the full
   torpedo model is drawn). No tier compiles its own shaders.
-- PD beams ease back once they are finer than a pixel, or the floor width
-  would keep a dwell as bright at fleet range as next to the hull.
+- A PD beam is as wide as the engine's (`PdBeam.js`, bound to
+  `src/pointdefense.py` by `tests/pd_beam.test.js`): 0.5 m at the turret's
+  mirror, 0.5 / 1 / 2 m on a round 50 / 100 / 200 km out, focused to less
+  closer by. Both ends are drawn on the scale of the round (KIT_M), so the
+  spot covers as much of the model as of the real body. The same power on more
+  width is dimmer, and the burn spot, its plume and its sparks weaken with
+  range (`biteGain`). Light that misses the round runs on `BEAM_PAST` spot
+  radii. Finer than a pixel the beam is a thread that opens slightly.
+- The two ends of a beam can differ a hundredfold in width on screen: offset,
+  width and pixel size are divided per fragment (`vBeam`), and the strip is cut
+  a little outside the picture (`sideClip`). Without that a beam vanished when
+  its target was behind the camera.
 - PD beams start at the lens of the firing ball (`userData.pdMounts` by
   turret name, else by index; seeded hull point on hulls without mounts).
 - Gun rounds and torpedoes share the sub-tick contact in

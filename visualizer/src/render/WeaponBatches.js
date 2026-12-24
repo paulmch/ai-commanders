@@ -4,7 +4,7 @@ import { Ribbon } from './Trails.js';
 import { ENGINE } from './TorpedoRcs.js';
 import { plumeVertex, plumeFragment, PLUME_STEPS } from './MotorPlume.js';
 import {
-  RIBBON_NEAR_K, ribbonVertex, ribbonFragment, flashVertex, flashFragment, markerVertex, markerFragment
+  RIBBON_NEAR_K, SIDE_MARGIN, ribbonVertex, ribbonFragment, flashVertex, flashFragment, markerVertex, markerFragment
 } from './WeaponShaders.js';
 import { shardTexture } from './DamageLook.js';
 import { torpedoGeometry, farTorpedoGeometry, bellGeometry, shadeBody, shadeBell, MARKS } from './TorpedoModel.js';
@@ -45,6 +45,22 @@ export function ribbonClip(from, to, near) {
   const len = Math.hypot(dx, dy);
   if (len > 1e-7) { dx /= len; dy /= len; } else { dx = 1; dy = 0; }
   return { u0, u1, a, b, dir: { x: dx, y: dy } };
+}
+
+/**
+ * JS mirror of the vertex shader's side clip of a beam, for tests: clip-space
+ * ends ({x,y,w}) and the run [u0, u1] the near clip left. Null when nothing of
+ * it can be in the picture.
+ */
+export function sideClip(from, to, u0 = 0, u1 = 1) {
+  const sides = p => [p.x, -p.x, p.y, -p.y].map(v => SIDE_MARGIN * p.w + v);
+  const a = sides(from), b = sides(to);
+  for (let i = 0; i < 4; i++) {
+    if (a[i] < 0 && b[i] < 0) return null;
+    if (a[i] < 0) u0 = Math.max(u0, a[i] / (a[i] - b[i]));
+    else if (b[i] < 0) u1 = Math.min(u1, a[i] / (a[i] - b[i]));
+  }
+  return u1 > u0 ? { u0, u1 } : null;
 }
 
 const premultiplied = {

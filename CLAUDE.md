@@ -471,6 +471,9 @@ hashed by the perf harness) is unchanged.
   the recorded blast radius do not change with it. The wear skin stays off plating with all of its armour: a dark patch where
   nothing hit reads as a false shadow (`tests/damage_look.test.js`). Lines at the pixel floor need a flat antialiased profile: a soft
   one beads along its run without MSAA.
+  A point-defence beam has its real width (`render/PdBeam.js`, bound to the engine's beam
+  constants by `tests/pd_beam.test.js`): from the 0.5 m mirror to the spot it covers at that
+  range, dimmer the wider it gets, with a hairline core; never a solid bar.
   Guns drive the slug with PLASMA (`GunLooks.js`, `Discharge.js`): light climbs the coils
   and fills the bore, then torn gas bursts free behind the slug and flies on at constant
   speed, white to blue to violet. Never hoops, lightning or star glints on a gun: they

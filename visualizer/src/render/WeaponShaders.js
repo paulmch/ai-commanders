@@ -19,7 +19,7 @@ import { FAN_GLSL } from './MotorPlume.js';
 export const RIBBON = {
   TRACER: 0,    // slug streak; age = gun class
   WAKE: 1,      // slug's ionised track; age = age at each end
-  BEAM: 2,      // point-defence beam; age unused (0)
+  BEAM: 2,      // point-defence beam; age = half-width at the target, spread there (PdBeam.js)
   PLUME: 3,     // motor exhaust too small for the volume; age = neck / tail width
   SPARK: 4,     // hot fragment; age = cooling 0..1
   RETARGET: 5,  // retarget dash
@@ -53,6 +53,12 @@ export const MOTOR_GLOW = 8;
 /** Near-plane margin of the ribbon clip (ribbonVertex: zc = -RIBBON_NEAR_K * near). */
 export const RIBBON_NEAR_K = 1.02;
 
+/** Half-pictures from the centre at which a beam is cut (1 = the edge). */
+export const SIDE_MARGIN = 3;
+
+/** A beam's light runs on past the round it hits for this many spot radii. */
+export const BEAM_PAST = 3;
+
 // A near end-on strip can cover an MSAA sample without covering the pixel
 // centre. Interpolate inside the covered area so the exhaust falloff isn't
 // evaluated backwards past the nozzle. WebGL 1 uses a single-sample target.
@@ -67,13 +73,17 @@ const ribbonVaryings = /* glsl */`
   RIBBON_VARYING float vAge;
   RIBBON_VARYING float vCover;
   RIBBON_VARYING float vPx;
+  // Beam only. Its two ends differ in width a hundredfold on screen, so what
+  // has to be exact along the run is divided per fragment:
+  // offset across, half-width of the strip, size of a pixel, real half-width
+  RIBBON_VARYING vec4 vBeam;
 `;
 
 export const ribbonVertex = /* glsl */`
   attribute vec3 aFrom;
   attribute vec3 aTo;
   attribute vec4 aStyle; // width, intensity, kind, seed
-  attribute vec2 aAge;   // trail age at each endpoint
+  attribute vec2 aAge;   // trail age at each endpoint (beam: half-width and spread at aTo)
   uniform float uPixelWorld;
   ${ribbonVaryings}
   #include <common>
@@ -81,6 +91,14 @@ export const ribbonVertex = /* glsl */`
   void main() {
     vec3 from = (viewMatrix * vec4(aFrom, 1.0)).xyz;
     vec3 to = (viewMatrix * vec4(aTo, 1.0)).xyz;
+    bool beam = aStyle.z > 1.5 && aStyle.z < 2.5;
+    // Light that misses the round runs on past it (BEAM_PAST) and fades there.
+    float hit = 1.0;
+    if (beam) {
+      float run = distance(from, to), past = min(${BEAM_PAST.toFixed(1)} * aAge.x, run);
+      hit = run / (run + past);
+      to = from + (to - from) / hit;
+    }
     // Clip the segment to just in front of the near plane, in view space
     // (ribbonClip mirrors this). A ribbon with an end behind the camera - a
     // beam passing beside it, its turret behind it - otherwise interpolates
@@ -93,6 +111,25 @@ export const ribbonVertex = /* glsl */`
     }
     float u0 = from.z > zc ? (zc - from.z) / (to.z - from.z) : 0.0;
     float u1 = to.z > zc ? (zc - from.z) / (to.z - from.z) : 1.0;
+    if (beam) {
+      // Cut a beam a little outside the picture too (sideClip mirrors this).
+      // With its target behind the camera the near clip alone leaves a strip
+      // millions of pixels long, and the beam vanished in rounding.
+      vec4 ca = projectionMatrix * vec4(from, 1.0), cb = projectionMatrix * vec4(to, 1.0);
+      vec4 fa = ${SIDE_MARGIN.toFixed(1)} * ca.w + vec4(ca.x, -ca.x, ca.y, -ca.y);
+      vec4 fb = ${SIDE_MARGIN.toFixed(1)} * cb.w + vec4(cb.x, -cb.x, cb.y, -cb.y);
+      for (int i = 0; i < 4; i++) {
+        float f0 = i == 0 ? fa.x : i == 1 ? fa.y : i == 2 ? fa.z : fa.w;
+        float f1 = i == 0 ? fb.x : i == 1 ? fb.y : i == 2 ? fb.z : fb.w;
+        if (f0 < 0.0 && f1 < 0.0) u1 = -1.0;
+        else if (f0 < 0.0) u0 = max(u0, f0 / (f0 - f1));
+        else if (f1 < 0.0) u1 = min(u1, f0 / (f0 - f1));
+      }
+      if (u1 <= u0) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+      }
+    }
     vec3 a = mix(from, to, u0), b = mix(from, to, u1);
     float u = mix(u0, u1, uv.x);
     vec3 p = mix(a, b, uv.x);
@@ -105,7 +142,6 @@ export const ribbonVertex = /* glsl */`
     float pixel = uPixelWorld * max(0.01, -p.z);
     float kind = aStyle.z;
     bool slug = kind < 0.5;
-    bool beam = kind > 1.5 && kind < 2.5;
     bool plume = kind > 2.5 && kind < 3.5;
     bool jet = kind > 6.5 && kind < 7.5;
     bool engage = kind > 7.5 && kind < 8.5;
@@ -116,12 +152,13 @@ export const ribbonVertex = /* glsl */`
     // Slug tracers carry their gun class in aAge: heavier rounds keep a
     // fatter streak at the pixel floor (battery 1.1 px .. siege 2.15 px
     // half-width) and are allowed a fatter one up close (3 .. 7.5 px).
-    float floorPx = slug ? 1.1 + 0.35 * aAge.x : beam ? 1.6 : plume ? 1.2 : engage ? 0.75 : jet || shaped ? 1.3 : 1.0;
-    float capPx = plume || shaped || jet ? 4096.0 : engage ? 2.2 : beam ? 6.0
+    float floorPx = slug ? 1.1 + 0.35 * aAge.x : beam ? 1.6 * mix(1.0, clamp(sqrt(max(aAge.y, 0.0)), 0.8, 1.7), u) : plume ? 1.2 : engage ? 0.75 : jet || shaped ? 1.3 : 1.0;
+    float capPx = plume || shaped || jet ? 4096.0 : engage ? 2.2 : beam ? 220.0
       : slug ? 3.0 + 1.5 * aAge.x : 3.0;
-    float width = max(pixel * floorPx, min(aStyle.x, pixel * capPx));
+    float real = beam ? mix(aStyle.x, aAge.x, u / hit) : aStyle.x;
+    float width = max(pixel * floorPx, min(real, pixel * capPx));
     // Thin effects retain a controlled subpixel contribution at fleet scale.
-    float minCover = slug ? 0.5 : kind < 1.5 ? 0.07 : beam ? 0.5 : engage ? 1.0 : shaped || jet ? 0.1 : 0.3;
+    float minCover = slug ? 0.5 : kind < 1.5 ? 0.07 : beam ? 1.0 : engage ? 1.0 : shaped || jet ? 0.1 : 0.3;
     vCover = max(minCover, min(1.0, aStyle.x / width));
     // Let the round bell marker take over as the strip turns end-on.
     if (plume) vCover *= smoothstep(0.0, 1.0, spanPx);
@@ -140,9 +177,12 @@ export const ribbonVertex = /* glsl */`
     gl_Position = projectionMatrix * vec4(p, 1.0);
     vUv = vec2(u, plume ? 0.5 + position.y * taper : uv.y);
     vStyle = aStyle;
+    vBeam = beam ? vec4(position.y * 2.0 * width, width, pixel, real) : vec4(0.0, 1.0, 1.0, 1.0);
+    // A beam: negative on its way, 0..1 past the hit; and how far it has spread
+    if (beam) vUv = vec2((u - hit) / max(1.0 - hit, 1e-7), mix(1.0, aAge.y, u / hit));
     // A beam counts its run in beam widths from the lens, so the shimmer
     // has one size on the hull whether the round is 1 or 200 km out.
-    vAge = beam ? u * distance(aFrom, aTo) / max(aStyle.x, 1e-9) : mix(aAge.x, aAge.y, u);
+    vAge = beam ? u / hit * distance(aFrom, aTo) / max(aStyle.x, 1e-9) : mix(aAge.x, aAge.y, u);
     #include <logdepthbuf_vertex>
   }
 `;
@@ -214,23 +254,30 @@ export const ribbonFragment = /* glsl */`
       color = mix(cold, vec3(0.75,0.8,1.0), cooling*cooling*0.7)
         * (core*0.6 + halo*0.28) * cooling * wisps;
     } else if (kind < 2.5) {
-      // Point-defence beam: a hairline core, a whisper of green around it,
-      // and packets of light running out from the lens. vAge counts beam
-      // widths from the lens; the packets fade out before they alias.
+      // Point-defence beam: a column of light as wide as the real one, from
+      // the turret's mirror to the spot on the round, round a hairline core
+      // with packets of light running out from the lens. The same power on
+      // more width is dimmer. vAge counts beam widths from the lens; the
+      // packets fade out before they alias.
       float seen = 1.0 - smoothstep(0.04, 0.2, fwidth(vAge) / 90.0);
       float run = vAge * 0.07 - uTime * 30.0 + seed * 40.0;
       float wave = 0.5 + 0.5 * sin(run);
       float packet = wave * wave;
       packet *= packet * seen;
       float live = 1.0 + seen * 0.10 * sin(vAge * 0.31 - uTime * 74.0);
+      float spread = vUv.y, px = vBeam.z;
+      float across = abs(vBeam.x), wide = vBeam.y / px;   // half-width of the strip in pixels
+      float r = min(1.0, across / vBeam.y);
       // At the pixel floor the core is an antialiased line of constant
       // width: its two edge pixels always add up to the same light, where a
       // soft profile swells and shrinks along the run like a string of beads.
-      float dpx = y * vPx, w = max(1.05, 0.13 * vPx);
-      float thin = mix(1.0 - smoothstep(0.1, 1.3, dpx), exp(-dpx*dpx/(w*w)), smoothstep(1.7, 3.5, vPx));
-      float skirt = exp(-y*y*4.2) * (1.0 - y) * smoothstep(1.0, 3.0, vPx);
-      color = (vec3(1.35,2.75,1.75) * thin * (0.72 + 0.85 * packet)
-        + vec3(0.03,0.62,0.26) * skirt * (0.34 + 0.5 * packet)) * live;
+      float dpx = across / px;
+      float thin = mix(1.0 - smoothstep(0.1, 1.3, dpx), exp(-dpx*dpx/1.1), smoothstep(1.7, 3.5, wide));
+      float column = (1.0 - r*r) * smoothstep(1.4, 4.0, wide);
+      // Finer than a pixel the beam is a thread, not a girder
+      float fine = mix(0.13, 0.85, smoothstep(0.15, 2.2, vBeam.w / px));
+      color = (vec3(1.35,2.75,1.75) * thin * (0.72 + 0.85 * packet) * clamp(pow(max(spread, 0.05), -0.8), 0.3, 1.2) * step(vUv.x, 0.0)
+        + vec3(0.05,0.70,0.32) * column * (0.24 + 0.2 * packet) * clamp(pow(max(spread, 0.05), -1.3), 0.12, 1.5) * (1.0 - smoothstep(0.0, 1.0, vUv.x))) * live * fine;
     } else if (kind < 3.5) {
       // Motor exhaust seen from too far for the volume: the same fan
       // (render/MotorPlume.js), a strip across it. vAge = neck / tail width.

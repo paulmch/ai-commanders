@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { beamSpread, spotHalf } from '../src/render/PdBeam.js';
 import * as THREE from 'three';
 import { BattleLoader } from '../src/BattleLoader.js';
 import { Projectiles } from '../src/render/Projectiles.js';
@@ -330,7 +331,10 @@ test('a PD beam is one whole ribbon from emitter to burn spot at every view dist
       // ends at the torpedo (15 km down x at t = 1.5), not at a cut
       assert.ok(from.distanceTo(target) < 8, `emitter on the hull at ${dist}`);
       assert.ok(to.distanceTo(fx.position('torpedo', 'torp')) < 1.1, `reaches the round (burn spot on its skin) at ${dist}`);
-      assert.equal(a.aAge.getX(i), 0); assert.equal(a.aAge.getY(i), 0);
+      // as wide as the spot at this range where it lands, on the round's scale
+      const km = target.distanceTo(fx.position('torpedo', 'torp')), tr = fx.timeline.torpedoes.get('torp');
+      assert.ok(Math.abs(a.aAge.getY(i) - beamSpread(km)) < 1e-4);
+      assert.ok(Math.abs(a.aAge.getX(i) / (spotHalf(km) * tr.drawScale) - 1) < 1e-4);
       assert.equal(fx.ribbons.mesh.frustumCulled, false, 'one batched draw, never frustum culled');
     } finally { fx.dispose(); }
   }

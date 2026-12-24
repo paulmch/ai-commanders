@@ -27,6 +27,7 @@ import { arcsFor, isBlocked, pdPlan, hullExit, shownPdMount } from './TurretArcs
 import { GUN_DEPRESSION_DEG } from './MountLimits.js';
 import { launchWeight, unitScale, shipHermite, stretchFromShip, NEAR_KM } from './LaunchSequence.js';
 import { FREE_TRUE_K, trueK } from './Scale.js';
+import { LENS_HALF, spotHalf, beamSpread, biteGain } from './PdBeam.js';
 const _shipM = [0, 0, 0], _pM = [0, 0, 0];
 const _fwdArr = [0, 0, 1], _quatArr = [0, 0, 0, 1];
 
@@ -1091,10 +1092,11 @@ export class Projectiles {
     if (!marked && !aim) this.surfaceOffset(tr, torpedo, time, this.d);
     this.d.multiplyScalar(rk);
     this.b.copy(target).add(this.d);
-    // Once the beam is finer than a pixel its floor width would keep it as
-    // bright as ever: ease it back so a dwell is a thread, not a girder.
-    const fine = THREE.MathUtils.smoothstep(0.055 * hk / this.pixelAt(this.a), 0.15, 2.2);
-    this.beamRibbon(this.a, this.b, (0.26 + 0.59 * fine) * intensity, seed, hk);
+    // As wide as the real one: from the turret's mirror to the spot it covers
+    // at this range (positions are true, 1 scene unit = 1 km, hulls may be drawn
+    // larger), each end on the scale of what stands there.
+    const km = ship.position.distanceTo(target), bite = biteGain(km);
+    this.beamRibbon(this.a, this.b, intensity, seed, LENS_HALF * hk, spotHalf(km) * rk, beamSpread(km));
     // A pin of light in the lens. It never outgrows a few pixels' radius
     // at range, so a ship under attack isn't hung with green lanterns.
     const lensPx = this.pixelAt(this.a);
@@ -1106,10 +1108,10 @@ export class Projectiles {
     // (lifted off the skin toward the eye, or the round would cut the flash in two)
     this.c.copy(this.b);
     if (aim) this.c.add(this.t1.copy(this.manager.camera.position).sub(this.b).setLength(0.15 * rk));
-    this.flashes.add(this.c, this.dir, 0.15 * (1 + 0.8 * dwell) * rk, 0.8 * intensity * (0.5 + 0.9 * dwell) * marker, FLASH.HIT, seed);
+    this.flashes.add(this.c, this.dir, 0.15 * (1 + 0.8 * dwell) * rk, 0.8 * bite * intensity * (0.5 + 0.9 * dwell) * marker, FLASH.HIT, seed);
     if (marked) {
       this.c.copy(this.b).addScaledVector(this.dir, -(0.16 + 0.22 * dwell) * rk);
-      this.ribbons.add(this.b, this.c, 0.075 * rk, 0.9 * intensity * (0.4 + 0.6 * dwell) * tr.detail, RIBBON.GAS, (seed + Math.floor(time * 24) * 0.137) % 1, 0.1, 0.1);
+      this.ribbons.add(this.b, this.c, 0.075 * rk, 0.9 * bite * intensity * (0.4 + 0.6 * dwell) * tr.detail, RIBBON.GAS, (seed + Math.floor(time * 24) * 0.137) % 1, 0.1, 0.1);
     }
     // Fixed birth cadence, sampled analytically; direct seeks retain spray.
     const cadence = 0.09, tick = Math.floor((time - seg.start) / cadence);
@@ -1120,26 +1122,27 @@ export class Projectiles {
       if (marked) {
         // Keep the brief spray local to the patch. Extrapolating the last
         // frame's velocity can put sparks behind the bell during a turn.
-        this.sparks(this.b, this.dir, ORIGIN, age, 0.14, 0.15 * rk, seed + (tick - j) * 0.013, 3, 0.65 * intensity);
+        this.sparks(this.b, this.dir, ORIGIN, age, 0.14, 0.15 * rk, seed + (tick - j) * 0.013, 3, 0.65 * bite * intensity);
       } else {
         this.timeline.sample(tr, time - age, this.history);
         this.point(this.c, this.history).add(this.d);
         this.vel.fromArray(this.history.vel).multiplyScalar(SCALE);
-        this.sparks(this.c, this.dir, this.vel, age, 0.28, 0.4 * rk, seed + (tick - j) * 0.013, 4, intensity);
+        this.sparks(this.c, this.dir, this.vel, age, 0.28, 0.4 * rk, seed + (tick - j) * 0.013, 4, bite * intensity);
       }
     }
   }
 
   /**
    * A PD beam a -> b, always drawn whole: one ribbon from the emitter lens
-   * to the burn spot at every camera distance. In a close-up, beams whose
-   * emitter is far from the focus fade (focusFade); the focused ship's own
-   * beams stay at full strength along their whole run.
+   * to the burn spot at every camera distance, `from` half-wide at the lens and
+   * `to` at the spot (km), `spread` times the mirror there. In a close-up, beams
+   * with neither end near the focus fade (focusFade); those of the focused ship
+   * or on the focused round stay at full strength along their whole run.
    */
-  beamRibbon(a, b, intensity, seed, k = 1) {
-    intensity *= focusFade(a.distanceTo(this.focus), this.viewDist);
+  beamRibbon(a, b, intensity, seed, from, to, spread) {
+    intensity *= focusFade(Math.min(a.distanceTo(this.focus), b.distanceTo(this.focus)), this.viewDist);
     if (intensity < 0.01) return;
-    this.ribbons.add(a, b, 0.055 * k, intensity, RIBBON.BEAM, seed);
+    this.ribbons.add(a, b, from, intensity, RIBBON.BEAM, seed, to, spread);
   }
 
   /**
