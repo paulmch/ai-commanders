@@ -110,6 +110,7 @@ ai-commanders/
 │   ├── run_draft_battle.py # draft mode: point-budget fleets + formations
 │   ├── draft_tournament.py # seeded round robin of fleet archetypes at equal points (price balance)
 │   ├── generate_test_battle.py  # scripted no-LLM recordings for the viewer
+│   ├── publish_recording.py  # public copy of a paid recording: no prompts, billing or keys
 │   ├── viewer_snapshot.py  # headless Playwright screenshots of the 3D viewer
 │   ├── viewer_clip.py      # frame-stepped MP4/GIF clips (director or camera path, resumable)
 │   ├── render_readme_media.py  # every README picture and clip (table of recording, time, camera)
