@@ -26,8 +26,8 @@ model ids (`claude-sonnet-5-5`, ...), translating at the boundary:
                                          `cost` from ANTHROPIC_MODELS prices
 
 The request rules (no sampling parameters, adaptive thinking, an explicit
-`output_config.effort`, tool_choice "auto", the non-streaming max_tokens
-ceiling) come from the claude-api skill's model tables; see ANTHROPIC_MODELS.
+`output_config.effort`, tool_choice "auto", streaming above
+MAX_NONSTREAMING_TOKENS) come from the claude-api skill's model tables; see ANTHROPIC_MODELS.
 """
 
 import hashlib
@@ -40,8 +40,9 @@ from contextlib import contextmanager
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import anthropic
+import httpx2
 
-from .client import CallStats, LLMCallError, LLMResponse, ToolCall, RETRYABLE_STATUS
+from .client import DEFAULT_OUTPUT_TOKENS, DEFAULT_TIMEOUT_S, CallStats, LLMCallError, LLMResponse, ToolCall, RETRYABLE_STATUS
 from .spending import RESERVE_FACTOR, _strip_images, image_prompt_tokens
 
 # -----------------------------------------------------------------------------
@@ -122,9 +123,11 @@ BATTLE_DEFAULT_EFFORT: Dict[str, str] = {
 # A model in the price table without a battle default (none today).
 DEFAULT_ANTHROPIC_EFFORT = "medium"
 
-# Non-streaming requests stay under this output ceiling (the SDK guidance for
-# requests without streaming; larger values risk HTTP timeouts).
+# A request that may write more than this is streamed (the SDK guidance: a long
+# answer without streaming risks an HTTP timeout on an idle connection).
 MAX_NONSTREAMING_TOKENS = 16000
+# The most any model of the table writes in one answer.
+MAX_OUTPUT_TOKENS = 128_000
 
 # The prompt cache TTL. A checkpoint of a real battle can take longer than 5
 # minutes of wall clock (admiral directive -> per-ship orders -> captains, each
@@ -469,6 +472,10 @@ def openai_usage(native: Dict[str, Any], cost: float) -> Dict[str, Any]:
     }
 
 
+class _BrokenStream(Exception):
+    """A streamed answer that broke off before its end."""
+
+
 class AnthropicClient:
     """
     CaptainClient-compatible client for the Anthropic Messages API.
@@ -485,8 +492,8 @@ class AnthropicClient:
         model: str,
         api_key: Optional[str] = None,
         temperature: Optional[float] = None,
-        max_tokens: int = MAX_NONSTREAMING_TOKENS,
-        timeout: float = 120.0,
+        max_tokens: int = DEFAULT_OUTPUT_TOKENS,
+        timeout: float = DEFAULT_TIMEOUT_S,
         session_id: Optional[str] = None,
         reasoning_effort: Optional[str] = None,
         cache_ttl: Optional[str] = DEFAULT_CACHE_TTL,
@@ -504,8 +511,8 @@ class AnthropicClient:
                 src/llm/client.py's load_dotenv, like OPENROUTER_API_KEY).
             temperature: accepted for interface parity and ignored - current
                 models reject temperature/top_p/top_k.
-            max_tokens: per-request output ceiling, clamped to
-                MAX_NONSTREAMING_TOKENS (thinking counts toward it).
+            max_tokens: per-request output ceiling, at most
+                MAX_OUTPUT_TOKENS (thinking counts toward it).
             session_id: OpenRouter sticky-routing key; unused here (kept for
                 interface parity).
             reasoning_effort: project setting, mapped to output_config.effort
@@ -517,7 +524,9 @@ class AnthropicClient:
                 different model would put that model's decision in this
                 model's column. Refusals are recorded and counted instead.
             max_retries: the SDK's own retries (429/5xx/408/409/connection,
-                exponential backoff). This client adds no retry loop on top.
+                exponential backoff). This client only adds the same number of
+                retries for an answer whose stream breaks off half-way, which
+                the SDK does not repeat.
             http_client: an `anthropic.DefaultHttpxClient` (tests inject one
                 with a mock transport).
             thinking_display: None (default: the request carries no display
@@ -550,7 +559,7 @@ class AnthropicClient:
                 "environment), or use the OpenRouter id 'anthropic/<model>' instead.")
         self.model = model
         self.temperature = temperature
-        self.max_tokens = min(int(max_tokens), MAX_NONSTREAMING_TOKENS)
+        self.max_tokens = min(int(max_tokens), MAX_OUTPUT_TOKENS)
         self.session_id = session_id
         self.reasoning_effort = reasoning_effort
         self.effort = anthropic_effort(reasoning_effort, model)
@@ -654,7 +663,7 @@ class AnthropicClient:
         request_model = model or self.model
         model_spec(request_model)
         system, converted = translate_messages(messages, self._native_turn)
-        limit = min(int(max_tokens or self.max_tokens), MAX_NONSTREAMING_TOKENS)
+        limit = min(int(max_tokens or self.max_tokens), MAX_OUTPUT_TOKENS)
         effort = anthropic_effort(reasoning_effort) if reasoning_effort else self.effort
         request: Dict[str, Any] = {
             "model": request_model,
@@ -682,10 +691,20 @@ class AnthropicClient:
     # -- sending -----------------------------------------------------------
 
     def _create(self, request: Dict[str, Any]) -> Any:
+        api, extra = self._sdk.messages, {}
         if self.enable_fallbacks:
-            return self._sdk.beta.messages.create(
-                **request, betas=["server-side-fallback-2026-07-01"], fallbacks="default")
-        return self._sdk.messages.create(**request)
+            api = self._sdk.beta.messages
+            extra = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+        if request["max_tokens"] <= MAX_NONSTREAMING_TOKENS:
+            return api.create(**request, **extra)
+        with api.stream(**request, **extra) as stream:   # connection errors: as create()
+            try:
+                message = stream.get_final_message()
+                if message.stop_reason is None:
+                    raise ValueError("no end of message")
+                return message
+            except (anthropic.APIStatusError, httpx2.HTTPError, ValueError, RuntimeError) as e:
+                raise _BrokenStream(f"{type(e).__name__}: {str(e)[:300]}") from e
 
     # -- cache warm-up (experiment mode) ------------------------------------
 
@@ -776,19 +795,24 @@ class AnthropicClient:
         self._audit_local.warmup = None
         if self.cache_warmup:
             self._ensure_warm(request)
-        reserved = None
-        if self.budget is not None:
-            amount, images = reservation_usd(model, openai_payload, request["max_tokens"])
-            try:
-                reserved = self.budget.reserve_usd(amount, images=images)
-            except RuntimeError as e:
-                msg = f"{what} failed: {e}"
-                self.stats.record_error(msg)
-                raise LLMCallError(msg, retryable=False) from e
-        self.stats.record_call()
         total_cost = 0.0
         try:
-            response = self._create(request)
+            for attempt in range(self.max_retries + 1):
+                # An answer that broke off half-way is billed for what it wrote,
+                # which nobody reports: its reservation stays, the next try makes
+                # its own.
+                reserved = self._reserve(request, what, openai_payload)
+                self.stats.record_call()
+                try:
+                    response = self._create(request)
+                    break
+                except _BrokenStream as e:
+                    if attempt == self.max_retries:
+                        raise
+                    self.stats.record_retry()
+                    print(f"[LLM RETRY] {what}: answer broke off ({e}) - asking again "
+                          f"(attempt {attempt + 2}/{self.max_retries + 1})", flush=True)
+                    time.sleep(2.0 ** attempt)
             total_cost += cost_usd(model, response.usage, self.cache_ttl)
             # pause_turn: only server tools pause a turn and this client sends
             # none, but resume it (bounded) rather than lose the turn.
@@ -799,6 +823,8 @@ class AnthropicClient:
                     {"role": "assistant", "content": response.content}]}
                 response = self._create(request)
                 total_cost += cost_usd(model, response.usage, self.cache_ttl)
+        except _BrokenStream as e:
+            raise self._fail(what, e, retryable=True) from e
         except anthropic.AuthenticationError as e:
             raise self._fail(what, e, retryable=False, hint="check ANTHROPIC_API_KEY") from e
         except anthropic.PermissionDeniedError as e:
@@ -823,6 +849,17 @@ class AnthropicClient:
             self.budget.settle(reserved, total_cost)
         self._note_prefix(request)
         return response, total_cost
+
+    def _reserve(self, request: Dict[str, Any], what: str, openai_payload: Dict[str, Any]) -> Optional[float]:
+        if self.budget is None:
+            return None
+        amount, images = reservation_usd(request["model"], openai_payload, request["max_tokens"])
+        try:
+            return self.budget.reserve_usd(amount, images=images)
+        except RuntimeError as e:
+            msg = f"{what} failed: {e}"
+            self.stats.record_error(msg)
+            raise LLMCallError(msg, retryable=False) from e
 
     def _fail(self, what: str, error: Exception, retryable: bool,
               hint: Optional[str] = None) -> LLMCallError:

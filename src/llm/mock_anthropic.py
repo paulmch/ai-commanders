@@ -53,6 +53,48 @@ def _cached_prefix(body: Dict[str, Any]) -> Optional[str]:
                        "output_config": body.get("output_config")}, sort_keys=True)
 
 
+def sse_events(message: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """A whole message as the events a streamed answer is made of."""
+    usage = message["usage"]
+    events: List[Dict[str, Any]] = [{"type": "message_start", "message": {
+        **message, "content": [], "stop_reason": None, "stop_details": None,
+        "usage": {**usage, "output_tokens": 1}}}]
+    for i, block in enumerate(message["content"]):
+        empty, deltas = dict(block), []
+        if block["type"] == "text":
+            empty["text"] = ""
+            deltas = [{"type": "text_delta", "text": block["text"]}]
+        elif block["type"] == "thinking":
+            empty.update(thinking="", signature="")
+            deltas = [{"type": "thinking_delta", "thinking": block["thinking"]},
+                      {"type": "signature_delta", "signature": block["signature"]}]
+        elif block["type"] == "tool_use":
+            empty["input"] = {}
+            text = json.dumps(block["input"])
+            deltas = [{"type": "input_json_delta", "partial_json": part}
+                      for part in (text[:len(text) // 2], text[len(text) // 2:])]
+        events.append({"type": "content_block_start", "index": i, "content_block": empty})
+        events += [{"type": "content_block_delta", "index": i, "delta": d} for d in deltas]
+        events.append({"type": "content_block_stop", "index": i})
+    events.append({"type": "message_delta", "usage": {
+        k: usage[k] for k in ("output_tokens", "output_tokens_details") if k in usage},
+        "delta": {k: message.get(k) for k in ("stop_reason", "stop_sequence", "stop_details")}})
+    return events + [{"type": "message_stop"}]
+
+
+def sse_body(events: List[Dict[str, Any]]) -> bytes:
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+
+
+def _http_reply(body: Dict[str, Any], message: Dict[str, Any],
+                headers: Optional[Dict[str, str]] = None) -> httpx2.Response:
+    """The message as the request asked for it: streamed or in one piece."""
+    if not body.get("stream"):
+        return httpx2.Response(200, headers=headers, json=message)
+    return httpx2.Response(200, headers={**(headers or {}), "content-type": "text/event-stream"},
+                           content=sse_body(sse_events(message)))
+
+
 def mock_anthropic_transport(
     points: int = 100,
     max_ships: int = 8,
@@ -92,7 +134,7 @@ def mock_anthropic_transport(
             if isinstance(custom, httpx2.Response):
                 return custom
             if custom is not None:
-                return httpx2.Response(200, json=custom)
+                return _http_reply(body, custom)
 
         prefix = _cached_prefix(body)
         total = max(1, len(json.dumps(body)) // 4)
@@ -135,7 +177,7 @@ def mock_anthropic_transport(
         if prewarm:
             # A cache pre-warm: prefill only, nothing generated or billed out.
             content, output = [], 0
-        return httpx2.Response(200, headers={"request-id": f"req_mock_{serial}"}, json={
+        return _http_reply(body, headers={"request-id": f"req_mock_{serial}"}, message={
             "id": f"msg_mock_{serial}",
             "type": "message",
             "role": "assistant",

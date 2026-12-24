@@ -12,12 +12,12 @@ import pytest
 
 from src.llm import anthropic_client as ac
 from src.llm.anthropic_client import (
-    ANTHROPIC_MODELS, AnthropicClient, anthropic_effort, cost_usd, mark_cache_breakpoint,
+    ANTHROPIC_MODELS, MAX_NONSTREAMING_TOKENS, AnthropicClient, anthropic_effort, cost_usd, mark_cache_breakpoint,
     reservation_usd, translate_messages, translate_tools,
 )
 from src.llm.client import CaptainClient, LLMCallError
 from src.llm.fleet_config import _get_short_model_name
-from src.llm.mock_anthropic import message_response, mock_anthropic_transport
+from src.llm.mock_anthropic import message_response, mock_anthropic_transport, sse_body, sse_events
 from src.llm.providers import LLMRouter, create_llm_client, provider_for_model
 from src.llm.spending import RequestBudget
 
@@ -33,8 +33,8 @@ def tool(name, props=None):
 
 def make_client(model="claude-haiku-5-5", record=None, respond=None, **kw):
     transport = mock_anthropic_transport(record=record, respond=respond)
-    return AnthropicClient(model, api_key=FAKE_KEY, max_retries=0,
-                           http_client=anthropic.DefaultHttpxClient(transport=transport), **kw)
+    return AnthropicClient(model, api_key=FAKE_KEY, http_client=anthropic.DefaultHttpxClient(transport=transport),
+                           **{"max_retries": 0, **kw})
 
 
 SYSTEM = {"role": "system", "content": "DOCTRINE " * 400}
@@ -132,9 +132,50 @@ def test_every_request_follows_the_current_api_rules(model):
         assert not {"temperature", "top_p", "top_k", "fallbacks"} & set(body)
         assert body["thinking"] == {"type": "adaptive"}
         assert body["output_config"] == {"effort": "high"}
-        assert body["max_tokens"] == 16000
+        assert body["max_tokens"] == 32768 and body["stream"] is True   # long answers are streamed
         assert body["model"] == model
     assert record[0]["tool_choice"] == {"type": "auto"}   # never any/tool
+
+
+def test_a_streamed_answer_is_the_answer_in_one_piece():
+    """Above MAX_NONSTREAMING_TOKENS the request is streamed; nothing else changes."""
+    ask = [SYSTEM, {"role": "user", "content": "orders?"}], [tool("set_fleet_directive")]
+    out = {}
+    for limit in (MAX_NONSTREAMING_TOKENS, MAX_NONSTREAMING_TOKENS + 1):
+        record = []
+        client = make_client(record=record, max_tokens=limit)
+        calls = client.decide_with_tools(*ask)
+        meta = client.last_call_meta()
+        assert record[0].get("stream", False) is (limit > MAX_NONSTREAMING_TOKENS)
+        assert meta["reasoning_tokens"] == 20 and meta.pop("max_tokens") == limit
+        out[limit] = [(c.id, c.name, c.arguments) for c in calls], meta["finish_reason"], meta["effort"]
+        assert client._native_turn((calls[0].id,))[0].signature == "mock-signature-1"
+        assert meta["usage"]["cost"] > 0 and meta["usage"]["prompt_tokens_details"]["cache_write_tokens"] > 0
+    assert len({repr(v) for v in out.values()}) == 1
+    assert make_client(max_tokens=10 ** 6).max_tokens == 128_000
+
+
+def test_an_answer_that_breaks_off_is_asked_for_again(monkeypatch):
+    monkeypatch.setattr("src.llm.anthropic_client.time.sleep", lambda s: None)
+    whole = message_response([{"type": "tool_use", "id": "t", "name": "a", "input": {"x": "1"}}], "tool_use")
+    events = sse_events(whole)
+    overloaded = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
+    broken = [events[:3], [*events[:2], overloaded]]        # the line closes; an error arrives
+
+    def respond(body):
+        cut = broken.pop(0) if broken else events
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=sse_body(cut))
+    client = make_client(respond=respond, max_retries=2)
+    client.budget = RequestBudget(5.0, {})
+    calls = client.decide_with_tools([{"role": "user", "content": "go"}], [tool("a")])
+    assert [c.arguments for c in calls] == [{"x": "1"}] and client.stats.retries == 2
+    # What the broken answers cost is unknown: their reservations stay.
+    assert client.budget.committed_usd > 2 * 32768 * 0.5e-6 > client.budget.reported_usd > 0
+
+    broken[:] = [events[:3]] * 3
+    with pytest.raises(LLMCallError, match="no end of message") as error:
+        client.decide_with_tools([{"role": "user", "content": "go"}], [tool("a")])
+    assert error.value.retryable
 
 
 def test_effort_mapping_is_explicit():
@@ -441,6 +482,46 @@ def test_key_never_reaches_repr_or_provenance():
 # ---------------------------------------------------------------------------
 # Battles on the mock: caching across checkpoints, refusals, the cap, provenance
 # ---------------------------------------------------------------------------
+
+def test_thinking_that_fills_the_answer_never_costs_the_orders(tmp_path):
+    """Every kind of commander call, cut off once by its own thinking, is asked
+    again with twice the room and one effort step less, and its orders fly."""
+    from src.llm.orbital_approach import ApproachConfig
+
+    def thinks_too_long(body):
+        if body["max_tokens"] > 8192:
+            return None
+        return message_response([{"type": "thinking", "thinking": "", "signature": "s"}], "max_tokens",
+                                model=body["model"], usage={
+                                    "input_tokens": 10, "output_tokens": 8192,
+                                    "output_tokens_details": {"thinking_tokens": 8192}})
+    record = []
+    config = {"enable_approach": True, "approach_config": ApproachConfig(num_turns=1, tactical_window_s=60)}
+    runner, client, _, data = _battle(tmp_path, "claude-sonnet-5-6", "claude-haiku-5-5", respond=thinks_too_long,
+                                      record=record, turns=1, config=config, ships=("frigate",))
+    runner.run_battle(data)
+    events = [e for e in runner.recorder.events if e.event_type == "model_call"]
+    asked = {}
+    for e in events:
+        asked.setdefault((e.data["role"], e.data["faction"], e.ship_id, e.timestamp), []).append(e.data)
+    assert {role for role, *_ in asked} == {"approach", "directive", "order", "captain"}
+    for tries in asked.values():
+        assert [t["request"]["max_tokens"] for t in tries][:2] == [8192, 16384]
+        assert [t["effort"] for t in tries][:2] == ["medium", "low"]
+        assert tries[0]["finish_reason"] == "length" and tries[1]["output"]["tool_calls"]
+    kinds = {e.event_type for e in runner.recorder.events}
+    assert not kinds & {"admiral_directive_failed", "model_error"}
+    assert not any(c.last_call_failed for c in [*runner.alpha_captains.values(), *runner.beta_captains.values()])
+
+    # The approach is in the recording: marked, at its own time, and flown as ordered.
+    approach = [e for e in events if e.data["role"] == "approach"]
+    assert len(approach) == 4 and {e.data["phase"] for e in approach} == {"approach"}
+    assert {(e.timestamp, e.data["approach_time_s"]) for e in approach} == {(0, 0.0)}
+    turn = runner.recorder.recording.provenance["approach_phase"]["turns"][0]
+    assert turn["alpha_notes"] == "MOCK: coast in." and "alpha_autopilot" not in turn
+    directive = next(e for e in runner.recorder.events if e.event_type == "admiral_directive")
+    assert not {e.event_id for e in approach} & set(directive.data["parent_event_ids"])
+
 
 def _battle(tmp_path, alpha, beta, respond=None, record=None, limit=None, turns=3,
             config=None, captain_models=None, admirals=True, anthropic_extra=None,

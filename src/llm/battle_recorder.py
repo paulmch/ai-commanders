@@ -546,7 +546,8 @@ class BattleRecorder:
                                 break
                     event.data['parent_event_ids'] = [e.event_id for e in self.events
                         if e.timestamp == event.timestamp and e.event_type == 'model_call'
-                        and e.data.get('actor') == 'admiral' and e.data.get('faction') == faction]
+                        and e.data.get('actor') == 'admiral' and e.data.get('faction') == faction
+                        and not e.data.get('phase')]   # not the draft's or the approach's calls
                 event.sequence = len(self.events) + 1
                 event.event_id = f'e{event.sequence}'
                 if self.simulation_event is not None:
@@ -555,6 +556,15 @@ class BattleRecorder:
                     event.data.setdefault('target_id', raw.target_id)
                 self.events.append(event)
         return event
+
+    def absorb(self, earlier: "BattleRecorder", phase: str) -> None:
+        """Take over the events of a recorder that ran before this one started:
+        at T+0, marked with their phase ('draft', 'approach'); an approach event
+        keeps its own time as approach_time_s."""
+        self.recording.assets.update(earlier.recording.assets)
+        for event in earlier.events:
+            own_time = {'approach_time_s': event.timestamp} if phase == 'approach' else {}
+            self.record(0, event.event_type, event.ship_id, **event.data, **own_time, phase=phase)
 
     def record(self, timestamp, event_type, ship_id=None, **data):
         return self._record_event(BattleEvent(timestamp, event_type, ship_id, json_value(data)))

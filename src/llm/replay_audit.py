@@ -99,6 +99,15 @@ class AuditedClient:
         return self._call('complete', *args, **kwargs)
 
 
+def records_calls(client):
+    """True for a client AuditedClient can observe (test stubs are not wrapped)."""
+    from .anthropic_client import AnthropicClient
+    from .client import CaptainClient
+    from .providers import LLMRouter
+    # An experiment wrapper (call_policy.PolicyClient) sits inside the audit.
+    return isinstance(getattr(client, 'inner', client), (CaptainClient, AnthropicClient, LLMRouter))
+
+
 def attach_audit(runner):
     if not runner.recorder:
         return
@@ -138,20 +147,16 @@ def attach_audit(runner):
         admiral = getattr(runner, faction + '_admiral', None)
         if admiral:
             entries.append((admiral, 'admiral', faction, None))
-    from .anthropic_client import AnthropicClient
-    from .client import CaptainClient
-    from .providers import LLMRouter, llm_provenance
-    real_clients = (CaptainClient, AnthropicClient, LLMRouter)
+    from .providers import llm_provenance
     side_models = {}
     for agent, actor, faction, sid in entries:
         model = getattr(getattr(agent, 'config', None), 'model', None)
         side_models.setdefault(faction, []).append(model)
-    if isinstance(runner.client, real_clients) and any(side_models.values()):
+    if records_calls(runner.client) and any(side_models.values()):
         # Which provider and exact model id served each side, at which effort
         # (a January bug had one model silently playing both sides).
         runner.recorder.recording.provenance['llm'] = llm_provenance(runner.client, side_models)
     for agent, actor, faction, sid in entries:
         client = getattr(agent, 'client', None)
-        # An experiment wrapper (call_policy.PolicyClient) sits inside the audit.
-        if isinstance(getattr(client, 'inner', client), real_clients):
+        if records_calls(client):
             agent.client = AuditedClient(client, runner.recorder, runner.simulation, actor, faction, sid)

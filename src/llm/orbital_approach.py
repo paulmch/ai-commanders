@@ -44,6 +44,8 @@ from ..thermal import (
     RADIATOR_TRANSITION_TIME_S,
     ThermalSystem,
 )
+from .call_policy import call_meta, reask_overrides
+from .client import LLMCallError
 from .fleet_config import FleetDefinition, ShipConfig
 from .fleet_draft import SHIP_POINT_COSTS
 
@@ -331,6 +333,8 @@ class ApproachTurnPlan:
     notes: str = ""
     # Turn 1 only: the ships of the second group (None keeps the partition).
     flank_ships: Optional[List[str]] = None
+    # Why the autopilot flew this turn in the admiral's place (None: it did not).
+    autopilot: Optional[str] = None
 
 
 @dataclass
@@ -551,11 +555,58 @@ def _forecast_closest_approach(
     return t_cpa, miss_m / 1000.0
 
 
+TORPEDO_HULLS = ("corvette", "cruiser_torpedo")
+
+# The autopilot wants to stand at the relay this long after the last approach
+# turn (or when scoring opens, if that is earlier): about the soonest a 0.75 g
+# dreadnought can stop there from the default start.
+AUTOPILOT_ARRIVAL_AFTER_APPROACH_S = 420.0
+
+
+def relay_burn(brief: Dict[str, Any], group: Dict[str, Any]) -> Tuple[str, float, float]:
+    """
+    This turn's burn (direction, accel_g, burn_s) of a group that is to come to
+    rest at the relay. Every preset direction is tried at a few strengths and
+    lengths; the best leaves the least acceleration still to be flown after the
+    turn, as a share of what the group can do.
+    """
+    turn_s, now = brief["turn_duration_s"], brief["time_s"]
+    objective = brief["objective"]
+    arrive = min(brief["mission_deadline_s"] - objective["scoring_window_s"],
+                 brief["num_turns"] * turn_s + AUTOPILOT_ARRIVAL_AFTER_APPROACH_S)
+    left = max(30.0, arrive - now - turn_s)
+    max_g = max(0.05, group["max_accel_g"])
+    offset = Vector3D(*(-1000.0 * x for x in group["to_relay_km"]))
+    velocity = Vector3D(*(1000.0 * x for x in group["velocity_kps"]))
+    # Half-way into the zone will do: no need to stop on the station itself.
+    if offset.magnitude > 1.0:
+        offset = offset - offset.normalized() * min(offset.magnitude, 500.0 * objective["radius_km"])
+    faction = brief["faction"]
+
+    def cost(direction: str, share: float, burn: float) -> float:
+        push = resolve_direction_vector(direction, faction) * (share * max_g * G_STANDARD)
+        v = velocity + push * burn
+        p = offset + velocity * turn_s + push * (burn * (turn_s - 0.5 * burn))
+        # The least-effort way to rest at the relay `left` seconds later pulls
+        # hardest at its start or at its end.
+        need = max((p * 6.0 + v * (4.0 * left)).magnitude,
+                   (p * 6.0 + v * (2.0 * left)).magnitude) / left ** 2
+        return need / (max_g * G_STANDARD) + 0.1 * share * burn / turn_s
+
+    options = [("coast", 0.0, 0.0)] + [
+        (d, share, turn_s * part) for d in _DIRECTION_PRESETS_ALPHA if d != "coast"
+        for share in (0.25, 0.5, 0.75, 1.0) for part in (0.25, 0.5, 0.75, 1.0)]
+    direction, share, burn = min(options, key=lambda o: cost(*o))
+    return direction, share * max_g, burn
+
+
 class HeuristicApproachAdmiral:
     """
-    Deterministic, zero-cost approach admiral that reads enemy fleet composition
-    and preceding-turn torch plumes to choose closing speed, lateral offset, and
-    radiator staging (extended -> partial -> pre-battle retract).
+    Deterministic, zero-cost approach admiral: flies the fleet to the relay so
+    that it can stop there before the scoring window (relay_burn), lets a wing
+    with torpedoes run in at speed on the last turn, and stages the radiators (extended -> partial
+    -> pre-battle retract). Also the autopilot of an LLM admiral that gave no
+    usable orders.
     """
 
     def __init__(self, faction: str, doctrine: str = "tactical"):
@@ -573,98 +624,26 @@ class HeuristicApproachAdmiral:
         turn_s = brief["turn_duration_s"]
         is_final = turn >= num_turns
 
-        own_types = [s["ship_type"] for s in brief["friendly_ships"]]
-        enemy_types = [s["ship_type"] for s in brief["enemy_tracks"]]
-        has_torp_cruiser = "cruiser_torpedo" in own_types
-        enemy_has_torp = "cruiser_torpedo" in enemy_types
-        enemy_plume = brief.get("enemy_plume_summary", {})
-        enemy_closing_burn = enemy_plume.get("prograde_avg_g", 0.0)
-        closing_kps = brief["fleet_closing_kps"]
-
         orders: List[TaskGroupOrder] = []
         for grp in brief["friendly_groups"]:
             gid = grp["group_id"]
             max_g = grp["max_accel_g"]
             avg_heat = grp["avg_heat_pct"]
 
-            if gid == "flank":
-                # Fast wing swings onto an oblique flanking vector while matching
-                # arrival window with the main line.
-                if turn == 1:
-                    direction = "oblique_starboard" if self.faction == "alpha" else "oblique_port"
-                    accel = min(max_g, 1.2)
-                    burn_s = turn_s * 0.75
-                    rad_mode = "extended"
-                    sw_at, sw_to = None, None
-                elif is_final:
-                    direction = "prograde"
-                    accel = min(max_g, 0.9 if closing_kps < 7.0 else 0.4)
-                    burn_s = turn_s * 0.65
-                    rad_mode = "partial" if avg_heat < 45.0 else "extended"
-                    sw_at = max(0.0, turn_s - 45.0) if avg_heat < 55.0 else None
-                    sw_to = "retracted" if sw_at is not None else None
-                else:
-                    direction = "oblique_port" if self.faction == "alpha" else "oblique_starboard"
-                    accel = min(max_g, 0.9)
-                    burn_s = turn_s * 0.7
-                    rad_mode = "partial" if avg_heat < 35.0 else "extended"
-                    sw_at, sw_to = None, None
-                orders.append(TaskGroupOrder(
-                    group_id=gid, accel_g=accel, direction=direction,
-                    burn_s=burn_s, radiator_mode=rad_mode,
-                    switch_at_s=sw_at, switch_to=sw_to,
-                    rationale=f"Flank wing T{turn}: oblique offset + thermal staging",
-                ))
-                continue
-
-            # Main line logic: react to enemy torpedo threat & high-speed charge
+            # Everyone flies to the relay; radiators follow the clock
+            direction, accel, burn_s = relay_burn(brief, grp)
+            why = "to a stop at the relay for the scoring window"
+            if is_final and gid == "flank" and any(
+                    s["ship_type"] in TORPEDO_HULLS for s in brief["friendly_ships"] if s["group_id"] == gid):
+                # Its rounds need speed: a torpedo wing leaves the line and runs in.
+                direction, accel, burn_s = "prograde", min(max_g, 1.2), turn_s * 0.65
+                why = "torpedo run"
             if turn == 1:
-                if has_torp_cruiser and not enemy_has_torp:
-                    # Torpedo fleet pushes moderate closing speed
-                    direction = "prograde"
-                    accel = min(max_g, 0.65)
-                    burn_s = turn_s * 0.70
-                elif enemy_has_torp:
-                    # Gun fleet bleeds closing speed slightly & takes slight oblique angle
-                    direction = "retro_port"
-                    accel = min(max_g, 0.55)
-                    burn_s = turn_s * 0.65
-                else:
-                    direction = "prograde"
-                    accel = min(max_g, 0.35)
-                    burn_s = turn_s * 0.50
-                rad_mode = "extended"
-                sw_at, sw_to = None, None
+                rad_mode, sw_at, sw_to = "extended", None, None
             elif not is_final:
-                # Reactive Turn 2: read enemy Turn-1 plume!
-                if enemy_closing_burn >= 0.45 or closing_kps > 8.5:
-                    direction = "retro_starboard" if self.faction == "alpha" else "retro_port"
-                    accel = min(max_g, 0.85)
-                    burn_s = turn_s * 0.80
-                elif closing_kps < 4.5:
-                    direction = "prograde"
-                    accel = min(max_g, 0.65)
-                    burn_s = turn_s * 0.75
-                else:
-                    direction = "oblique_port" if self.faction == "alpha" else "oblique_starboard"
-                    accel = min(max_g, 0.40)
-                    burn_s = turn_s * 0.50
                 rad_mode = "partial" if avg_heat < 35.0 else "extended"
                 sw_at, sw_to = None, None
             else:
-                # Terminal Turn 3: commit to intercept & stage radiators cleanly
-                if closing_kps > 9.0:
-                    direction = "retrograde"
-                    accel = min(max_g, 0.80)
-                    burn_s = turn_s * 0.70
-                elif closing_kps < 4.0:
-                    direction = "prograde"
-                    accel = min(max_g, 0.70)
-                    burn_s = turn_s * 0.75
-                else:
-                    direction = "prograde"
-                    accel = min(max_g, 0.35)
-                    burn_s = turn_s * 0.50
                 rad_mode = "partial" if avg_heat < 45.0 else "extended"
                 sw_at = max(0.0, turn_s - 45.0) if avg_heat < 60.0 else None
                 sw_to = "retracted" if sw_at is not None else None
@@ -673,7 +652,7 @@ class HeuristicApproachAdmiral:
                 group_id=gid, accel_g=accel, direction=direction,
                 burn_s=burn_s, radiator_mode=rad_mode,
                 switch_at_s=sw_at, switch_to=sw_to,
-                rationale=f"Main line T{turn}: reactive closing/thermal control",
+                rationale=f"{gid.capitalize()} T{turn}: {why}",
             ))
 
         return ApproachTurnPlan(turn=turn, group_orders=orders)
@@ -769,11 +748,37 @@ APPROACH_RULES = (
 )
 
 
+def approach_draft_facts(cfg: ApproachConfig) -> str:
+    """
+    What the fleet buyer is told of an approach battle, in place of the start
+    range: how the fleets get to each other and what decides at the time limit.
+    Rules, not a plan, like APPROACH_RULES.
+    """
+    relay = cfg.objective
+    tie = "BETA" if relay.attacker_faction == "alpha" else "ALPHA"
+    return (
+        f"The battle opens with an ORBITAL APPROACH: the fleets start {cfg.initial_separation_km:.0f} km apart, "
+        f"closing at {cfg.nominal_closing_kps:g} km/s, and you order burns in {cfg.num_turns} turns of "
+        f"{cfg.turn_duration_s:.0f} s. You may split your fleet into two groups; a group burns at most at the "
+        "acceleration of its slowest ship. The 3D battle opens for every ship, where it is and at the speed it "
+        f"has, once half of both fleets is inside handoff range ({cfg.base_handoff_range_km:.0f}-"
+        f"{cfg.max_handoff_range_km:.0f} km), any two enemies are within {cfg.hard_contact_range_km:.0f} km or "
+        f"{DEFAULT_HANDOFF_LEAD_S:.0f} s of passing each other, or the turns are over. Rounds start with the "
+        "speed of the ship that fires them.\n"
+        f"An ORBITAL RELAY half-way between the starting points decides a battle that reaches the time limit: "
+        f"every ship still fighting within {relay.radius_km:.0f} km of it scores its price in points for each of "
+        f"the last {relay.scoring_window_s:.0f} seconds, and the higher score wins (a tie goes to {tie}). The "
+        f"time limit is {cfg.mission_deadline_s:.0f} s after the start of the approach."
+    )
+
+
 class LLMApproachAdmiral:
     """LLM-backed admiral for the 2-3 turn reactive pre-battle orbital approach."""
 
-    def __init__(self, faction: str, model: str, client: Any, name: str = "Admiral"):
+    def __init__(self, faction: str, model: str, client: Any, name: str = "Admiral",
+                 clock: Any = None):
         self.faction = faction
+        self.clock = clock      # .current_time follows the approach (for the call log)
         self.model = model
         self.client = client
         self.name = name
@@ -800,6 +805,27 @@ class LLMApproachAdmiral:
             f"APPROACH TURN {brief['turn']}/{brief['num_turns']} (T+{brief['time_s']:.0f}s)\n"
             + json.dumps(brief, separators=(",", ":"))
         )
+        if self.clock is not None:
+            self.clock.current_time = brief["time_s"]
+        plan, failure, again = self._ask(system_prompt, user_prompt, brief["turn"])
+        if again:
+            print(f"[APPROACH T{brief['turn']} {self.faction.upper()}] no orders ({failure}) - asking again",
+                  flush=True)
+            overrides = reask_overrides(self.client, call_meta(self.client))
+            plan, second, _ = self._ask(system_prompt, user_prompt + (
+                f"\n\nRETRY: your previous answer for this turn gave no orders ({failure}). Keep your "
+                "reasoning short and call submit_approach_orders now."), brief["turn"], **overrides)
+            failure = f"{failure}; retry: {second}"
+        if plan is None:
+            print(f"[APPROACH T{brief['turn']} {self.faction.upper()}] AUTOPILOT flies this turn ({failure})",
+                  flush=True)
+            plan = self._fallback.decide_turn(brief)
+            plan.autopilot = failure
+        return plan
+
+    def _ask(self, system_prompt: str, user_prompt: str, turn: int,
+             **overrides) -> Tuple[Optional[ApproachTurnPlan], str, bool]:
+        """One request -> (orders or None, why there are none, whether asking again can help)."""
         try:
             calls = self.client.decide_with_tools(
                 messages=[
@@ -808,53 +834,57 @@ class LLMApproachAdmiral:
                 ],
                 tools=[APPROACH_ORDER_TOOL],
                 model=self.model,
+                **overrides,
             )
-            for tc in calls or []:
-                if tc.name == "submit_approach_orders":
-                    args = tc.arguments or {}
-                    raw_orders = args.get("group_orders") or []
-                    parsed = [
-                        TaskGroupOrder(
-                            group_id=str(o.get("group_id", "main")),
-                            accel_g=max(0.0, float(o.get("accel_g", 0.0))),
-                            direction=o.get("direction", "coast"),
-                            burn_s=max(0.0, float(o.get("burn_s", 0.0))),
-                            radiator_mode=str(o.get("radiator_mode", "extended")).lower(),
-                            switch_at_s=(
-                                float(o["switch_at_s"])
-                                if o.get("switch_at_s") is not None
-                                else None
-                            ),
-                            switch_to=(
-                                str(o["switch_to"]).lower()
-                                if o.get("switch_to") is not None
-                                else None
-                            ),
-                        )
-                        for o in raw_orders
-                    ]
-                    if parsed:
-                        notes = str(args.get("notes", ""))
-                        flank = args.get("flank_ships")
-                        print(
-                            f"[APPROACH T{brief['turn']} {self.faction.upper()} ({self.model})] "
-                            + "; ".join(
-                                f"{o.group_id}: {o.accel_g:.2f}g {o.direction} x{o.burn_s:.0f}s rad={o.radiator_mode}"
-                                + (f"->{o.switch_to}@{o.switch_at_s:.0f}s" if o.switch_at_s is not None and o.switch_to else "")
-                                for o in parsed
-                            )
-                            + (f" | {notes[:160]}" if notes else ""),
-                            flush=True,
-                        )
-                        return ApproachTurnPlan(
-                            turn=brief["turn"],
-                            group_orders=parsed,
-                            notes=notes,
-                            flank_ships=[str(s) for s in flank] if isinstance(flank, list) and flank else None,
-                        )
-        except Exception as exc:
-            print(f"[APPROACH {self.faction.upper()}] LLM fallback ({exc})", flush=True)
-        return self._fallback.decide_turn(brief)
+        except LLMCallError as exc:     # the client has already retried what can be
+            return None, f"call error: {exc}", False
+        meta = call_meta(self.client)
+        if meta.get("finish_reason") == "refusal":
+            return None, "refused by the model", False
+        call = next((c for c in calls or [] if c.name == "submit_approach_orders"), None)
+        if call is None:
+            if meta.get("finish_reason") == "length":
+                return None, (f"cut off at {meta.get('max_tokens')} output tokens, "
+                              f"{meta.get('reasoning_tokens') or 0} of them reasoning"), True
+            return None, "no submit_approach_orders call", True
+        try:
+            plan = self._parse(call.arguments or {}, turn)
+        except (TypeError, ValueError, AttributeError) as exc:
+            return None, f"unreadable orders ({exc})", True
+        if not plan.group_orders:
+            return None, "no group_orders", True
+        print(
+            f"[APPROACH T{turn} {self.faction.upper()} ({self.model})] "
+            + "; ".join(
+                f"{o.group_id}: {o.accel_g:.2f}g {o.direction} x{o.burn_s:.0f}s rad={o.radiator_mode}"
+                + (f"->{o.switch_to}@{o.switch_at_s:.0f}s" if o.switch_at_s is not None and o.switch_to else "")
+                for o in plan.group_orders
+            )
+            + (f" | {plan.notes[:160]}" if plan.notes else ""),
+            flush=True,
+        )
+        return plan, "", False
+
+    @staticmethod
+    def _parse(args: Dict[str, Any], turn: int) -> ApproachTurnPlan:
+        flank = args.get("flank_ships")
+        return ApproachTurnPlan(
+            turn=turn,
+            group_orders=[
+                TaskGroupOrder(
+                    group_id=str(o.get("group_id", "main")),
+                    accel_g=max(0.0, float(o.get("accel_g", 0.0))),
+                    direction=o.get("direction", "coast"),
+                    burn_s=max(0.0, float(o.get("burn_s", 0.0))),
+                    radiator_mode=str(o.get("radiator_mode", "extended")).lower(),
+                    switch_at_s=float(o["switch_at_s"]) if o.get("switch_at_s") is not None else None,
+                    switch_to=str(o["switch_to"]).lower() if o.get("switch_to") is not None else None,
+                )
+                for o in args.get("group_orders") or []
+            ],
+            notes=str(args.get("notes", "")),
+            flank_ships=[str(s) for s in flank] if isinstance(flank, list) and flank else None,
+        )
 
 
 def _apply_radiator_posture(
@@ -1016,6 +1046,11 @@ def run_orbital_approach(
                 "group_id": gid,
                 "members": sids,
                 "max_accel_g": round(min(s.max_accel_g for s in gships), 3),
+                # Scenario frame, relative to the relay
+                "to_relay_km": [round(x / 1000.0, 1) for x in
+                                (relay_pos.x - gp.x, relay_pos.y - gp.y, relay_pos.z - gp.z)],
+                "velocity_kps": [round(x / 1000.0 - r, 3) for x, r in
+                                 zip((gv.x, gv.y, gv.z), cfg.objective.velocity_kps)],
                 "closing_kps": round((gv - en_com_v).dot((en_com_p - gp).normalized()) / 1000.0, 2),
                 "avg_heat_pct": round(sum(s.thermal.heat_percent for s in gships) / len(gships), 1),
                 "max_heat_pct": round(max(s.thermal.heat_percent for s in gships), 1),
@@ -1063,6 +1098,7 @@ def run_orbital_approach(
             })
 
         return {
+            "faction": faction,
             "turn": turn,
             "num_turns": cfg.num_turns,
             "turn_duration_s": cfg.turn_duration_s,
@@ -1223,6 +1259,8 @@ def run_orbital_approach(
             },
             "alpha_notes": a_plan.notes,
             "beta_notes": b_plan.notes,
+            **{f"{side}_autopilot": plan.autopilot
+               for side, plan in (("alpha", a_plan), ("beta", b_plan)) if plan.autopilot},
         }
 
         # Step 1 s at a time across the turn with swept contact detection

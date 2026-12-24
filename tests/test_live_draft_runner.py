@@ -8,6 +8,7 @@ import pytest
 
 from scripts.run_live_draft_battle import LiveDraftRunner, LiveDraftState, SpectatorServer
 from src.llm.battle_runner import BattleConfig, load_fleet_data
+from src.llm.call_policy import reask_overrides
 from src.llm.captain import LLMCaptainConfig
 from src.llm.client import CaptainClient, LLMCallError
 from src.llm.fleet_config import BattleFleetConfig
@@ -37,6 +38,23 @@ def test_reasoning_is_sent_and_audited_with_budget_for_both_call_types():
         assert 'temperature' not in payload
         assert payload['provider']['max_price']['completion'] == 1.2
     assert client.budget.reported_usd == pytest.approx(0.002)
+
+
+def test_an_answer_never_asks_for_more_than_the_model_writes():
+    sent = []
+    def respond(request):
+        sent.append(json.loads(request.content)['max_tokens'])
+        return httpx.Response(200, json={'choices': [{'message': {'content': 'x'}, 'finish_reason': 'length'}]})
+    client = CaptainClient('small/model', api_key='test', reasoning_effort='high')
+    client._client = httpx.Client(transport=httpx.MockTransport(respond))
+    client.model_output_limits = {'small/model': 40_000}
+    client.decide_with_tools([{'role': 'user', 'content': 'go'}], [])
+    more = reask_overrides(client, client.last_call_meta())
+    assert more == {'reasoning_effort': 'medium', 'max_tokens': 65536}
+    client.decide_with_tools([{'role': 'user', 'content': 'go'}], [], **more)
+    client.complete([{'role': 'user', 'content': 'go'}])
+    assert sent == [32768, 40_000, 32768]
+    assert reask_overrides(client, {'finish_reason': 'stop', 'max_tokens': 32768}) == {}
 
 
 def test_failed_model_draft_cannot_silently_substitute_automatic_fleet():

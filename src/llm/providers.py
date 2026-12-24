@@ -21,7 +21,7 @@ from contextlib import ExitStack, contextmanager
 from typing import Any, Dict, Iterable, List, Optional
 
 from .anthropic_client import AnthropicClient, is_anthropic_model, model_spec
-from .client import CallStats, CaptainClient, _strip_prefix
+from .client import DEFAULT_OUTPUT_TOKENS, DEFAULT_TIMEOUT_S, CallStats, CaptainClient, _strip_prefix
 
 # Model ids that never reach an LLM provider.
 NON_LLM_MODELS = frozenset({"heuristic", "mcp", "dummy", "", None})
@@ -64,8 +64,8 @@ class LLMRouter:
         models: Iterable[Optional[str]] = (),
         *,
         temperature: Optional[float] = 0.7,
-        max_tokens: int = 32768,
-        timeout: float = 120.0,
+        max_tokens: int = DEFAULT_OUTPUT_TOKENS,
+        timeout: float = DEFAULT_TIMEOUT_S,
         session_id: Optional[str] = None,
         reasoning_effort: Optional[str] = None,
         anthropic_options: Optional[Dict[str, Any]] = None,

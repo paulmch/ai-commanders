@@ -31,6 +31,17 @@ load_dotenv()
 DEFAULT_MODEL = "anthropic/claude-sonnet-5"
 DEFAULT_ADMIRAL_MODEL = "anthropic/claude-opus-5"
 
+# Output ceiling per request, thinking included. A ceiling, not a target: only
+# what is written is billed. 8,192 was too little for a model thinking at high
+# effort: Gemini spent all of it before its first order in 4 calls of one
+# battle, two of them approach turns, which the autopilot then flew. The most a
+# finished call has needed was 7,620. An answer that is cut off all the same is
+# asked for again with twice the room (call_policy.reask_overrides).
+DEFAULT_OUTPUT_TOKENS = 32768
+# Seconds to wait for an answer: that many tokens at 55 a second. Giving up on a
+# request that is still being answered pays for it and loses the orders.
+DEFAULT_TIMEOUT_S = 600.0
+
 # Retry policy for transient failures.
 MAX_ATTEMPTS = 3
 BACKOFF_BASE_S = 1.0
@@ -329,8 +340,8 @@ class CaptainClient:
         model: str = DEFAULT_MODEL,
         api_key: Optional[str] = None,
         temperature: Optional[float] = 0.7,
-        max_tokens: int = 32768,
-        timeout: float = 120.0,
+        max_tokens: int = DEFAULT_OUTPUT_TOKENS,
+        timeout: float = DEFAULT_TIMEOUT_S,
         session_id: Optional[str] = None,
         reasoning_effort: Optional[str] = None,
     ):
@@ -345,9 +356,8 @@ class CaptainClient:
             max_tokens: Maximum response tokens. Needs to cover reasoning plus a
                 full set of tool calls. 1024 truncated multi-tool turns; 4096 still
                 truncated verbose reasoning models (Kimi K3 lost a whole turn to it
-                mid-tool-call in testing), so the default is 32768 - generous headroom for verbose reasoning models.
-            timeout: Per-request timeout in seconds. Reasoning models routinely
-                take longer than the old 60s ceiling on a hard tactical turn.
+                mid-tool-call in testing), so the default is DEFAULT_OUTPUT_TOKENS.
+            timeout: Per-request timeout in seconds.
             session_id: Sticky-routing key. OpenRouter otherwise derives one by
                 hashing the first system and first non-system message; since our
                 per-turn message changes every checkpoint, an explicit stable id
@@ -358,6 +368,8 @@ class CaptainClient:
         self.api_key = api_key or os.getenv("OPENROUTER_API_KEY")
         self.temperature = temperature
         self.max_tokens = max_tokens
+        # {model id: the catalogue's max_completion_tokens}, where the caller read it.
+        self.model_output_limits: Dict[str, int] = {}
         self.session_id = session_id
         self.reasoning_effort = reasoning_effort
         self.stats = CallStats()
@@ -377,7 +389,7 @@ class CaptainClient:
                 "OpenRouter API key required. Set OPENROUTER_API_KEY env var or pass api_key."
             )
 
-        self._client = httpx.Client(timeout=timeout)
+        self._client = httpx.Client(timeout=httpx.Timeout(timeout, connect=min(timeout, 30.0)))
 
     # -------------------------------------------------------------------------
     # Internals
@@ -423,11 +435,17 @@ class CaptainClient:
         finish_reason / usage of THIS thread's last completed request.
 
         {} before the first call. Keys: model, finish_reason, usage,
-        reasoning_tokens, completion_tokens, max_tokens, content_chars.
+        reasoning_tokens, completion_tokens, max_tokens, effort, content_chars.
         """
         return dict(getattr(self._call_meta, "meta", None) or {})
 
-    def _note_call(self, request_model: str, data: Dict[str, Any], max_tokens: int) -> None:
+    def output_limit(self, model: str, wanted: Optional[int] = None) -> int:
+        """max_tokens for a request: what is wanted, at most what the model accepts."""
+        limit = int(wanted or self.max_tokens)
+        return min(limit, int(self.model_output_limits.get(model) or limit))
+
+    def _note_call(self, request_model: str, data: Dict[str, Any], max_tokens: int,
+                   effort: Optional[str] = None) -> None:
         choice = (data.get("choices") or [{}])[0]
         message = choice.get("message", {}) or {}
         usage = data.get("usage") or {}
@@ -439,6 +457,7 @@ class CaptainClient:
             "reasoning_tokens": details.get("reasoning_tokens"),
             "completion_tokens": usage.get("completion_tokens"),
             "max_tokens": max_tokens,
+            "effort": effort,
             "content_chars": len(message.get("content") or ""),
         }
         if self.log_cache and usage:
@@ -583,7 +602,7 @@ class CaptainClient:
         effort = reasoning_effort or self.reasoning_effort
         if tool_choice == "required" and forced_tool_use_conflicts(request_model, effort):
             tool_choice = "auto"
-        limit = int(max_tokens or self.max_tokens)
+        limit = self.output_limit(request_model, max_tokens)
 
         payload = {
             "model": request_model,
@@ -608,7 +627,7 @@ class CaptainClient:
                           reasoning_effort=reasoning_effort)
 
         self.stats.record_usage(data.get("usage") or {})
-        self._note_call(request_model, data, limit)
+        self._note_call(request_model, data, limit, effort)
 
         choice = (data.get("choices") or [{}])[0]
         message = choice.get("message", {}) or {}
@@ -647,7 +666,7 @@ class CaptainClient:
         payload = {
             "model": request_model,
             "messages": apply_cache_breakpoint(messages, request_model),
-            "max_tokens": self.max_tokens,
+            "max_tokens": self.output_limit(request_model),
             "usage": {"include": True},
         }
         # See decide_with_tools: omitted rather than sent as None.
@@ -661,7 +680,7 @@ class CaptainClient:
         data = self._post(payload, f"complete[{request_model}]")
 
         self.stats.record_usage(data.get("usage") or {})
-        self._note_call(request_model, data, self.max_tokens)
+        self._note_call(request_model, data, payload["max_tokens"])
 
         choice = (data.get("choices") or [{}])[0]
         message = choice.get("message", {}) or {}

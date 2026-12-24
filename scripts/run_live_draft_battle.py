@@ -20,6 +20,7 @@ from src.llm.battle_recorder import BattleRecorder
 from src.llm.battle_runner import BattleConfig, LLMBattleRunner, load_fleet_data
 from src.llm.battle_ticker import BattleTicker
 from src.llm.captain import LLMCaptainConfig
+from src.llm.client import DEFAULT_OUTPUT_TOKENS, DEFAULT_TIMEOUT_S
 from src.llm.anthropic_client import ANTHROPIC_MODELS, ANTHROPIC_PRICES_AS_OF, EFFORT_LEVELS
 from src.llm.mock_anthropic import mock_anthropic_transport
 from src.llm.providers import create_llm_client, provider_for_model
@@ -29,14 +30,15 @@ from src.llm.fleet_draft import auto_draft, draft_summary_dict, draft_to_fleet_d
 from src.llm.live_status import PendingCalls, draft_live_entry
 from src.llm.mcp_http_server import MCPHttpServer
 from src.llm.mock_openrouter import mock_transport
+from src.llm.orbital_approach import ApproachConfig, approach_draft_facts
 from src.llm.replay_audit import AuditedClient
 from src.llm.spending import RequestBudget, SpendLedger
 from src.recording_io import dump_recording, sidecar_path
 
 DEFAULT_LEDGER = ROOT / 'data/recordings/spend_ledger.jsonl'
 # After Ctrl-C: how long the battle thread gets to finish the calls in flight
-# (the client's 180 s request timeout plus a margin) before the ledger closes.
-STOP_WAIT_S = 240
+# (the client's request timeout plus a margin) before the ledger closes.
+STOP_WAIT_S = DEFAULT_TIMEOUT_S + 60
 from src.llm.call_policy import EffortPolicy, PolicyClient, parse_effort_specs
 from src.llm.cost_report import cost_report, format_cost_report
 
@@ -121,9 +123,7 @@ class LiveDraftRunner(LLMBattleRunner):
         if self._admiral_view_dir and self.vision_dir:
             self._admiral_view_dir = Path(self.vision_dir)
         for faction, recorder in self.draft_recorders.items():
-            self.recorder.recording.assets.update(recorder.recording.assets)
-            for event in recorder.events:
-                self.recorder.record(0, event.event_type, event.ship_id, **event.data, phase='draft')
+            self.recorder.absorb(recorder, 'draft')
         self.recorder.recording.provenance['draft'] = {
             f: draft_summary_dict(d) for f, d in self.live_state.drafts.items()}
         self.recorder.recording.provenance['final_turn_execution_s'] = self.fleet_config.decision_interval_s
@@ -351,27 +351,29 @@ def make_client(args):
     # A bare Anthropic id is served by the Anthropic API, a vendor/model id by
     # OpenRouter; the sides may differ. Fails here without ANTHROPIC_API_KEY.
     client = create_llm_client(
-        args.alpha_model, models, temperature=None, max_tokens=8192,
-        reasoning_effort=args.reasoning, timeout=180, session_id=f'ai-commanders-{args.name}',
+        args.alpha_model, models, temperature=None,
+        reasoning_effort=args.reasoning, session_id=f'ai-commanders-{args.name}',
         anthropic_options=anthropic_options,
         openrouter_options={'reasoning_effort': openrouter_effort(args),
                             **({'api_key': 'mock-no-network'} if args.mock_llm else {})})
-    if args.mock_llm:
-        # Every completion is answered in-process; nothing leaves the machine.
-        routed = getattr(client, 'clients', None)
-        for sub in (routed.values() if routed is not None else [client]):
-            if getattr(sub, 'provider', None) == 'openrouter':
-                sub._client = httpx.Client(transport=mock_transport(
-                    pricing, args.points, args.max_ships, args.seed))
     client.budget = budget
+    share = None
     if args.openrouter_limit is not None:
         # A smaller cap for what OpenRouter bills, inside --spend-limit.
-        share = budget.share(args.openrouter_limit, 'OpenRouter')
-        routed = getattr(client, 'clients', None)
-        for sub in (routed.values() if routed is not None else [client]):
-            if getattr(sub, 'provider', None) == 'openrouter':
-                sub.budget = share
-                budget.openrouter_share = share
+        budget.openrouter_share = share = budget.share(args.openrouter_limit, 'OpenRouter')
+    routed = getattr(client, 'clients', None)
+    for sub in (routed.values() if routed is not None else [client]):
+        if getattr(sub, 'provider', None) != 'openrouter':
+            continue
+        # What each model may write in one answer, from the catalog.
+        limits = {m: (catalog[m].get('top_provider') or {}).get('max_completion_tokens') for m in pricing if m in catalog}
+        sub.model_output_limits = {m: n for m, n in limits.items() if n}
+        if share is not None:
+            sub.budget = share
+        if args.mock_llm:
+            # Every completion is answered in-process; nothing leaves the machine.
+            sub._client = httpx.Client(transport=mock_transport(
+                pricing, args.points, args.max_ships, args.seed))
     return client, budget
 
 
@@ -453,7 +455,7 @@ async def run(args):
             'mode': mode or 'paid', 'admiral_vision': bool(args.admiral_vision and not args.offline),
             'images_sent': budget.images_reserved if budget else 0,
             'point_costs': dict(fleet_draft.SHIP_POINT_COSTS),
-            'output_tokens_per_call': 8192, 'seed': args.seed,
+            'output_tokens_per_call': DEFAULT_OUTPUT_TOKENS, 'seed': args.seed,
             'stage': state.stage, 'error': state.error, 'finished': finished,
             'checkpoint': runner.checkpoint_count if runner else 0,
             'sim_time_s': runner.simulation.current_time if runner and runner.simulation else 0,
@@ -490,8 +492,13 @@ async def run(args):
         if runner and runner.recorder:
             events = list(runner.recorder.events)
         else:
-            events = [e for r in list(draft_recorders.values()) for e in list(r.events)]
+            before = [*draft_recorders.values(), getattr(runner, 'approach_recorder', None)]
+            events = [e for r in before if r for e in list(r.events)]
         return cost_report(events)
+
+    approach_cfg = ApproachConfig(
+        initial_separation_km=args.approach_distance, nominal_closing_kps=args.approach_closing,
+        tactical_window_s=args.turns * 30, seed=args.seed) if args.approach else None
 
     def draft(faction):
         model = models[faction]
@@ -509,7 +516,9 @@ async def run(args):
             try:
                 selection = run_admiral_draft(
                     audited, model, f'Admiral {model.split("/")[-1]}', faction, fleet_data,
-                    budget=args.points, max_ships=args.max_ships, initial_distance_km=500,
+                    budget=args.points, max_ships=args.max_ships,
+                    initial_distance_km=args.approach_distance if args.approach else 500,
+                    approach_facts=approach_draft_facts(approach_cfg) if approach_cfg else None,
                     seed=args.seed, captain_model=model, allow_auto_fallback=False,
                     verbose=not args.quiet)
             finally:
@@ -557,16 +566,8 @@ async def run(args):
                 max_checkpoints=args.turns, seed=args.seed, personality_selection=False,
                 record_battle=True, record_sim_trace=True, use_notebooks=False)
         write_json(report_dir / 'fleet_config.json', asdict(fc))
-        approach_cfg = None
-        if args.approach:
-            from src.llm.orbital_approach import ApproachConfig
+        if approach_cfg:
             state.stage = 'Orbital approach phase (3 reactive turns)'
-            approach_cfg = ApproachConfig(
-                initial_separation_km=args.approach_distance,
-                nominal_closing_kps=args.approach_closing,
-                tactical_window_s=args.turns * 30,
-                seed=args.seed,
-            )
         runner = LiveDraftRunner(
             BattleConfig.from_fleet_config(fc, recording_dir=str(report_dir), verbose=not args.quiet,
                                            effort_policy=parse_effort_specs(args.effort),

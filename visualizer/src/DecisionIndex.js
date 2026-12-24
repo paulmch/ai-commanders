@@ -83,7 +83,8 @@ export class DecisionIndex {
     }
     // Early v3 captures have exact admiral calls but no explicit parent edge.
     // Expose them as checkpoint context without inventing a particular order's source.
-    for (const call of before.filter(e => e.event_type === 'model_call' && e.data.actor === 'admiral' &&
+    // The draft's and the approach's calls also stand at T+0, with a phase.
+    for (const call of before.filter(e => e.event_type === 'model_call' && !e.data.phase && e.data.actor === 'admiral' &&
       e.data.faction === faction && e.timestamp === decision.timestamp)) {
       if (!parents.includes(call)) parents.push(call);
     }

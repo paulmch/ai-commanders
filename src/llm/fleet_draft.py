@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .call_policy import call_meta, reask_overrides
 from .client import LLMCallError
 from .torpedo_doctrine import (
     LINK_FACT, PROFILE_FACT, closing_table_text, draft_defence_fact)
@@ -800,7 +801,10 @@ def auto_draft(
 def _selection_prompt(admiral_name: str, faction: str, budget: int,
                       max_ships: int, catalog: str,
                       initial_distance_km: float,
-                      captain_model: Optional[str] = None) -> str:
+                      captain_model: Optional[str] = None,
+                      approach_facts: Optional[str] = None) -> str:
+    start = (f"\n\n{approach_facts}\n\n" if approach_facts else
+             f" Battle starts at {initial_distance_km:.0f} km\nhead-on separation. ")
     crew = (f"Your ships will be flown by independent {captain_model} AI captains "
             "with tactical tools and execution feedback. They receive your fleet "
             "directive and individual checkpoint orders."
@@ -813,8 +817,7 @@ def _selection_prompt(admiral_name: str, faction: str, budget: int,
 
 Before battle you must BUY YOUR FLEET. You have {budget} POINTS and may field
 at most {max_ships} ships. The enemy admiral has the same budget and the same
-catalog; you cannot see their picks. Battle starts at {initial_distance_km:.0f} km
-head-on separation. {crew}
+catalog; you cannot see their picks.{start}{crew}
 
 {catalog}
 
@@ -949,9 +952,13 @@ def run_admiral_draft(
     captain_model: Optional[str] = None,
     allow_auto_fallback: bool = True,
     allow_trim: bool = True,
+    approach_facts: Optional[str] = None,
 ) -> FleetDraft:
     """
     Run the two-phase LLM draft for one side.
+
+    approach_facts: orbital_approach.approach_draft_facts of a battle that opens
+    with the approach (the prompt then says that instead of a start range).
 
     An invalid selection is answered as a real tool exchange: the model's
     select_fleet call stays in the conversation and the validator's error
@@ -973,7 +980,7 @@ def run_admiral_draft(
     messages: List[Dict[str, Any]] = [
         {"role": "system", "content": _selection_prompt(
             admiral_name, faction, budget, max_ships, catalog,
-            initial_distance_km, captain_model)},
+            initial_distance_km, captain_model, approach_facts)},
         {"role": "user", "content": "Buy your fleet now with select_fleet."},
     ]
     flat: Optional[List[str]] = None
@@ -983,11 +990,14 @@ def run_admiral_draft(
     # Claude with thinking on Bedrock). A rejected "required" is asked again
     # once with "auto"; the prompts already insist on the tool.
     tool_choice = "required"
+    # After an answer cut off at the output limit: more room, the same effort
+    # (thinking replayed from an earlier attempt was written at it).
+    room: Dict[str, Any] = {}
     for attempt in range(3):
         try:
             calls = client.decide_with_tools(
                 messages, [tool], model=model,
-                tool_choice=tool_choice)
+                tool_choice=tool_choice, **room)
         except LLMCallError as e:
             if tool_choice == "required" and not e.retryable:
                 print(f"[DRAFT {faction}] forced tool call rejected ({e}); retrying with tool_choice=auto")
@@ -998,6 +1008,7 @@ def run_admiral_draft(
         if _refused(client):
             print(f"[DRAFT {faction}] selection refused by the model (stop_reason=refusal)")
             break
+        room = reask_overrides(client, call_meta(client), lower_effort=False) or room
         select = next((c for c in calls if c.name == "select_fleet"), None)
         if select is None:
             error = "You made no select_fleet call. You MUST call select_fleet."
@@ -1054,11 +1065,12 @@ def run_admiral_draft(
         {"role": "user", "content": "Place your formation now with set_formation."},
     ]
     placements: Optional[List[Dict[str, Any]]] = None
+    room = {}
     for attempt in range(2):
         try:
             calls = client.decide_with_tools(
                 form_messages, [SET_FORMATION_TOOL], model=model,
-                tool_choice=tool_choice)
+                tool_choice=tool_choice, **room)
         except LLMCallError as e:
             if tool_choice == "required" and not e.retryable:
                 print(f"[DRAFT {faction}] forced tool call rejected ({e}); retrying with tool_choice=auto")
@@ -1069,6 +1081,7 @@ def run_admiral_draft(
         if _refused(client):
             print(f"[DRAFT {faction}] formation refused by the model (stop_reason=refusal)")
             break
+        room = reask_overrides(client, call_meta(client), lower_effort=False) or room
         form = next((c for c in calls if c.name == "set_formation"), None)
         if form is not None:
             placements = form.arguments.get("placements") or []

@@ -37,6 +37,7 @@ from src.llm.fleet_draft import (
     run_admiral_draft,
 )
 from src.llm.heuristic_captain import DEFAULT_DOCTRINE, DOCTRINES, HEURISTIC_MODEL
+from src.llm.orbital_approach import ApproachConfig, approach_draft_facts
 from src.llm.prompts import CaptainPersonality
 from src.recording_io import sidecar_path
 
@@ -143,6 +144,12 @@ def main() -> int:
     # ------------------------------------------------------------------
     # Draft phase
     # ------------------------------------------------------------------
+    approach_cfg = ApproachConfig(
+        initial_separation_km=args.approach_distance,
+        nominal_closing_kps=args.approach_closing,
+        tactical_window_s=args.time_limit,
+        seed=args.seed if args.seed is not None else 42,
+    ) if args.approach else None
     drafts = {}
     for faction, model in (("alpha", args.alpha_admiral), ("beta", args.beta_admiral)):
         admiral_name = f"Admiral {_get_short_model_name(model)}"
@@ -165,7 +172,8 @@ def main() -> int:
                 fleet_data=fleet_data,
                 budget=args.budget,
                 max_ships=args.max_ships,
-                initial_distance_km=args.distance,
+                initial_distance_km=args.approach_distance if args.approach else args.distance,
+                approach_facts=approach_draft_facts(approach_cfg) if approach_cfg else None,
                 verbose=verbose,
                 seed=args.seed,
             )
@@ -199,16 +207,6 @@ def main() -> int:
         personality_selection=False,
         use_notebooks=args.notebooks,
     )
-
-    approach_cfg = None
-    if args.approach:
-        from src.llm.orbital_approach import ApproachConfig
-        approach_cfg = ApproachConfig(
-            initial_separation_km=args.approach_distance,
-            nominal_closing_kps=args.approach_closing,
-            tactical_window_s=args.time_limit,
-            seed=args.seed if args.seed is not None else 42,
-        )
 
     battle_config = BattleConfig(
         initial_distance_km=args.distance,

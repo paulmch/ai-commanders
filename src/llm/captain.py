@@ -11,6 +11,7 @@ import math
 from dataclasses import dataclass, field
 from typing import List, Dict, Any, Optional, Tuple
 
+from .call_policy import call_meta, reask_overrides
 from .client import DEFAULT_MODEL, CaptainClient, LLMCallError, ToolCall
 from .tools import get_captain_tools, get_captain_tools_for_ship, get_weapon_groups_for_ship, PERSONALITY_SELECTION_TOOLS, RESPOND_TO_ORDERS_TOOL, radiator_command_from_args
 from . import arcs_status
@@ -704,7 +705,7 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
                 f"=== RETRY (same checkpoint, T+{now:.0f}) ===\nYour previous reply failed before "
                 f"any tool call ({failure}). Keep your reasoning short and issue your orders as "
                 "tool calls now."))
-            tool_calls, failure = self._call_model(retry, tools)
+            tool_calls, failure = self._call_model(retry, tools, **self._reask)
             if failure is not None:
                 return self._lose_turn(ship, simulation, failure)
         self.last_call_failed = False
@@ -768,8 +769,8 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
     # decide() helpers
     # ------------------------------------------------------------------
 
-    def _call_model(self, messages: List[Dict[str, Any]],
-                    tools: List[Dict[str, Any]]) -> Tuple[List[ToolCall], Optional[str]]:
+    def _call_model(self, messages: List[Dict[str, Any]], tools: List[Dict[str, Any]],
+                    **overrides) -> Tuple[List[ToolCall], Optional[str]]:
         """
         One model request -> (tool calls, failure reason or None).
 
@@ -777,6 +778,7 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
         tool call is a FAILURE, not a decision to do nothing.
         """
         self.last_finish = None   # never carry a refusal over to a later call error
+        self._reask: Dict[str, Any] = {}   # more room for the retry of a cut-off reply
         try:
             # Per-captain temperature was parsed from fleet config and stored, but
             # never sent - every captain silently sampled at the shared client's
@@ -786,6 +788,7 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
                 tools,
                 model=self.config.model,
                 temperature=self.config.temperature,
+                **overrides,
             )
         except LLMCallError as e:
             print(f"[CAPTAIN {self.config.name}] decision call failed: {e}")
@@ -801,6 +804,7 @@ class LLMCaptain(_CaptainStatusMixin, _CaptainToolsMixin):
         if not calls and isinstance(finish, str) and finish in FAILED_FINISH_REASONS:
             what = ("cut off at the output limit" if finish == "length"
                     else "the provider returned an error")
+            self._reask = reask_overrides(self.client, call_meta(self.client))
             print(f"[CAPTAIN {self.config.name}] reply {what} with no tool call")
             return [], f"reply {what} (finish_reason={finish}) before any tool call"
         return calls, None

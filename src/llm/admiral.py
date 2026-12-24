@@ -13,12 +13,12 @@ The Admiral:
 - Controls draw proposals for the fleet
 """
 
-import inspect
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Dict, Any, List, Optional, Tuple, TYPE_CHECKING
 
+from .call_policy import call_meta, reask_overrides
 from .client import LLMCallError
 from .fleet_config import AdmiralConfig
 from .admiral_tools import get_admiral_tools
@@ -276,15 +276,6 @@ def _motion_key(order: "AdmiralOrder") -> Tuple[Any, ...]:
             tuple(round(float(heading.get(k, 0.0)), 2) for k in "xyz")
             if isinstance(heading, dict) else None,
             repr(spec.get("toward_point")), str(spec.get("toward_ship") or "").lower())
-
-
-def _accepts_kwarg(fn: Any, name: str) -> bool:
-    """True if ``fn`` takes keyword ``name`` (test stubs often do not)."""
-    try:
-        params = inspect.signature(fn).parameters.values()
-    except (TypeError, ValueError):
-        return False
-    return any(p.name == name or p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
 
 
 def _has_directive(calls: List[Any]) -> bool:
@@ -1061,20 +1052,14 @@ Be authentic to how you would command a fleet as {model_name}."""
 
     # -- directive call with one cheap retry --------------------------------
 
-    _EFFORT_LADDER = ("xhigh", "high", "medium", "low")
-
     def _tool_call(self, messages, tools, **overrides) -> Tuple[List[Any], Dict[str, Any], Optional[str]]:
-        """(tool calls, call meta, error text) - overrides only where supported."""
+        """(tool calls, call meta, error text)."""
         fn = self.client.decide_with_tools
-        kwargs = {k: v for k, v in overrides.items()
-                  if v is not None and _accepts_kwarg(fn, k)}
         try:
-            calls = fn(messages, tools, model=self.config.model, **kwargs)
+            calls = fn(messages, tools, model=self.config.model, **overrides)
         except LLMCallError as e:
             return [], {}, str(e)
-        meta_fn = getattr(self.client, "last_call_meta", None)
-        meta = meta_fn() if callable(meta_fn) else {}
-        return list(calls or []), (meta if isinstance(meta, dict) else {}), None
+        return list(calls or []), call_meta(self.client), None
 
     def _directive_call(self, messages) -> Tuple[List[Any], Optional[str], Optional[str], Optional[str]]:
         """
@@ -1096,18 +1081,8 @@ Be authentic to how you would command a fleet as {model_name}."""
             print(f"[ADMIRAL {self.config.name}] directive call refused by the model - "
                   "no directive this checkpoint")
             return [], first, None, None
-        overrides: Dict[str, Any] = {}
-        effort = getattr(self.client, "reasoning_effort", None)
-        if meta.get("finish_reason") == "length":
-            # Reasoning ate the budget (battle A: 7,005 of 8,192 tokens):
-            # one step less reasoning if there is a step left, else more room.
-            if isinstance(effort, str) and effort in self._EFFORT_LADDER[:-1]:
-                overrides["reasoning_effort"] = self._EFFORT_LADDER[
-                    self._EFFORT_LADDER.index(effort) + 1]
-            else:
-                limit = meta.get("max_tokens") or getattr(self.client, "max_tokens", None)
-                if isinstance(limit, int) and limit > 0:
-                    overrides["max_tokens"] = int(limit * 1.5)
+        # Reasoning ate the budget (battle A: 7,005 of 8,192 tokens)?
+        overrides = reask_overrides(self.client, meta)
         print(f"[ADMIRAL {self.config.name}] directive call returned no directive "
               f"({first}) - retrying once with a short-answer nudge")
         retry_calls, retry_meta, retry_error = self._tool_call(
@@ -1198,13 +1173,17 @@ Be authentic to how you would command a fleet as {model_name}."""
         order_tool = [t for t in self.tools if t.get("function", {}).get("name") == "issue_order"]
 
         # Call LLM (use admiral's configured model)
-        try:
-            tool_calls = self.client.decide_with_tools(messages, order_tool, model=self.config.model)
-        except LLMCallError as e:
-            print(f"[ADMIRAL {self.config.name}] ship-order call failed: {e}")
+        tool_calls, meta, error = self._tool_call(messages, order_tool)
+        call = next((c for c in tool_calls if c.name == "issue_order"), None)
+        if call is None and meta.get("finish_reason") == "length":
+            print(f"[ADMIRAL {self.config.name}] order for {ship_info['ship_name']} cut off at the "
+                  "output limit - asking again")
+            tool_calls, _, error = self._tool_call(messages, order_tool, **reask_overrides(self.client, meta))
+            call = next((c for c in tool_calls if c.name == "issue_order"), None)
+        if error:
+            print(f"[ADMIRAL {self.config.name}] ship-order call failed: {error}")
             return None
 
-        call = next((c for c in tool_calls if c.name == "issue_order"), None)
         note = self._order_text_note(call.arguments, simulation) if call is not None else None
         if note and getattr(call, "id", None):
             # The prose names a ship other than the structured target: say so

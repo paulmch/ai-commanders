@@ -847,7 +847,7 @@ class TestDirectiveFailure:
         admiral, decision, sim = _decide(client)
         phase1 = [c for c in client.calls if "set_fleet_directive" in c["names"]]
         assert len(phase1) == 2
-        assert phase1[1]["reasoning_effort"] == "low"
+        assert phase1[1]["reasoning_effort"] == "low" and phase1[1]["max_tokens"] == 16384
         assert "RETRY: your previous answer" in phase1[1]["messages"][-1]["content"]
         # The cached system prefix is untouched by the retry.
         assert phase1[0]["messages"][0] == phase1[1]["messages"][0]
@@ -858,13 +858,13 @@ class TestDirectiveFailure:
         assert admiral.last_directive == "Hold the wall."
         assert admiral.last_directive_t == sim.current_time
 
-    def test_at_low_effort_the_retry_gets_more_room_instead(self):
+    def test_at_low_effort_the_retry_only_gets_more_room(self):
         client = ScriptedClient([([], "length"), ([DIRECTIVE], "tool_calls")],
                                 reasoning_effort="low")
         _decide(client)
         retry = [c for c in client.calls if "set_fleet_directive" in c["names"]][1]
         assert retry["reasoning_effort"] is None
-        assert retry["max_tokens"] == 12288
+        assert retry["max_tokens"] == 16384
 
     def test_persistent_failure_leaves_no_stale_directive(self):
         client = ScriptedClient([([DIRECTIVE], "tool_calls")] + [([], "length")] * 2)

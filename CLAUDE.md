@@ -23,7 +23,12 @@ a bare Anthropic id (`claude-sonnet-5-6`, `claude-sonnet-5-5`, `claude-sonnet-5`
 the official SDK (`src/llm/anthropic_client.py`: adaptive thinking, explicit
 `output_config.effort`, tool_choice auto, 1h cache breakpoint on the system prompt,
 cost from the dated `ANTHROPIC_MODELS` price table, refusals recorded and never
-re-asked, server-side fallbacks off); a `vendor/model` id goes to OpenRouter. Sides
+re-asked, server-side fallbacks off); a `vendor/model` id goes to OpenRouter. Output room: every
+request may write `DEFAULT_OUTPUT_TOKENS` (32,768, `src/llm/client.py`; thinking counts, at most what
+the catalogue says the model writes), and every commander call whose answer is still cut off before its
+orders is asked again with twice the room and one effort step less (`call_policy.reask_overrides`;
+the draft keeps its effort). The Anthropic client streams above 16,000. Never lower it to save
+money: at 8,192 one model lost two approach turns to its own thinking. Sides
 may mix providers (`run_live_draft_battle.py --openrouter-limit`: a smaller cap for the
 OpenRouter part inside `--spend-limit`). Tests use `src/llm/mock_anthropic.py` (no network, no key).
 
@@ -556,7 +561,12 @@ hashed by the perf harness) is unchanged.
   1 (`flank_ships`); a pair 75 s from a pass opens the battle for every ship
   (`pair_makes_contact`; with 150 s one fast torpedo cruiser killed five unescorted
   dreadnoughts, with 75 s about two: `docs/torpedo-balance.md`); its approach notes become its first standing battle plan
-  (`ApproachResult.plan_notes`). The prompts state rules and one measured warning against
+  (`ApproachResult.plan_notes`). An approach turn without orders is asked again once; then the
+  autopilot flies it (`HeuristicApproachAdmiral`, `relay_burn`: to a stop at the relay before the scoring
+  window; a wing with torpedoes runs in on the last turn) and the turn log says why
+  (`alpha_autopilot` / `beta_autopilot`). Approach calls are recorded as `model_call` with
+  `phase: "approach"` and `approach_time_s`, role `approach`. Fleet buyers are told of the approach
+  and the relay (`approach_draft_facts`). The prompts state rules and one measured warning against
   lobbing torpedoes while drifting (`attack_run_fact`), never a recipe: the owner wants the
   models to work strikes out themselves.
 - Numbers quoted in captain/admiral doctrine (`src/llm/prompts.py`) are bound to

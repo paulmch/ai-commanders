@@ -269,7 +269,7 @@ Examples:
     )
     parser.add_argument(
         "--max-tokens", type=int, default=None,
-        help="Per-call output ceiling (default: the client's; Anthropic ids clamp at 16000). "
+        help="Per-call output ceiling (default: the client's). "
              "Lower values shrink each in-flight call's cap reservation",
     )
     parser.add_argument(

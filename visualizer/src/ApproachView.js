@@ -779,11 +779,11 @@ export class ApproachView {
             </div>
             <div class="approach-turn-grid">
               <div class="approach-faction-col alpha">
-                <div class="approach-col-hdr">ALPHA ORDERS</div>
+                <div class="approach-col-hdr">ALPHA ORDERS${tr.alpha_autopilot ? ' · AUTOPILOT' : ''}</div>
                 ${renderOrders(tr.alpha_orders, 'alpha')}
               </div>
               <div class="approach-faction-col beta">
-                <div class="approach-col-hdr">BETA ORDERS</div>
+                <div class="approach-col-hdr">BETA ORDERS${tr.beta_autopilot ? ' · AUTOPILOT' : ''}</div>
                 ${renderOrders(tr.beta_orders, 'beta')}
               </div>
             </div>

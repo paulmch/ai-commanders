@@ -70,7 +70,7 @@ The spectator server uses port 8765 and stays available after the battle ends.
 The admirals independently choose fleet composition and formation; every captain
 uses its faction's model. Draft calls and their public outputs are recorded too.
 An invalid model draft stops the launch instead of substituting an automatic fleet.
-Defaults are high reasoning, 8,192 output tokens per request, text observations,
+Defaults are high reasoning, 32,768 output tokens per request, text observations,
 500 km anchor separation, and a shared $8 ceiling covering drafting and battle.
 
 Each decision receives a full 30-second execution window, including the last.

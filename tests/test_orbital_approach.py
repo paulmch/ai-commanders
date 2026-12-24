@@ -17,8 +17,9 @@ from src.combat import (
 )
 from src.llm.battle_runner import BattleConfig, LLMBattleRunner, load_fleet_data
 from src.llm.captain import LLMCaptainConfig
+from src.llm.client import LLMCallError
 from src.llm.fleet_config import BattleFleetConfig
-from src.llm.fleet_draft import DraftedShip, FleetDraft, draft_to_fleet_definition
+from src.llm.fleet_draft import DraftedShip, FleetDraft, draft_to_fleet_definition, run_admiral_draft
 from src.llm.heuristic_captain import HEURISTIC_MODEL
 from src.llm.orbital_approach import (
     APPROACH_RULES,
@@ -30,6 +31,7 @@ from src.llm.orbital_approach import (
     ObjectiveTracker,
     OrbitalObjective,
     TaskGroupOrder,
+    approach_draft_facts,
     effective_handoff_range_km,
     pair_makes_contact,
     run_orbital_approach,
@@ -368,6 +370,118 @@ class TestOrbitalApproachPhase:
         assert plan.flank_ships == ["a_2"] and plan.notes == "strike first"
         assert APPROACH_RULES in seen["system"]
         assert "flank_ships" in seen["tools"][0]["function"]["parameters"]["properties"]
+
+    def test_the_approach_is_asked_twice_and_the_autopilot_is_named(self, fleet_data):
+        """No orders: once more with room to think. Still none: the autopilot, on record."""
+        orders = SimpleNamespace(name="submit_approach_orders", arguments={"group_orders": [
+            {"group_id": "main", "accel_g": 0.5, "direction": "port", "burn_s": 60}]})
+        broken = SimpleNamespace(name="submit_approach_orders", arguments={"group_orders": [
+            {"group_id": "main", "accel_g": "full"}]})
+
+        class Client:
+            reasoning_effort, max_tokens = "high", 32768
+
+            def __init__(self, *answers):
+                self.answers, self.sent = list(answers), []
+
+            def decide_with_tools(self, messages, tools, model=None, max_tokens=None, reasoning_effort=None):
+                self.sent.append((messages[-1]["content"], max_tokens, reasoning_effort))
+                calls, self.finish = self.answers.pop(0)
+                if isinstance(calls, Exception):
+                    raise calls
+                return calls
+
+            def last_call_meta(self):
+                return {"finish_reason": self.finish, "max_tokens": 32768, "reasoning_tokens": 32000}
+
+        def fly(*answers):
+            client = Client(*answers)
+            af = _make_fleet_def("alpha", [("cruiser", "A1", (0, 0, 0))])
+            bf = _make_fleet_def("beta", [("cruiser", "B1", (0, 0, 0))])
+            res = run_orbital_approach(af, bf, fleet_data, ApproachConfig(num_turns=1, seed=1),
+                                       LLMApproachAdmiral("alpha", "m", client))
+            return client, res.turns_log[0]
+
+        client, turn = fly(([], "length"), ([orders], "tool_calls"))
+        assert turn["alpha_orders"]["main"]["direction_label"] == "port" and "alpha_autopilot" not in turn
+        assert client.sent[1][1:] == (65536, "medium") and client.sent[1][0].startswith(client.sent[0][0])
+        assert "32000 of them reasoning" in client.sent[1][0]
+
+        client, turn = fly(([broken], "tool_calls"), ([orders], "tool_calls"))
+        assert "alpha_autopilot" not in turn and client.sent[1][1:] == (None, None)
+
+        client, turn = fly(([], "length"), ([], "length"))
+        assert turn["alpha_autopilot"].count("cut off at 32768") == 2 and "beta_autopilot" not in turn
+        assert "relay" in turn["alpha_orders"]["main"]["rationale"] or turn["alpha_orders"]["main"]["burn_s"] > 0
+
+        for answer, why in (([], "refusal"), "refused"), ((LLMCallError("down"), None), "down"):
+            client, turn = fly(answer)       # asking again cannot help
+            assert len(client.sent) == 1 and why in turn["alpha_autopilot"]
+
+    @pytest.mark.parametrize("window_s", [600.0, 900.0])
+    def test_the_autopilot_brings_every_hull_where_it_can_stop_at_the_relay(self, fleet_data, window_s):
+        heavy = [("dreadnought", "D", (0, 0, 0)), ("destroyer", "E", (0, 20, 0))]
+        mixed = [("battleship", "B", (0, 0, 0)), ("cruiser", "C", (0, 20, 0)), ("frigate", "F", (0, 40, 0))]
+        cfg = ApproachConfig(tactical_window_s=window_s, seed=1)
+        res = run_orbital_approach(_make_fleet_def("alpha", heavy), _make_fleet_def("beta", mixed), fleet_data, cfg)
+        opens = cfg.mission_deadline_s - cfg.objective.scoring_window_s - res.handoff_time_s
+        for s in res.ship_states.values():
+            accel = 9.81 * fleet_data["ships"][s.ship_type]["performance"]["combat_acceleration_g"]
+            distance, speed = s.position_m.magnitude, s.velocity_ms.magnitude
+            assert s.velocity_ms.dot(s.position_m) < 0, s                       # still coming
+            assert speed ** 2 / (2 * accel) < distance + 250e3, s               # can stop inside
+            assert (distance - 250e3) / speed < opens, s                        # and is there in time
+            assert distance < 800e3, s
+
+        # Turns 2 and 3 of a fleet that somebody else sent off at speed and to
+        # the side: the autopilot brings it back.
+        fast = ApproachTurnPlan(1, [TaskGroupOrder("main", 0.75, "oblique_port", 200.0, "extended")])
+
+        class TakenOver(HeuristicApproachAdmiral):
+            def partition_groups(self, fleet, data):
+                return {"main": [s.ship_id for s in fleet.ships]}
+
+            def decide_turn(self, brief):
+                return fast if brief["turn"] == 1 else super().decide_turn(brief)
+        res = run_orbital_approach(_make_fleet_def("alpha", heavy), _make_fleet_def("beta", mixed), fleet_data,
+                                   cfg, TakenOver("alpha"))
+        dreadnought = res.ship_states["alpha_1"]
+        left = cfg.mission_deadline_s - cfg.objective.scoring_window_s - res.handoff_time_s
+        assert (dreadnought.position_m + dreadnought.velocity_ms * left * 0.5).magnitude < 400e3
+
+    def test_the_autopilot_does_not_care_which_side_it_flies(self, fleet_data):
+        ships = [("dreadnought", "D", (0, 0, 0)), ("corvette", "K", (0, 0, 0)), ("cruiser_torpedo", "T", (0, 0, 0))]
+        res = run_orbital_approach(_make_fleet_def("alpha", ships), _make_fleet_def("beta", ships), fleet_data,
+                                   ApproachConfig(seed=1))
+        for turn in res.turns_log:
+            assert turn["alpha_orders"] == turn["beta_orders"]
+        assert res.turns_log[-1]["alpha_orders"]["flank"]["rationale"].endswith("torpedo run")
+        for i in (1, 2, 3):
+            a, b = res.ship_states[f"alpha_{i}"], res.ship_states[f"beta_{i}"]
+            assert (a.position_m + b.position_m).magnitude < 1e-3 and (a.velocity_ms + b.velocity_ms).magnitude < 1e-6
+
+    def test_the_fleet_buyer_is_told_of_the_approach_and_the_relay(self, fleet_data):
+        """Both prompts say what the battle is; the numbers are the approach's own."""
+        cfg = ApproachConfig(initial_separation_km=6000.0, tactical_window_s=600.0)
+        seen = []
+
+        class Buyer:
+            def decide_with_tools(self, messages, tools, **kw):
+                seen.append(messages[0]["content"])
+                if tools[0]["function"]["name"] == "select_fleet":
+                    return [SimpleNamespace(name="select_fleet", id="1", arguments={
+                        "ships": [{"ship_type": "cruiser", "count": 2}]})]
+                return []
+        run_admiral_draft(Buyer(), "m", "A", "alpha", fleet_data, verbose=False)
+        run_admiral_draft(Buyer(), "m", "A", "alpha", fleet_data, verbose=False,
+                          initial_distance_km=cfg.initial_separation_km, approach_facts=approach_draft_facts(cfg))
+        direct, approach = seen[0], next(p for p in seen if "ORBITAL APPROACH" in p)
+        assert "Battle starts at 500 km\nhead-on separation. Your ships" in direct
+        assert "head-on separation" not in approach
+        for fact in ("6000 km apart", "7 km/s", "3 turns of 300 s", "550-950 km", "350 km or 75 s",
+                     "within 250 km of it", "last 180 seconds", "a tie goes to BETA", "limit is 1500 s"):
+            assert fact in approach and fact not in direct, fact
+        assert "starts 6000 km down the +x axis" in seen[-1]
 
     def test_the_battle_admiral_keeps_its_own_approach_plan(self, fleet_data):
         """What an admiral wrote during the approach is its first standing battle plan."""

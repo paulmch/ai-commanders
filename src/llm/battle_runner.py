@@ -12,6 +12,7 @@ import math
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Dict, Any, List, Optional, Tuple
 from pathlib import Path
 
@@ -377,8 +378,15 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
             )
             a_adm_cfg = self.fleet_config.alpha_fleet.admiral
             b_adm_cfg = self.fleet_config.beta_fleet.admiral
+            # The approach is over before the battle's recorder starts: its
+            # model calls wait in this one (merged below, phase "approach").
+            self.approach_recorder = BattleRecorder()
+            self.approach_recorder._is_recording = True
+            self.approach_recorder.pending_calls = getattr(self, "live_pending", None)
+            clock = SimpleNamespace(current_time=0.0)
             a_app = (
-                LLMApproachAdmiral("alpha", a_adm_cfg.model, self.client, a_adm_cfg.name)
+                LLMApproachAdmiral("alpha", a_adm_cfg.model, self._approach_client("alpha", clock),
+                                   a_adm_cfg.name, clock)
                 if (a_adm_cfg and a_adm_cfg.enabled and self.client is not None)
                 else HeuristicApproachAdmiral(
                     "alpha",
@@ -386,7 +394,8 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
                 )
             )
             b_app = (
-                LLMApproachAdmiral("beta", b_adm_cfg.model, self.client, b_adm_cfg.name)
+                LLMApproachAdmiral("beta", b_adm_cfg.model, self._approach_client("beta", clock),
+                                   b_adm_cfg.name, clock)
                 if (b_adm_cfg and b_adm_cfg.enabled and self.client is not None)
                 else HeuristicApproachAdmiral(
                     "beta",
@@ -709,6 +718,7 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
             self.recorder.recording.first_checkpoint_s = self.FIRST_CHECKPOINT_S
             if self.approach_result is not None:
                 self.recorder.recording.provenance["approach_phase"] = self.approach_result.to_dict()
+                self.recorder.absorb(self.approach_recorder, "approach")
 
         # Register the event callback unconditionally - see setup_battle().
         self._install_call_policy()
@@ -767,6 +777,16 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
     # (src/llm/call_policy.py). Nothing here runs unless a BattleConfig
     # experiment field is set; the default battle never wraps a client.
     # ------------------------------------------------------------------
+
+    def _approach_client(self, faction: str, clock: Any) -> Any:
+        """The client of an approach admiral: this battle's effort policy, every call recorded."""
+        from .call_policy import EffortPolicy, PolicyClient
+        from .replay_audit import AuditedClient, records_calls
+        policy = EffortPolicy(self.config.effort_policy)
+        client = PolicyClient(self.client, faction, "admiral", policy) if policy else self.client
+        if records_calls(client):
+            client = AuditedClient(client, self.approach_recorder, clock, "admiral", faction)
+        return client
 
     def _install_call_policy(self) -> None:
         """Wrap each LLM agent's client in a PolicyClient when an effort policy is set."""

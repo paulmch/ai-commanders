@@ -42,6 +42,10 @@ def _mock_calls(payload: Dict[str, Any], points: int, max_ships: int, seed: int)
                                   "rationale": "Mock draft: the automatic fleet."})]
     if "set_formation" in names:
         return [("set_formation", {"formation_name": "mock default line", "placements": []})]
+    if "submit_approach_orders" in names:
+        return [("submit_approach_orders", {"notes": "MOCK: coast in.", "group_orders": [
+            {"group_id": g, "accel_g": 0.0, "direction": "coast", "burn_s": 0, "radiator_mode": "extended"}
+            for g in ("main", "flank")]})]
     if "set_fleet_directive" in names:
         return [("set_fleet_directive", {"directive": "MOCK: close to gun range, focus the nearest "
                                                       "enemy, evade incoming torpedoes."})]

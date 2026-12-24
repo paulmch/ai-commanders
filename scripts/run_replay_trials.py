@@ -36,7 +36,7 @@ def main():
             raise ValueError(f'Model unavailable or lacks tool support: {model}')
     pricing = {model: catalog[model]['pricing'] for model in models}
     budget = RequestBudget(args.budget, pricing)
-    client = create_llm_client(models[0], models, temperature=0.5, max_tokens=8192,
+    client = create_llm_client(models[0], models, temperature=0.5,
                                session_id='intent-replay-trials-20260906')
     client.budget = budget
     report = {'budget_usd': args.budget, 'pricing': pricing, 'trials': []}

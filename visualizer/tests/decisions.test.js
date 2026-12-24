@@ -72,3 +72,11 @@ test('seeker disable is an intermediate event, while destruction resolves a roun
   assert.ok(index.detail('e1', 2).facts.some(f => f.text.includes('no recorded terminal outcome')));
   assert.ok(!index.detail('e1', 3).facts.some(f => f.text.includes('no recorded terminal outcome')));
 });
+
+test('calls of the draft and the approach are no part of the first orders', () => {
+  const call = phase => ({actor: 'admiral', faction: 'alpha', ...phase});
+  const index = new DecisionIndex([
+    e('e1', 0, 'model_call', call({phase: 'approach'}), null), e('e2', 0, 'model_call', call({phase: 'draft'}), null),
+    e('e3', 0, 'model_call', call(), null), e('e4', 0, 'captain_decision', {commands: []})], ships);
+  assert.deepEqual(index.detail('e4', 10).calls.map(c => c.event_id), ['e3']);
+});

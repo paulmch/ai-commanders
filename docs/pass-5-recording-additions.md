@@ -1044,11 +1044,16 @@ the offered tools).
 
 | field | when | meaning |
 |---|---|---|
-| `role` | always | `draft` (select_fleet / set_formation), `directive` (admiral Phase 1), `order` (admiral per-ship call), `captain`, `other` (personality selection, discuss answers) - `call_policy.call_role` |
+| `role` | always | `draft` (select_fleet / set_formation), `approach` (submit_approach_orders), `directive` (admiral Phase 1), `order` (admiral per-ship call), `captain`, `other` (personality selection, discuss answers) - `call_policy.call_role` |
 | `effort` | when the request carries one | the effort actually sent (`request.output_config.effort`; OpenRouter `reasoning.effort`) |
 | `effort_reason` | effort policy set | `default` (battle-wide effort), `role` (a per-role setting), `trigger:<reasons>` (captain trigger effort; reasons from `call_policy.captain_triggers`: `first`, `torpedo`, `merge`, `conflict`, `damage`, `new_order`), `explicit` (the caller's own effort, e.g. the admiral's retry ladder) |
+| `phase` | calls made before the battle | `draft` or `approach`; such events stand at timestamp 0 and are no order's `parent_event_ids` |
+| `approach_time_s` | `phase: "approach"` | mission time of the approach turn (0, 300, 600 s) |
 | `thinking_summary` | `--thinking-summary` | the API's summarized thinking (`thinking.display: "summarized"`), joined text of the reply's thinking blocks. Audit only: no prompt is ever built from it |
 | `cache_warmup` | `--cache-warmup` | `{usage, cost}` of the `max_tokens: 0` pre-warm this call waited for (billed on its own; `usage.cost` of the call excludes it) |
+
+A turn of `provenance.approach_phase.turns` has `alpha_autopilot` / `beta_autopilot` (why, as text) when
+that side's admiral gave no usable orders twice and the rule-based admiral flew the turn.
 
 ### `captain_turn_skipped` - a quiet turn (`--quiet-turns`)
 
