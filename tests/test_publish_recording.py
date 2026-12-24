@@ -33,6 +33,22 @@ def test_public_copy_keeps_the_battle_and_drops_the_calls(tmp_path, monkeypatch)
         run(monkeypatch, source, target)
 
 
+def test_a_stopped_battle_says_why_and_a_provider_error_keeps_only_its_status():
+    raw = {**RAW, "winner": None, "result_reason": "Interrupted (Ctrl-C)",
+           "alpha_fleet": {"ships": [{"ship_id": "alpha_1"}, {"ship_id": "alpha_2"}]},
+           "beta_fleet": {"ships": [{"ship_id": "beta_1"}]},
+           "events": [
+               {"event_id": "e1", "event_type": "model_error", "ship_id": "beta_1", "data": {
+                   "error": 'failed permanently (HTTP 402: {"error": "add credits"})', "message_refs": ["abc"], "tools_ref": "def"}},
+               {"event_id": "e2", "event_type": "ship_destroyed", "ship_id": "alpha_2", "data": {}},
+               {"event_id": "e3", "event_type": "battle_stopped", "data": {"reason": "Interrupted (Ctrl-C)"}}]}
+    out = pub.public_copy(raw, stopped="Stopped early")
+    assert out["events"][0]["data"] == {"error": "failed permanently (HTTP 402)"}
+    assert out["result_reason"] == out["events"][2]["data"]["reason"] == "Stopped early"
+    assert (out["winner"], out["alpha_ships_remaining"], out["beta_ships_remaining"]) == (None, 1, 1)
+    assert raw["events"][2]["data"]["reason"] == "Interrupted (Ctrl-C)"      # the source stays as it was
+
+
 @pytest.mark.parametrize("note", ["sk-ant-api03-ABCDEFGHIJKLMNOP", "the value-of-a-private-token here"])
 def test_a_key_in_the_recording_stops_the_copy(tmp_path, monkeypatch, capsys, note):
     monkeypatch.setenv("MY_API_KEY", "value-of-a-private-token")
