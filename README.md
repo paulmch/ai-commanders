@@ -422,12 +422,13 @@ The [torpedo balance review](docs/torpedo-balance.md) compares these modes acros
 
 ## Recorded battles
 
-These compressed examples exercise different generations of the replay format. The two 300-point matches include the draft, all three approach turns, orders, and crew messages. Raw model requests, responses, and billing data were removed.
+These compressed examples exercise different generations of the replay format. The three 300-point matches include the draft, all three approach turns, orders, and crew messages. Raw model requests, responses, and billing data were removed.
 
 | Showcase | What happens | Recording |
 | --- | --- | --- |
 | **Opus vs. Sol** | Eight ships face six in a 15-minute battle for Orbital Relay Alpha-7. | [Watch](https://paulmch.github.io/ai-commanders/?demo=opus-sol&sequence=1) · [File](data/recordings/opus_vs_sol_relay.json.gz) |
 | **Sonnet vs. Qwen** | Seven ships face six at Alpha-7. Explore 385 captain decisions. | [Watch](https://paulmch.github.io/ai-commanders/?demo=sonnet-qwen&sequence=1) · [File](data/recordings/sonnet_vs_qwen_relay.json.gz) |
+| **Sonnet vs. Gemini** | Eight gun ships meet four siege dreadnoughts head-on inside the relay zone while four destroyers are still on their way back. | [Watch](https://paulmch.github.io/ai-commanders/?demo=sonnet-gemini&sequence=1) · [File](data/recordings/christmas_rematch_sonnet_vs_helium.json.gz) |
 | **Burn and hull inspection** | Scripted duel with recorded terminal thrust, impact momentum and compartment damage | [Watch](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal) · [File](data/recordings/terminal_burn_demo.json.gz) |
 | **100-Point Fleet Showcase** | Mixed-fleet tactical engagement (battleship, destroyer, frigates, corvettes): sectioned 8- and 12-panel lateral armor breaches, magazine cook-offs, gas vents, command net, and consecutive reactor blasts | [Watch](https://paulmch.github.io/ai-commanders/?demo=fleet) · [File](data/recordings/showcase_fleet_battle.json.gz) |
 | **Torpedo Strike Duel** | Torpedo cruiser vs corvette at 500 km: lasers blind most rounds, leaking and tumbling wrecks fly on, and four hits set off the corvette's magazine and its reactor | [Watch](https://paulmch.github.io/ai-commanders/?demo=strike) · [File](data/recordings/p5_launch_sequence_demo.json.gz) |

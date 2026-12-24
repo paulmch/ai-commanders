@@ -25,8 +25,8 @@ test('every public demo is a readable, checked-in sample battle', async () => {
   }
 });
 
-for (const [id, alpha, beta, decisions] of [
-  ['opus-sol', 8, 6, 373], ['sonnet-qwen', 7, 6, 385]
+for (const [id, alpha, beta, decisions, seconds = 900] of [
+  ['opus-sol', 8, 6, 373], ['sonnet-qwen', 7, 6, 385], ['sonnet-gemini', 8, 8, 285, 540]
 ]) {
   test(`${id} keeps the full game sequence without provider logs`, async () => {
     const { url, params } = demos.get(id);
@@ -38,8 +38,8 @@ for (const [id, alpha, beta, decisions] of [
     assert.deepEqual(approach.turns.map(t => t.start_s), [0, 300, 600]);
     assert.equal(approach.handoff_time_s, 900);
     assert.equal(Object.keys(approach.handoff_ships).length, alpha + beta);
-    assert.equal(data.duration_s, 900);
-    assert.equal(data.sim_trace.length, 901);
+    assert.equal(data.duration_s, seconds);
+    assert.equal(data.sim_trace.length, seconds + 1);
     assert.equal(data.events.filter(e => e.event_type === 'captain_decision').length, decisions);
     assert.equal(score.relay_winner, data.winner);
     assert.equal(Object.keys(data.assets).length, 0);

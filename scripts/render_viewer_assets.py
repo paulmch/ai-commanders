@@ -19,6 +19,7 @@ from viewer_snapshot import CHROME_ARGS, VIS_DIR, start_vite, stop_vite
 SHOTS = {
     "opus-sol": (613.6, "alpha_1", -0.47, 0.35, 1.81, 30, -0.30),
     "sonnet-qwen": (681, "relay", -0.26, 0.25, 1.26, 36, 0),
+    "sonnet-gemini": (428, "beta_2", -0.9, 0.22, 1.3, 40, 0),
     "attack": (91.3, "beta_1", -0.8, 0.2, 1.2, 40, 0),
     "fleet": (146.1, "alpha_3", 0.57, 0.14, 1.05, 40, 0),
     "strike": (120.5, "beta", 0.9, 0.25, 1.1, 40, 0),

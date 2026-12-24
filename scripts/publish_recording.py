@@ -4,7 +4,7 @@ Make the public copy of a paid battle's recording.
 
 The live recording keeps every model call word for word (prompts, usage, cost)
 and the run's billing block. The public replay needs none of it: this drops the
-model_call events, their stored prompt texts and the run-private provenance,
+model_call events with the links to them, their stored prompt texts and the run-private provenance,
 and refuses to write a file that contains anything that looks like an API key.
 Everything the viewer shows (orders, reports, logs, the approach) stays.
 
@@ -22,14 +22,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.recording_io import dump_recording, load_recording
 
 PRIVATE_EVENTS = {"model_call"}
+CALL_LINKS = ("model_call_event_id", "tool_call_id", "tool_calls")
 PRIVATE_PROVENANCE = ("battle_id", "config", "llm", "billing")
 KEY_SHAPES = re.compile(r"sk-(?:ant|or)-[\w-]{12,}")
 SECRET_NAME = re.compile(r"KEY|SECRET|TOKEN|PASSWORD", re.I)
 
 
+def public_event(event, ids):
+    """The event without links to what the public copy leaves out."""
+    data = {k: v for k, v in event["data"].items() if k not in CALL_LINKS}
+    if data.get("parent_event_ids"):
+        data["parent_event_ids"] = [i for i in data["parent_event_ids"] if i in ids]
+    return {**event, "data": data}
+
+
 def public_copy(recording, title=None):
     out = dict(recording)
-    out["events"] = [e for e in recording["events"] if e["event_type"] not in PRIVATE_EVENTS]
+    kept = [e for e in recording["events"] if e["event_type"] not in PRIVATE_EVENTS]
+    ids = {e.get("event_id") for e in kept}
+    out["events"] = [public_event(e, ids) for e in kept]
     out["assets"] = {}
     out["provenance"] = {k: v for k, v in recording["provenance"].items()
                          if k not in PRIVATE_PROVENANCE}

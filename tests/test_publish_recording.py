@@ -7,8 +7,10 @@ from scripts import publish_recording as pub
 from src.recording_io import dump_recording, load_recording
 
 RAW = {"battle_name": "raw", "assets": {"abc": "PROMPT TEXT"},
-       "events": [{"event_type": "model_call", "data": {"usage": {"cost": 1}}},
-                  {"event_type": "captain_log", "data": {"note": "closing"}}],
+       "events": [{"event_id": "e1", "event_type": "model_call", "data": {"usage": {"cost": 1}}},
+                  {"event_id": "e2", "event_type": "captain_log", "data": {"note": "closing"}},
+                  {"event_id": "e3", "event_type": "captain_decision", "data": {
+                      "model_call_event_id": "e1", "tool_call_id": "t", "parent_event_ids": ["e1", "e2"]}}],
        "provenance": {"seed": 1, "billing": {"usd": 9}, "llm": {}, "config": {}, "battle_id": "x"}}
 
 
@@ -22,7 +24,8 @@ def test_public_copy_keeps_the_battle_and_drops_the_calls(tmp_path, monkeypatch)
     dump_recording(RAW, source)
     run(monkeypatch, source, target, "--title", "A vs. B")
     out = load_recording(target)
-    assert [e["event_type"] for e in out["events"]] == ["captain_log"]
+    assert [e["event_type"] for e in out["events"]] == ["captain_log", "captain_decision"]
+    assert out["events"][1]["data"] == {"parent_event_ids": ["e2"]}      # no link to a dropped call
     assert out["assets"] == {} and out["provenance"] == {"seed": 1}
     assert out["battle_name"] == "A vs. B"
     assert load_recording(source) == RAW

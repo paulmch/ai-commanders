@@ -13,6 +13,12 @@ export const demos = new Map([
     url: new URL('../../data/recordings/sonnet_vs_qwen_relay.json.gz', import.meta.url),
     params: { sequence: '1' }
   }],
+  ['sonnet-gemini', {
+    name: 'Sonnet vs. Gemini', ships: 16, duration: 540,
+    preview: new URL('../assets/replays/sonnet-gemini.webp', import.meta.url),
+    url: new URL('../../data/recordings/christmas_rematch_sonnet_vs_helium.json.gz', import.meta.url),
+    params: { sequence: '1' }
+  }],
   ['attack', {
     name: 'Torpedo attack run', ships: 5, duration: 138,
     preview: new URL('../assets/replays/attack.webp', import.meta.url),
