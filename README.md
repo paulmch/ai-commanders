@@ -342,7 +342,7 @@ The battle plays at your chosen speed a few seconds behind the newest frame. At 
 | Decision timing | 30 simulated seconds per turn; up to 90 while no weapon can reach anybody; the final turn gets its execution window too |
 | Starting range | Fleet anchors begin 500 km apart (or 6,850 km with `--approach` for the reactive orbital intercept) |
 | End conditions | Up to 40 turns (20 with `--approach`); elimination, surrender, or an agreed draw can end it earlier; with `--approach`, ships that hold the relay (inside 250 km, slower than 1 km/s) score draft-point-seconds in the final 360 s |
-| Spending | One $8 ceiling shared by drafting, battle calls, and retries; `--openrouter-limit` caps the OpenRouter part of a mixed battle separately |
+| Spending | One $8 ceiling shared by drafting, battle calls, and retries; `--openrouter-limit` caps the OpenRouter part of a mixed battle separately. Before the first paid call the launcher compares the expected OpenRouter cost with the credit left and refuses a battle the credit does not cover (`--ignore-credit` starts it anyway). If the credit runs out in flight, the battle pauses for a top-up (`--credit-pause`, 60 minutes), then stops with its replay saved |
 | Recording | Progress saved after each turn; full simulation frames and decision evidence |
 
 Checkpoint 1 is at T+0 (the commanders give their first orders before the clock starts) and every turn's orders fly their full 30 seconds, the last one included, so this setup allows up to **1,200 simulated seconds** (20 turns: T+0 to T+570, ending at T+600). Recordings from before this change decide first at T+30 and still replay. Model calls take wall-clock time: **“Commanders deciding” is a decision phase**, while the spectator server stays responsive.

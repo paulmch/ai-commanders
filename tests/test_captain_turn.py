@@ -1124,12 +1124,56 @@ class TestLiveTurn:
         assert line.startswith("RELAY OUT") and "2.00 km/s relative to it: too fast to score (limit 1)" in line
         assert (f"stops it in {2000 / accel:.0f}s, {300 - 2000 / accel:.0f} km from the centre "
                 f"({'inside' if 300 - 2000 / accel <= 250 else 'outside'} zone)") in line
+        # The ship's own place, never the offset to the relay (once read as the position)
+        assert "this ship is at (-300.0,+0.0,+0.0) km, 300 km from the relay's centre" in line
+        assert f"stops it in {2000 / accel + 20:.0f}s, {300 - 2000 / accel - 40:.0f} km" in \
+            relay.format_ship_outlook(0.0, me, turn_s=20.0)
         ks.position, ks.velocity = Vector3D(-100e3, 0, 0), Vector3D(0, 900.0, 0)
         line = relay.format_ship_outlook(0.0, me)
         assert line.startswith("RELAY IN") and "0.90 km/s relative to it |" in line
         status = relay.format_tactical_status(300.0, sim.ships.values())
         assert "within 250 km of the relay and slower than 1 km/s relative to it earns its points" in status
         assert f"Holding it now: Alpha {relay.presence(300.0, [me])[0]}pt" in status
+
+    @pytest.mark.parametrize("hull", ["destroyer", "dreadnought"])
+    def test_the_stopping_point_named_is_where_the_engine_stops(self, hull):
+        """Turn included: a destroyer that burned outward nose first (opus_vs_neon T+60)."""
+        import re
+        from src.llm.fleet_intel import relay_status
+        from src.llm.orbital_approach import ObjectiveTracker, OrbitalObjective
+        sim, me, _ = _sim_pair(2000, 0, my_type=hull)
+        sim.objective_tracker = ObjectiveTracker(OrbitalObjective(), 600.0)
+        me.kinematic_state.velocity = Vector3D(2000.0, 0, 0)
+        line = relay_status(sim, me).splitlines()[1]
+        seconds, km = map(float, re.search(r"stops it in (\d+)s, (\d+) km from the centre", line).groups())
+        sim.inject_command(me.ship_id, Maneuver(ManeuverType.BRAKE, start_time=0.0, duration=9999.0, throttle=1.0))
+        while me.velocity.magnitude > 60 and sim.current_time < 600:
+            sim.step()
+        assert sim.current_time == pytest.approx(seconds, rel=0.12)
+        assert me.position.magnitude / 1000 == pytest.approx(km, rel=0.08)
+
+    def test_the_admirals_overview_says_who_scores_and_who_leaves(self):
+        from src.llm.fleet_intel import relay_status
+        from src.llm.orbital_approach import ObjectiveTracker, OrbitalObjective
+        sim, me, foe = _sim_pair(100)
+        sim.objective_tracker = ObjectiveTracker(OrbitalObjective(), 600.0)
+
+        def row(x_km, vx_kps, t=0.0):
+            me.kinematic_state.position = Vector3D(x_km * 1e3, 0, 0)
+            me.kinematic_state.velocity = Vector3D(vx_kps * 1e3, 0, 0)
+            sim.current_time = t
+            text = relay_status(sim, fleet=[me])
+            assert "OCS Lancer-1" not in text.split("YOUR SHIPS AND THE RELAY:")[1]     # own ships only
+            return text.splitlines()[-1]
+
+        assert row(100, 0.1).endswith("100 km from the centre, 0.10 km/s - would score | "
+                                      "coasting stays inside to the end")
+        assert "- SCORING | coasting leaves the zone in 150s" in row(100, 0.9999, t=300)
+        fast = row(130, 2.0, t=300)
+        assert "NOT scoring: too fast (limit 1) | coasting leaves the zone in 60s; turning and braking" in fast
+        assert "NOT scoring: outside the zone | coasting enters the zone in 100s" in row(300, -0.5, t=300)
+        assert "NOT scoring: outside the zone, too fast (limit 1) | coasting never enters" in row(300, 1.5, t=300)
+        assert "RELAY" not in relay_status(sim)      # without a fleet: the shared line alone
 
     def test_live_corvette_turn_has_the_new_sections(self):
         sim, me, foe = _sim_pair(400.0, 2.0)

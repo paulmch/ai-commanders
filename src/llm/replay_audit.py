@@ -54,6 +54,8 @@ class AuditedClient:
             finish_reason=choices[0].get('finish_reason'),
             **({'provider': response['provider']} if response.get('provider') else {}),
             **({'stop_reason': response['stop_reason']} if response.get('stop_reason') else {}),
+            # OpenRouter: the price tier that really answered ('flex', 'default').
+            **({'service_tier': response['service_tier']} if response.get('service_tier') else {}),
             # Wall seconds from the agent's call to this response (spectator
             # pacing only; never read by the simulation).
             **({'latency_s': round(time.monotonic() - started, 2)} if started is not None else {}))

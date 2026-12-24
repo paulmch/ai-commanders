@@ -945,6 +945,8 @@ Written by `src/llm/replay_audit.AuditedClient` for every model call (as before)
 On calls served by the Anthropic API:
 
 - `provider`: `"anthropic"` (absent on OpenRouter calls).
+- `service_tier` (OpenRouter calls only, when the answer names it): the price tier
+  that served the call (`"default"`, `"flex"`).
 - `stop_reason`: the API's raw `stop_reason` (`tool_use`, `end_turn`,
   `max_tokens`, `refusal`, ...). `finish_reason` keeps the OpenRouter vocabulary
   the callers use: `tool_calls`, `stop`, `length` (from `max_tokens`), `refusal`.

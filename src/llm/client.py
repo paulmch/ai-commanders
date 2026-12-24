@@ -50,6 +50,30 @@ BACKOFF_MAX_S = 20.0
 # Status codes that are worth retrying. Everything else is a caller/config error
 # and will fail identically on the next attempt.
 RETRYABLE_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504, 529})
+# Refused before any work was done: nothing is billed, the reservation goes back.
+UNBILLED_STATUS = frozenset({402, 429, 503})
+
+# HTTP 402 at OpenRouter: it holds the most every running call could cost, so a
+# round of parallel calls can be refused with money still in the account
+# (IN_FLIGHT). That one passes by itself; any other 402 needs a person to top
+# up, and a client with credit_pause_s waits for that too.
+IN_FLIGHT = "openrouter_in_flight_budget"
+IN_FLIGHT_WAIT_S = 300.0
+CREDIT_POLL_S = 20.0
+
+# Service tier "flex": half the price at a lower priority, and OpenRouter never
+# falls back to the full price by itself. This many tries, then the call is
+# asked at the normal price.
+FLEX_ATTEMPTS = 2
+FLEX_BACKOFF_S = 5.0
+
+
+class _BodyError(Exception):
+    """An error OpenRouter reports in the body of an HTTP 200 answer."""
+
+    def __init__(self, status: int, text: str):
+        super().__init__(text)
+        self.status = status
 
 
 class LLMCallError(RuntimeError):
@@ -98,6 +122,13 @@ class CallStats:
     calls: int = 0
     failures: int = 0
     retries: int = 0
+    # OpenRouter credit: calls that had to wait for it, and how many wait now.
+    credit_waits: int = 0
+    waiting_for_credit: int = 0
+    # Service tier flex: calls it answered, and calls asked again at full price.
+    flex_calls: int = 0
+    flex_fallbacks: int = 0
+    _credit_said: float = field(default=float("-inf"), repr=False)
     truncated: int = 0
     malformed_arguments: int = 0
     cached_tokens: int = 0
@@ -148,6 +179,32 @@ class CallStats:
     def record_retry(self) -> None:
         with self._lock:
             self.retries += 1
+
+    def record_tier(self, tier: Optional[str]) -> None:
+        if tier == "flex":
+            with self._lock:
+                self.flex_calls += 1
+
+    def record_flex_fallback(self) -> None:
+        with self._lock:
+            self.flex_fallbacks += 1
+
+    @contextmanager
+    def credit_wait(self, first: bool, why: str):
+        """Around one sleep of a call that OpenRouter refused for lack of credit."""
+        with self._lock:
+            self.credit_waits += first
+            self.waiting_for_credit += 1
+            say = time.monotonic() - self._credit_said >= 60.0
+            if say:
+                self._credit_said = time.monotonic()
+        if say:
+            print(f"[LLM CREDIT] waiting for OpenRouter credit ({why})", flush=True)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self.waiting_for_credit -= 1
 
     def record_truncated(self) -> None:
         with self._lock:
@@ -344,6 +401,8 @@ class CaptainClient:
         timeout: float = DEFAULT_TIMEOUT_S,
         session_id: Optional[str] = None,
         reasoning_effort: Optional[str] = None,
+        service_tier: Optional[str] = None,
+        credit_pause_s: float = 0.0,
     ):
         """
         Initialize the captain client.
@@ -363,6 +422,10 @@ class CaptainClient:
                 per-turn message changes every checkpoint, an explicit stable id
                 keeps every checkpoint of a battle pinned to the same provider
                 endpoint, which is what makes a warm cache reachable at all.
+            service_tier: "flex" asks for the half-price tier first (FLEX_ATTEMPTS).
+            credit_pause_s: how long a call waits for a top-up when the credit is
+                gone, before it fails and closes the battle's budget. 0: fail at
+                once (a refusal for calls in flight is always waited out).
         """
         self.model = _strip_prefix(model)
         self.api_key = api_key or os.getenv("OPENROUTER_API_KEY")
@@ -372,6 +435,8 @@ class CaptainClient:
         self.model_output_limits: Dict[str, int] = {}
         self.session_id = session_id
         self.reasoning_effort = reasoning_effort
+        self.service_tier = service_tier
+        self.credit_pause_s = credit_pause_s
         self.stats = CallStats()
         self._audit_local = threading.local()
         # Outcome of the calling thread's most recent request (finish_reason,
@@ -428,6 +493,7 @@ class CaptainClient:
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
             "cache_ttl": cache_ttl_for(_strip_prefix(model or self.model)),
+            **({"service_tier": self.service_tier} if self.service_tier else {}),
         }
 
     def last_call_meta(self) -> Dict[str, Any]:
@@ -480,27 +546,47 @@ class CaptainClient:
         effort = reasoning_effort or self.reasoning_effort
         if effort is not None:
             payload['reasoning'] = {'effort': effort}
+        flex_left = FLEX_ATTEMPTS if self.service_tier == "flex" else 0
+        if flex_left:
+            payload["service_tier"] = "flex"
         last_error: Optional[str] = None
         last_status: Optional[int] = None
+        waited: Optional[float] = None      # since when this call waits for credit
+        attempt = 1
 
-        for attempt in range(1, MAX_ATTEMPTS + 1):
+        while True:
+            reservation = None
+            refused = None
             try:
                 reservation = self.budget.reserve(payload) if self.budget else None
-                self.stats.record_call()
+                if waited is None:
+                    self.stats.record_call()        # not once per look at the credit
                 response = self._client.post(self.BASE_URL, headers=self._headers(), json=payload)
+                refused = response
                 response.raise_for_status()
                 data = response.json()
+                if isinstance(data.get("error"), dict) and not data.get("choices"):
+                    code = data["error"].get("code")
+                    raise _BodyError(code if isinstance(code, int) else 502, response.text)
                 if self.budget:
                     self.budget.settle(reservation, data.get('usage', {}).get('cost'))
+                self.stats.record_tier(data.get("service_tier"))
                 self._audit_response(payload, data)
                 return data
 
-            except httpx.HTTPStatusError as e:
-                last_status = e.response.status_code
-                body = (e.response.text or "")[:400]
-                last_error = f"HTTP {last_status}: {body}"
-
-                if last_status not in RETRYABLE_STATUS:
+            except (httpx.HTTPStatusError, _BodyError) as e:
+                last_status = e.status if isinstance(e, _BodyError) else e.response.status_code
+                last_error = f"HTTP {last_status}: {(refused.text or '')[:400]}"
+                if self.budget and last_status in UNBILLED_STATUS:
+                    self.budget.settle(reservation, 0.0)
+                if last_status == 402:
+                    first = waited is None
+                    waited = time.monotonic() if first else waited
+                    with self.stats.credit_wait(first, last_error):
+                        ready = self._wait_for_credit(refused, waited)
+                    if ready:
+                        continue        # not an attempt: the call was never made
+                if last_status not in RETRYABLE_STATUS and not (flex_left and last_status != 402):
                     # Config errors (bad/retired model id, bad key) fail identically
                     # forever - surface immediately instead of burning the battle.
                     msg = f"{what} failed permanently ({last_error})"
@@ -509,23 +595,65 @@ class CaptainClient:
 
             except (httpx.TimeoutException, httpx.TransportError) as e:
                 last_error = f"{type(e).__name__}: {e}"
+                flex_left = min(flex_left, 1)       # never wait for flex twice
 
             except Exception as e:  # noqa: BLE001 - defensive, still surfaced below
                 msg = f"{what} failed: {type(e).__name__}: {e}"
                 self.stats.record_error(msg)
                 raise LLMCallError(msg, retryable=False) from e
 
-            if attempt < MAX_ATTEMPTS:
-                self.stats.record_retry()
+            if flex_left:
+                # Flex tries come on top of the normal ones.
+                flex_left -= 1
+                delay = FLEX_BACKOFF_S if flex_left else 0.0
+                if not flex_left:
+                    payload.pop("service_tier", None)
+                    self.stats.record_flex_fallback()
+                tail = "" if flex_left else " at the normal price"
+            elif attempt < MAX_ATTEMPTS:
                 delay = min(BACKOFF_BASE_S * (2 ** (attempt - 1)), BACKOFF_MAX_S)
-                delay += random.uniform(0, delay * 0.25)  # jitter
-                print(f"[LLM RETRY] {what}: {last_error} - retrying in {delay:.1f}s "
-                      f"(attempt {attempt + 1}/{MAX_ATTEMPTS})")
-                time.sleep(delay)
+                attempt += 1
+                tail = f" (attempt {attempt}/{MAX_ATTEMPTS})"
+            else:
+                break
+            self.stats.record_retry()
+            delay += random.uniform(0, delay * 0.25)  # jitter
+            print(f"[LLM RETRY] {what}: {last_error} - retrying in {delay:.1f}s{tail}")
+            time.sleep(delay)
 
         msg = f"{what} failed after {MAX_ATTEMPTS} attempts ({last_error})"
         self.stats.record_error(msg)
         raise LLMCallError(msg, status_code=last_status, retryable=True)
+
+    def _wait_for_credit(self, response: httpx.Response, since: float) -> bool:
+        """
+        Sleep before a call refused with 402 is asked again; False when the wait
+        is over. Then the credit is gone for good: the budget closes, so the
+        battle stops with its replay saved instead of flying on without orders.
+        """
+        try:
+            source = response.json()["error"]["metadata"]["limit_source"]
+        except (ValueError, KeyError, TypeError):
+            source = None
+        limit = max(self.credit_pause_s, IN_FLIGHT_WAIT_S if source == IN_FLIGHT else 0.0)
+        root = self.budget
+        while root is not None and root.parent is not None:
+            root = root.parent
+        try:
+            pause = float(response.headers.get("retry-after", CREDIT_POLL_S))
+        except ValueError:
+            pause = CREDIT_POLL_S
+        # Never in step with the other calls of the round, never for ever.
+        until = time.monotonic() + min(max(pause, 1.0), 60.0) * random.uniform(1.0, 1.25)
+        while time.monotonic() - since < limit:
+            if root is not None and root.stopped is not None:
+                return False                            # Ctrl-C while waiting
+            if time.monotonic() >= until:
+                return True
+            time.sleep(min(1.0, max(0.0, until - time.monotonic())))
+        if root is not None and self.credit_pause_s and root.stopped is None:
+            root.stop("OpenRouter credit used up")
+        return False
 
     def last_finish_reason(self) -> Optional[str]:
         """

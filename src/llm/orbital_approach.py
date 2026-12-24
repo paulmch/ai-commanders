@@ -303,9 +303,14 @@ class ObjectiveTracker:
             f"score at the time limit wins. {defender} wins ties."
         )
 
-    def format_ship_outlook(self, mission_t_s: float, ship: Any) -> str:
+    def format_ship_outlook(self, mission_t_s: float, ship: Any, turn_s: float = 0.0) -> str:
         """One ship and the relay: where it is, whether it holds the zone, where a
-        full brake would stop it, and where coasting takes it while scoring is open."""
+        full brake would stop it, and where coasting takes it while scoring is open.
+
+        The ship's own world position is given, never the offset to the relay: an
+        admiral once read that offset as the position and sent destroyers to
+        waypoints mirrored through the relay (opus_vs_neon, 14 of 35). ``turn_s``:
+        how long it takes to point the drive for the brake."""
         delta = self.objective.position_at_m(mission_t_s) - ship.position
         velocity = self.objective.relative_velocity(ship.velocity)
         radius = self.objective.radius_km * 1000
@@ -322,18 +327,72 @@ class ObjectiveTracker:
             pace = f" | {speed / 1000:.2f} km/s relative to it"
             if speed > limit * 1000:
                 pace += f": too fast to score (limit {limit:g})"
-                ks = getattr(ship, "kinematic_state", None)
-                accel = ks.max_acceleration_ms2() * ship.get_effective_thrust_fraction() if ks is not None else 0.0
-                if accel > 0.05:
-                    rest = (delta - velocity * (0.5 * speed / accel)).magnitude
-                    pace += (f"; braking at full burn stops it in {speed / accel:.0f}s, {rest / 1000:.0f} km "
-                             f"from the centre ({'inside' if rest <= radius else 'outside'} zone)")
+                stop = self._full_brake(delta, velocity, ship, turn_s)
+                if stop:
+                    pace += (f"; turning and braking at full burn stops it in {stop[0]:.0f}s, {stop[1] / 1000:.0f} km "
+                             f"from the centre ({'inside' if stop[1] <= radius else 'outside'} zone)")
+        at = ship.position
         return (
-            f"RELAY {status} ({points}pt) | centre offset XYZ "
-            f"({delta.x / 1000:+.1f},{delta.y / 1000:+.1f},{delta.z / 1000:+.1f}) km{pace} | "
+            f"RELAY {status} ({points}pt) | this ship is at "
+            f"({at.x / 1000:+.1f},{at.y / 1000:+.1f},{at.z / 1000:+.1f}) km, "
+            f"{delta.magnitude / 1000:.0f} km from the relay's centre{pace} | "
             f"During scoring if coasting from now, closest {miss / 1000:.1f} km in {nearest:.1f}s "
             f"({'inside' if miss <= radius else 'outside'} zone)."
         )
+
+    @staticmethod
+    def _full_brake(delta: Vector3D, velocity: Vector3D, ship: Any,
+                    turn_s: float = 0.0) -> Optional[Tuple[float, float]]:
+        """(seconds, metres from the relay) of a stop started now: coasting through the
+        turn that points the drive, then full burn; None when the drive is dead."""
+        ks = getattr(ship, "kinematic_state", None)
+        accel = ks.max_acceleration_ms2() * ship.get_effective_thrust_fraction() if ks is not None else 0.0
+        if accel <= 0.05:
+            return None
+        speed = velocity.magnitude
+        return turn_s + speed / accel, (delta - velocity * (turn_s + 0.5 * speed / accel)).magnitude
+
+    def _coast(self, mission_t_s: float, delta: Vector3D, velocity: Vector3D) -> str:
+        """Where a ship with its engine off crosses the edge of the zone before the end."""
+        left = max(0.0, self.mission_deadline_s - mission_t_s)
+        a, b = velocity.dot(velocity), delta.dot(velocity)
+        c = delta.dot(delta) - (self.objective.radius_km * 1000.0) ** 2
+        inside, root = c <= 0, b * b - a * c
+        if a > 1e-9 and root >= 0:
+            enter, leave = (b - math.sqrt(root)) / a, (b + math.sqrt(root)) / a
+            if inside and leave <= left:
+                return f"coasting leaves the zone in {leave:.0f}s"
+            if not inside and 0 < enter <= left:
+                return f"coasting enters the zone in {enter:.0f}s"
+        return ("coasting stays inside to the end" if inside
+                else "coasting never enters the zone before the end")
+
+    def format_fleet_outlook(self, mission_t_s: float, ships: Iterable[Any],
+                             turn_s: Callable[[Any], float] = lambda ship: 0.0) -> str:
+        """The admiral's own ships and the relay, one line each: who holds it, why the
+        others do not, and what coasting or a full brake from now leads to."""
+        center = self.objective.position_at_m(mission_t_s)
+        radius, limit = self.objective.radius_km * 1000.0, self.objective.hold_speed_kps
+        live = self.window_start_s <= mission_t_s < self.mission_deadline_s
+        rows = []
+        for ship in ships:
+            delta = center - ship.position
+            velocity = self.objective.relative_velocity(ship.velocity)
+            fast = limit is not None and velocity.magnitude > limit * 1000.0
+            why = [text for off, text in ((delta.magnitude > radius, "outside the zone"),
+                                          (fast, f"too fast (limit {limit:g})" if fast else "")) if off]
+            state = ("NOT scoring: " if live else "would not score: ") + ", ".join(why) if why else (
+                "SCORING" if live else "would score")
+            row = (f"  {getattr(ship, 'name', None) or ship.ship_id} [{ship.ship_id}] "
+                   f"{SHIP_POINT_COSTS.get(ship.ship_type, 20)}pt: {delta.magnitude / 1000:.0f} km from the "
+                   f"centre, {velocity.magnitude / 1000:.2f} km/s - {state} | "
+                   f"{self._coast(mission_t_s, delta, velocity)}")
+            stop = self._full_brake(delta, velocity, ship, turn_s(ship)) if fast else None
+            if stop:
+                row += (f"; turning and braking now stops it in {stop[0]:.0f}s, {stop[1] / 1000:.0f} km from the "
+                        f"centre ({'inside' if stop[1] <= radius else 'outside'})")
+            rows.append(row)
+        return "\n".join(["YOUR SHIPS AND THE RELAY:", *rows]) if rows else ""
 
 
 @dataclass

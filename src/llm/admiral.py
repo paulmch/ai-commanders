@@ -1544,7 +1544,8 @@ Be authentic to how you would command a fleet as {model_name}."""
         if self.has_proposed_draw and self.draw_offer_t is not None:
             snap.draw_lines.append(f"Your draw proposal (T+{self.draw_offer_t:.0f}s) is open: "
                                    "no answer from the enemy admiral yet.")
-        snap.objective_line = intel.relay_status(simulation)
+        snap.objective_line = intel.relay_status(
+            simulation, fleet=[s for s in own_ships if intel.is_live(s)])
         if not snap.objective_line and getattr(self.config, "show_score", False):
             try:
                 snap.score_line = intel.score_line(simulation, self.faction)

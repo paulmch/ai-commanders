@@ -30,7 +30,12 @@ orders is asked again with twice the room and one effort step less (`call_policy
 the draft keeps its effort). The Anthropic client streams above 16,000. Never lower it to save
 money: at 8,192 one model lost two approach turns to its own thinking. Sides
 may mix providers (`run_live_draft_battle.py --openrouter-limit`: a smaller cap for the
-OpenRouter part inside `--spend-limit`). Tests use `src/llm/mock_anthropic.py` (no network, no key).
+OpenRouter part inside `--spend-limit`). OpenRouter credit (`src/llm/openrouter_credit.py`,
+`tests/test_openrouter_credit.py`): the live launcher compares the expected cost with the credit left
+and refuses a battle it does not cover (`--ignore-credit`). HTTP 402 for calls in flight is waited out;
+real lack of credit pauses the battle (`--credit-pause`, 60 min), then closes the budget, so no side
+flies on without orders. `--flex` (half-price tier first, normal price last) is off by default and
+has not been tried against the real service. Tests use `src/llm/mock_anthropic.py` (no network, no key).
 
 ## Running Tests
 
@@ -563,7 +568,11 @@ hashed by the perf harness) is unchanged.
   hold it: inside 250 km and slower than `hold_speed_kps` (1 km/s) relative to it (absent in older
   recordings = no limit). Every rule text is built from the config (`opening_rules`, `relay_rules`,
   `approach_rules`, `approach_draft_facts`); the brief carries what follows for this fleet
-  (`directions`, `battle_opens` from `forecast_opening`, `coast_relay_pass`, `stop`). Port is +y
+  (`directions`, `battle_opens` from `forecast_opening`, `coast_relay_pass`, `stop`). In the battle the
+  directive lists the admiral's own ships against the relay (`ObjectiveTracker.format_fleet_outlook`:
+  scoring or why not, when coasting leaves the zone, where a turn and full brake stops); a ship's own
+  line gives its world position, never the offset to the relay (once read as the position: 14 of 35
+  waypoints mirrored through it). Facts only. Port is +y
   for alpha and -y for beta, as in the body frame; approaches recorded before 2026-12-24 flew it the
   other way round (`scripts/replay_relay_movement.py` `as_flown`). An LLM admiral names its second
   group in turn 1 (`flank_ships`); a pair 75 s from a pass opens the battle for every ship

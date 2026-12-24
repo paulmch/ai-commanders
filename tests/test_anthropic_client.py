@@ -359,6 +359,7 @@ def test_live_draft_openrouter_limit_covers_only_the_openrouter_side(monkeypatch
              "pricing": {"prompt": "0.0000015", "completion": "0.0000075"}}
     monkeypatch.setattr(live.httpx, "get", lambda *a, **k: SimpleNamespace(
         raise_for_status=lambda: None, json=lambda: {"data": [entry]}))
+    monkeypatch.setattr(live, "available_credit", lambda: None)
     monkeypatch.setattr("sys.argv", ["x", "--alpha-model", "claude-sonnet-5-6",
                                      "--beta-model", "google/gemini-helium",
                                      "--spend-limit", "20", "--openrouter-limit", "10"])

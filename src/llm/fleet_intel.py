@@ -1300,15 +1300,27 @@ def time_limit_scores(alpha_ships: Iterable[Any], beta_ships: Iterable[Any]) -> 
     return alpha_score, beta_score
 
 
-def relay_status(sim: Any, ship: Any = None) -> str:
-    """Mission context for the directive and ship-specific command turns."""
+def relay_status(sim: Any, ship: Any = None, fleet: Optional[Sequence[Any]] = None) -> str:
+    """Mission context for the directive (fleet: the admiral's live ships, one line
+    each) and for a ship-specific command turn (ship)."""
     tracker = getattr(sim, "objective_tracker", None)
     if tracker is None:
         return ""
     mission_t = sim.current_time + getattr(sim, "approach_handoff_time_s", 0.0)
     line = tracker.format_tactical_status(mission_t, sim.ships.values())
+
+    from .range_control import _turn_time
+
+    def turn_s(hull: Any) -> float:
+        """Seconds to point the drive against the ship's motion past the relay."""
+        velocity = tracker.objective.relative_velocity(hull.velocity)
+        return _turn_time(sim, [hull], velocity * -1.0, engines_on=True) if velocity.magnitude > 1.0 else 0.0
+
     if ship is not None:
-        line += "\n" + tracker.format_ship_outlook(mission_t, ship)
+        line += "\n" + tracker.format_ship_outlook(mission_t, ship, turn_s(ship))
+    outlook = tracker.format_fleet_outlook(mission_t, fleet, turn_s) if fleet else ""
+    if outlook:
+        line += "\n" + outlook
     return line
 
 

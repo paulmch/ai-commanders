@@ -30,6 +30,7 @@ from src.llm.fleet_draft import auto_draft, draft_summary_dict, draft_to_fleet_d
 from src.llm.live_status import PendingCalls, draft_live_entry
 from src.llm.mcp_http_server import MCPHttpServer
 from src.llm.mock_openrouter import mock_transport
+from src.llm.openrouter_credit import available_credit, estimate_side_usd, flex_models, in_flight_usd
 from src.llm.orbital_approach import ApproachConfig, approach_draft_facts
 from src.llm.replay_audit import AuditedClient
 from src.llm.spending import RequestBudget, SpendLedger
@@ -327,6 +328,38 @@ def validate_catalog(catalog, args):
     return pricing
 
 
+def check_openrouter_credit(args, pricing):
+    """
+    Before anything is paid for: the expected OpenRouter cost of this battle next
+    to what the key may still spend. Refuses a battle the credit does not cover
+    (--ignore-credit: start anyway), warns when a dollar cap is below the estimate.
+    """
+    def price(model):
+        return pricing[model] if provider_for_model(model) == 'openrouter' else None
+    served = [m for m in all_models(args) if price(m)]
+    flex = flex_models(served) if args.flex else set()
+    for model in sorted(set(served) - flex) if args.flex else ():
+        print(f'[CREDIT] {model} has no flex price at OpenRouter: it is billed at the normal price', flush=True)
+    expected = held = 0.0
+    for roles in side_models(args).values():
+        for admiral, captain in ((roles['admiral'], None), (None, roles['captain'])):
+            model = admiral or captain
+            share = 0.5 if model in flex else 1.0
+            expected += share * estimate_side_usd(admiral and price(admiral), captain and price(captain),
+                                                  args.max_ships, args.turns, args.approach)
+            held += share * in_flight_usd(captain and price(captain), args.max_ships)
+    left = available_credit()
+    print(f'[CREDIT] this battle: about ${expected:.0f} on OpenRouter, and up to ${held:.1f} more held while '
+          f'a round is thinking; credit left: '
+          + ('unknown (this key may not read it)' if left is None else f'${left:.2f}'), flush=True)
+    cap = min(args.spend_limit, args.openrouter_limit or args.spend_limit)
+    if cap < expected:
+        print(f'[CREDIT] the cap of ${cap:g} is below that: the battle will probably stop before its end', flush=True)
+    if left is not None and left < expected + held and not args.ignore_credit:
+        raise RuntimeError(f'OpenRouter credit ${left:.2f} does not cover this battle (about ${expected + held:.0f} '
+                           'needed): top up, or start with --ignore-credit')
+
+
 def make_client(args):
     if args.offline:
         return None, None
@@ -338,6 +371,8 @@ def make_client(args):
         response.raise_for_status()
         catalog = {m['id']: m for m in response.json()['data']}
     pricing = validate_catalog(catalog, args)
+    if catalog and not args.mock_llm:
+        check_openrouter_credit(args, pricing)
     budget = RequestBudget(args.spend_limit, pricing)
     anthropic_options = None
     if args.mock_llm:
@@ -355,6 +390,8 @@ def make_client(args):
         reasoning_effort=args.reasoning, session_id=f'ai-commanders-{args.name}',
         anthropic_options=anthropic_options,
         openrouter_options={'reasoning_effort': openrouter_effort(args),
+                            'service_tier': 'flex' if args.flex else None,
+                            'credit_pause_s': args.credit_pause * 60.0,
                             **({'api_key': 'mock-no-network'} if args.mock_llm else {})})
     client.budget = budget
     share = None
@@ -456,7 +493,12 @@ async def run(args):
             'images_sent': budget.images_reserved if budget else 0,
             'point_costs': dict(fleet_draft.SHIP_POINT_COSTS),
             'output_tokens_per_call': DEFAULT_OUTPUT_TOKENS, 'seed': args.seed,
-            'stage': state.stage, 'error': state.error, 'finished': finished,
+            'stage': (state.stage if not (client and client.stats.waiting_for_credit)
+                      else 'Paused: waiting for OpenRouter credit'),
+            'error': state.error, 'finished': finished,
+            'credit_waits': client.stats.credit_waits if client else 0,
+            'flex': bool(args.flex), 'flex_calls': client.stats.flex_calls if client else 0,
+            'flex_fallbacks': client.stats.flex_fallbacks if client else 0,
             'checkpoint': runner.checkpoint_count if runner else 0,
             'sim_time_s': runner.simulation.current_time if runner and runner.simulation else 0,
             'reported_cost_usd': budget.reported_usd if budget else 0,
@@ -678,6 +720,15 @@ def main():
     parser.add_argument('--openrouter-limit', type=float, default=None,
                         help='Smaller dollar cap, inside --spend-limit, for the calls OpenRouter '
                              'bills (a battle with one side on the Anthropic API)')
+    parser.add_argument('--flex', action='store_true',
+                        help='Ask OpenRouter for its half-price "flex" tier first (lower priority: slower, '
+                             'sometimes refused); a call flex does not serve is asked at the normal price')
+    parser.add_argument('--credit-pause', type=float, default=60, metavar='MIN',
+                        help='When the OpenRouter credit runs out, the battle waits this many minutes for '
+                             'a top-up, then stops with its replay saved (default 60)')
+    parser.add_argument('--ignore-credit', action='store_true',
+                        help='Start although the OpenRouter credit does not cover the expected cost '
+                             '(for example with auto top-up on)')
     parser.add_argument('--reasoning', default=None,
                         help='Battle-wide effort: every call not covered by --effort. Default: each '
                              'Anthropic model at its battle default (BATTLE_DEFAULT_EFFORT: high for '
