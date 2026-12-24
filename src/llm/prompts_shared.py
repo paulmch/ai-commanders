@@ -1076,7 +1076,8 @@ TORPEDO_TACTICS_BLOCK = """=== TORPEDO BOAT TACTICS (you mount no guns) ===
   speed) and OVERKILL (enough rounds already inbound) launches are wasted rounds.
 - Do not sit back and lob: your speed toward him is what carries rounds through his point
   defense. Measured: """ + attack_run_fact() + """.
-  Too close gives rounds no room to build speed, and a merge gains a torpedo boat nothing.
+  Too close is no good either: rounds launched from a few hundred km arrive far harder than
+  knife-fight launches, and a merge gains a torpedo boat nothing.
 - Salvo, don't trickle: launch the "salvo >= N together" his point-defense cover needs
   in ONE checkpoint, timed with the fleet's launches.
 - launch_torpedo profile: """ + PROFILE_FACT + """ Your ENEMIES torpedo line
