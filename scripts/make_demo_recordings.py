@@ -36,7 +36,8 @@ from src.llm.heuristic_captain import HEURISTIC_MODEL  # noqa: E402
 from src.llm.prompts import CaptainPersonality  # noqa: E402
 from src.recording_io import dump_recording, load_recording  # noqa: E402
 
-PAID = ("opus_vs_sol_relay", "sonnet_vs_qwen_relay", "christmas_rematch_sonnet_vs_helium")
+PAID = ("opus_vs_sol_relay", "sonnet_vs_qwen_relay", "christmas_rematch_sonnet_vs_helium",
+        "opus_vs_neon_relay")
 RECORDED_AT = "2026-12-23T00:00:00"     # instead of the wall clock
 
 

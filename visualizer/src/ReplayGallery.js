@@ -7,6 +7,12 @@ export const demos = new Map([
     url: new URL('../../data/recordings/opus_vs_sol_relay.json.gz', import.meta.url),
     params: { sequence: '1' }
   }],
+  ['opus-neon', {
+    name: 'Opus vs. Gemini Neon', ships: 16, duration: 480, note: 'stopped',
+    preview: new URL('../assets/replays/opus-neon.webp', import.meta.url),
+    url: new URL('../../data/recordings/opus_vs_neon_relay.json.gz', import.meta.url),
+    params: { sequence: '1' }
+  }],
   ['sonnet-qwen', {
     name: 'Sonnet vs. Qwen', ships: 13, duration: 900,
     preview: new URL('../assets/replays/sonnet-qwen.webp', import.meta.url),
@@ -73,7 +79,7 @@ export function showFileSelector(error = '') {
   const list = selector.querySelector('nav');
   if (list.childElementCount) return;
 
-  for (const [demo, { name, ships, duration, params, preview }] of demos) {
+  for (const [demo, { name, ships, duration, note, params, preview }] of demos) {
     const featured = demo === 'opus-sol';
     const link = document.createElement('a');
     link.className = featured ? 'featured-replay' : 'replay-card';
@@ -94,7 +100,7 @@ export function showFileSelector(error = '') {
       </div>` : `
       <div class="replay-caption">
         <h3>${name}</h3>
-        <p class="replay-meta">${ships} ships · ${time}</p>
+        <p class="replay-meta">${ships} ships · ${time}${note ? ` · ${note}` : ''}</p>
       </div>`;
     link.prepend(still);
     list.append(link);

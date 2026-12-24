@@ -423,11 +423,12 @@ The [torpedo balance review](docs/torpedo-balance.md) compares these modes acros
 
 ## Recorded battles
 
-These compressed examples exercise different generations of the replay format. The three 300-point matches include the draft, all three approach turns, orders, and crew messages. Raw model requests, responses, and billing data were removed.
+These compressed examples exercise different generations of the replay format. The four 300-point matches include the draft, every approach turn, orders, and crew messages. Raw model requests, responses, and billing data were removed.
 
 | Showcase | What happens | Recording |
 | --- | --- | --- |
 | **Opus vs. Sol** | Eight ships face six in a 15-minute battle for Orbital Relay Alpha-7. | [Watch](https://paulmch.github.io/ai-commanders/?demo=opus-sol&sequence=1) · [File](data/recordings/opus_vs_sol_relay.json.gz) |
+| **Opus vs. Gemini Neon** | Both fleets brake and hold the relay zone. Five battleships and three cruisers wear down four siege dreadnoughts at point-blank range. Stopped at 480 of 600 seconds, without a winner. | [Watch](https://paulmch.github.io/ai-commanders/?demo=opus-neon&sequence=1) · [File](data/recordings/opus_vs_neon_relay.json.gz) |
 | **Sonnet vs. Qwen** | Seven ships face six at Alpha-7. Explore 385 captain decisions. | [Watch](https://paulmch.github.io/ai-commanders/?demo=sonnet-qwen&sequence=1) · [File](data/recordings/sonnet_vs_qwen_relay.json.gz) |
 | **Sonnet vs. Gemini** | Eight gun ships meet four siege dreadnoughts head-on inside the relay zone while four destroyers are still on their way back. | [Watch](https://paulmch.github.io/ai-commanders/?demo=sonnet-gemini&sequence=1) · [File](data/recordings/christmas_rematch_sonnet_vs_helium.json.gz) |
 | **Burn and hull inspection** | Scripted duel with recorded terminal thrust, impact momentum and compartment damage | [Watch](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal) · [File](data/recordings/terminal_burn_demo.json.gz) |
