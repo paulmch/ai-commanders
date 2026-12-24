@@ -557,8 +557,16 @@ hashed by the perf harness) is unchanged.
 
 ## Doc/Prompt Invariants
 
-- Orbital approach (`src/llm/orbital_approach.py`): an LLM admiral names its second group in turn
-  1 (`flank_ships`); a pair 75 s from a pass opens the battle for every ship
+- Orbital approach (`src/llm/orbital_approach.py`): turns of 300 s until the fleets are in contact,
+  at most six; the battle then lasts `tactical_window_s` (600 s) from its opening, whenever that is
+  (`ApproachResult.mission_deadline_s`). The relay scores in the last 360 s, and only for ships that
+  hold it: inside 250 km and slower than `hold_speed_kps` (1 km/s) relative to it (absent in older
+  recordings = no limit). Every rule text is built from the config (`opening_rules`, `relay_rules`,
+  `approach_rules`, `approach_draft_facts`); the brief carries what follows for this fleet
+  (`directions`, `battle_opens` from `forecast_opening`, `coast_relay_pass`, `stop`). Port is +y
+  for alpha and -y for beta, as in the body frame; approaches recorded before 2026-12-24 flew it the
+  other way round (`scripts/replay_relay_movement.py` `as_flown`). An LLM admiral names its second
+  group in turn 1 (`flank_ships`); a pair 75 s from a pass opens the battle for every ship
   (`pair_makes_contact`; with 150 s one fast torpedo cruiser killed five unescorted
   dreadnoughts, with 75 s about two: `docs/torpedo-balance.md`); its approach notes become its first standing battle plan
   (`ApproachResult.plan_notes`). An approach turn without orders is asked again once; then the
@@ -569,6 +577,12 @@ hashed by the perf harness) is unchanged.
   and the relay (`approach_draft_facts`). The prompts state rules and one measured warning against
   lobbing torpedoes while drifting (`attack_run_fact`), never a recipe: the owner wants the
   models to work strikes out themselves.
+- Long turns (`BattleConfig.long_turns`, on in `run_live_draft_battle.py`, off elsewhere): when no
+  weapon can reach anybody before the decision after next, whatever either side does
+  (`call_policy.out_of_reach_for`: both sides at full burn toward each other, guns, tubes, rounds
+  in flight, dying hulks), the orders fly up to `LONG_TURN_INTERVALS` (3) intervals. The runner sets
+  `simulation.decision_interval` for that turn, which every text and forecast reads; checkpoint
+  numbers count intervals and jump; `long_turn` event.
 - Numbers quoted in captain/admiral doctrine (`src/llm/prompts.py`) are bound to
   engine constants or seeded runs by `tests/test_doctrine_accuracy.py` - change the
   engine and the tests will tell you which prompt claims drifted.

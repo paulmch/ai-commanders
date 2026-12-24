@@ -372,7 +372,7 @@ export class ApproachPlot {
         ctx.fill();
       }
     }
-    readout(ctx, view, groups, time, model.durationS, phase.num_turns || phase.turns?.length || 3, model.objective);
+    readout(ctx, view, groups, time, model.durationS, phase.turns?.length || phase.num_turns || 3, model.objective);
     ctx.restore();
   }
 }

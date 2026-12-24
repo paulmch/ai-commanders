@@ -157,6 +157,22 @@ describe('ApproachView pure helpers', () => {
   });
 });
 
+it('scores only ships that hold the relay when the recording says so', () => {
+  const objective = { scoring_window_s: 2, velocity_kps: [0, 2, 0] };
+  const phase = { handoff_time_s: 0, mission_deadline_s: 2, ship_point_costs: { scout: 7 }, objective };
+  const meta = { a: { type: 'scout', faction: 'alpha' }, b: { type: 'scout', faction: 'beta' } };
+  // The relay moves at 2 km/s: a drifts along at 0.9 km/s relative to it, b flies by at 4.
+  const ships = { a: { pos: [0, 0, 0], vel: [0, 2900, 0] }, b: { pos: [0, 0, 0], vel: [4000, 2000, 0] } };
+  const trace = [0, 1, 2].map(t => ({ t, ships }));
+  const points = () => {
+    const s = computeRelayScoreAt(trace, meta, phase, 1);
+    return [s.alphaPointSeconds, s.betaPointSeconds, s.alphaInsidePts, s.betaInsideCount];
+  };
+  assert.deepEqual(points(), [7, 7, 7, 1]);       // before the rule: any speed
+  objective.hold_speed_kps = 1;
+  assert.deepEqual(points(), [7, 0, 7, 0]);
+});
+
 it('seeks to completed scoring ticks and withholds legacy results until the deadline', () => {
   const phase = {
     handoff_time_s: 9, mission_deadline_s: 12, ship_point_costs: { scout: 7 },

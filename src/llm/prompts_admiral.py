@@ -1669,9 +1669,9 @@ def format_admiral_turn_state(
         interval = getattr(snapshot, "decision_interval_s", decision_interval_s) or decision_interval_s
         clock = getattr(snapshot, "clock", None)
         try:
-            from .fleet_intel import clock_text
+            from .fleet_intel import clock_text, long_turn_text
         except ImportError:  # pragma: no cover
-            from llm.fleet_intel import clock_text
+            from llm.fleet_intel import clock_text, long_turn_text
         until = snapshot.timestamp + interval
         if clock:
             until = min(until, clock["end_s"])
@@ -1680,6 +1680,9 @@ def format_admiral_turn_state(
                      (f", checkpoint {cp}" if cp else ""))
                   + (f" - these orders run until T+{until:.0f}s" if until > snapshot.timestamp
                      else " - the battle ends now: these orders are not flown"))
+        long_turn = long_turn_text(interval, clock)
+        if long_turn:
+            header += "\n" + long_turn
         if _text_attr(snapshot, "objective_line"):
             header += "\n" + snapshot.objective_line
         elif getattr(snapshot, "score_line", ""):

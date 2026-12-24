@@ -80,6 +80,7 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
         self.recorder: Optional[BattleRecorder] = None
 
         self.checkpoint_count = 0
+        self._intervals_flown = 1       # decision intervals the last checkpoint's orders flew
         self.decision_log: List[Dict[str, Any]] = []
         self.recording_file: Optional[str] = None
 
@@ -386,7 +387,7 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
             clock = SimpleNamespace(current_time=0.0)
             a_app = (
                 LLMApproachAdmiral("alpha", a_adm_cfg.model, self._approach_client("alpha", clock),
-                                   a_adm_cfg.name, clock)
+                                   a_adm_cfg.name, clock, acfg)
                 if (a_adm_cfg and a_adm_cfg.enabled and self.client is not None)
                 else HeuristicApproachAdmiral(
                     "alpha",
@@ -395,7 +396,7 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
             )
             b_app = (
                 LLMApproachAdmiral("beta", b_adm_cfg.model, self._approach_client("beta", clock),
-                                   b_adm_cfg.name, clock)
+                                   b_adm_cfg.name, clock, acfg)
                 if (b_adm_cfg and b_adm_cfg.enabled and self.client is not None)
                 else HeuristicApproachAdmiral(
                     "beta",
@@ -413,12 +414,11 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
             handoff_states = self.approach_result.ship_states
             self.objective_tracker = ObjectiveTracker(
                 objective=acfg.objective,
-                mission_deadline_s=acfg.mission_deadline_s,
+                mission_deadline_s=self.approach_result.mission_deadline_s,
             )
             self.simulation.objective_tracker = self.objective_tracker
             self.simulation.approach_handoff_time_s = self.approach_result.handoff_time_s
-            # Fixed absolute mission deadline: early vanguard contact expands
-            # the tactical window rather than shortening the mission clock.
+            # The battle has the same length whenever contact came.
             rem_s = self.approach_result.remaining_mission_time_s
             self.fleet_config.time_limit_s = rem_s
             self.config.time_limit_s = rem_s
@@ -432,7 +432,7 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
                     f"\n[ORBITAL APPROACH] Handoff at T+{ar.handoff_time_s:.0f}s "
                     f"({ar.handoff_reason}, min range {ar.handoff_range_km:.0f} km, "
                     f"closing {ar.closing_speed_at_handoff_kps:.1f} km/s, "
-                    f"tactical window {ar.remaining_mission_time_s:.0f}s)"
+                    f"battle of {ar.remaining_mission_time_s:.0f}s)"
                 )
 
         def _apply_handoff_state(ship_obj: Any, ship_id: str) -> None:
@@ -913,6 +913,33 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
                                  kept_maneuver=kept, renewed=bool(commands))
         return commands
 
+    def _open_checkpoint(self, interval_s: float) -> float:
+        """
+        Number this checkpoint and return when the next one is due: one
+        decision interval from now, or several while nobody can reach anybody
+        (BattleConfig.long_turns). Every text and forecast of the turn reads
+        the length from the simulation's decision interval.
+        """
+        self.checkpoint_count += self._intervals_flown
+        n = 1
+        if self.config.long_turns:
+            from .call_policy import intervals_until_next_decision
+            left = self.config.max_checkpoints - self.checkpoint_count + 1
+            if not self.config.unlimited_mode:
+                left = min(left, int((self.fleet_config.time_limit_s - self.simulation.current_time)
+                                     / interval_s + 1e-6))
+            n = intervals_until_next_decision(self.simulation, interval_s, left)
+            self.simulation.decision_interval = n * interval_s
+            clock = self._admiral_battle_clock()
+            for admiral in (self.alpha_admiral, self.beta_admiral):
+                if admiral is not None and clock:
+                    admiral.battle_clock = {**clock, "checkpoint": self.checkpoint_count}
+            if n > 1 and self.recorder:
+                self.recorder.record(self.simulation.current_time, "long_turn", None,
+                                     checkpoint=self.checkpoint_count, orders_fly_s=n * interval_s)
+        self._intervals_flown = n
+        return self.simulation.current_time + n * interval_s
+
     def _advance_to_checkpoint(self, deadline: float, fleet_mode: bool = False):
         """Step to a checkpoint exactly, including fractional intervals and limits."""
         # Every order for the checkpoint just passed is applied by now.
@@ -1250,11 +1277,12 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
                 break
 
             # === CHECKPOINT ===
-            self.checkpoint_count += 1
-            next_checkpoint_time = self.simulation.current_time + decision_interval
+            next_checkpoint_time = self._open_checkpoint(decision_interval)
 
             if self.config.verbose:
-                print(f"\n=== CHECKPOINT {self.checkpoint_count} at T+{self.simulation.current_time:.0f}s ===")
+                fly = next_checkpoint_time - self.simulation.current_time
+                print(f"\n=== CHECKPOINT {self.checkpoint_count} at T+{self.simulation.current_time:.0f}s"
+                      + (f" (nobody in reach: orders fly {fly:.0f} s)" if self._intervals_flown > 1 else "") + " ===")
                 self._print_fleet_status()
 
             # Refresh who-is-hunting-whom before anyone decides.
@@ -1740,7 +1768,7 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
                 self.simulation,
                 self._ships_meta(),
                 faction=admiral.faction,
-                checkpoint=int(getattr(admiral, "decision_count", 0) or 0) + 1,
+                checkpoint=int(getattr(admiral, "checkpoint_number", 1) or 1),
                 total_checkpoints=clock.get("checkpoints"),
                 score_text=(score_header(self.simulation, admiral.faction)
                             if getattr(admiral.config, "show_score", False) else None),

@@ -1112,6 +1112,25 @@ class TestLiveTurn:
         assert f"RELAY OUT ({SHIP_POINT_COSTS['corvette']}pt)" in turn["content"]
         assert "closest 20.0 km in 120.0s (outside zone)" in turn["content"]
 
+    def test_relay_outlook_says_what_holding_the_zone_takes(self):
+        """Fast ships do not score: the line gives the speed and where a full brake ends."""
+        from src.llm.orbital_approach import ObjectiveTracker, OrbitalObjective
+        sim, me, _ = _sim_pair(400, 4)
+        relay = ObjectiveTracker(OrbitalObjective(), 600.0)
+        ks = me.kinematic_state
+        ks.position, ks.velocity = Vector3D(-300e3, 0, 0), Vector3D(2000.0, 0, 0)
+        accel = ks.max_acceleration_ms2()
+        line = relay.format_ship_outlook(0.0, me)
+        assert line.startswith("RELAY OUT") and "2.00 km/s relative to it: too fast to score (limit 1)" in line
+        assert (f"stops it in {2000 / accel:.0f}s, {300 - 2000 / accel:.0f} km from the centre "
+                f"({'inside' if 300 - 2000 / accel <= 250 else 'outside'} zone)") in line
+        ks.position, ks.velocity = Vector3D(-100e3, 0, 0), Vector3D(0, 900.0, 0)
+        line = relay.format_ship_outlook(0.0, me)
+        assert line.startswith("RELAY IN") and "0.90 km/s relative to it |" in line
+        status = relay.format_tactical_status(300.0, sim.ships.values())
+        assert "within 250 km of the relay and slower than 1 km/s relative to it earns its points" in status
+        assert f"Holding it now: Alpha {relay.presence(300.0, [me])[0]}pt" in status
+
     def test_live_corvette_turn_has_the_new_sections(self):
         sim, me, foe = _sim_pair(400.0, 2.0)
         mate = create_ship_from_fleet_data("alpha_2", "corvette", "alpha", FLEET,

@@ -1,11 +1,11 @@
 """
 Pre-Battle Reactive Orbital Approach Phase & Orbital Relay Objective.
 
-Implements a 2-3 turn strategic orbital approach before the 3D tactical battle
-begins (T+0):
+A strategic approach in simultaneous admiral turns before the 3D tactical
+battle begins (T+0):
   - Fleets start on a converging orbital intercept (default 6,850 km apart,
-    7.0 km/s nominal closure, 3 x 300 s simultaneous admiral turns) centered on
-    an Orbital Relay Objective with a fixed absolute mission clock.
+    7.0 km/s nominal closure) centred on an Orbital Relay Objective and fly
+    300 s turns until they make contact, at most six.
   - Each admiral partitions their fleet into 1 or 2 task groups (Main Line +
     optional Fast Flankers; an LLM admiral may pick the second group's ships
     with its turn-1 orders) and issues per-turn burn vectors (accel_g,
@@ -25,9 +25,11 @@ begins (T+0):
       (b) any opposing pair closing inside hard close-contact range (350 km) or
           coming within 75 s of a pass (a group sent ahead fast gets the same
           time to fire as a whole fleet), or
-      (c) the end of the final approach turn (default 900 s).
+      (c) the end of the last approach turn (default 1,800 s).
     All ships enter the single 3D tactical battle at their exact physical
-    positions, velocities, heat levels, and radiator travel states.
+    positions, velocities, heat levels, and radiator travel states. The battle
+    lasts ``tactical_window_s`` from that moment, whenever it is, and the relay
+    scores during its last minutes (OrbitalObjective).
 """
 
 from __future__ import annotations
@@ -51,11 +53,13 @@ from .fleet_draft import SHIP_POINT_COSTS
 
 G_STANDARD = 9.81
 
-# Default orbital approach geometry: 3 x 300 s at 7 km/s closes 6,300 km from
-# 6,850 km to the 550 km tactical handoff (1 opening order + 2 reactions).
+# Default orbital approach geometry: 900 s at 7 km/s closes 6,300 km from 6,850 km
+# to the 550 km tactical handoff (1 opening order + 2 reactions). Fleets that brake
+# on the way take longer; the turns go on until they meet, so that no battle turn is
+# spent (and paid for) flying towards an enemy who is still out of reach.
 DEFAULT_APPROACH_DISTANCE_KM = 6850.0
 DEFAULT_NOMINAL_CLOSING_KPS = 7.0
-DEFAULT_APPROACH_TURNS = 3
+DEFAULT_APPROACH_TURNS = 6
 DEFAULT_APPROACH_TURN_S = 300.0
 DEFAULT_BASE_HANDOFF_KM = 550.0
 DEFAULT_HARD_CONTACT_KM = 350.0
@@ -64,7 +68,14 @@ DEFAULT_HANDOFF_LEAD_S = 75.0  # Ensures >= ~2.5 x 30 s checkpoints even at 12 k
 
 # Orbital Relay Objective defaults
 DEFAULT_RELAY_RADIUS_KM = 250.0
-DEFAULT_RELAY_SCORING_WINDOW_S = 180.0
+DEFAULT_RELAY_SCORING_WINDOW_S = 360.0
+# Only a ship that holds the relay scores: faster than this relative to it is a
+# fly-by. Without the limit both sides timed one pass for the scoring window. Ships
+# that fight inside the zone drift at 0.5-1 km/s while they dodge: a limit of 0.5
+# left a fifth of the points inside the zone (median of eight free battles), 1.0
+# three fifths.
+DEFAULT_RELAY_HOLD_KPS = 1.0
+DEFAULT_TACTICAL_WINDOW_S = 600.0
 
 RADIATOR_POSTURE_TO_FRAC = {
     "retracted": 0.0,
@@ -73,20 +84,22 @@ RADIATOR_POSTURE_TO_FRAC = {
     "extended": 1.0,
 }
 
-# Fixed scenario-frame directional presets (Alpha faces +X, Beta faces -X;
-# prograde/retrograde automatically align with the faction's nominal approach axis).
+# Fixed scenario-frame directional presets (Alpha faces +X, Beta faces -X, z is up
+# for both, so port is +Y for Alpha and -Y for Beta, as in the ships' body frame).
+# Recordings made before 2026-12-24 have port and starboard the other way round;
+# they carry the flown tracks.
 _DIRECTION_PRESETS_ALPHA: Dict[str, Tuple[float, float, float]] = {
     "coast": (0.0, 0.0, 0.0),
     "prograde": (1.0, 0.0, 0.0),
     "retrograde": (-1.0, 0.0, 0.0),
-    "port": (0.0, -1.0, 0.0),
-    "starboard": (0.0, 1.0, 0.0),
+    "port": (0.0, 1.0, 0.0),
+    "starboard": (0.0, -1.0, 0.0),
     "dorsal": (0.0, 0.0, 1.0),
     "ventral": (0.0, 0.0, -1.0),
-    "oblique_port": (0.70710678, -0.70710678, 0.0),
-    "oblique_starboard": (0.70710678, 0.70710678, 0.0),
-    "retro_port": (-0.70710678, -0.70710678, 0.0),
-    "retro_starboard": (-0.70710678, 0.70710678, 0.0),
+    "oblique_port": (0.70710678, 0.70710678, 0.0),
+    "oblique_starboard": (0.70710678, -0.70710678, 0.0),
+    "retro_port": (-0.70710678, 0.70710678, 0.0),
+    "retro_starboard": (-0.70710678, -0.70710678, 0.0),
 }
 
 
@@ -143,7 +156,9 @@ def pair_makes_contact(
 class OrbitalObjective:
     """
     Orbital relay zone that gives lateral avoidance, high-speed flybys, and
-    early scout contacts a clear, symmetric victory condition.
+    early scout contacts a clear, symmetric victory condition. ``hold_speed_kps``
+    is the speed relative to the relay below which a ship inside the zone holds it
+    (None: any speed scores, as in recordings made before 2026-12-24).
     """
     name: str = "Orbital Relay Alpha-7"
     position_km: Tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -151,6 +166,7 @@ class OrbitalObjective:
     radius_km: float = DEFAULT_RELAY_RADIUS_KM
     scoring_window_s: float = DEFAULT_RELAY_SCORING_WINDOW_S
     attacker_faction: str = "alpha"
+    hold_speed_kps: Optional[float] = DEFAULT_RELAY_HOLD_KPS
 
     def position_at_m(self, mission_t_s: float) -> Vector3D:
         """World position (meters) of the relay at absolute mission time."""
@@ -160,6 +176,16 @@ class OrbitalObjective:
             (self.position_km[2] + self.velocity_kps[2] * mission_t_s) * 1000.0,
         )
 
+    def relative_velocity(self, velocity_ms: Vector3D) -> Vector3D:
+        """A ship's velocity as seen from the relay (m/s)."""
+        return velocity_ms - Vector3D(*(v * 1000.0 for v in self.velocity_kps))
+
+    def rule(self) -> str:
+        """What scores, in one clause, for every text that explains the relay."""
+        slow = (f" and slower than {self.hold_speed_kps:g} km/s relative to it"
+                if self.hold_speed_kps is not None else "")
+        return f"every ship still fighting within {self.radius_km:.0f} km of the relay{slow}"
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "name": self.name,
@@ -168,14 +194,16 @@ class OrbitalObjective:
             "radius_km": self.radius_km,
             "scoring_window_s": self.scoring_window_s,
             "attacker_faction": self.attacker_faction,
+            "hold_speed_kps": self.hold_speed_kps,
         }
 
 
 @dataclass
 class ObjectiveTracker:
     """
-    Integrates operational draft-point-seconds inside the OrbitalObjective
-    during the fixed final scoring window of the absolute mission clock.
+    Integrates operational draft-point-seconds of the ships that hold the
+    OrbitalObjective during the last ``scoring_window_s`` before the deadline
+    (mission time: the battle's opening + the length of the battle).
     """
     objective: OrbitalObjective
     mission_deadline_s: float
@@ -187,21 +215,28 @@ class ObjectiveTracker:
     def window_start_s(self) -> float:
         return max(0.0, self.mission_deadline_s - self.objective.scoring_window_s)
 
+    def holds(self, center_m: Vector3D, ship: Any) -> bool:
+        """Whether a ship at this moment is inside the zone and slow enough to hold it."""
+        if (ship.position - center_m).magnitude > self.objective.radius_km * 1000.0:
+            return False
+        limit = self.objective.hold_speed_kps
+        velocity = getattr(ship, "velocity", None)
+        return (limit is None or velocity is None
+                or self.objective.relative_velocity(velocity).magnitude <= limit * 1000.0)
+
     def presence(self, mission_t_s: float, ships: Iterable[Any]) -> Tuple[int, int]:
         """Return the draft points currently scoring for Alpha and Beta."""
         center_m = self.objective.position_at_m(mission_t_s)
-        rad_m = self.objective.radius_km * 1000.0
         inside = {"alpha": 0, "beta": 0}
         for ship in ships:
             if getattr(ship, "is_destroyed", False) or getattr(ship, "is_dying", False):
                 continue
             if getattr(ship, "is_surrendered", False):
                 continue
-            pos = getattr(ship, "position", None)
-            if pos is None:
+            if getattr(ship, "position", None) is None:
                 continue
             side = getattr(ship, "faction", "")
-            if side in inside and (pos - center_m).magnitude <= rad_m:
+            if side in inside and self.holds(center_m, ship):
                 inside[side] += SHIP_POINT_COSTS.get(getattr(ship, "ship_type", ""), 20)
         return inside["alpha"], inside["beta"]
 
@@ -262,15 +297,17 @@ class ObjectiveTracker:
             f"OBJECTIVE: {self.objective.name} at "
             f"({center_m.x / 1000.0:.0f}, {center_m.y / 1000.0:.0f}, {center_m.z / 1000.0:.0f}) km "
             f"(radius {self.objective.radius_km:.0f} km) | {win_str} | "
-            f"Inside zone now: Alpha {a_in}pt / Beta {b_in}pt | "
+            f"Holding it now: Alpha {a_in}pt / Beta {b_in}pt | "
             f"Score: Alpha {self.alpha_point_seconds:.1f} vs Beta {self.beta_point_seconds:.1f} pt-s. "
-            f"At time limit, most operational draft-point-seconds in zone wins. {defender} wins ties."
+            f"While scoring is live, {self.objective.rule()} earns its points every second; the higher "
+            f"score at the time limit wins. {defender} wins ties."
         )
 
     def format_ship_outlook(self, mission_t_s: float, ship: Any) -> str:
-        """Intersect a ship's coasting path with the moving sphere during scoring."""
+        """One ship and the relay: where it is, whether it holds the zone, where a
+        full brake would stop it, and where coasting takes it while scoring is open."""
         delta = self.objective.position_at_m(mission_t_s) - ship.position
-        velocity = ship.velocity - Vector3D(*(v * 1000 for v in self.objective.velocity_kps))
+        velocity = self.objective.relative_velocity(ship.velocity)
         radius = self.objective.radius_km * 1000
         start = max(0.0, self.window_start_s - mission_t_s)
         end = max(0.0, self.mission_deadline_s - mission_t_s)
@@ -279,9 +316,21 @@ class ObjectiveTracker:
         miss = (delta - velocity * nearest).magnitude
         status = "IN" if delta.magnitude <= radius else "OUT"
         points = SHIP_POINT_COSTS.get(ship.ship_type, 20)
+        pace, limit = "", self.objective.hold_speed_kps
+        if limit is not None:
+            speed = math.sqrt(speed_sq)
+            pace = f" | {speed / 1000:.2f} km/s relative to it"
+            if speed > limit * 1000:
+                pace += f": too fast to score (limit {limit:g})"
+                ks = getattr(ship, "kinematic_state", None)
+                accel = ks.max_acceleration_ms2() * ship.get_effective_thrust_fraction() if ks is not None else 0.0
+                if accel > 0.05:
+                    rest = (delta - velocity * (0.5 * speed / accel)).magnitude
+                    pace += (f"; braking at full burn stops it in {speed / accel:.0f}s, {rest / 1000:.0f} km "
+                             f"from the centre ({'inside' if rest <= radius else 'outside'} zone)")
         return (
             f"RELAY {status} ({points}pt) | centre offset XYZ "
-            f"({delta.x / 1000:+.1f},{delta.y / 1000:+.1f},{delta.z / 1000:+.1f}) km | "
+            f"({delta.x / 1000:+.1f},{delta.y / 1000:+.1f},{delta.z / 1000:+.1f}) km{pace} | "
             f"During scoring if coasting from now, closest {miss / 1000:.1f} km in {nearest:.1f}s "
             f"({'inside' if miss <= radius else 'outside'} zone)."
         )
@@ -292,24 +341,25 @@ class ApproachConfig:
     """Configuration for the pre-battle reactive orbital approach phase."""
     initial_separation_km: float = DEFAULT_APPROACH_DISTANCE_KM
     nominal_closing_kps: float = DEFAULT_NOMINAL_CLOSING_KPS
-    num_turns: int = DEFAULT_APPROACH_TURNS
+    num_turns: int = DEFAULT_APPROACH_TURNS      # at most; contact ends the approach
     turn_duration_s: float = DEFAULT_APPROACH_TURN_S
     base_handoff_range_km: float = DEFAULT_BASE_HANDOFF_KM
     hard_contact_range_km: float = DEFAULT_HARD_CONTACT_KM
     max_handoff_range_km: float = DEFAULT_MAX_HANDOFF_KM
     majority_draft_fraction: float = 0.50
-    tactical_window_s: float = 900.0  # Fixed mission time after nominal 900 s approach
+    tactical_window_s: float = DEFAULT_TACTICAL_WINDOW_S  # the 3D battle, from the moment it opens
     objective: OrbitalObjective = field(default_factory=OrbitalObjective)
     seed: int = 42
 
     @property
     def approach_deadline_s(self) -> float:
+        """When the 3D battle opens at the latest."""
         return self.num_turns * self.turn_duration_s
 
     @property
-    def mission_deadline_s(self) -> float:
-        """Fixed absolute mission deadline independent of when handoff occurs."""
-        return self.approach_deadline_s + self.tactical_window_s
+    def scoring_opens_s(self) -> float:
+        """How long after the opening of the battle the relay starts to score."""
+        return max(0.0, self.tactical_window_s - self.objective.scoring_window_s)
 
 
 @dataclass
@@ -405,6 +455,11 @@ class ApproachResult:
     main_body_eta_s: Dict[str, Optional[float]]
     group_tracks: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
 
+    @property
+    def mission_deadline_s(self) -> float:
+        """The battle's time limit on the approach's clock."""
+        return self.handoff_time_s + self.remaining_mission_time_s
+
     def plan_notes(self, faction: str) -> Optional[str]:
         """What this side's admiral wrote for itself during the approach, with its
         task groups: the first standing battle plan. None when it wrote nothing."""
@@ -424,7 +479,7 @@ class ApproachResult:
             "nominal_closing_kps": self.config.nominal_closing_kps,
             "num_turns": self.config.num_turns,
             "turn_duration_s": self.config.turn_duration_s,
-            "mission_deadline_s": self.config.mission_deadline_s,
+            "mission_deadline_s": round(self.mission_deadline_s, 1),
             "handoff_time_s": round(self.handoff_time_s, 1),
             "handoff_reason": self.handoff_reason,
             "handoff_range_km": round(self.handoff_range_km, 1),
@@ -519,6 +574,42 @@ def _swept_min_distance_m(
     return closest.magnitude
 
 
+def forecast_opening(
+    own: Sequence["_ApproachShip"], enemy: Sequence["_ApproachShip"], cfg: "ApproachConfig",
+    horizon_s: float, step_s: float = 5.0,
+) -> Optional[Tuple[float, str]]:
+    """
+    (seconds from now, reason) at which the battle opens if every ship coasts,
+    by the rules of run_orbital_approach; None within ``horizon_s``.
+    """
+    pairs = []
+    close_s = float("inf")
+    base, hard = cfg.base_handoff_range_km, cfg.hard_contact_range_km
+    for a in own:
+        for b in enemy:
+            dp, dv = b.position_m - a.position_m, b.velocity_ms - a.velocity_ms
+            t_cpa, miss_km = _forecast_closest_approach(a.position_m, a.velocity_ms, b.position_m, b.velocity_ms)
+            if dp.magnitude <= hard * 1000.0:
+                close_s = 0.0
+            elif t_cpa > 0.0 and miss_km <= base:
+                close_s = min(close_s, max(0.0, t_cpa - DEFAULT_HANDOFF_LEAD_S))
+            pairs.append((a, b, dp.dot(dp), 2.0 * dp.dot(dv), dv.dot(dv)))
+    points = [sum(s.draft_points for s in side) * cfg.majority_draft_fraction for side in (own, enemy)]
+    (pa, va), (pb, vb) = _fleet_com(own), _fleet_com(enemy)
+    t = 0.0
+    while t <= min(horizon_s, close_s):
+        rel = pb - pa + (vb - va) * t
+        closing = (va - vb).dot(rel * (1.0 / max(1.0, rel.magnitude))) / 1000.0
+        reach_sq = (1000.0 * effective_handoff_range_km(closing, base, cfg.max_handoff_range_km)) ** 2
+        near = [(a, b) for a, b, c0, c1, c2 in pairs if c0 + (c1 + c2 * t) * t <= reach_sq]
+        if near and all(
+                sum(s.draft_points for s in {id(pair[i]): pair[i] for pair in near}.values()) >= points[i]
+                for i in (0, 1)):
+            return t, "majority_contact"
+        t += step_s
+    return (close_s, "close_contact") if close_s <= horizon_s else None
+
+
 def _pairwise_closing_kps(s1: _ApproachShip, s2: _ApproachShip) -> float:
     rel_p = s2.position_m - s1.position_m
     dist = rel_p.magnitude
@@ -557,10 +648,10 @@ def _forecast_closest_approach(
 
 TORPEDO_HULLS = ("corvette", "cruiser_torpedo")
 
-# The autopilot wants to stand at the relay this long after the last approach
-# turn (or when scoring opens, if that is earlier): about the soonest a 0.75 g
-# dreadnought can stop there from the default start.
-AUTOPILOT_ARRIVAL_AFTER_APPROACH_S = 420.0
+# The autopilot wants to stand at the relay this long after the start of the
+# approach: about the soonest a 0.75 g dreadnought can stop there from the
+# default start. The battle opens on the way.
+AUTOPILOT_ARRIVAL_S = 1320.0
 
 
 def relay_burn(brief: Dict[str, Any], group: Dict[str, Any]) -> Tuple[str, float, float]:
@@ -572,9 +663,7 @@ def relay_burn(brief: Dict[str, Any], group: Dict[str, Any]) -> Tuple[str, float
     """
     turn_s, now = brief["turn_duration_s"], brief["time_s"]
     objective = brief["objective"]
-    arrive = min(brief["mission_deadline_s"] - objective["scoring_window_s"],
-                 brief["num_turns"] * turn_s + AUTOPILOT_ARRIVAL_AFTER_APPROACH_S)
-    left = max(30.0, arrive - now - turn_s)
+    left = max(30.0, AUTOPILOT_ARRIVAL_S - now - turn_s)
     max_g = max(0.05, group["max_accel_g"])
     offset = Vector3D(*(-1000.0 * x for x in group["to_relay_km"]))
     velocity = Vector3D(*(1000.0 * x for x in group["velocity_kps"]))
@@ -603,9 +692,9 @@ def relay_burn(brief: Dict[str, Any], group: Dict[str, Any]) -> Tuple[str, float
 class HeuristicApproachAdmiral:
     """
     Deterministic, zero-cost approach admiral: flies the fleet to the relay so
-    that it can stop there before the scoring window (relay_burn), lets a wing
-    with torpedoes run in at speed on the last turn, and stages the radiators (extended -> partial
-    -> pre-battle retract). Also the autopilot of an LLM admiral that gave no
+    that it can stop there (relay_burn), lets a wing with torpedoes run in at
+    speed on the turn the battle is due to open, and stages the radiators
+    (extended -> partial -> pre-battle retract). Also the autopilot of an LLM admiral that gave no
     usable orders.
     """
 
@@ -620,9 +709,9 @@ class HeuristicApproachAdmiral:
 
     def decide_turn(self, brief: Dict[str, Any]) -> ApproachTurnPlan:
         turn = brief["turn"]
-        num_turns = brief["num_turns"]
         turn_s = brief["turn_duration_s"]
-        is_final = turn >= num_turns
+        opens = brief["battle_opens"]["coasting_in_s"]
+        is_final = turn >= brief["num_turns"] or (opens is not None and opens <= turn_s)
 
         orders: List[TaskGroupOrder] = []
         for grp in brief["friendly_groups"]:
@@ -632,7 +721,7 @@ class HeuristicApproachAdmiral:
 
             # Everyone flies to the relay; radiators follow the clock
             direction, accel, burn_s = relay_burn(brief, grp)
-            why = "to a stop at the relay for the scoring window"
+            why = "to a stop at the relay"
             if is_final and gid == "flank" and any(
                     s["ship_type"] in TORPEDO_HULLS for s in brief["friendly_ships"] if s["group_id"] == gid):
                 # Its rounds need speed: a torpedo wing leaves the line and runs in.
@@ -664,7 +753,7 @@ APPROACH_ORDER_TOOL = {
         "name": "submit_approach_orders",
         "description": (
             "Submit pre-battle orbital approach burn and radiator posture orders "
-            "for each of your task groups for this 300 s strategic turn."
+            "for each of your task groups for this turn (300 s, or less if the battle opens in it)."
         ),
         "parameters": {
             "type": "object",
@@ -696,7 +785,11 @@ APPROACH_ORDER_TOOL = {
                             "direction": {
                                 "type": "string",
                                 "enum": list(_DIRECTION_PRESETS_ALPHA.keys()),
-                                "description": "Fixed scenario-frame burn direction for this turn.",
+                                "description": (
+                                    "Burn direction, fixed for the turn. The brief's `directions` gives "
+                                    "each one's XYZ for your side: prograde points at the enemy's start, "
+                                    "port and starboard are left and right of that, dorsal is +Z."
+                                ),
                             },
                             "burn_s": {
                                 "type": "number",
@@ -735,49 +828,88 @@ APPROACH_ORDER_TOOL = {
 }
 
 
-# The rules an admiral cannot see in the brief. Rules, not a plan: what to do
-# with two groups and speed is the admiral's to work out.
-APPROACH_RULES = (
-    "You have up to two task groups; a group burns at most at the acceleration of its slowest ship, "
-    "and in turn 1 you may choose who flies in the second one (flank_ships). The groups may arrive "
-    "at different times and speeds. The 3D battle opens for every ship, where it is and at the speed "
-    "it has, once half of both fleets is inside handoff range or any two enemies are within "
-    f"{DEFAULT_HARD_CONTACT_KM:.0f} km or {DEFAULT_HANDOFF_LEAD_S:.0f} s of passing each other. "
-    "Torpedoes start with the speed of the ship that fires them, and speed is what carries them "
-    "through point defence. A ship that arrives fast cannot stop at the relay."
-)
+def opening_rules(cfg: ApproachConfig) -> str:
+    """When the 3D battle opens, for the admiral and the fleet buyer."""
+    return (
+        "The 3D battle opens at the moment of contact, also in the middle of a turn (the rest of that turn's "
+        "burns is then never flown): when half of both fleets, by points, is inside handoff range "
+        f"({cfg.base_handoff_range_km:.0f} km, up to {cfg.max_handoff_range_km:.0f} km at high closing speed), "
+        f"when any two enemies are within {cfg.hard_contact_range_km:.0f} km or {DEFAULT_HANDOFF_LEAD_S:.0f} s "
+        f"short of a pass inside {cfg.base_handoff_range_km:.0f} km, or at the latest after turn {cfg.num_turns}, "
+        f"{cfg.approach_deadline_s:.0f} s after the start. It opens for every ship, where it is and at the speed "
+        f"it has, and lasts {cfg.tactical_window_s:.0f} s from then on, however long the approach took."
+    )
+
+
+def relay_rules(cfg: ApproachConfig) -> str:
+    """What decides a battle that reaches its time limit."""
+    relay = cfg.objective
+    tie = "BETA" if relay.attacker_faction == "alpha" else "ALPHA"
+    window = min(relay.scoring_window_s, cfg.tactical_window_s)
+    return (
+        f"{relay.rule().capitalize()} scores its price in points for each of the last {window:.0f} seconds of "
+        f"the battle (scoring opens {cfg.scoring_opens_s:.0f} s after the battle does), and the higher score "
+        f"wins; a tie goes to {tie}. A fleet put out of action loses whatever the score."
+    )
+
+
+def approach_rules(cfg: ApproachConfig) -> str:
+    """
+    What the admiral of an approach has to know: when the battle opens, what
+    carries over, what decides, and what each of the levers does. Rules and
+    consequences, not a plan: what to do with two groups, speed and time is the
+    admiral's to work out.
+    """
+    return (
+        f"HOW IT RUNS: both admirals give orders at the same time, then both fleets fly them for "
+        f"{cfg.turn_duration_s:.0f} s; at most {cfg.num_turns} turns. " + opening_rules(cfg) +
+        " Nobody can fire before it opens. `battle_opens` in the brief says when that is if nobody burns any "
+        "more, and where your groups are then; every burn, yours or his, moves it.\n"
+        "WHAT DECIDES: " + relay_rules(cfg) + "\n"
+        "WHAT YOU CAN SET: when, how fast and from which side each of up to two groups arrives. In turn 1 you "
+        "may choose who flies in the second one (flank_ships); a group burns at most at the acceleration of its "
+        "slowest ship.\n"
+        "- Early or late: prograde burns bring a group in sooner and faster, retrograde burns later and slower. "
+        "A group ahead of the rest meets the enemy alone and opens the battle for everybody: ships still far "
+        "out then fly on, on the battle's clock. A group that is at the relay early can be stopped, cooled "
+        "down and turned to the enemy when he comes.\n"
+        "- Fast or slow: speed carries over into the battle. At 5 km/s closing, coilgun slugs hit with two to "
+        "four times the energy they have between ships at rest, yours and his alike, and torpedoes start with "
+        "the speed of the ship that fires them, which is what carries them through point defence. The faster "
+        "the pass, the shorter the time to shoot. A ship that arrives fast cannot stop at the relay: "
+        "`stop` in the brief says how long each group brakes to come to rest, and how far from the relay. "
+        "Braking left for the battle is flown under fire, with the tail to an enemy ahead.\n"
+        "- Side: a burn across the line of approach opens another angle on the enemy; the distance has to be "
+        "flown back to score.\n"
+        "- Heat: the sink holds 320 GJ, a full burn makes 780 MW, as much as extended radiators reject "
+        "(partial: half of it); radiators take 30 s to travel and are exposed while they are out."
+    )
 
 
 def approach_draft_facts(cfg: ApproachConfig) -> str:
     """
     What the fleet buyer is told of an approach battle, in place of the start
     range: how the fleets get to each other and what decides at the time limit.
-    Rules, not a plan, like APPROACH_RULES.
+    Rules, not a plan, like approach_rules.
     """
-    relay = cfg.objective
-    tie = "BETA" if relay.attacker_faction == "alpha" else "ALPHA"
     return (
         f"The battle opens with an ORBITAL APPROACH: the fleets start {cfg.initial_separation_km:.0f} km apart, "
-        f"closing at {cfg.nominal_closing_kps:g} km/s, and you order burns in {cfg.num_turns} turns of "
-        f"{cfg.turn_duration_s:.0f} s. You may split your fleet into two groups; a group burns at most at the "
-        "acceleration of its slowest ship. The 3D battle opens for every ship, where it is and at the speed it "
-        f"has, once half of both fleets is inside handoff range ({cfg.base_handoff_range_km:.0f}-"
-        f"{cfg.max_handoff_range_km:.0f} km), any two enemies are within {cfg.hard_contact_range_km:.0f} km or "
-        f"{DEFAULT_HANDOFF_LEAD_S:.0f} s of passing each other, or the turns are over. Rounds start with the "
-        "speed of the ship that fires them.\n"
-        f"An ORBITAL RELAY half-way between the starting points decides a battle that reaches the time limit: "
-        f"every ship still fighting within {relay.radius_km:.0f} km of it scores its price in points for each of "
-        f"the last {relay.scoring_window_s:.0f} seconds, and the higher score wins (a tie goes to {tie}). The "
-        f"time limit is {cfg.mission_deadline_s:.0f} s after the start of the approach."
+        f"closing at {cfg.nominal_closing_kps:g} km/s, and you order burns in turns of "
+        f"{cfg.turn_duration_s:.0f} s, at most {cfg.num_turns}. You may split your fleet into two groups; a group "
+        "burns at most at the acceleration of its slowest ship. " + opening_rules(cfg) +
+        " Rounds start with the speed of the ship that fires them.\n"
+        "An ORBITAL RELAY half-way between the starting points decides a battle that reaches the time limit. "
+        + relay_rules(cfg)
     )
 
 
 class LLMApproachAdmiral:
-    """LLM-backed admiral for the 2-3 turn reactive pre-battle orbital approach."""
+    """LLM-backed admiral for the reactive pre-battle orbital approach."""
 
     def __init__(self, faction: str, model: str, client: Any, name: str = "Admiral",
-                 clock: Any = None):
+                 clock: Any = None, config: Optional[ApproachConfig] = None):
         self.faction = faction
+        self.config = config or ApproachConfig()
         self.clock = clock      # .current_time follows the approach (for the call log)
         self.model = model
         self.client = client
@@ -793,16 +925,13 @@ class LLMApproachAdmiral:
         if self.client is None:
             return self._fallback.decide_turn(brief)
         system_prompt = (
-            f"You are {self.name} commanding the {self.faction.upper()} fleet during the "
-            "Pre-Battle Reactive Orbital Approach Phase. Manage closing speed, flanking "
-            "geometry, thermal heat sinks (320 GJ; 780 MW full burn; 30 s radiator travel; "
-            "partial = 50% cooling & reduced exposure), and control of the Orbital Relay "
-            "Objective during the scoring window in the brief. At the deadline the fleet "
-            "with more operational draft-point-seconds inside wins. The defender wins ties. "
-            + APPROACH_RULES + " Call submit_approach_orders once."
+            f"You are {self.name} commanding the {self.faction.upper()} fleet in the ORBITAL APPROACH "
+            f"to {self.config.objective.name}, before the 3D battle. You command the battle too: what you "
+            "write in `notes` is handed to you as your first battle plan.\n"
+            + approach_rules(self.config) + "\nCall submit_approach_orders once."
         )
         user_prompt = (
-            f"APPROACH TURN {brief['turn']}/{brief['num_turns']} (T+{brief['time_s']:.0f}s)\n"
+            f"APPROACH TURN {brief['turn']} of at most {brief['num_turns']} (T+{brief['time_s']:.0f}s)\n"
             + json.dumps(brief, separators=(",", ":"))
         )
         if self.clock is not None:
@@ -1011,6 +1140,31 @@ def run_orbital_approach(
     alpha_total_pts = sum(s.draft_points for s in alpha_ships) or 1.0
     beta_total_pts = sum(s.draft_points for s in beta_ships) or 1.0
 
+    def _opening_forecast(own: List[_ApproachShip], enemy: List[_ApproachShip],
+                          groups: Dict[str, List[str]]) -> Dict[str, Any]:
+        """When and how the battle opens if nobody burns from now on, and where
+        this side's groups are then."""
+        found = forecast_opening(own, enemy, cfg, cfg.approach_deadline_s - sim_t)
+        t = found[0] if found else cfg.approach_deadline_s - sim_t
+        out: Dict[str, Any] = {
+            "coasting_in_s": round(found[0]) if found else None,
+            "by": {"majority_contact": "half of both fleets inside handoff range",
+                   "close_contact": "two enemies about to pass each other"}[found[1]] if found
+                  else "no contact on these courses: the last turn ends",
+            "groups_then": {},
+        }
+        for gid, sids in groups.items():
+            gships = [s for s in own if s.ship_id in sids]
+            if gships:
+                gp, gv = _fleet_com(gships)
+                nearest = min((e.position_m + e.velocity_ms * t - s.position_m - s.velocity_ms * t).magnitude
+                              for s in gships for e in enemy)
+                out["groups_then"][gid] = {
+                    "km_from_relay": round((gp + gv * t - cfg.objective.position_at_m(sim_t + t)).magnitude / 1e3),
+                    "km_from_nearest_enemy": round(nearest / 1e3),
+                }
+        return out
+
     def _build_brief(
         faction: str,
         turn: int,
@@ -1042,6 +1196,11 @@ def run_orbital_approach(
                 continue
             gp, gv = _fleet_com(gships)
             g_cpa_t, g_cpa_miss = _forecast_closest_approach(gp, gv, en_com_p, en_com_v)
+            relay_v = cfg.objective.relative_velocity(gv)
+            accel = G_STANDARD * min(s.max_accel_g for s in gships)
+            stop_s = relay_v.magnitude / accel
+            g_relay_t, g_relay_miss = _forecast_closest_approach(
+                gp, relay_v, relay_pos, Vector3D(0.0, 0.0, 0.0))
             grp_info.append({
                 "group_id": gid,
                 "members": sids,
@@ -1057,6 +1216,11 @@ def run_orbital_approach(
                 "avg_radiator_ext": round(sum(s.thermal.radiator_extension for s in gships) / len(gships), 2),
                 "coast_cpa_s": round(g_cpa_t, 1),
                 "coast_miss_km": round(g_cpa_miss, 1),
+                "coast_relay_pass": {"in_s": round(g_relay_t), "at_km": round(g_relay_miss, 1)},
+                # To rest relative to the relay at the group's full burn, from now
+                "stop": {"burn_s": round(stop_s),
+                         "ends_km_from_relay": round(
+                             (gp + relay_v * (0.5 * stop_s) - relay_pos).magnitude / 1000.0)},
             })
 
         # Enemy tracks: velocity with small track uncertainty + preceding-turn integrated plume!
@@ -1103,7 +1267,15 @@ def run_orbital_approach(
             "num_turns": cfg.num_turns,
             "turn_duration_s": cfg.turn_duration_s,
             "time_s": round(now_s, 1),
-            "mission_deadline_s": cfg.mission_deadline_s,
+            "directions": {
+                name: [round(c, 2) + 0.0 for c in resolve_direction_vector(name, faction).to_tuple()]
+                for name in _DIRECTION_PRESETS_ALPHA if name != "coast"},
+            "battle_opens": {
+                **_opening_forecast(own, enemy, groups),
+                "at_the_latest_in_s": round(cfg.approach_deadline_s - now_s),
+                "battle_length_s": cfg.tactical_window_s,
+                "scoring_opens_s_after": cfg.scoring_opens_s,
+            },
             "fleet_separation_km": round(sep_km, 1),
             "fleet_closing_kps": round(closing_kps, 2),
             "effective_handoff_range_km": round(
@@ -1324,12 +1496,8 @@ def run_orbital_approach(
             fleet_close_kps = (
                 (a_com_v - b_com_v).dot(rel_ab * (1.0 / max(1.0, rel_ab.magnitude))) / 1000.0
             )
-            handoff_km = effective_handoff_range_km(
-                fleet_close_kps,
-                cfg.base_handoff_range_km,
-                cfg.max_handoff_range_km,
-            )
-            handoff_m = handoff_km * 1000.0
+            handoff_m = 1000.0 * effective_handoff_range_km(
+                fleet_close_kps, cfg.base_handoff_range_km, cfg.max_handoff_range_km)
 
             alpha_in_pts = 0.0
             beta_in_pts = 0.0
@@ -1439,15 +1607,13 @@ def run_orbital_approach(
             forced_radiator_override=s.forced_override,
         )
 
-    remaining_mission_s = max(60.0, cfg.mission_deadline_s - sim_t)
-
     return ApproachResult(
         config=cfg,
         handoff_time_s=sim_t,
         handoff_reason=handoff_reason,
         handoff_range_km=min_final_km,
         closing_speed_at_handoff_kps=final_closing_kps,
-        remaining_mission_time_s=remaining_mission_s,
+        remaining_mission_time_s=cfg.tactical_window_s,
         triggering_pair=triggering_pair,
         alpha_groups=alpha_groups,
         beta_groups=beta_groups,

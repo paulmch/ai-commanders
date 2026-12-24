@@ -173,6 +173,12 @@ class BattleConfig:
     # keeps flying its current maneuver (renewed for the window) and a
     # captain_turn_skipped event records why. Saves calls, has risk: off.
     quiet_turns: bool = False
+    # Long turns (call_policy.out_of_reach_for): while no weapon can touch
+    # anybody for the next two or three decision intervals, whatever anyone
+    # does, one checkpoint's orders fly all of them and nobody is called in
+    # between. The commanders are told how long their orders fly; checkpoint
+    # numbers count intervals, so they jump. Synchronous fleet loop only.
+    long_turns: bool = False
     # Captain call order within one side (lane cmdcap): "sequential" - the
     # side's captains decide one after another, each shown what the captains
     # before it ordered THIS checkpoint (signals, target, launches, maneuver);
@@ -185,8 +191,8 @@ class BattleConfig:
     # in the recording's provenance. Never shown to a model.
     label: Optional[str] = None
 
-    # Pre-battle reactive orbital approach phase (3 x 300 s admiral turns +
-    # Orbital Relay Objective). Off by default so existing battles are unchanged.
+    # Pre-battle reactive orbital approach phase (300 s admiral turns until
+    # contact + Orbital Relay Objective). Off by default so existing battles are unchanged.
     enable_approach: bool = False
     approach_config: Optional[Any] = None
 

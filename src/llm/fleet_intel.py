@@ -1246,6 +1246,15 @@ def clock_text(now_s: float, checkpoint: int, clock: Optional[Dict[str, Any]]) -
             f"T+{clock['end_s']:.0f}s")
 
 
+def long_turn_text(interval_s: float, clock: Optional[Dict[str, Any]]) -> str:
+    """Why this turn's orders fly longer than usual ('' for a normal turn)."""
+    usual = (clock or {}).get("interval_s")
+    if not usual or interval_s <= usual + 1e-6:
+        return ""
+    return (f"LONG TURN: no weapon can reach anybody before the next decision, so these orders fly "
+            f"{interval_s:.0f} s, not {usual:.0f} s: a burn runs that long, so choose its throttle for it.")
+
+
 def time_limit_scores(alpha_ships: Iterable[Any], beta_ships: Iterable[Any]) -> Tuple[float, float]:
     """
     The fleet time-limit verdict's two scores (pure): each surviving hull

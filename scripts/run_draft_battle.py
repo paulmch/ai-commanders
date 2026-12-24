@@ -85,8 +85,10 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=None,
                         help="RNG seed for reproducible combat rolls")
     parser.add_argument("--approach", action="store_true",
-                        help="Run the 3-turn reactive pre-battle orbital approach phase "
+                        help="Fly the pre-battle orbital approach (300 s admiral turns until contact) "
                              "with an Orbital Relay Objective before T+0 tactical combat")
+    parser.add_argument("--long-turns", action="store_true",
+                        help="Orders fly 60 or 90 s while no weapon can reach anybody (fewer LLM calls)")
     parser.add_argument("--approach-distance", type=float, default=6850.0,
                         help="Initial approach separation in km when --approach is set (default 6850)")
     parser.add_argument("--approach-closing", type=float, default=7.0,
@@ -222,6 +224,7 @@ def main() -> int:
         seed=args.seed,
         heuristic_doctrine={"alpha": args.alpha_doctrine or args.doctrine,
                             "beta": args.beta_doctrine or args.doctrine},
+        long_turns=args.long_turns,
         enable_approach=args.approach,
         approach_config=approach_cfg,
     )

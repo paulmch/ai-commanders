@@ -30,6 +30,8 @@ export const SHIP_POINT_COSTS = {
   cruiser_torpedo: 121,
 };
 
+// Only for recordings without `group_tracks`, whose engine had port and
+// starboard the other way round (src/llm/orbital_approach.py, 2026-12-24).
 const DIRECTION_PRESETS_ALPHA = {
   coast: [0, 0, 0],
   prograde: [1, 0, 0],
@@ -46,7 +48,7 @@ const DIRECTION_PRESETS_ALPHA = {
 
 /**
  * Resolve a named scenario-frame direction preset or [x, y, z] triple into a
- * normalized direction vector (matching src/llm/orbital_approach.py).
+ * normalized direction vector, as the recording's own engine flew it.
  */
 export function resolveDirectionPreset(direction, faction) {
   const sign = faction === 'alpha' ? 1 : -1;
@@ -298,6 +300,7 @@ export function reconstructApproachTracks(approachPhase, stepS = 5) {
       radiusKm: objRad,
       scoringWindowS: Number(obj.scoring_window_s ?? 180),
       attackerFaction: obj.attacker_faction || 'alpha',
+      holdSpeedKps: obj.hold_speed_kps ?? null,
     },
   };
 }
@@ -369,6 +372,9 @@ export function computeRelayScoreAt(simTrace, shipsMeta, approachPhase, currentT
   const radiusM = Number(obj.radius_km ?? 250) * 1000;
   const centre = t => [0, 1, 2].map(i => Number(pos0[i] || 0) + Number(vel[i] || 0) * t);
   const costs = approachPhase?.ship_point_costs || SHIP_POINT_COSTS;
+  // Faster than this relative to the relay is a fly-by and scores nothing.
+  // Older recordings have no limit.
+  const holdMps = obj.hold_speed_kps == null ? Infinity : Number(obj.hold_speed_kps) * 1000;
   const presence = (frame, missionT) => {
     const [x, y, z] = centre(missionT);
     const inside = { alpha: 0, beta: 0, alphaCount: 0, betaCount: 0 };
@@ -376,6 +382,8 @@ export function computeRelayScoreAt(simTrace, shipsMeta, approachPhase, currentT
       if (!ship || ship.destroyed || ship.dying || ship.surrendered) continue;
       const p = ship.position || ship.pos;
       if (!p || Math.hypot(p[0] - x * 1000, p[1] - y * 1000, p[2] - z * 1000) > radiusM) continue;
+      const v = ship.velocity || ship.vel;
+      if (v && Math.hypot(...[0, 1, 2].map(i => v[i] - Number(vel[i] || 0) * 1000)) > holdMps) continue;
       const side = shipsMeta?.[id]?.faction || ship.faction || id.split('_')[0];
       if (side !== 'alpha' && side !== 'beta') continue;
       const type = shipsMeta?.[id]?.type || ship.ship_type;
@@ -807,7 +815,7 @@ export class ApproachView {
             <span class="relay-icon">◎</span>
             <div>
               <div class="relay-title">${escapeHtml(this.model.objective.name)} (${Math.round(this.model.objective.radiusKm)} km zone)</div>
-              <div class="relay-sub">Final ${Math.round(this.model.objective.scoringWindowS)}s · Most draft-point-seconds wins · ${defender} holds a tie</div>
+              <div class="relay-sub">Final ${Math.round(this.model.objective.scoringWindowS)}s${this.model.objective.holdSpeedKps == null ? '' : ` below ${this.model.objective.holdSpeedKps} km/s`} · Most draft-point-seconds wins · ${defender} holds a tie</div>
             </div>
           </div>`;
 

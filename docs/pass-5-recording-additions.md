@@ -1048,12 +1048,32 @@ the offered tools).
 | `effort` | when the request carries one | the effort actually sent (`request.output_config.effort`; OpenRouter `reasoning.effort`) |
 | `effort_reason` | effort policy set | `default` (battle-wide effort), `role` (a per-role setting), `trigger:<reasons>` (captain trigger effort; reasons from `call_policy.captain_triggers`: `first`, `torpedo`, `merge`, `conflict`, `damage`, `new_order`), `explicit` (the caller's own effort, e.g. the admiral's retry ladder) |
 | `phase` | calls made before the battle | `draft` or `approach`; such events stand at timestamp 0 and are no order's `parent_event_ids` |
-| `approach_time_s` | `phase: "approach"` | mission time of the approach turn (0, 300, 600 s) |
+| `approach_time_s` | `phase: "approach"` | mission time of the approach turn (0, 300, ... at most 1500 s) |
 | `thinking_summary` | `--thinking-summary` | the API's summarized thinking (`thinking.display: "summarized"`), joined text of the reply's thinking blocks. Audit only: no prompt is ever built from it |
 | `cache_warmup` | `--cache-warmup` | `{usage, cost}` of the `max_tokens: 0` pre-warm this call waited for (billed on its own; `usage.cost` of the call excludes it) |
 
 A turn of `provenance.approach_phase.turns` has `alpha_autopilot` / `beta_autopilot` (why, as text) when
 that side's admiral gave no usable orders twice and the rule-based admiral flew the turn.
+
+### `long_turn` - orders that fly several intervals (`BattleConfig.long_turns`)
+
+Written at a checkpoint whose orders fly longer than one decision interval, because no weapon can
+reach anybody before the decision after next. Checkpoint numbers count intervals, so the next
+checkpoint's number jumps by `intervals`. A recording without the event decided every interval.
+
+| field | type | meaning |
+|---|---|---|
+| `checkpoint` | int | this checkpoint |
+| `orders_fly_s` | number | how long its orders fly |
+
+### The relay's speed limit and the battle clock (24 December 2026)
+
+`provenance.approach_phase.objective.hold_speed_kps`: only a ship at most this fast relative to the
+relay (its `velocity_kps`) scores and counts as inside. Absent or null: any speed, as before.
+`mission_deadline_s` is now the handoff time plus the battle's length, so an early contact no longer
+makes a longer battle, and `num_turns` is the most turns the approach may take: count `turns` for
+those flown. `port` / `starboard` in approach orders mean left / right of the way to the enemy; in
+earlier recordings they were flown the other way round, and `group_tracks` show what was flown.
 
 ### `captain_turn_skipped` - a quiet turn (`--quiet-turns`)
 

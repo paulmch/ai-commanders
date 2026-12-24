@@ -130,6 +130,99 @@ def test_quiet_turns_are_off_by_default(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# (g) long turns: no paid decision while nobody can reach anybody
+# ---------------------------------------------------------------------------
+
+def _user_text(body):
+    return "\n".join(part["text"] for m in body["messages"] if m["role"] == "user"
+                     for part in m["content"] if part.get("text"))
+
+
+def _start_apart(runner, km):
+    for fleet, sign in ((runner.fleet_config.alpha_fleet, -1), (runner.fleet_config.beta_fleet, 1)):
+        for ship in fleet.ships:
+            ship.position = {**(ship.position or {}), "x": sign * km / 2}
+
+
+def test_far_apart_the_orders_fly_three_intervals_and_everybody_is_told(tmp_path):
+    record = []
+    runner, client, output, data = _battle(tmp_path, S55, S55, record=record, turns=7,
+                                           ships=("frigate", "frigate"), config={"long_turns": True})
+    _start_apart(runner, 4000)
+    runner.run_battle(data)
+    events = _events(output)
+    # Checkpoints 1, 4 and 7 of 7: the last one has one interval left and flies it.
+    assert sorted({e["timestamp"] for e in events if e["event_type"] == "captain_decision"}) == [0, 90, 180]
+    assert [(e["timestamp"], e["data"]["checkpoint"], e["data"]["orders_fly_s"])
+            for e in events if e["event_type"] == "long_turn"] == [(0, 1, 90), (90, 4, 90)]
+    assert runner.simulation.current_time == 210 and runner.checkpoint_count == 7
+    # Admirals and captains read how long their orders fly, and which checkpoint it is.
+    texts = [_user_text(b) for b in record]
+    captains = [t for t in texts if "commanding" in t and "BATTLE CLOCK" in t]
+    assert sum("your orders lock for 90 s; next decision T+90." in t for t in captains) == 4
+    assert sum("checkpoint 4 of 7" in t and "LONG TURN: no weapon can reach anybody" in t for t in captains) == 4
+    assert sum("orders lock for 30 s; no later decision" in t and "LONG TURN" not in t for t in captains) == 4
+    admirals = [t for t in texts if "these orders run until T+180s" in t]
+    assert admirals and all("checkpoint 4 of 7" in t and "fly 90 s, not 30 s" in t for t in admirals)
+    # Nothing is lost on the way: the mock captains' 40 % burn ran the whole time.
+    assert all(s.velocity.magnitude == pytest.approx(0.4 * 3.0 * 9.81 * 210, rel=0.02) for s in runner.simulation.ships.values())
+
+
+def test_in_reach_or_without_the_switch_every_interval_is_a_checkpoint(tmp_path):
+    for name, config, km in (("near", {"long_turns": True}, 500), ("off", {}, 4000)):
+        runner, client, output, data = _battle(tmp_path / name, S55, S55, turns=4,
+                                               ships=("frigate", "frigate"), admirals=False, config=config)
+        _start_apart(runner, km)
+        runner.run_battle(data)
+        events = _events(output)
+        assert {e["timestamp"] for e in events if e["event_type"] == "captain_decision"} == {0, 30, 60, 90}, name
+        assert not any(e["event_type"] == "long_turn" for e in events)
+
+
+def test_out_of_reach_means_whatever_anybody_does():
+    from types import SimpleNamespace
+    from src.llm.battle_runner import load_fleet_data
+    from src.llm.call_policy import intervals_until_next_decision, out_of_reach_for
+    from src.physics import Vector3D
+    from src.simulation import CombatSimulation, create_ship_from_fleet_data
+    data = load_fleet_data()
+
+    def sim(km, kind="dreadnought", closing_kps=0.0):
+        s = CombatSimulation(seed=1)
+        for side, sign, hull in (("alpha", -1, "dreadnought"), ("beta", 1, kind)):
+            s.add_ship(create_ship_from_fleet_data(f"{side}_1", hull, side, data,
+                                                   position=Vector3D(sign * km * 500.0, 0, 0),
+                                                   velocity=Vector3D(-sign * closing_kps * 500.0, 0, 0)))
+        return s
+
+    # Guns reach 900 km; two dreadnoughts burning at each other gain 0.5 x 1.5 g x 60 s^2 = 26 km.
+    assert out_of_reach_for(sim(930), 60) and not out_of_reach_for(sim(920), 60)
+    assert not out_of_reach_for(sim(1100, closing_kps=4.0), 60) and out_of_reach_for(sim(1200, closing_kps=4.0), 60)
+    assert out_of_reach_for(sim(930, closing_kps=-4.0), 60)
+    assert intervals_until_next_decision(sim(1500), 30, 9) == 3
+    assert intervals_until_next_decision(sim(1500), 30, 2) == 2
+    assert intervals_until_next_decision(sim(1500, closing_kps=7.0), 30, 9) == 2
+    assert intervals_until_next_decision(sim(700), 30, 9) == 1
+    # A torpedo fired right now flies 14 km/s: it could be there before the target decides again.
+    assert not out_of_reach_for(sim(1000, "cruiser_torpedo"), 60) and out_of_reach_for(sim(1300, "cruiser_torpedo"), 60)
+    # Anything in flight that can still find a ship, and a hulk about to blow up.
+    far = sim(1500)
+    foe = far.ships["beta_1"]
+    slug = SimpleNamespace(projectile=SimpleNamespace(position=foe.position + Vector3D(-300e3, 0, 0),
+                                                      velocity=Vector3D(10e3, 0, 0)))
+    far.projectiles = [slug]
+    assert not out_of_reach_for(far, 60)
+    slug.projectile.velocity = Vector3D(0, 10e3, 0)
+    assert out_of_reach_for(far, 60)
+    far.torpedoes = [SimpleNamespace(torpedo=slug.projectile, is_disabled=False)]
+    assert not out_of_reach_for(far, 60)
+    far.torpedoes[0].is_disabled = True
+    assert out_of_reach_for(far, 60)
+    foe.is_dying = True
+    assert not out_of_reach_for(far, 60)
+
+
+# ---------------------------------------------------------------------------
 # (e) cache warm-up
 # ---------------------------------------------------------------------------
 

@@ -15,7 +15,7 @@ Watch the battle in a 3D live viewer, then rewind it to follow an order from the
 ## What you can do
 
 - **Let the models build their own fleets.** Give both admirals a point budget and ship limit. Each independently chooses a composition and places its starting formation in 3D.
-- **Stage the orbital intercept before first contact.** Enable `--approach` for a 3-turn reactive pre-battle orbital approach from 6,850 km around an Orbital Relay Objective—splitting Main and Fast Flank groups, reading enemy torch plumes, managing heat with 30-second physical radiator staging (`extended` / `partial` / `retracted`), and handing ships into 3D combat at their exact closing speed and thermal state.
+- **Stage the orbital intercept before first contact.** Enable `--approach` for a reactive pre-battle orbital approach of up to six turns from 6,850 km around an Orbital Relay Objective—splitting Main and Fast Flank groups, reading enemy torch plumes, managing heat with 30-second physical radiator staging (`extended` / `partial` / `retracted`), and handing ships into 3D combat at their exact closing speed and thermal state.
 - **Watch different command styles collide.** Use one model throughout a fleet, separate admiral and captain models, free heuristic captains, or an MCP client controlling a side directly.
 - **Follow intent into consequences.** Inspect model inputs, public responses, tool calls, accepted and rejected commands, queued launches, actual execution, and linked impacts.
 - **Listen to the chain of command.** Captains report back to their admiral (acknowledge, deviate with a reason, ask for support), coordinate with each other over a fleet net, and receive an automatic datalink of launches, kills and point-defense losses.
@@ -244,20 +244,21 @@ The same cutaway sits in the telemetry card of the selected ship, with `X-RAY`, 
 
 ## Pre-battle orbital approach
 
-By default, battles spawn directly at `500 km` tactical range. Passing **`--approach`** adds a **3-turn reactive orbital intercept** (`3 × 300 s`, starting `6,850 km` apart at `7.0 km/s` nominal closure) centered on a `250 km` **Orbital Relay Objective** (`Orbital Relay Alpha-7`):
+By default, battles spawn directly at `500 km` tactical range. Passing **`--approach`** adds a **reactive orbital intercept** (turns of `300 s`, at most six, starting `6,850 km` apart at `7.0 km/s` nominal closure) centered on a `250 km` **Orbital Relay Objective** (`Orbital Relay Alpha-7`):
 
 - **Task groups & reactive turns.** Before `T+0`, each admiral splits their fleet into up to two task groups (`main` line + optional second `flank` group, whose ships an LLM admiral picks in turn 1) and issues per-turn burn vectors (`accel_g`, fixed-frame direction, `burn_s`) and radiator schedules (including an optional mid-turn `switch_at_s`). An LLM admiral whose answer holds no orders is asked once more; only then does the built-in autopilot, which steers for a stop at the relay, fly that turn, and the approach view marks it.
 - **Real orbital intel without cheating.** Between turns, admirals see enemy tracks plus **turn-integrated torch plume histories** (so you cannot burn for 299 s and coast for 1 s to spoof a cold approach) and visible **IR radiator posture**, while exact enemy internal heat remains hidden.
 - **30-second physical radiator staging & `partial` mode.** Radiators telescope linearly over **30 seconds** in both the approach phase and 3D combat, and support **`extended` (100%)**, **`partial` (50% area, 50% hit cross-section, 50% cooling)**, **`retracted` (0%)**, and **`auto`**. Pushing heat past 90% holds gun fire; hitting 100% forces an emergency auto-extend.
-- **Unified tactical handoff & Orbital Relay scoring.** Swept inter-tick contact detection hands all ships into one 3D tactical battle at their exact positions, velocities, delta-v spent, heat levels, and radiator states once either ≥50% of both fleets' draft points enter the speed-scaled handoff radius (`550–950 km`), any opposing pair closes inside `350 km` hard contact or comes within `75 s` of passing each other, or Turn 3 ends. A group sent ahead at speed therefore opens the battle for everyone, with time to fire. A fixed absolute mission clock gives the final `180 s` as a live **Orbital Relay capture window** (operational draft-point-seconds inside the `250 km` zone), rewarding timing and speed control—and preventing infinite kiting or overshooting at 14 km/s.
+- **Unified tactical handoff & Orbital Relay scoring.** Swept inter-tick contact detection hands all ships into one 3D tactical battle at their exact positions, velocities, delta-v spent, heat levels, and radiator states once either ≥50% of both fleets' draft points enter the speed-scaled handoff radius (`550–950 km`), any opposing pair closes inside `350 km` hard contact or comes within `75 s` of passing each other, or the sixth turn ends. A group sent ahead at speed therefore opens the battle for everyone, with time to fire. The battle lasts the same `600 s` whenever it opens (`--turns 20`). In its final `360 s` the **Orbital Relay** scores: every operational ship within `250 km` and slower than `1 km/s` relative to the relay earns its draft points each second. A fly-by scores nothing.
+- **No paid turns while nothing can happen.** The approach goes on until the fleets are close, instead of handing them over thousands of kilometres apart. When no weapon can reach anybody before the decision after next, whatever either side does, the orders fly up to three intervals (90 s) and the commanders are told so (`--no-long-turns` switches this off). The approach brief tells each admiral when the battle opens on the present courses, where their groups are then, and what stopping at the relay takes.
 
 ![The pre-battle orbital approach at handoff: the main and flank tracks of both fleets on either side of the relay's capture ring, with each admiral's orders and reasoning beside the plot](docs/images/readme/orbital-approach-view.webp)
 
-*Tactical Orbital Approach View (**`O`** or **`APPROACH O`**, also `?approach=1`): scrub or animate the 3-turn orbital intercept from 6,850 km to T+0 handoff, inspect torch-burn vs coast arcs, radiator transitions (`RAD EXT → HALF → RET`), and each admiral's turn-by-turn reasoning before jumping straight into the 3D battle.*
+*Tactical Orbital Approach View (**`O`** or **`APPROACH O`**, also `?approach=1`): scrub or animate the orbital intercept from 6,850 km to T+0 handoff, inspect torch-burn vs coast arcs, radiator transitions (`RAD EXT → HALF → RET`), and each admiral's turn-by-turn reasoning before jumping straight into the 3D battle.*
 
 ![Orbital Relay Alpha-7 with its rotating ring and solar arrays in front of a ringed planet](docs/images/readme/relay-station.webp)
 
-Click the live relay badge once to frame the moving capture zone and again to inspect the station. The clock counts down to the scoring window. The score uses only the portion of each completed tick within that window. The defender retains the relay on a tie. Admirals and captains see the same mission clock and rule, plus a ship-specific estimate of closest approach during scoring if that ship coasts from now.
+Click the live relay badge once to frame the moving capture zone and again to inspect the station. The clock counts down to the scoring window. Ships that fly through too fast are not counted. The score uses only the portion of each completed tick within that window. The defender retains the relay on a tie. Admirals and captains see the same mission clock and rule, plus a ship-specific estimate: closest approach during scoring if that ship coasts from now, its speed relative to the relay, and where a full brake would end. Recordings made before 24 December 2026 used three turns, the final 180 s and no speed limit, and still replay by those rules.
 
 ### Launching an orbital approach battle
 
@@ -267,7 +268,7 @@ Click the live relay badge once to frame the moving capture zone and again to in
 uv run python scripts/run_live_draft_battle.py \
   --alpha-model claude-sonnet-5-5 \
   --beta-model qwen/qwen4-max \
-  --points 300 --max-ships 8 --turns 30 \
+  --points 300 --max-ships 8 --turns 20 \
   --approach --spend-limit 20
 ```
 
@@ -338,9 +339,9 @@ The battle plays at your chosen speed a few seconds behind the newest frame. At 
 | Fleet selection | Both admirals independently buy ships and place formations |
 | Commanders | Each captain uses its faction's model; the admiral issues fleet and individual orders |
 | Model settings | Per-model default effort (high for Sonnet 5.6 / 5.5 / Opus 5.5 / Fable 5.2, medium for Sonnet 5 / Haiku 5.5, high for OpenRouter ids), up to 32,768 output tokens per request, thinking included (an answer cut off there is asked for again with twice the room), text observations |
-| Decision timing | 30 simulated seconds per turn; the final turn gets its execution window too |
-| Starting range | Fleet anchors begin 500 km apart (or 6,850 km with `--approach` for the 3-turn reactive orbital intercept) |
-| End conditions | Up to 40 turns; elimination, surrender, or an agreed draw can end it earlier; with `--approach`, the final 180 s scores operational draft-point-seconds inside the 250 km Orbital Relay zone |
+| Decision timing | 30 simulated seconds per turn; up to 90 while no weapon can reach anybody; the final turn gets its execution window too |
+| Starting range | Fleet anchors begin 500 km apart (or 6,850 km with `--approach` for the reactive orbital intercept) |
+| End conditions | Up to 40 turns (20 with `--approach`); elimination, surrender, or an agreed draw can end it earlier; with `--approach`, ships that hold the relay (inside 250 km, slower than 1 km/s) score draft-point-seconds in the final 360 s |
 | Spending | One $8 ceiling shared by drafting, battle calls, and retries; `--openrouter-limit` caps the OpenRouter part of a mixed battle separately |
 | Recording | Progress saved after each turn; full simulation frames and decision evidence |
 
@@ -369,7 +370,7 @@ uv run python scripts/run_live_draft_battle.py \
   --offline --points 200 --max-ships 8 --turns 10
 ```
 
-Add `--approach` to include the 3-turn pre-battle orbital intercept and Orbital Relay Objective. Use the same live viewer link. Run one battle server at a time on the default port, 8765.
+Add `--approach` to include the pre-battle orbital intercept and Orbital Relay Objective. Use the same live viewer link. Run one battle server at a time on the default port, 8765.
 
 ## From intent to consequence
 
@@ -443,7 +444,7 @@ For historical model trials and commander dialogue from earlier passes, see [bat
 
 ```mermaid
 flowchart LR
-    P["Optional: Orbital Approach (--approach, 3 x 300s)"] -.-> A
+    P["Optional: Orbital Approach (--approach, up to 6 x 300s)"] -.-> A
     A[Admiral: fleet plan and orders] --> C[Captains: tactical tool calls]
     C --> S[Simulation: motion, weapons, damage]
     S --> F[Execution feedback]

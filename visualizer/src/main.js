@@ -2355,7 +2355,7 @@ class BattleVisualizer {
         const shortName = state.name.replace(/^Orbital\s+/i, '').toUpperCase();
         const zone = `A ${state.alphaInsidePts} · B ${state.betaInsidePts} PT`;
         const visit = 'Click to frame the zone, then click again to inspect the station.';
-        badge.title = `${state.name} · ${state.radiusKm} km · Inside ${zone}. ${state.defender.toUpperCase()} holds ties. ${visit}`;
+        badge.title = `${state.name} · ${state.radiusKm} km · Holding it: ${zone}. ${state.defender.toUpperCase()} holds ties. ${visit}`;
         if (state.inWindow || state.closed) {
           const label = state.closed ? 'FINAL' : `LIVE ${Math.ceil(state.secondsRemaining)}s`;
           const points = v => v.toLocaleString(undefined, { maximumFractionDigits: 2 });

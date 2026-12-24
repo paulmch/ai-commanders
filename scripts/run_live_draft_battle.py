@@ -482,7 +482,8 @@ async def run(args):
             'recording': str(output),
             'experiment': {'no_admiral': args.no_admiral, 'intent_only': args.intent_only,
                            'captain_order': args.captain_order or 'auto',
-                           'quiet_turns': args.quiet_turns, 'cache_warmup': args.cache_warmup,
+                           'quiet_turns': args.quiet_turns, 'long_turns': args.long_turns,
+                           'cache_warmup': args.cache_warmup,
                            'rosters': args.rosters, 'thinking_summary': args.thinking_summary,
                            'show_score': args.show_score or 'both (default)'},
             'cost_report': battle_cost_report(),
@@ -567,11 +568,12 @@ async def run(args):
                 record_battle=True, record_sim_trace=True, use_notebooks=False)
         write_json(report_dir / 'fleet_config.json', asdict(fc))
         if approach_cfg:
-            state.stage = 'Orbital approach phase (3 reactive turns)'
+            state.stage = 'Orbital approach (300 s turns until contact)'
         runner = LiveDraftRunner(
             BattleConfig.from_fleet_config(fc, recording_dir=str(report_dir), verbose=not args.quiet,
                                            effort_policy=parse_effort_specs(args.effort),
-                                           quiet_turns=args.quiet_turns, label=args.label,
+                                           quiet_turns=args.quiet_turns, long_turns=args.long_turns,
+                                           label=args.label,
                                            captain_order=(None if args.captain_order in (None, 'auto')
                                                           else args.captain_order),
                                            enable_approach=args.approach,
@@ -669,7 +671,9 @@ def main():
                         help='Refuse to start when any role\'s model is served by another provider')
     parser.add_argument('--points', type=int, default=200)
     parser.add_argument('--max-ships', type=int, default=8)
-    parser.add_argument('--turns', type=int, default=40)
+    parser.add_argument('--turns', type=int, default=None,
+                        help='Decision intervals of 30 s the 3D battle lasts (default 40; 20 with '
+                             '--approach, counted from the moment the battle opens)')
     parser.add_argument('--spend-limit', type=float, default=8)
     parser.add_argument('--openrouter-limit', type=float, default=None,
                         help='Smaller dollar cap, inside --spend-limit, for the calls OpenRouter '
@@ -718,6 +722,9 @@ def main():
     parser.add_argument('--quiet-turns', action='store_true',
                         help='Experiment: skip a captain call on a turn with no trigger, no new '
                              'FLEET NET traffic and an unchanged applied order')
+    parser.add_argument('--no-long-turns', dest='long_turns', action='store_false',
+                        help='Ask every commander every 30 s, also while no weapon can reach anybody '
+                             '(by default such a checkpoint\'s orders fly 60 or 90 s)')
     parser.add_argument('--cache-warmup', action='store_true',
                         help='Experiment (Anthropic ids): one max_tokens=0 pre-warm per cold cached '
                              'prefix before a parallel fan-out reads it')
@@ -731,7 +738,7 @@ def main():
                              'fed back). Billed the same as the default omitted display')
     parser.add_argument('--seed', type=int, default=20260906)
     parser.add_argument('--approach', action='store_true',
-                        help='Run the 3-turn reactive pre-battle orbital approach phase '
+                        help='Fly the pre-battle orbital approach (300 s admiral turns until contact) '
                              'with an Orbital Relay Objective before T+0 tactical combat')
     parser.add_argument('--approach-distance', type=float, default=6850.0,
                         help='Initial approach separation in km when --approach is set (default 6850)')
@@ -751,6 +758,8 @@ def main():
                         help='Runner verbose logging off; stdout carries the ticker blocks')
     parser.add_argument('--no-linger', action='store_true', help='Close HTTP server after the battle')
     args = parser.parse_args()
+    if args.turns is None:
+        args.turns = 20 if args.approach else 40
     try:
         parse_effort_specs(args.effort)
     except ValueError as exc:

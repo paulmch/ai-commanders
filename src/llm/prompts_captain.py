@@ -1087,7 +1087,7 @@ def build_captain_turn(
         # fleet_intel.battle_clock, as the admiral's header states it.
         cp, clock = battle_clock
         end = float(clock["end_s"])
-        if cp >= clock["checkpoints"]:
+        if cp >= clock["checkpoints"] or sim_time + decision_interval_s >= end - 1e-6:
             following = (f"no later decision: the battle ends at T+{end:.0f}." if end > sim_time + 1e-6
                          else "the battle ends now: these orders are not flown.")
         clock_line = (f"BATTLE CLOCK: checkpoint {cp} of {clock['checkpoints']}, "
@@ -1098,6 +1098,10 @@ def build_captain_turn(
         + f" orders lock for {decision_interval_s:g} s; {following}")
     if clock_line:
         header.append(clock_line)
+        from .fleet_intel import long_turn_text
+        long_turn = long_turn_text(decision_interval_s, battle_clock[1])
+        if long_turn:
+            header.append(long_turn)
     if objective_line:
         header.append(objective_line)
     sections.append("\n".join(header))

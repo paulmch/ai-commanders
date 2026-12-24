@@ -218,6 +218,73 @@ def quiet_turn_reason(facts: TurnFacts) -> Optional[str]:
     return "quiet: no trigger, no new traffic, applied order unchanged"
 
 
+# -----------------------------------------------------------------------------
+# Long turns: no paid decision while nobody can reach anybody
+# -----------------------------------------------------------------------------
+
+LONG_TURN_INTERVALS = 3         # at most this many decision intervals fly on one set of orders
+PD_REACH_KM = 250.0             # nothing a ship carries reaches less far
+_G_MS2 = 9.81
+_NEAR_MISS_M = 10_000.0
+
+
+def out_of_reach_for(sim: Any, seconds: float) -> bool:
+    """
+    Whether no weapon can touch anybody during the next ``seconds``, whatever
+    either side does meanwhile: nothing in flight can still find a ship, and no
+    two enemies can burn into gun range of each other, or be hit by a torpedo
+    fired now.
+    """
+    live = [s for s in sim.ships.values()
+            if not (s.is_destroyed or getattr(s, "is_dying", False) or getattr(s, "is_surrendered", False))]
+    # A dying hulk's reactor is still a weapon.
+    if any(getattr(s, "is_dying", False) and not s.is_destroyed for s in sim.ships.values()):
+        return False
+    push = {s.ship_id: 0.5 * _G_MS2 * s.kinematic_state.max_acceleration_g() * seconds ** 2 for s in live}
+
+    def closest_m(dp: Any, dv: Any) -> float:
+        """Distance of the pass within ``seconds`` if nobody burns."""
+        speed_sq = dv.dot(dv)
+        t = min(seconds, max(0.0, -dp.dot(dv) / speed_sq)) if speed_sq > 1e-9 else 0.0
+        return (dp + dv * t).magnitude
+
+    for shot in list(sim.torpedoes) + list(sim.projectiles):
+        body = getattr(shot, "torpedo", None) or getattr(shot, "projectile", None)
+        if getattr(shot, "torpedo", None) is not None and not getattr(shot, "is_disabled", False):
+            return False                    # a live round steers
+        for s in live:
+            if closest_m(body.position - s.position, body.velocity - s.velocity) <= push[s.ship_id] + _NEAR_MISS_M:
+                return False
+
+    def reach_m(ship: Any) -> float:
+        # Tubes and PD turrets are in ship.weapons too; they fire no slugs.
+        guns = [w.weapon.range_km for w in ship.weapons.values() if not w.weapon.is_missile and w.weapon.muzzle_velocity_kps > 0]
+        reach = max(guns + [PD_REACH_KM]) * 1000.0
+        rounds = [t for t in ship.ready_torpedo_launchers if t.current_magazine > 0]
+        if rounds:
+            reach = max(reach, 1000.0 * (PD_REACH_KM + seconds * max(t.specs.total_delta_v_kps for t in rounds)))
+        return reach
+
+    reach = {s.ship_id: reach_m(s) for s in live}
+    for a in live:
+        for b in live:
+            if a.faction >= b.faction:
+                continue
+            closest = (closest_m(b.position - a.position, b.velocity - a.velocity)
+                       - push[a.ship_id] - push[b.ship_id])
+            if closest <= max(reach[a.ship_id], reach[b.ship_id]):
+                return False
+    return True
+
+
+def intervals_until_next_decision(sim: Any, interval_s: float, at_most: int) -> int:
+    """How many decision intervals this checkpoint's orders may fly (1 = the normal turn)."""
+    for n in range(min(LONG_TURN_INTERVALS, at_most), 1, -1):
+        if out_of_reach_for(sim, n * interval_s):
+            return n
+    return 1
+
+
 def _round(value: Any, step: float = 0.05) -> Any:
     if isinstance(value, bool) or value is None:
         return value

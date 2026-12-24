@@ -32,7 +32,7 @@ from src.llm.battle_runner import BattleConfig, LLMBattleRunner, load_fleet_data
 from src.llm.captain import LLMCaptainConfig
 from src.llm.fleet_config import BattleFleetConfig
 from src.llm.orbital_approach import (
-    ApproachConfig, ApproachTurnPlan, TaskGroupOrder, default_task_groups, run_orbital_approach,
+    ApproachConfig, ApproachTurnPlan, OrbitalObjective, TaskGroupOrder, default_task_groups, run_orbital_approach,
 )
 from src.recording_io import load_recording, dump_recording
 from src.sim_types import Maneuver, ManeuverType
@@ -47,6 +47,15 @@ CASES = ('recorded', 'padlock', 'dodge', 'evade', 'evade_continuous', 'shallow',
          'weave', 'weave_continuous', 'forward', 'side', 'relay')
 
 
+# The match was flown when port and starboard were the wrong way round.
+FLIP = {'port': 'starboard', 'starboard': 'port'}
+
+
+def as_flown(label):
+    head, _, side = label.rpartition('_')
+    return '_'.join(filter(None, [head, FLIP.get(side, side)]))
+
+
 class RecordedApproach:
     def __init__(self, side, turns):
         self.side = side
@@ -59,7 +68,7 @@ class RecordedApproach:
         orders = [
             TaskGroupOrder(
                 group_id=row['group_id'], accel_g=row['requested_g'],
-                direction=row['direction_label'], burn_s=row['burn_s'],
+                direction=as_flown(row['direction_label']), burn_s=row['burn_s'],
                 radiator_mode=row['radiator_mode'], switch_at_s=row['switch_at_s'],
                 switch_to=row['switch_to'],
             )
@@ -110,7 +119,8 @@ def setup(data, fc, seed):
         for ship in side.ships:
             ship.model = 'heuristic'
     cfg = dict(data['provenance']['config']['approach_config'])
-    cfg.pop('objective')
+    # The rules of the day: any speed scored inside the zone.
+    cfg['objective'] = OrbitalObjective(**{'hold_speed_kps': None, **cfg['objective']})
     approach = ApproachConfig(**cfg)
     turns = data['provenance']['approach_phase']['turns']
     assets = load_fleet_data()

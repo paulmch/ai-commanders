@@ -690,6 +690,11 @@ class LLMAdmiral:
         return f"Admiral {_get_short_model_name(self.config.model)}"
 
     @property
+    def checkpoint_number(self) -> int:
+        """This checkpoint as the runner counts it (long turns skip numbers)."""
+        return (getattr(self, "battle_clock", None) or {}).get("checkpoint") or self.decision_count + 1
+
+    @property
     def wants_vision(self) -> bool:
         """True if this admiral should receive tactical-plot images."""
         from .admiral_view import is_vision_model
@@ -870,14 +875,14 @@ Be authentic to how you would command a fleet as {model_name}."""
             intent_only=bool(getattr(self.config, "intent_only", False)),
         )
 
-        user_text = (f"ADMIRAL CHECKPOINT {self.decision_count + 1}. "
+        user_text = (f"ADMIRAL CHECKPOINT {self.checkpoint_number}. "
                      "Set your fleet directive (overall strategy). "
                      "You will issue individual ship orders next.\n\n"
                      + messages[1]["content"])
         # --- cmdrun experiment hunk: intent-only admiral (off by default) ---
         intent_only = bool(getattr(self.config, "intent_only", False))
         if intent_only:
-            user_text = (f"ADMIRAL CHECKPOINT {self.decision_count + 1}. "
+            user_text = (f"ADMIRAL CHECKPOINT {self.checkpoint_number}. "
                          "Set your fleet directive (overall strategy). " + INTENT_ONLY_NOTE
                          + "\n\n" + messages[1]["content"])
         salvo_orders: Dict[str, Dict[str, Any]] = {}
@@ -1532,9 +1537,9 @@ Be authentic to how you would command a fleet as {model_name}."""
                                     formation_line)
         now = simulation.current_time
         interval = float(getattr(simulation, "decision_interval", 30.0) or 30.0)
-        snap.checkpoint = self.decision_count + 1
-        snap.decision_interval_s = interval
         snap.clock = getattr(self, "battle_clock", None)
+        snap.checkpoint = self.checkpoint_number
+        snap.decision_interval_s = interval
         snap.draw_lines = list(getattr(self, "draw_notices", None) or [])
         if self.has_proposed_draw and self.draw_offer_t is not None:
             snap.draw_lines.append(f"Your draw proposal (T+{self.draw_offer_t:.0f}s) is open: "

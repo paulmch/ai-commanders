@@ -22,7 +22,6 @@ from src.llm.fleet_config import BattleFleetConfig
 from src.llm.fleet_draft import DraftedShip, FleetDraft, draft_to_fleet_definition, run_admiral_draft
 from src.llm.heuristic_captain import HEURISTIC_MODEL
 from src.llm.orbital_approach import (
-    APPROACH_RULES,
     ApproachConfig,
     ApproachTurnPlan,
     DEFAULT_HANDOFF_LEAD_S,
@@ -32,8 +31,10 @@ from src.llm.orbital_approach import (
     OrbitalObjective,
     TaskGroupOrder,
     approach_draft_facts,
+    approach_rules,
     effective_handoff_range_km,
     pair_makes_contact,
+    resolve_direction_vector,
     run_orbital_approach,
 )
 from src.llm.prompts import CaptainPersonality
@@ -187,7 +188,7 @@ class TestOrbitalApproachPhase:
         bf = _make_fleet_def("beta", [("cruiser", "B1", (0, -5, 0)), ("cruiser", "B2", (0, 5, 0))])
         coast_orders = {
             t: ApproachTurnPlan(t, [TaskGroupOrder("main", 0.0, "coast", 0.0, "extended")])
-            for t in (1, 2, 3)
+            for t in range(1, 7)
         }
         adm_a = _ScriptedApproachAdmiral(lambda f, d: {"main": [s.ship_id for s in f.ships]}, coast_orders)
         adm_b = _ScriptedApproachAdmiral(lambda f, d: {"main": [s.ship_id for s in f.ships]}, coast_orders)
@@ -205,11 +206,11 @@ class TestOrbitalApproachPhase:
         a_orders = {
             1: ApproachTurnPlan(1, [TaskGroupOrder("main", 1.2, "prograde", 299.0, "partial")]),
             2: ApproachTurnPlan(2, [TaskGroupOrder("main", 0.0, "coast", 0.0, "extended")]),
-            3: ApproachTurnPlan(3, [TaskGroupOrder("main", 0.0, "coast", 0.0, "extended")]),
+            **{t: ApproachTurnPlan(t, [TaskGroupOrder("main", 0.0, "coast", 0.0, "extended")]) for t in range(3, 7)},
         }
         b_orders = {
             t: ApproachTurnPlan(t, [TaskGroupOrder("main", 0.0, "coast", 0.0, "extended")])
-            for t in (1, 2, 3)
+            for t in range(1, 7)
         }
         adm_a = _ScriptedApproachAdmiral(lambda f, d: {"main": ["alpha_1"]}, a_orders)
         adm_b = _ScriptedApproachAdmiral(lambda f, d: {"main": ["beta_1"]}, b_orders)
@@ -225,8 +226,8 @@ class TestOrbitalApproachPhase:
         """
         Acceptance test: one fast corvette sprints ahead to trigger close_contact,
         both main bodies burn sideways to miss each other, neither side fires,
-        the absolute mission clock is preserved, and the Orbital Relay Objective
-        cleanly explains who won the relay and the main-body ETAs.
+        the battle has its full length, and the Orbital Relay Objective cleanly
+        explains who won the relay and the main-body ETAs.
         """
         af = _make_fleet_def("alpha", [
             ("dreadnought", "TIS Titan", (0, 0, 0)),
@@ -255,7 +256,7 @@ class TestOrbitalApproachPhase:
         # while Alpha's main dreadnought drifts >1,500 km sideways off-axis.
         b_orders = {
             t: ApproachTurnPlan(t, [TaskGroupOrder("main", 0.0, "coast", 0.0, "extended")])
-            for t in (1, 2, 3)
+            for t in range(1, 7)
         }
         adm_a = _ScriptedApproachAdmiral(
             lambda f, d: {"main": ["alpha_1"], "flank": ["alpha_2"]}, a_orders
@@ -271,16 +272,16 @@ class TestOrbitalApproachPhase:
         assert res.handoff_reason == "close_contact"
         assert res.handoff_time_s < cfg.approach_deadline_s
         assert res.triggering_pair is not None and res.triggering_pair[0] == "alpha_2"
-        # Fixed absolute mission deadline: early handoff expands tactical window
-        assert res.remaining_mission_time_s == pytest.approx(cfg.mission_deadline_s - res.handoff_time_s)
-        assert res.remaining_mission_time_s > cfg.tactical_window_s
+        # The battle is as long as any other, and its clock starts at contact
+        assert res.remaining_mission_time_s == cfg.tactical_window_s
+        assert res.mission_deadline_s == res.handoff_time_s + 600.0 == res.to_dict()["mission_deadline_s"]
         # Main bodies are still far apart and their ETA is explicitly reported
         a_main = res.ship_states["alpha_1"]
         b_main = res.ship_states["beta_1"]
         assert (a_main.position_m - b_main.position_m).magnitude / 1000.0 > 1500.0
 
-        # Neither side occupies the relay during the final 180 s -> defender (beta) retains
-        tracker = ObjectiveTracker(objective=cfg.objective, mission_deadline_s=cfg.mission_deadline_s)
+        # Neither side holds the relay while it scores -> defender (beta) retains
+        tracker = ObjectiveTracker(objective=cfg.objective, mission_deadline_s=res.mission_deadline_s)
         class _DummyShip:
             def __init__(self, st):
                 self.faction = st.faction
@@ -294,19 +295,19 @@ class TestOrbitalApproachPhase:
         # Move everyone far off-axis to confirm mutual avoidance tie -> defender wins
         for s in ships:
             s.position = Vector3D(0.0, 2_000_000.0, 0.0)
-        tracker.update(cfg.mission_deadline_s - 60.0, 60.0, ships)
+        tracker.update(res.mission_deadline_s - 60.0, 60.0, ships)
         winner, reason = tracker.winner()
         assert winner == "beta"
         assert "retained" in reason.lower()
 
         # If attacker holds the relay alone, attacker wins
         ships[0].position = Vector3D(0.0, 0.0, 0.0)
-        tracker.update(cfg.mission_deadline_s - 10.0, 10.0, ships)
+        tracker.update(res.mission_deadline_s - 10.0, 10.0, ships)
         winner2, reason2 = tracker.winner()
         assert winner2 == "alpha"
         assert "secured" in reason2.lower()
 
-        status_line = tracker.format_tactical_status(cfg.mission_deadline_s - 10.0, ships)
+        status_line = tracker.format_tactical_status(res.mission_deadline_s - 10.0, ships)
         assert "OBJECTIVE:" in status_line
         assert "SCORING LIVE" in status_line
         assert "Alpha" in status_line
@@ -322,9 +323,9 @@ class TestOrbitalApproachPhase:
                     TaskGroupOrder("flank", 3.0, "prograde", 300.0, "extended")]
             a = _ScriptedApproachAdmiral(lambda f, d: {"main": [s.ship_id for s in f.ships]}, {
                 t: ApproachTurnPlan(t, burn, notes=f"plan {t}", flank_ships=flank_ships if t == 1 else ["alpha_1"])
-                for t in (1, 2, 3)})
+                for t in range(1, 7)})
             b = _ScriptedApproachAdmiral(lambda f, d: {"main": ["beta_1"]}, {
-                t: ApproachTurnPlan(t, [TaskGroupOrder("main", 0.0, "coast", 0.0, "extended")]) for t in (1, 2, 3)})
+                t: ApproachTurnPlan(t, [TaskGroupOrder("main", 0.0, "coast", 0.0, "extended")]) for t in range(1, 7)})
             return a, run_orbital_approach(af, bf, fleet_data, ApproachConfig(seed=1), a, b)
 
         admiral, res = fly(["alpha_2", "no such ship"])
@@ -347,6 +348,119 @@ class TestOrbitalApproachPhase:
         for named in (["no such ship"], ["alpha_1", "alpha_2"]):
             assert fly(named)[1].alpha_groups == {"main": ["alpha_1", "alpha_2"]}
 
+    def test_the_turns_go_on_until_the_fleets_meet(self, fleet_data):
+        """Fleets that brake on the way used to be put into the battle after 900 s,
+        2,000 km apart. Now they fly on; whoever stays away is met after six turns."""
+        cruisers = [("cruiser", "A", (0, 0, 0))]
+
+        def fly(burn_s, late=False):
+            orders = {t: ApproachTurnPlan(t, [TaskGroupOrder(
+                "main", 1.0, "retrograde", burn_s if t == 1 else 300.0 if late else 0.0, "extended")])
+                for t in range(1, 7)}
+            a, b = (_ScriptedApproachAdmiral(lambda f, d: {"main": [f.ships[0].ship_id]}, orders) for _ in "ab")
+            return a, run_orbital_approach(_make_fleet_def("alpha", cruisers), _make_fleet_def("beta", cruisers),
+                                           fleet_data, ApproachConfig(seed=1), a, b)
+        admiral, res = fly(120.0)
+        assert 1200.0 < res.handoff_time_s < 1500.0 and res.handoff_reason == "majority_contact"
+        assert len(res.turns_log) == 5 and res.handoff_range_km < 551.0
+        # Each brief says when that will be on the present courses. Turn 1 comes
+        # before the burn; from then on the forecast is what happens.
+        for brief in admiral.briefs[1:]:
+            forecast = brief["battle_opens"]
+            assert brief["time_s"] + forecast["coasting_in_s"] == pytest.approx(res.handoff_time_s, abs=6.0)
+            assert forecast["at_the_latest_in_s"] == 1800 - brief["time_s"]
+            there = forecast["groups_then"]["main"]
+            assert there["km_from_nearest_enemy"] == pytest.approx(550, abs=20)
+            assert there["km_from_relay"] == pytest.approx(275, abs=10)
+        assert admiral.briefs[0]["battle_opens"]["coasting_in_s"] == 900
+
+        admiral, res = fly(300.0, late=True)        # both turn round and leave
+        assert res.handoff_reason == "turn_limit" and res.handoff_time_s == 1800.0
+        assert admiral.briefs[-1]["battle_opens"]["coasting_in_s"] is None
+
+    def test_the_forecast_sees_a_group_that_runs_ahead(self, fleet_data):
+        """It opens the battle 75 s before its pass, and the brief says so and where the rest is then."""
+        orders = {t: ApproachTurnPlan(t, [TaskGroupOrder("main", 0.0, "coast", 0.0, "extended"),
+                                          TaskGroupOrder("flank", 3.0, "prograde", 300.0 if t == 1 else 0.0,
+                                                         "extended")]) for t in range(1, 7)}
+        a = _ScriptedApproachAdmiral(lambda f, d: {"main": ["alpha_1"], "flank": ["alpha_2"]}, orders)
+        b = _ScriptedApproachAdmiral(lambda f, d: {"main": ["beta_1"]}, {
+            t: ApproachTurnPlan(t, [TaskGroupOrder("main", 0.0, "coast", 0.0, "extended")]) for t in range(1, 7)})
+        res = run_orbital_approach(
+            _make_fleet_def("alpha", [("dreadnought", "D", (0, 0, 0)), ("frigate", "F", (0, 30, 0))]),
+            _make_fleet_def("beta", [("dreadnought", "D", (0, 0, 0))]), fleet_data, ApproachConfig(seed=1), a, b)
+        forecast = a.briefs[1]["battle_opens"]
+        assert res.handoff_reason == "close_contact" and "pass" in forecast["by"]
+        assert 300 + forecast["coasting_in_s"] == pytest.approx(res.handoff_time_s, abs=3.0)
+        assert forecast["groups_then"]["main"]["km_from_nearest_enemy"] > \
+            1.5 * forecast["groups_then"]["flank"]["km_from_nearest_enemy"]
+
+    @pytest.mark.parametrize("side,forward", [("alpha", 1.0), ("beta", -1.0)])
+    def test_port_is_left_of_the_way_to_the_enemy(self, fleet_data, side, forward):
+        """As in the ships' body frame: port = up x forward. It was the other way round."""
+        ahead, up = Vector3D(forward, 0, 0), Vector3D(0, 0, 1)
+        port = up.cross(ahead)
+        want = {"prograde": ahead, "retrograde": ahead * -1.0, "port": port, "starboard": port * -1.0,
+                "dorsal": up, "ventral": up * -1.0, "oblique_port": ahead + port, "oblique_starboard": ahead - port,
+                "retro_port": port - ahead, "retro_starboard": (port + ahead) * -1.0}
+        for name, vector in want.items():
+            assert (resolve_direction_vector(name, side) - vector.normalized()).magnitude < 1e-6, name
+        coast = {t: ApproachTurnPlan(t, [TaskGroupOrder()]) for t in range(1, 7)}
+        admirals = {s: _ScriptedApproachAdmiral(lambda f, d: {"main": [f.ships[0].ship_id]}, coast)
+                    for s in ("alpha", "beta")}
+        one = [("cruiser", "A", (0, 0, 0))]
+        run_orbital_approach(_make_fleet_def("alpha", one), _make_fleet_def("beta", one), fleet_data,
+                             ApproachConfig(seed=1), admirals["alpha"], admirals["beta"])
+        told = admirals[side].briefs[0]["directions"]
+        assert set(told) == set(want)
+        assert all((Vector3D(*told[n]) - v.normalized()).magnitude < 0.01 for n, v in want.items())
+
+    def test_the_brief_says_what_stopping_at_the_relay_takes(self, fleet_data):
+        coast = {t: ApproachTurnPlan(t, [TaskGroupOrder()]) for t in range(1, 7)}
+        a, b = (_ScriptedApproachAdmiral(lambda f, d: {"main": [f.ships[0].ship_id]}, coast) for _ in "ab")
+        one = [("dreadnought", "D", (0, 0, 0))]
+        run_orbital_approach(_make_fleet_def("alpha", one), _make_fleet_def("beta", one), fleet_data,
+                             ApproachConfig(seed=1), a, b)
+        group = b.briefs[0]["friendly_groups"][0]
+        burn_s = 3500.0 / (9.81 * group["max_accel_g"])
+        assert group["stop"]["burn_s"] == pytest.approx(burn_s, abs=1.0)
+        assert group["stop"]["ends_km_from_relay"] == pytest.approx(3425 - 1.75 * burn_s, abs=2.0)
+        assert group["coast_relay_pass"] == {"in_s": pytest.approx(979, abs=1), "at_km": 0.0}
+
+    def test_the_rules_are_the_engines(self, fleet_data):
+        """Every number of the approach briefing."""
+        cfg = ApproachConfig()
+        text = approach_rules(cfg)
+        for fact in ("fly them for 300 s; at most 6 turns", "after turn 6, 1800 s after the start",
+                     "lasts 600 s from then on", "last 360 seconds of the battle (scoring opens 240 s after",
+                     "slower than 1 km/s relative to it", "a tie goes to BETA", "take 30 s"):
+            assert fact in text, fact
+        assert "two to four times" in text      # (muzzle speed + 5 km/s)^2, for every gun
+        for name, gun in fleet_data["weapon_types"].items():
+            if gun.get("muzzle_velocity_kps"):
+                gain = (1.0 + 5.0 / gun["muzzle_velocity_kps"]) ** 2
+                assert 2.0 <= gain <= 4.5, name
+        assert RADIATOR_TRANSITION_TIME_S == 30.0 and RADIATOR_PARTIAL_EXTENSION == 0.5
+        short = approach_rules(ApproachConfig(tactical_window_s=240.0))
+        assert "last 240 seconds" in short and "opens 0 s after" in short
+
+    def test_only_a_ship_that_holds_the_relay_scores(self):
+        """A fly-by scores nothing; without a limit (old recordings) any speed does."""
+        def ship(kps, km=0.0):
+            return SimpleNamespace(faction="alpha", ship_type="cruiser", position=Vector3D(km * 1e3, 0, 0),
+                                   velocity=Vector3D(0, kps * 1e3, 0))
+        moving = OrbitalObjective(velocity_kps=(0.0, 2.0, 0.0))
+        for objective, kps, scores in ((OrbitalObjective(), 0.99, 29), (OrbitalObjective(), 1.01, 0),
+                                       (moving, 2.9, 29), (moving, 0.5, 0),
+                                       (OrbitalObjective(hold_speed_kps=None), 5.0, 29)):
+            relay = ObjectiveTracker(objective, 1000.0)
+            assert relay.presence(0.0, [ship(kps)]) == (scores, 0)
+            assert relay.presence(0.0, [ship(kps, km=251.0)]) == (0, 0)
+            there = ship(kps)
+            there.position = objective.position_at_m(900.0)
+            relay.update(900.0, 1.0, [there])
+            assert relay.alpha_point_seconds == scores
+
     def test_contact_needs_a_coming_pass(self):
         assert pair_makes_contact(349e3, 0.0, 900.0)          # hard contact, whatever the course
         assert pair_makes_contact(1200e3, 75.0, 100.0)
@@ -366,9 +480,9 @@ class TestOrbitalApproachPhase:
                     "group_orders": [{"group_id": "main", "accel_g": 0.0, "direction": "coast", "burn_s": 0,
                                       "radiators": "extended"}]})]
         admiral = LLMApproachAdmiral("alpha", "m", Client(), "A")
-        plan = admiral.decide_turn({"turn": 1, "num_turns": 3, "time_s": 0.0})
+        plan = admiral.decide_turn({"turn": 1, "num_turns": 6, "time_s": 0.0})
         assert plan.flank_ships == ["a_2"] and plan.notes == "strike first"
-        assert APPROACH_RULES in seen["system"]
+        assert approach_rules(ApproachConfig()) in seen["system"]
         assert "flank_ships" in seen["tools"][0]["function"]["parameters"]["properties"]
 
     def test_the_approach_is_asked_twice_and_the_autopilot_is_named(self, fleet_data):
@@ -418,23 +532,23 @@ class TestOrbitalApproachPhase:
             client, turn = fly(answer)       # asking again cannot help
             assert len(client.sent) == 1 and why in turn["alpha_autopilot"]
 
-    @pytest.mark.parametrize("window_s", [600.0, 900.0])
-    def test_the_autopilot_brings_every_hull_where_it_can_stop_at_the_relay(self, fleet_data, window_s):
+    def test_the_autopilot_brings_every_hull_where_it_can_stop_at_the_relay(self, fleet_data):
         heavy = [("dreadnought", "D", (0, 0, 0)), ("destroyer", "E", (0, 20, 0))]
         mixed = [("battleship", "B", (0, 0, 0)), ("cruiser", "C", (0, 20, 0)), ("frigate", "F", (0, 40, 0))]
-        cfg = ApproachConfig(tactical_window_s=window_s, seed=1)
+        cfg = ApproachConfig(seed=1)
         res = run_orbital_approach(_make_fleet_def("alpha", heavy), _make_fleet_def("beta", mixed), fleet_data, cfg)
-        opens = cfg.mission_deadline_s - cfg.objective.scoring_window_s - res.handoff_time_s
+        assert res.handoff_reason != "turn_limit"
+        opens = cfg.scoring_opens_s
         for s in res.ship_states.values():
             accel = 9.81 * fleet_data["ships"][s.ship_type]["performance"]["combat_acceleration_g"]
             distance, speed = s.position_m.magnitude, s.velocity_ms.magnitude
             assert s.velocity_ms.dot(s.position_m) < 0, s                       # still coming
             assert speed ** 2 / (2 * accel) < distance + 250e3, s               # can stop inside
-            assert (distance - 250e3) / speed < opens, s                        # and is there in time
-            assert distance < 800e3, s
+            assert (distance - 250e3) / speed + 0.5 * speed / accel < opens, s  # and is there in time
+            assert distance < 400e3, s
 
-        # Turns 2 and 3 of a fleet that somebody else sent off at speed and to
-        # the side: the autopilot brings it back.
+        # A fleet that somebody else sent off at speed and to the side in turn 1:
+        # the autopilot brings it back.
         fast = ApproachTurnPlan(1, [TaskGroupOrder("main", 0.75, "oblique_port", 200.0, "extended")])
 
         class TakenOver(HeuristicApproachAdmiral):
@@ -446,8 +560,7 @@ class TestOrbitalApproachPhase:
         res = run_orbital_approach(_make_fleet_def("alpha", heavy), _make_fleet_def("beta", mixed), fleet_data,
                                    cfg, TakenOver("alpha"))
         dreadnought = res.ship_states["alpha_1"]
-        left = cfg.mission_deadline_s - cfg.objective.scoring_window_s - res.handoff_time_s
-        assert (dreadnought.position_m + dreadnought.velocity_ms * left * 0.5).magnitude < 400e3
+        assert (dreadnought.position_m + dreadnought.velocity_ms * opens * 0.5).magnitude < 400e3
 
     def test_the_autopilot_does_not_care_which_side_it_flies(self, fleet_data):
         ships = [("dreadnought", "D", (0, 0, 0)), ("corvette", "K", (0, 0, 0)), ("cruiser_torpedo", "T", (0, 0, 0))]
@@ -478,8 +591,9 @@ class TestOrbitalApproachPhase:
         direct, approach = seen[0], next(p for p in seen if "ORBITAL APPROACH" in p)
         assert "Battle starts at 500 km\nhead-on separation. Your ships" in direct
         assert "head-on separation" not in approach
-        for fact in ("6000 km apart", "7 km/s", "3 turns of 300 s", "550-950 km", "350 km or 75 s",
-                     "within 250 km of it", "last 180 seconds", "a tie goes to BETA", "limit is 1500 s"):
+        for fact in ("6000 km apart", "7 km/s", "turns of 300 s, at most 6", "550 km, up to 950 km",
+                     "within 350 km or 75 s", "lasts 600 s", "within 250 km of the relay",
+                     "slower than 1 km/s", "last 360 seconds", "opens 240 s after", "a tie goes to BETA"):
             assert fact in approach and fact not in direct, fact
         assert "starts 6000 km down the +x axis" in seen[-1]
 
