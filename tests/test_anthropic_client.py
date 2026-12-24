@@ -291,6 +291,84 @@ def test_reservation_bounds_cost_and_settles_to_the_computed_cost():
     assert client.stats.cost_usd == pytest.approx(cost)
 
 
+def test_openrouter_share_is_a_smaller_cap_inside_the_whole_budget():
+    whole = RequestBudget(10.0, {})
+    share = whole.share(3.0, "OpenRouter")
+    share.settle(share.reserve_usd(2.0), 1.5)
+    whole.settle(whole.reserve_usd(4.0), 4.0)          # the other provider: not in the share
+    assert (share.reported_usd, share.committed_usd) == (1.5, 1.5)
+    assert (whole.reported_usd, whole.committed_usd) == (5.5, 5.5)
+    with pytest.raises(RuntimeError, match="OpenRouter budget exhausted"):
+        share.reserve_usd(1.6)
+    # Running out of the share stops the battle, which looks at the whole budget.
+    assert share.exhausted and whole.exhausted and whole.committed_usd == 5.5
+    tight = RequestBudget(1.0, {})
+    inner = tight.share(5.0, "OpenRouter")
+    with pytest.raises(RuntimeError, match="Battle API budget exhausted"):
+        inner.reserve_usd(2.0)
+    assert inner.exhausted and inner.committed_usd == 0
+
+
+def test_live_draft_openrouter_limit_covers_only_the_openrouter_side(monkeypatch):
+    import scripts.run_live_draft_battle as live
+    monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    entry = {"id": "google/gemini-helium", "supported_parameters": ["tools"],
+             "reasoning": {"supported_efforts": ["high"]},
+             "pricing": {"prompt": "0.0000015", "completion": "0.0000075"}}
+    monkeypatch.setattr(live.httpx, "get", lambda *a, **k: SimpleNamespace(
+        raise_for_status=lambda: None, json=lambda: {"data": [entry]}))
+    monkeypatch.setattr("sys.argv", ["x", "--alpha-model", "claude-sonnet-5-6",
+                                     "--beta-model", "google/gemini-helium",
+                                     "--spend-limit", "20", "--openrouter-limit", "10"])
+    seen = {}
+
+    async def fake_run(args):
+        seen["client"], seen["budget"] = live.make_client(args)
+    monkeypatch.setattr(live, "run", fake_run)
+    live.main()
+    clients, whole = seen["client"].clients, seen["budget"]
+    assert clients["claude-sonnet-5-6"].budget is whole and whole.limit_usd == 20
+    assert clients["openrouter"].budget.limit_usd == 10
+    assert clients["openrouter"].budget.parent is whole
+
+
+def _assert_replayed_thinking_is_append_only(record):
+    """Every replayed thinking block follows exactly the request that produced it."""
+    replays = 0
+    for n, body in enumerate(record):
+        for i, message in enumerate(body["messages"]):
+            if message["role"] != "assistant" or message["content"][0]["type"] != "thinking":
+                continue
+            replays += 1
+            assert any(
+                [e.get(k) for k in ("model", "system", "tools")]
+                == [body.get(k) for k in ("model", "system", "tools")]
+                and e["messages"] == body["messages"][:i] for e in record[:n]
+            ), f"request {n} replays thinking after an edited prefix (a 400 on Sonnet 5.6)"
+    return replays
+
+
+def test_draft_retries_replay_thinking_append_only():
+    """Sonnet 5.6 rejects a replayed thinking block whose earlier turns were edited."""
+    from src.llm.battle_runner import load_fleet_data
+    from src.llm.fleet_draft import run_admiral_draft
+
+    def too_dear(body):
+        if (body.get("tools") or [{}])[0].get("name") != "select_fleet":
+            return None
+        return message_response(
+            [{"type": "thinking", "thinking": "", "signature": f"sig-{len(record)}"},
+             {"type": "tool_use", "id": f"toolu_{len(record)}", "name": "select_fleet",
+              "input": {"ships": [{"ship_type": "dreadnought", "count": 8}], "rationale": "all in"}}],
+            "tool_use", model=body["model"])
+    record = []
+    client = make_client("claude-sonnet-5-6", record=record, respond=too_dear)
+    run_admiral_draft(client, "claude-sonnet-5-6", "Admiral", "alpha", load_fleet_data(),
+                      budget=300, verbose=False)
+    assert _assert_replayed_thinking_is_append_only(record) == 3     # 1 on try two, 2 on try three
+
+
 def test_spend_cap_refuses_a_request_it_cannot_cover():
     record = []
     client = make_client("claude-sonnet-5-5", record=record)
@@ -348,6 +426,7 @@ def test_two_model_ids_get_two_clients_and_each_side_its_own_model(monkeypatch):
 
 def test_short_names_keep_anthropic_versions_apart():
     assert _get_short_model_name("claude-sonnet-5-5") == "Sonnet5.5"
+    assert _get_short_model_name("claude-sonnet-5-6") == "Sonnet5.6"
     assert _get_short_model_name("claude-sonnet-5") == "Sonnet5"
     assert _get_short_model_name("claude-haiku-4-5-20251001") == "Haiku4.5"
     assert _get_short_model_name("anthropic/claude-opus-4.8") == "Opus4.8"

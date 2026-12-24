@@ -364,6 +364,14 @@ def make_client(args):
                 sub._client = httpx.Client(transport=mock_transport(
                     pricing, args.points, args.max_ships, args.seed))
     client.budget = budget
+    if args.openrouter_limit is not None:
+        # A smaller cap for what OpenRouter bills, inside --spend-limit.
+        share = budget.share(args.openrouter_limit, 'OpenRouter')
+        routed = getattr(client, 'clients', None)
+        for sub in (routed.values() if routed is not None else [client]):
+            if getattr(sub, 'provider', None) == 'openrouter':
+                sub.budget = share
+                budget.openrouter_share = share
     return client, budget
 
 
@@ -452,6 +460,8 @@ async def run(args):
             'reported_cost_usd': budget.reported_usd if budget else 0,
             'committed_cost_usd': budget.committed_usd if budget else 0,
             'spend_limit_usd': args.spend_limit,
+            'openrouter_limit_usd': args.openrouter_limit,
+            'openrouter_cost_usd': getattr(getattr(budget, 'openrouter_share', None), 'reported_usd', None),
             'pricing': budget.pricing if budget else {},
             'calls': client.stats.calls if client else 0,
             'failures': client.stats.failures if client else 0,
@@ -660,10 +670,13 @@ def main():
     parser.add_argument('--max-ships', type=int, default=8)
     parser.add_argument('--turns', type=int, default=40)
     parser.add_argument('--spend-limit', type=float, default=8)
+    parser.add_argument('--openrouter-limit', type=float, default=None,
+                        help='Smaller dollar cap, inside --spend-limit, for the calls OpenRouter '
+                             'bills (a battle with one side on the Anthropic API)')
     parser.add_argument('--reasoning', default=None,
                         help='Battle-wide effort: every call not covered by --effort. Default: each '
                              'Anthropic model at its battle default (BATTLE_DEFAULT_EFFORT: high for '
-                             'Sonnet 5.5 / Opus 5.5 / Fable 5.2, medium for Sonnet 5 / Haiku 5.5); '
+                             'Sonnet 5.6 / 5.5 / Opus 5.5 / Fable 5.2, medium for Sonnet 5 / Haiku 5.5); '
                              'OpenRouter ids high')
     parser.add_argument('--effort', action='append', default=[], metavar='[SIDE.]ROLE=LEVEL',
                         help='Effort for one role (draft, directive, order, captain, trigger) on one '

@@ -48,12 +48,12 @@ from .spending import RESERVE_FACTOR, _strip_images, image_prompt_tokens
 # Model table: prices and request rules, ONE place.
 # -----------------------------------------------------------------------------
 # Prices in USD per million tokens, from the claude-api skill's "Current
-# Models" table (cached 2026-11-03) and shared/prompt-caching.md: cache writes
+# Models" table (cached 2026-12-10) and shared/prompt-caching.md: cache writes
 # cost 1.25x base input for the 5-minute TTL and 2x for the 1-hour TTL; cache
-# reads 0.1x, except Sonnet 5.5 ($0.10) and Opus 5.5 ($0.20) at 0.05x and
+# reads 0.1x, except Sonnet 5.6 / 5.5 ($0.10) and Opus 5.5 ($0.20) at 0.05x and
 # Fable 5.2 ($0.20) at 0.025x. Haiku 5.5 has a second rate card for prompts
 # over 100K tokens ($0.50 / $2.50, same multipliers).
-ANTHROPIC_PRICES_AS_OF = "2026-11-03"
+ANTHROPIC_PRICES_AS_OF = "2026-12-10"
 
 ANTHROPIC_MODELS: Dict[str, Dict[str, Any]] = {
     "claude-fable-5-2": {
@@ -64,6 +64,15 @@ ANTHROPIC_MODELS: Dict[str, Dict[str, Any]] = {
     "claude-opus-5-5": {
         "input": 4.00, "output": 20.00, "cache_read": 0.20,
         "cache_write_5m": 5.00, "cache_write_1h": 8.00,
+        "default_effort": "medium", "forced_tool_choice": False, "cache_min_tokens": 512,
+    },
+    # Request rules as on Sonnet 5.5 (no forced tool_choice, thinking always on).
+    # Stricter: a replayed thinking block after ANY edit to system, tools or an
+    # earlier message is a 400 on every account, so continuations stay
+    # append-only (tests/test_anthropic_client.py pins it).
+    "claude-sonnet-5-6": {
+        "input": 2.00, "output": 10.00, "cache_read": 0.10,
+        "cache_write_5m": 2.50, "cache_write_1h": 4.00,
         "default_effort": "medium", "forced_tool_choice": False, "cache_min_tokens": 512,
     },
     "claude-sonnet-5-5": {
@@ -100,10 +109,12 @@ _EFFORT_ALIASES = {"none": "low", "minimal": "low"}
 # replaying 20 recorded turns, Sonnet 5.5 at medium thought on 9 of 60 calls
 # and drafted invalid fleets in 8 of 9 tries; at high on 60 of 60 and 0 of 9,
 # at the same cost. --reasoning / --reasoning-effort and the per-role effort
-# policy (src/llm/call_policy.py) override it.
+# policy (src/llm/call_policy.py) override it. Sonnet 5.6 takes over Sonnet
+# 5.5's level (the owner's rule for the Sonnet line); it is not measured yet.
 BATTLE_DEFAULT_EFFORT: Dict[str, str] = {
     "claude-fable-5-2": "high",
     "claude-opus-5-5": "high",
+    "claude-sonnet-5-6": "high",
     "claude-sonnet-5-5": "high",
     "claude-sonnet-5": "medium",
     "claude-haiku-5-5": "medium",
@@ -650,7 +661,7 @@ class AnthropicClient:
             "max_tokens": limit,
             "messages": converted,
             # Adaptive thinking is accepted by every model in the table (Sonnet
-            # 5.5 / Opus 5.5 / Fable 5.2 reject "disabled"); depth is effort.
+            # 5.6 / 5.5 / Opus 5.5 / Fable 5.2 reject "disabled"); depth is effort.
             "thinking": ({"type": "adaptive", "display": self.thinking_display}
                          if self.thinking_display else {"type": "adaptive"}),
             "output_config": {"effort": effort},

@@ -88,17 +88,31 @@ def _strip_images(value, images):
 
 
 class RequestBudget:
-    def __init__(self, limit_usd, pricing):
+    """
+    Dollar cap on a run: every request reserves its upper bound before it is
+    sent and settles at its real cost.
+
+    share(limit, name) is a smaller cap inside this one for part of the calls
+    (one provider's account): its requests count against both, and running out
+    of either marks this budget exhausted, which stops the battle.
+    """
+
+    def __init__(self, limit_usd, pricing, parent=None, name='Battle API'):
         if not math.isfinite(limit_usd) or limit_usd <= 0:
             raise ValueError('Budget must be positive and finite')
         self.limit_usd = limit_usd
         self.pricing = pricing
+        self.parent = parent
+        self.name = name
         self.committed_usd = 0.0
         self.reported_usd = 0.0
         self.exhausted = False
         self.stopped = None          # reason, once stop() refuses every later request
         self.images_reserved = 0
         self._lock = threading.Lock()
+
+    def share(self, limit_usd, name):
+        return RequestBudget(limit_usd, self.pricing, parent=self, name=name)
 
     def stop(self, reason='stopped'):
         """Refuse every later reservation (an interrupted run: Ctrl-C). Calls
@@ -146,7 +160,16 @@ class RequestBudget:
                 raise RuntimeError(f'Battle API budget closed before request ({self.stopped})')
             if self.committed_usd + reserved > self.limit_usd:
                 self.exhausted = True
-                raise RuntimeError('Battle API budget exhausted before request')
+                if self.parent is not None:
+                    self.parent.exhausted = True
+                raise RuntimeError(f'{self.name} budget exhausted before request')
+            if self.parent is not None:
+                # Refused by the whole run's cap: nothing is reserved here either.
+                try:
+                    self.parent.reserve_usd(reserved, images=images)
+                except RuntimeError:
+                    self.exhausted = True
+                    raise
             self.committed_usd += reserved
             self.images_reserved += images
         return reserved
@@ -161,6 +184,8 @@ class RequestBudget:
         with self._lock:
             self.committed_usd += cost - reserved
             self.reported_usd += cost
+        if self.parent is not None:
+            self.parent.settle(reserved, cost)
 
 
 # -----------------------------------------------------------------------------
