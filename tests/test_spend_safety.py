@@ -17,10 +17,11 @@ def test_price_table_matches_the_claude_api_skill_for_every_experiment_model():
     """
     USD per million tokens (claude-api skill, "Current Models", cached
     2026-11-03; shared/prompt-caching.md: 5-minute writes 1.25x input,
-    1-hour writes 2x, reads 0.1x except Sonnet 5.5 / Opus 5.5 at 0.05x).
+    1-hour writes 2x, reads 0.1x except Sonnet 5.5 / Opus 5.6 / 5.5 at 0.05x).
     """
     expected = {
         #                    input  output cache_read  write_5m  write_1h
+        "claude-opus-5-6":   (4.00, 20.00, 0.20, 5.00, 8.00),
         "claude-opus-5-5":   (4.00, 20.00, 0.20, 5.00, 8.00),
         "claude-sonnet-5-5": (2.00, 10.00, 0.10, 2.50, 4.00),
         "claude-sonnet-5":   (2.00, 10.00, 0.20, 2.50, 4.00),

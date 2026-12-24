@@ -112,7 +112,7 @@ def test_replay_numbers_checkpoints_of_new_and_old_recordings(tmp_path):
 
 def test_default_effort_is_per_model_and_overrides_still_win(tmp_path):
     from src.llm.anthropic_client import BATTLE_DEFAULT_EFFORT, anthropic_effort
-    assert BATTLE_DEFAULT_EFFORT == {"claude-fable-5-2": "high", "claude-opus-5-5": "high",
+    assert BATTLE_DEFAULT_EFFORT == {"claude-fable-5-2": "high", "claude-opus-5-6": "high", "claude-opus-5-5": "high",
                                      "claude-sonnet-5-6": "high", "claude-sonnet-5-5": "high",
                                      "claude-sonnet-5": "medium",
                                      "claude-haiku-5-5": "medium"}

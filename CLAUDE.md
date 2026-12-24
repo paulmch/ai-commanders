@@ -19,7 +19,7 @@ echo "ANTHROPIC_API_KEY=sk-ant-your-key-here" >> .env
 
 Provider is picked from the model id (`src/llm/providers.py` `create_llm_client`):
 a bare Anthropic id (`claude-sonnet-5-6`, `claude-sonnet-5-5`, `claude-sonnet-5`, `claude-haiku-5-5`,
-`claude-opus-5-5`, `claude-fable-5-2`) goes to the Anthropic Messages API through
+`claude-opus-5-6`, `claude-opus-5-5`, `claude-fable-5-2`) goes to the Anthropic Messages API through
 the official SDK (`src/llm/anthropic_client.py`: adaptive thinking, explicit
 `output_config.effort`, tool_choice auto, 1h cache breakpoint on the system prompt,
 cost from the dated `ANTHROPIC_MODELS` price table, refusals recorded and never
@@ -291,7 +291,7 @@ Schedule: checkpoint 1 is at T+0 (orders before the clock starts), checkpoint k 
 (`LLMBattleRunner.FIRST_CHECKPOINT_S` / `FLIES_LAST_ORDERS`, `fleet_intel.battle_clock`;
 recordings carry `first_checkpoint_s: 0`, older ones lack it and decided first at T+30).
 Default effort per Anthropic model: `BATTLE_DEFAULT_EFFORT` in `src/llm/anthropic_client.py`
-(high Sonnet 5.6 / 5.5 / Opus 5.5 / Fable 5.2, medium Sonnet 5 / Haiku 5.5); admirals see the
+(high Sonnet 5.6 / 5.5 / Opus 5.6 / 5.5 / Fable 5.2, medium Sonnet 5 / Haiku 5.5); admirals see the
 score line by default (`AdmiralConfig.show_score`, `--show-score none` turns it off). The
 admiral tactical plot (`--admiral-vision`, the one switch) is kept where used: a 90-call
 replay (old plot / new plot / no plot) found no difference in orders.

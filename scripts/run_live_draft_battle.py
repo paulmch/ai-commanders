@@ -681,7 +681,7 @@ def main():
     parser.add_argument('--reasoning', default=None,
                         help='Battle-wide effort: every call not covered by --effort. Default: each '
                              'Anthropic model at its battle default (BATTLE_DEFAULT_EFFORT: high for '
-                             'Sonnet 5.6 / 5.5 / Opus 5.5 / Fable 5.2, medium for Sonnet 5 / Haiku 5.5); '
+                             'Sonnet 5.6 / 5.5 / Opus 5.6 / 5.5 / Fable 5.2, medium for Sonnet 5 / Haiku 5.5); '
                              'OpenRouter ids high')
     parser.add_argument('--effort', action='append', default=[], metavar='[SIDE.]ROLE=LEVEL',
                         help='Effort for one role (draft, directive, order, captain, trigger) on one '

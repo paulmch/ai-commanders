@@ -51,7 +51,7 @@ from .spending import RESERVE_FACTOR, _strip_images, image_prompt_tokens
 # Prices in USD per million tokens, from the claude-api skill's "Current
 # Models" table (cached 2026-12-10) and shared/prompt-caching.md: cache writes
 # cost 1.25x base input for the 5-minute TTL and 2x for the 1-hour TTL; cache
-# reads 0.1x, except Sonnet 5.6 / 5.5 ($0.10) and Opus 5.5 ($0.20) at 0.05x and
+# reads 0.1x, except Sonnet 5.6 / 5.5 ($0.10) and Opus 5.6 / 5.5 ($0.20) at 0.05x and
 # Fable 5.2 ($0.20) at 0.025x. Haiku 5.5 has a second rate card for prompts
 # over 100K tokens ($0.50 / $2.50, same multipliers).
 ANTHROPIC_PRICES_AS_OF = "2026-12-10"
@@ -61,6 +61,13 @@ ANTHROPIC_MODELS: Dict[str, Dict[str, Any]] = {
         "input": 8.00, "output": 40.00, "cache_read": 0.20,
         "cache_write_5m": 10.00, "cache_write_1h": 16.00,
         "default_effort": "high", "forced_tool_choice": False, "cache_min_tokens": 512,
+    },
+    # Request rules as on Sonnet 5.6 below. The API wants an account with 30-day
+    # data retention for it (a 400 without).
+    "claude-opus-5-6": {
+        "input": 4.00, "output": 20.00, "cache_read": 0.20,
+        "cache_write_5m": 5.00, "cache_write_1h": 8.00,
+        "default_effort": "medium", "forced_tool_choice": False, "cache_min_tokens": 512,
     },
     "claude-opus-5-5": {
         "input": 4.00, "output": 20.00, "cache_read": 0.20,
@@ -106,7 +113,7 @@ _EFFORT_ALIASES = {"none": "low", "minimal": "low"}
 # Battle default effort per model, used when neither a flag nor the config
 # names one (owner, pass 5: "High for Sonnet 5.5 and Opus"). Stated
 # explicitly on every request; this is NOT the API's own default (the
-# `default_effort` column above: medium on Opus 5.5 / Haiku 5.5). Evidence:
+# `default_effort` column above: medium on Opus 5.6 / 5.5 / Haiku 5.5). Evidence:
 # replaying 20 recorded turns, Sonnet 5.5 at medium thought on 9 of 60 calls
 # and drafted invalid fleets in 8 of 9 tries; at high on 60 of 60 and 0 of 9,
 # at the same cost. --reasoning / --reasoning-effort and the per-role effort
@@ -114,6 +121,7 @@ _EFFORT_ALIASES = {"none": "low", "minimal": "low"}
 # 5.5's level (the owner's rule for the Sonnet line); it is not measured yet.
 BATTLE_DEFAULT_EFFORT: Dict[str, str] = {
     "claude-fable-5-2": "high",
+    "claude-opus-5-6": "high",
     "claude-opus-5-5": "high",
     "claude-sonnet-5-6": "high",
     "claude-sonnet-5-5": "high",
