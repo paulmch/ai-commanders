@@ -550,6 +550,13 @@ hashed by the perf harness) is unchanged.
 
 ## Doc/Prompt Invariants
 
+- Orbital approach (`src/llm/orbital_approach.py`): an LLM admiral names its second group in turn
+  1 (`flank_ships`); a pair 75 s from a pass opens the battle for every ship
+  (`pair_makes_contact`; with 150 s one fast torpedo cruiser killed five unescorted
+  dreadnoughts, with 75 s about two: `docs/torpedo-balance.md`); its approach notes become its first standing battle plan
+  (`ApproachResult.plan_notes`). The prompts state rules and one measured warning against
+  lobbing torpedoes while drifting (`attack_run_fact`), never a recipe: the owner wants the
+  models to work strikes out themselves.
 - Numbers quoted in captain/admiral doctrine (`src/llm/prompts.py`) are bound to
   engine constants or seeded runs by `tests/test_doctrine_accuracy.py` - change the
   engine and the tests will tell you which prompt claims drifted.

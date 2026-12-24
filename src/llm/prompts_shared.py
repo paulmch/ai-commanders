@@ -25,7 +25,7 @@ try:
     from ..power import KINETIC_WEAPON_EFFICIENCY
     from .torpedo_doctrine import (
         LAUNCH_FACT, LINK_FACT, PROFILE_FACT, closing_table_text, late_blind_fact,
-        salvo_fact)
+        attack_run_fact, salvo_fact)
 except ImportError:  # pragma: no cover - script-style imports
     from pointdefense import (
         PDLaser,
@@ -40,7 +40,7 @@ except ImportError:  # pragma: no cover - script-style imports
     from power import KINETIC_WEAPON_EFFICIENCY
     from llm.torpedo_doctrine import (
         LAUNCH_FACT, LINK_FACT, PROFILE_FACT, closing_table_text, late_blind_fact,
-        salvo_fact)
+        attack_run_fact, salvo_fact)
 
 
 # Rows of the turret table: how fast a round may close for 1..N turrets to blind it.
@@ -1074,9 +1074,9 @@ TORPEDO_TACTICS_BLOCK = """=== TORPEDO BOAT TACTICS (you mount no guns) ===
   before you decide. Launch at REACHABLE targets. UNREACHABLE (misses even if he holds
   course), ESCAPABLE (he only has to EVADE), TOO CLOSE (guidance has no room to build
   speed) and OVERKILL (enough rounds already inbound) launches are wasted rounds.
-- Range is your friend: rounds launched from a few hundred km arrive far harder than
-  knife-fight launches. Launch on the approach, then open range or pass wide - a merge
-  gains a torpedo boat nothing.
+- Do not sit back and lob: your speed toward him is what carries rounds through his point
+  defense. Measured: """ + attack_run_fact() + """.
+  Too close gives rounds no room to build speed, and a merge gains a torpedo boat nothing.
 - Salvo, don't trickle: launch the "salvo >= N together" his point-defense cover needs
   in ONE checkpoint, timed with the fleet's launches.
 - launch_torpedo profile: """ + PROFILE_FACT + """ Your ENEMIES torpedo line

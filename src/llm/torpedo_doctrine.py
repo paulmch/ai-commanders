@@ -158,6 +158,20 @@ def wall_break_fact(m: Dict[str, Any] = MEASURED) -> str:
             f"{w['8|24|5|3']} from three launching together")
 
 
+def attack_run_fact(m: Dict[str, Any] = MEASURED) -> str:
+    """What the same magazine did fired while drifting and after burning in."""
+    a = m["attack_run"]
+    far, near, run = a["cruise_2000"], a["cruise_1200"], a["run_1200"]
+
+    def killed(cell):
+        return f"{cell['killed'] / a['runs']:.1f}"
+    return (f"one torpedo cruiser emptied its magazine at {a['enemies']} evading dreadnoughts: "
+            f"drifting in at {far['closing_kps']:.0f} km/s it killed {killed(far)} of them from "
+            f"{far['fire_km']} km ({100 * far['blinded'] / far['launched']:.0f}% of the rounds blinded) "
+            f"and {killed(near)} from {near['fire_km']} km; after burning in to "
+            f"{run['closing_kps']:.0f} km/s, {killed(run)} from {run['fire_km']} km (means of {a['runs']} runs)")
+
+
 def sizing(case: str, m: Dict[str, Any] = MEASURED) -> tuple:
     """(rounds that killed a lone destroyer, rounds that killed any larger hull) in every run."""
     row = m["sizing"][case]

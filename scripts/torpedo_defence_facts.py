@@ -14,6 +14,8 @@ Sections:
 - rings:   the same salvo at 4 escorts close in and far out;
 - walls:   what still kills a battleship behind its escorts;
 - sizing:  the smallest salvo that killed a lone evading hull in every run;
+- attack_run: one torpedo cruiser at five dreadnoughts, drifting in or burning in
+  (scripts/torpedo_attack_run.py);
 - wall_fleet / link: copied from the two slower fixtures of seeded fleet
   battles (tests/fixtures/admiral_doctrine_facts.json and
   torpedo_link_facts.json). Regenerate those first when they moved:
@@ -39,10 +41,12 @@ from pathlib import Path
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
 
 from src.physics import Vector3D  # noqa: E402
 from src.simulation import (  # noqa: E402
     CombatSimulation, Maneuver, ManeuverType, SimulationEventType, create_ship_from_fleet_data)
+import torpedo_attack_run  # noqa: E402
 
 OUT = ROOT / "src" / "llm" / "torpedo_facts.json"
 WALL_FIXTURE = ROOT / "tests" / "fixtures" / "admiral_doctrine_facts.json"
@@ -57,6 +61,7 @@ LATE_BLIND_S = (1.5, 5.0)
 LATE_BLIND_RUNS = 60
 ESCORT_CASES = [(1200.0, c, n) for c in (0.0, 5.0) for n in (0, 4, 8)]
 RINGS_KM = (15.0, 60.0, 120.0)
+RUN_SEEDS = tuple(range(1, 9))
 # (escorts, rounds, closing km/s, cruisers launching)
 WALL_CASES = [(4, 12, 0.0, 1), (4, 12, 5.0, 1), (4, 12, 10.0, 1), (8, 24, 5.0, 1), (8, 24, 5.0, 3)]
 SIZING_CASES = [(450.0, 0.0), (1200.0, 5.0)]
@@ -139,6 +144,21 @@ def _run(kwargs: dict) -> dict:
     return engage(**kwargs)
 
 
+def _attack(case) -> dict:
+    approach, seed = case
+    return torpedo_attack_run.fly(approach, seed, dodge=True)
+
+
+def attack_run(pool) -> dict:
+    out = {"runs": len(RUN_SEEDS), "enemies": len(torpedo_attack_run.STATIONS)}
+    for name, (_, _, fire_km) in torpedo_attack_run.APPROACHES.items():
+        rows = list(pool.map(_attack, [(name, s) for s in RUN_SEEDS]))
+        out[name] = {"fire_km": round(fire_km), **{k: sum(r[k] for r in rows)
+                                                  for k in ("killed", "launched", "blinded")},
+                     "closing_kps": round(sum(r["closing_kps"] for r in rows) / len(rows), 1)}
+    return out
+
+
 def measure(pool) -> dict:
     def total(cases, key):
         return sum(r[key] for r in pool.map(_run, cases))
@@ -183,7 +203,7 @@ def measure(pool) -> dict:
                 row[hull] = None
         sizing[f"{rng:g}|{c:g}"] = row
     return {"runs": len(SEEDS), "salvo": salvo, "late_blind": late, "escorts": escorts, "rings": rings,
-            "walls": walls, "sizing": sizing, "sizing_max": SIZING_MAX}
+            "walls": walls, "sizing": sizing, "sizing_max": SIZING_MAX, "attack_run": attack_run(pool)}
 
 
 def patch_wall_fixture(out: Path) -> None:

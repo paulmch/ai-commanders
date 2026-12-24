@@ -627,6 +627,8 @@ class LLMBattleRunner(_RunnerCommsMixin, _RunnerRecordingMixin):
         for admiral in (self.alpha_admiral, self.beta_admiral):
             if admiral is not None:
                 admiral.battle_clock = self._admiral_battle_clock()
+                if self.approach_result is not None:
+                    admiral.standing_plan = self.approach_result.plan_notes(admiral.faction)
 
         # Admiral vision: allocate the plot state (each side's previous
         # checkpoint frame) only if some admiral will consume rendered frames.

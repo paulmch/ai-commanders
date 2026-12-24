@@ -66,6 +66,31 @@
   }
  },
  "sizing_max": 16,
+ "attack_run": {
+  "runs": 8,
+  "enemies": 5,
+  "cruise_2000": {
+   "fire_km": 2000,
+   "killed": 2,
+   "launched": 384,
+   "blinded": 384,
+   "closing_kps": 3.7
+  },
+  "cruise_1200": {
+   "fire_km": 1200,
+   "killed": 3,
+   "launched": 384,
+   "blinded": 380,
+   "closing_kps": 3.7
+  },
+  "run_1200": {
+   "fire_km": 1200,
+   "killed": 19,
+   "launched": 384,
+   "blinded": 322,
+   "closing_kps": 7.0
+  }
+ },
  "wall_fleet": {
   "500|static": {
    "hit_pct": 0,

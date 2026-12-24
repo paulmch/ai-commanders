@@ -759,6 +759,8 @@ class TestMeasuredFacts:
         admiral = _admiral_with_tubes(fleet)
         for text in (tool, admiral, corvette_capabilities):
             assert D.salvo_fact() in text
+        from src.llm import prompts
+        assert D.attack_run_fact() in admiral and D.attack_run_fact() in prompts.TORPEDO_TACTICS_BLOCK
         for fact in (D.escort_fact(), D.ring_fact(), D.wall_break_fact(), D.late_blind_fact()):
             assert fact in admiral
         assert D.late_blind_fact() in corvette_capabilities
@@ -769,8 +771,22 @@ class TestMeasuredFacts:
         s = MEASURED["salvo"]
         assert D.salvo_fact().startswith(f"4 together -> {s['together']}/{s['launched']} hit")
 
+    def test_attack_run_numbers_are_this_engine(self):
+        s = _defence_script()
+        a = MEASURED["attack_run"]
+        assert a["runs"] == len(s.RUN_SEEDS)
+        for name in s.torpedo_attack_run.APPROACHES:
+            rows = [s._attack((name, seed)) for seed in s.RUN_SEEDS[:3]]
+            assert sum(r["blinded"] for r in rows) / sum(r["launched"] for r in rows) == pytest.approx(
+                a[name]["blinded"] / a[name]["launched"], abs=0.1), self.STALE
+            assert sum(r["killed"] for r in rows) / 3 == pytest.approx(
+                a[name]["killed"] / a["runs"], abs=1.0), self.STALE
+
     def test_what_the_prompts_conclude_holds(self):
         m = MEASURED
+        # 'do not sit back and lob': speed first beats either way of drifting
+        a = m["attack_run"]
+        assert a["run_1200"]["killed"] >= 3 * max(a["cruise_2000"]["killed"], a["cruise_1200"]["killed"])
         # rounds arriving together beat the same rounds trickled
         assert m["salvo"]["together"] >= 5 * max(1, m["salvo"]["spaced"])
         # blinded earlier = far fewer hits

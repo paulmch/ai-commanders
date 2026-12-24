@@ -75,15 +75,41 @@ Prices followed: torpedo cruiser 121 -> 78 points, corvette 27 -> 20
 RCS translation cannot dodge a blinded round: a dreadnought moves about 7 mm in
 the 3 s it has. Turning the drive on (EVADE) can.
 
+## A strike group out of the approach
+
+An LLM admiral picks the ships of its second group in turn 1 of the orbital approach and may
+send it ahead at full burn (4.4 km/s more per turn for a torpedo cruiser, 8.8 for a corvette).
+The battle opens 75 s before the first pair passes. That number is the balance of the whole
+idea. Points killed, guns on, targets dodging, mean of 3 or 4 seeds:
+
+| Strike group | Enemy | 75 s | 110 s | 150 s |
+|---|---|---:|---:|---:|
+| 4 corvettes (80 pt), 17-18 km/s | 2 dreadnoughts, 2 frigates (124 pt) | 110 | 124 | 124 |
+| | 2 dreadnoughts, 6 frigates (152 pt) | 92 | 124 | 124 |
+| | 2 battleships, 8 frigates (142 pt) | 57 | 86 | 100 |
+| 1 torpedo cruiser (78 pt), 14 km/s | 2 dreadnoughts, 2 frigates | 5 | 124 | 124 |
+| | 2 dreadnoughts, 6 frigates | 0 | 32 | 39 |
+| | 2 battleships, 8 frigates | 0 | 28 | 50 |
+
+At 7 km/s and 75 s neither group killed anything. A cruiser that already has 7 km/s and is given
+190 s fires nearly all its rounds, turns away and kills 68-165 points of three small fleets, usually
+without being lost. Against five unescorted dreadnoughts, 19 km/s and 150 s killed all five, 75 s
+about two. So a longer lead for the first pair would bring the old imbalance back, while
+ships further behind do get that time: a fast group that opens the battle early buys it for them.
+Escorts and distance are the answer; the enemies here held their course and only dodged.
+
+Commanders are told the rules and that lobbing from far out while drifting does not work, not
+these numbers and not how to fly a strike.
+
 ## What is still open
 
 - Eight gun hulls that stay together blind nearly every round a rule-based torpedo
   fleet launches from a standoff. In the 150-point tournament the escort and
   gunline fleets win 94% and 81%, a fleet of corvettes 7%.
-- Launch range still costs an attacker nothing but time.
 - Commanders have not flown this yet. All numbers here are scripted or rule-based.
 - Report ship survival, relay presence and match wins separately. In the replay
   below a ship could survive and still earn no points.
+
 ## What happened at Relay Alpha-7
 
 In the 300-point Opus versus Sol match, OCS Marlin destroyed four of the

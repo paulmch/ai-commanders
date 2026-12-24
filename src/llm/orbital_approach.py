@@ -7,7 +7,8 @@ begins (T+0):
     7.0 km/s nominal closure, 3 x 300 s simultaneous admiral turns) centered on
     an Orbital Relay Objective with a fixed absolute mission clock.
   - Each admiral partitions their fleet into 1 or 2 task groups (Main Line +
-    optional Fast Flankers) and issues per-turn burn vectors (accel_g,
+    optional Fast Flankers; an LLM admiral may pick the second group's ships
+    with its turn-1 orders) and issues per-turn burn vectors (accel_g,
     fixed-frame direction, burn_s) plus radiator posture (extended / partial /
     retracted / auto, with an optional mid-turn switch_at_s).
   - Real ThermalSystem physics run every 1 s tick, including 30 s linear
@@ -21,7 +22,9 @@ begins (T+0):
     contact detection at the earlier of:
       (a) >50% of either fleet's operational draft points closing inside the
           speed-scaled handoff range (550..950 km),
-      (b) any opposing pair closing inside hard close-contact range (350 km), or
+      (b) any opposing pair closing inside hard close-contact range (350 km) or
+          coming within 75 s of a pass (a group sent ahead fast gets the same
+          time to fire as a whole fleet), or
       (c) the end of the final approach turn (default 900 s).
     All ships enter the single 3D tactical battle at their exact physical
     positions, velocities, heat levels, and radiator travel states.
@@ -114,6 +117,24 @@ def effective_handoff_range_km(
     still grant at least ~2.5 tactical checkpoints before center crossing.
     """
     return max(base_km, min(max_km, lead_s * max(0.0, closing_kps)))
+
+
+def pair_makes_contact(
+    distance_m: float,
+    time_to_pass_s: float,
+    miss_km: float,
+    hard_km: float = DEFAULT_HARD_CONTACT_KM,
+    base_km: float = DEFAULT_BASE_HANDOFF_KM,
+    lead_s: float = DEFAULT_HANDOFF_LEAD_S,
+) -> bool:
+    """
+    Whether one opposing pair opens the battle: inside hard contact range, or
+    coasting to a pass inside ``base_km`` that is at most ``lead_s`` away. A
+    longer lead is not a free choice: with 150 s to fire, one torpedo cruiser
+    coming in at 19 km/s killed five unescorted dreadnoughts; with 75 s about two
+    (docs/torpedo-balance.md).
+    """
+    return distance_m <= hard_km * 1000.0 or (0.0 < time_to_pass_s <= lead_s and miss_km <= base_km)
 
 
 @dataclass
@@ -308,6 +329,8 @@ class ApproachTurnPlan:
     turn: int
     group_orders: List[TaskGroupOrder] = field(default_factory=list)
     notes: str = ""
+    # Turn 1 only: the ships of the second group (None keeps the partition).
+    flank_ships: Optional[List[str]] = None
 
 
 @dataclass
@@ -377,6 +400,19 @@ class ApproachResult:
     turns_log: List[Dict[str, Any]]
     main_body_eta_s: Dict[str, Optional[float]]
     group_tracks: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
+
+    def plan_notes(self, faction: str) -> Optional[str]:
+        """What this side's admiral wrote for itself during the approach, with its
+        task groups: the first standing battle plan. None when it wrote nothing."""
+        notes = [(t["turn"], " ".join(str(t.get(f"{faction}_notes") or "").split())) for t in self.turns_log]
+        notes = [f"turn {n}: {text[:600]}" for n, text in notes if text]
+        if not notes:
+            return None
+        groups = self.alpha_groups if faction == "alpha" else self.beta_groups
+        names = {gid: ", ".join(self.ship_states[sid].ship_name for sid in sids if sid in self.ship_states)
+                 for gid, sids in groups.items()}
+        return ("From your orbital approach. Groups: " + "; ".join(f"{g} = {n}" for g, n in names.items())
+                + ". Your notes, " + "; ".join(notes))
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -451,6 +487,15 @@ def default_task_groups(
     if fast and line:
         return {"main": line, "flank": fast}
     return {"main": [sc.ship_id for sc in fleet.ships]}
+
+
+def split_off_flank(ship_ids: Sequence[str], flank_ships: Sequence[str]) -> Dict[str, List[str]]:
+    """The two task groups of an admiral who named the second one; naming nobody
+    (known) or everybody leaves one group."""
+    chosen = set(flank_ships)
+    flank = [sid for sid in ship_ids if sid in chosen]
+    main = [sid for sid in ship_ids if sid not in chosen]
+    return {"main": main, "flank": flank} if flank and main else {"main": list(ship_ids)}
 
 
 def _swept_min_distance_m(
@@ -649,6 +694,14 @@ APPROACH_ORDER_TOOL = {
                     "type": "string",
                     "description": "Brief strategic rationale for this turn's approach plan.",
                 },
+                "flank_ships": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "Turn 1 only: ship_ids that form the second group ('flank'); all others "
+                        "are 'main'. Omit to keep the groups in friendly_groups."
+                    ),
+                },
                 "group_orders": {
                     "type": "array",
                     "items": {
@@ -703,6 +756,19 @@ APPROACH_ORDER_TOOL = {
 }
 
 
+# The rules an admiral cannot see in the brief. Rules, not a plan: what to do
+# with two groups and speed is the admiral's to work out.
+APPROACH_RULES = (
+    "You have up to two task groups; a group burns at most at the acceleration of its slowest ship, "
+    "and in turn 1 you may choose who flies in the second one (flank_ships). The groups may arrive "
+    "at different times and speeds. The 3D battle opens for every ship, where it is and at the speed "
+    "it has, once half of both fleets is inside handoff range or any two enemies are within "
+    f"{DEFAULT_HARD_CONTACT_KM:.0f} km or {DEFAULT_HANDOFF_LEAD_S:.0f} s of passing each other. "
+    "Torpedoes start with the speed of the ship that fires them, and speed is what carries them "
+    "through point defence. A ship that arrives fast cannot stop at the relay."
+)
+
+
 class LLMApproachAdmiral:
     """LLM-backed admiral for the 2-3 turn reactive pre-battle orbital approach."""
 
@@ -727,8 +793,8 @@ class LLMApproachAdmiral:
             "geometry, thermal heat sinks (320 GJ; 780 MW full burn; 30 s radiator travel; "
             "partial = 50% cooling & reduced exposure), and control of the Orbital Relay "
             "Objective during the scoring window in the brief. At the deadline the fleet "
-            "with more operational draft-point-seconds inside wins. The defender wins ties. Call "
-            "submit_approach_orders once."
+            "with more operational draft-point-seconds inside wins. The defender wins ties. "
+            + APPROACH_RULES + " Call submit_approach_orders once."
         )
         user_prompt = (
             f"APPROACH TURN {brief['turn']}/{brief['num_turns']} (T+{brief['time_s']:.0f}s)\n"
@@ -769,6 +835,7 @@ class LLMApproachAdmiral:
                     ]
                     if parsed:
                         notes = str(args.get("notes", ""))
+                        flank = args.get("flank_ships")
                         print(
                             f"[APPROACH T{brief['turn']} {self.faction.upper()} ({self.model})] "
                             + "; ".join(
@@ -783,6 +850,7 @@ class LLMApproachAdmiral:
                             turn=brief["turn"],
                             group_orders=parsed,
                             notes=notes,
+                            flank_ships=[str(s) for s in flank] if isinstance(flank, list) and flank else None,
                         )
         except Exception as exc:
             print(f"[APPROACH {self.faction.upper()}] LLM fallback ({exc})", flush=True)
@@ -948,6 +1016,7 @@ def run_orbital_approach(
                 "group_id": gid,
                 "members": sids,
                 "max_accel_g": round(min(s.max_accel_g for s in gships), 3),
+                "closing_kps": round((gv - en_com_v).dot((en_com_p - gp).normalized()) / 1000.0, 2),
                 "avg_heat_pct": round(sum(s.thermal.heat_percent for s in gships) / len(gships), 1),
                 "max_heat_pct": round(max(s.thermal.heat_percent for s in gships), 1),
                 "avg_radiator_ext": round(sum(s.thermal.radiator_extension for s in gships) / len(gships), 2),
@@ -1020,6 +1089,8 @@ def run_orbital_approach(
                     "ship_id": s.ship_id,
                     "ship_type": s.ship_type,
                     "group_id": s.group_id,
+                    "draft_points": int(s.draft_points),
+                    "max_accel_g": s.max_accel_g,
                     "heat_pct": round(s.thermal.heat_percent, 1),
                     "radiator_ext": round(s.thermal.radiator_extension, 2),
                     "delta_v_used_kps": round(s.delta_v_used_kps, 2),
@@ -1084,6 +1155,19 @@ def run_orbital_approach(
 
         a_plan = a_adm.decide_turn(a_brief)
         b_plan = b_adm.decide_turn(b_brief)
+
+        # An admiral may name the second group with its first orders
+        if turn == 1:
+            for plan, ships, groups in ((a_plan, alpha_ships, alpha_groups), (b_plan, beta_ships, beta_groups)):
+                if plan.flank_ships is None:
+                    continue
+                chosen = split_off_flank([s.ship_id for s in ships], plan.flank_ships)
+                groups.clear()
+                groups.update(chosen)
+                for s in ships:
+                    s.group_id = next(gid for gid, sids in groups.items() if s.ship_id in sids)
+            group_tracks.clear()
+            _record_group_samples(0.0, 1)
 
         # Resolve per-group orders & cap accel_g at each group's slowest hull
         def _resolve_plan(
@@ -1208,12 +1292,13 @@ def run_orbital_approach(
                 cfg.max_handoff_range_km,
             )
             handoff_m = handoff_km * 1000.0
-            hard_m = cfg.hard_contact_range_km * 1000.0
 
             alpha_in_pts = 0.0
             beta_in_pts = 0.0
             min_pair_m = float("inf")
             min_pair: Optional[Tuple[str, str]] = None
+            contact_pair: Optional[Tuple[str, str]] = None
+            contact_m = float("inf")
 
             alpha_in_set = set()
             beta_in_set = set()
@@ -1229,6 +1314,12 @@ def run_orbital_approach(
                     if d_m <= handoff_m:
                         alpha_in_set.add(sa.ship_id)
                         beta_in_set.add(sb.ship_id)
+                    if d_m < contact_m and pair_makes_contact(
+                        d_m, *_forecast_closest_approach(
+                            sa.position_m, sa.velocity_ms, sb.position_m, sb.velocity_ms),
+                        hard_km=cfg.hard_contact_range_km, base_km=cfg.base_handoff_range_km,
+                    ):
+                        contact_m, contact_pair = d_m, (sa.ship_id, sb.ship_id)
 
             alpha_in_pts = sum(s.draft_points for s in alpha_ships if s.ship_id in alpha_in_set)
             beta_in_pts = sum(s.draft_points for s in beta_ships if s.ship_id in beta_in_set)
@@ -1241,9 +1332,9 @@ def run_orbital_approach(
                 triggering_pair = min_pair
                 handoff_triggered = True
                 break
-            if min_pair_m <= hard_m:
+            if contact_pair is not None:
                 handoff_reason = "close_contact"
-                triggering_pair = min_pair
+                triggering_pair = contact_pair
                 handoff_triggered = True
                 break
 

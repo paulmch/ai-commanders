@@ -21,13 +21,17 @@ from src.llm.fleet_config import BattleFleetConfig
 from src.llm.fleet_draft import DraftedShip, FleetDraft, draft_to_fleet_definition
 from src.llm.heuristic_captain import HEURISTIC_MODEL
 from src.llm.orbital_approach import (
+    APPROACH_RULES,
     ApproachConfig,
     ApproachTurnPlan,
+    DEFAULT_HANDOFF_LEAD_S,
     HeuristicApproachAdmiral,
+    LLMApproachAdmiral,
     ObjectiveTracker,
     OrbitalObjective,
     TaskGroupOrder,
     effective_handoff_range_km,
+    pair_makes_contact,
     run_orbital_approach,
 )
 from src.llm.prompts import CaptainPersonality
@@ -304,6 +308,92 @@ class TestOrbitalApproachPhase:
         assert "OBJECTIVE:" in status_line
         assert "SCORING LIVE" in status_line
         assert "Alpha" in status_line
+
+    def test_admiral_picks_the_second_group_and_its_speed_opens_the_battle(self, fleet_data):
+        """A torpedo cruiser sent ahead of the slow line: 75 s before its pass the
+        battle opens for everybody, the line still far behind."""
+        def fly(flank_ships):
+            af = _make_fleet_def("alpha", [("dreadnought", "Titan", (0, 0, 0)),
+                                           ("cruiser_torpedo", "Lance", (0, 40, 0))])
+            bf = _make_fleet_def("beta", [("dreadnought", "Bastion", (0, 0, 0))])
+            burn = [TaskGroupOrder("main", 0.0, "coast", 0.0, "extended"),
+                    TaskGroupOrder("flank", 3.0, "prograde", 300.0, "extended")]
+            a = _ScriptedApproachAdmiral(lambda f, d: {"main": [s.ship_id for s in f.ships]}, {
+                t: ApproachTurnPlan(t, burn, notes=f"plan {t}", flank_ships=flank_ships if t == 1 else ["alpha_1"])
+                for t in (1, 2, 3)})
+            b = _ScriptedApproachAdmiral(lambda f, d: {"main": ["beta_1"]}, {
+                t: ApproachTurnPlan(t, [TaskGroupOrder("main", 0.0, "coast", 0.0, "extended")]) for t in (1, 2, 3)})
+            return a, run_orbital_approach(af, bf, fleet_data, ApproachConfig(seed=1), a, b)
+
+        admiral, res = fly(["alpha_2", "no such ship"])
+        assert res.alpha_groups == {"main": ["alpha_1"], "flank": ["alpha_2"]}
+        assert {s["ship_id"]: s["max_accel_g"] for s in admiral.briefs[0]["friendly_ships"]} == {
+            "alpha_1": 0.75, "alpha_2": 1.5}
+        assert {g["group_id"] for g in admiral.briefs[1]["friendly_groups"]} == {"main", "flank"}
+        assert set(res.group_tracks) == {"alpha:main", "alpha:flank", "beta:main"}
+        lance, titan, enemy = (res.ship_states[i] for i in ("alpha_2", "alpha_1", "beta_1"))
+        assert res.handoff_reason == "close_contact" and res.triggering_pair == ("alpha_2", "beta_1")
+        gap = (enemy.position_m - lance.position_m).magnitude
+        speed = (enemy.velocity_ms - lance.velocity_ms).magnitude
+        assert speed > 14_000 and gap / speed == pytest.approx(DEFAULT_HANDOFF_LEAD_S, abs=2.0)
+        assert (enemy.position_m - titan.position_m).magnitude > 2 * gap
+        plan = res.plan_notes("alpha")
+        assert "flank = " in plan and "Lance" in plan and "turn 1: plan 1" in plan
+        assert res.plan_notes("beta") is None
+
+        # nobody known, or everybody, is one group flying as one
+        for named in (["no such ship"], ["alpha_1", "alpha_2"]):
+            assert fly(named)[1].alpha_groups == {"main": ["alpha_1", "alpha_2"]}
+
+    def test_contact_needs_a_coming_pass(self):
+        assert pair_makes_contact(349e3, 0.0, 900.0)          # hard contact, whatever the course
+        assert pair_makes_contact(1200e3, 75.0, 100.0)
+        assert not pair_makes_contact(1200e3, 76.0, 100.0)    # not yet
+        assert not pair_makes_contact(1200e3, 60.0, 600.0)    # passes wide
+        assert not pair_makes_contact(400e3, 0.0, 400.0)      # moving apart
+
+    def test_llm_admiral_names_its_second_group(self):
+        """The choice is in the tool and the rules in the prompt; the answer is parsed."""
+        seen = {}
+
+        class Client:
+            def decide_with_tools(self, messages, tools, **kw):
+                seen["system"], seen["tools"] = messages[0]["content"], tools
+                return [SimpleNamespace(name="submit_approach_orders", arguments={
+                    "notes": "strike first", "flank_ships": ["a_2"],
+                    "group_orders": [{"group_id": "main", "accel_g": 0.0, "direction": "coast", "burn_s": 0,
+                                      "radiators": "extended"}]})]
+        admiral = LLMApproachAdmiral("alpha", "m", Client(), "A")
+        plan = admiral.decide_turn({"turn": 1, "num_turns": 3, "time_s": 0.0})
+        assert plan.flank_ships == ["a_2"] and plan.notes == "strike first"
+        assert APPROACH_RULES in seen["system"]
+        assert "flank_ships" in seen["tools"][0]["function"]["parameters"]["properties"]
+
+    def test_the_battle_admiral_keeps_its_own_approach_plan(self, fleet_data):
+        """What an admiral wrote during the approach is its first standing battle plan."""
+        from src.llm.fleet_config import AdmiralConfig
+
+        class Client:
+            def decide_with_tools(self, messages, tools, **kw):
+                return [SimpleNamespace(name="submit_approach_orders", arguments={
+                    "notes": "Lance strikes, line holds", "flank_ships": ["alpha_2"],
+                    "group_orders": [{"group_id": "flank", "accel_g": 1.5, "direction": "prograde", "burn_s": 300},
+                                     {"group_id": "main", "accel_g": 0.0, "direction": "coast", "burn_s": 0}]})]
+        af = _make_fleet_def("alpha", [("dreadnought", "Titan", (0, 0, 0)), ("cruiser_torpedo", "Lance", (0, 40, 0))])
+        bf = _make_fleet_def("beta", [("dreadnought", "Bastion", (0, 0, 0))])
+        af.admiral = AdmiralConfig(model="mock/admiral")
+        fc = BattleFleetConfig(battle_name="plan", alpha_fleet=af, beta_fleet=bf, time_limit_s=180.0,
+                               initial_distance_km=500.0, record_battle=False, personality_selection=False)
+        dummy = LLMCaptainConfig(name="-", ship_name="-", model=HEURISTIC_MODEL, personality=CaptainPersonality.BALANCED)
+        runner = LLMBattleRunner(
+            config=BattleConfig(time_limit_s=180.0, verbose=False, personality_selection=False, record_battle=False,
+                                seed=1, enable_approach=True),
+            alpha_config=dummy, beta_config=dummy, client=Client(), fleet_config=fc)
+        runner.setup_fleet_battle(fleet_data)
+        assert runner.approach_result.alpha_groups["flank"] == ["alpha_2"]
+        plan = runner.alpha_admiral.standing_plan
+        assert "turn 1: Lance strikes, line holds" in plan and "Titan" in plan
+        assert runner.beta_admiral is None
 
     def test_end_to_end_runner_with_approach_phase_and_handoff(self, fleet_data, tmp_path):
         af = _make_fleet_def("alpha", [

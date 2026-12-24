@@ -15,7 +15,7 @@ try:
     from ..power import KINETIC_WEAPON_EFFICIENCY
     from .torpedo_doctrine import (
         LAUNCH_FACT, LINK_FACT, PROFILE_FACT, closing_table_text, escort_fact,
-        fleet_defence_fact, late_blind_fact, ring_fact, salvo_fact, sizing, wall_break_fact)
+        attack_run_fact, fleet_defence_fact, late_blind_fact, ring_fact, salvo_fact, sizing, wall_break_fact)
 except ImportError:
     from llm.prompts_shared import *  # noqa: F401,F403
     from llm.prompts_captain import *  # noqa: F401,F403
@@ -27,7 +27,7 @@ except ImportError:
     from power import KINETIC_WEAPON_EFFICIENCY
     from llm.torpedo_doctrine import (
         LAUNCH_FACT, LINK_FACT, PROFILE_FACT, closing_table_text, escort_fact,
-        fleet_defence_fact, late_blind_fact, ring_fact, salvo_fact, sizing, wall_break_fact)
+        attack_run_fact, fleet_defence_fact, late_blind_fact, ring_fact, salvo_fact, sizing, wall_break_fact)
 
 # =============================================================================
 # ADMIRAL PROMPTS
@@ -232,10 +232,12 @@ WHEN TO COMMIT TRIDENTS:
 - YOUR CLOSING SPEED AT LAUNCH IS THE WARHEAD. Per round, 400 km launch: ~22 GJ from rest,
   ~23 GJ closing at 5 km/s, ~31 GJ at 12 km/s, ~93 GJ head-on at 26 km/s (a spinal gun
   round is 4.3 GJ). With room to use it, closing speed pays sooner: launched 800-1600 km out
-  while closing at 5 km/s a round lands ~40 GJ. An attack run - close first, then launch
-  from there - is worth twice the same salvo lobbed while drifting. An evading ship opening
+  while closing at 5 km/s a round lands ~40 GJ. An evading ship opening
   at 3 km/s outruns the round's delta-v: the round is lost. The THREAT TABLE's torpedo
   verdict does this math (GOOD / POOR / NO, legend above).
+- DO NOT SIT BACK AND LOB. In range is not through the point defence. Measured: """ + attack_run_fact() + """.
+  Torpedo hulls have the thrust to build that speed; how they get it, when they fire
+  and how they get out again is yours to work out.
 - TIME-ON-TARGET: rounds arriving together split enemy PD; trickled rounds are blinded one at
   a time. Measured vs 4 turrets: """ + salvo_fact() + """.
   Use torpedo_salvo on issue_order to synchronize launches ACROSS ships.
