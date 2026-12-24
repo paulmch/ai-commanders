@@ -217,6 +217,25 @@ test('the launch showcase keeps the cruiser and four rounds in view through the 
   }
 });
 
+test('a ship that fires volley after volley is not filmed launching every time', () => {
+  const events = [];
+  for (const [id, first] of [['alpha_1', 5], ['beta_1', 11]]) {
+    for (let v = 0; v < 6; v++) {
+      for (let k = 0; k < 4; k++) events.push(ev(first + 12 * v + k * 0.5, 'torpedo_launched', id, { target_id: 'x' }));
+    }
+  }
+  events.sort((a, b) => a.timestamp - b.timestamp);
+  for (const lookahead of [true, false]) {
+    const shots = buildShotList(events, {}, { lookahead });
+    assertWellFormed(shots, 'volleys');
+    for (const id of ['alpha_1', 'beta_1']) {
+      const times = shots.filter(s => s.kind === 'salvo' && s.subject === id).map(s => s.t);
+      assert.ok(times.length >= 2, `${id} is seen launching`);
+      times.slice(1).forEach((t, i) => assert.ok(t - times[i] >= 30, `${id} at ${times[i]} and again at ${t}`));
+    }
+  }
+});
+
 test('a kill credited to a dead ship is not filmed over its shoulder', () => {
   const events = [
     ...blast(50, 'alpha_1', [-200000, 0, 0], 15, 'beta_1'),

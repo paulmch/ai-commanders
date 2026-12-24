@@ -24,6 +24,7 @@ export const PULLBACK_POST_S = 5.0;
 const APPROACH_S = 4.5;          // run-in / over-the-shoulder before a kill
 const SALVO_MIN = 3;
 const SALVO_WINDOW_S = 3;
+const SALVO_AGAIN_S = 30;        // a ship's launches are filmed no more often than this
 const STRIKE_WINDOW_S = 2.5;
 const CHAIN_WINDOW_S = 4.0;      // kills this close in time ...
 const CHAIN_RANGE_KM = 60;       // ... and space share one widening shot
@@ -465,6 +466,9 @@ export function buildShotList(events = [], deathInfo = {}, { lookahead = true, s
   }
 
   const placed = [];
+  // A cruiser emptying its magazine fires every 12 s: the same picture again
+  const seenBefore = c => c.kind === 'salvo' && placed.some(s =>
+    s.kind === 'salvo' && s.subject === c.subject && Math.abs(s.t - c.t) < SALVO_AGAIN_S);
   const insert = shot => {
     let i = placed.findIndex(s => s.t0 > shot.t0);
     if (i < 0) i = placed.length;
@@ -475,6 +479,7 @@ export function buildShotList(events = [], deathInfo = {}, { lookahead = true, s
       .sort((a, b) => b.c.score - a.c.score || a.c.start - b.c.start ||
         (String(a.c.subject) < String(b.c.subject) ? -1 : String(a.c.subject) > String(b.c.subject) ? 1 : a.i - b.i));
     for (const { c } of byScore) {
+      if (seenBefore(c)) continue;
       const start = Math.max(0, c.start);
       // The largest free stretch of the wanted window (ties: the earliest)
       let best = null;
@@ -497,6 +502,7 @@ export function buildShotList(events = [], deathInfo = {}, { lookahead = true, s
         (String(a.c.subject) < String(b.c.subject) ? -1 : String(a.c.subject) > String(b.c.subject) ? 1 : a.i - b.i));
     let cur = null;
     for (const { c } of inOrder) {
+      if (seenBefore(c)) continue;
       let start = Math.max(0, c.start);
       const natural = cur ? cur.t1 : 0;    // where cur ends if nothing cuts it
       if (cur && start < natural) {

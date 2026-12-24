@@ -13,6 +13,11 @@ export const demos = new Map([
     url: new URL('../../data/recordings/sonnet_vs_qwen_relay.json.gz', import.meta.url),
     params: { sequence: '1' }
   }],
+  ['attack', {
+    name: 'Torpedo attack run', ships: 5, duration: 138,
+    preview: new URL('../assets/replays/attack.webp', import.meta.url),
+    url: new URL('../../data/recordings/torpedo_attack_run_demo.json.gz', import.meta.url)
+  }],
   ['fleet', {
     name: 'Mixed fleet battle', ships: 8, duration: 207,
     preview: new URL('../assets/replays/fleet.webp', import.meta.url),

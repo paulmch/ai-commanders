@@ -121,6 +121,55 @@ def torpedo_lasers(seed, tmp):
     return runner
 
 
+def attack_run(seed, tmp):
+    """
+    How a torpedo cruiser is meant to be flown: already fast when it fires, one
+    wave after the other at one dreadnought at a time. The rounds cross the
+    lasers' whole range in about 12 s, so the 14 turrets blind two in three and
+    the rest get through. The dreadnoughts' guns fire all the while.
+
+    The outcome hangs on a few rounds: of seeds 1-8 four end like the demo's,
+    in two the cruiser dies after it has killed some, in two no wave gets
+    through. Against two escorts it never kills more than one.
+    """
+    range_km, aside_km = 1200.0, 90.0       # cruiser to the middle dreadnought at T+0, and its line past them
+    run_kps, meet_kps = 6.5, 1.0
+    waves = {                               # checkpoint: (target, rounds); 4 tubes, a volley every 12 s
+        1: [("beta_1", 12)], 2: [("beta_2", 12)], 3: [("beta_3", 12)],
+        4: [("beta_1", 4), ("beta_2", 4), ("beta_3", 4)]}
+    said = {
+        "TIS Harpoon": {1: "Harpoon to Colossus. This is your only warning: break formation.",
+                        4: "Harpoon, last wave away. Keep your heads down."},
+        "OCS Colossus": {1: "One cruiser? All ships, face the enemy, fire at will.",
+                         3: "Colossus to all ships: rounds inbound, every laser on them!"}}
+    time_limit_s = 210.0
+    checkpoints = math.ceil(time_limit_s / 30)
+
+    x = range_km / 2
+    alpha = [ship("cruiser_torpedo", "TIS Harpoon", -x, aside_km, model="scripted-torpedo")]
+    beta = [ship(hull, name, x + ahead, side, up, model="scripted-defender") for hull, name, ahead, side, up in (
+        ("dreadnought", "OCS Colossus", 0, 0, 0), ("dreadnought", "OCS Bastion", 25, -60, 20),
+        ("dreadnought", "OCS Leviathan", 25, 60, -20), ("frigate", "OCS Ward", -90, 30, 0))]
+    for s, speed in [(alpha[0], run_kps)] + [(s, -meet_kps) for s in beta]:
+        s["velocity"] = dict(x=speed, y=0.0, z=0.0)
+    orders = {cp: [("launch_torpedo", {"target_id": t, "count": n, "override_check": True}) for t, n in shots]
+              for cp, shots in waves.items()}
+    orders[1].insert(0, ("set_heading", {"direction": {"x": 1.0, "y": 0.0, "z": 0.0}, "throttle": 1.0,
+                                         "evade": "dodge"}))
+    stand = [("set_maneuver", {"maneuver_type": "PADLOCK", "target_id": "alpha_1"}),
+             ("set_weapons_order", {"spinal_mode": "FIRE_WHEN_OPTIMAL", "turret_mode": "FIRE_WHEN_OPTIMAL",
+                                    "spinal_min_probability": 0.1, "turret_min_probability": 0.1})]
+    scripts = {"TIS Harpoon": orders,
+               **{s["ship_name"]: {cp: list(stand) for cp in range(1, checkpoints + 1)} for s in beta}}
+    for name, lines in said.items():
+        for cp, text in lines.items():
+            scripts[name][cp].append(("send_message", {"message": text}))
+    runner = fleet(ScriptedFleetRunner, "Attack run", alpha, beta, seed, tmp, distance_km=range_km,
+                   time_limit_s=time_limit_s, max_checkpoints=checkpoints)
+    runner.scripts = scripts
+    return runner
+
+
 # name: (seed, function(seed, recording folder) -> runner)
 DEMOS = {
     "p5_launch_sequence_demo": (42, lambda *a: duel(torpedo_strike, *a)),
@@ -129,6 +178,7 @@ DEMOS = {
     "showcase_gun_duel": (7, lambda *a: duel(gun_duel, *a)),
     # the strike script again, without the predicted paths
     "terminal_burn_demo": (42, lambda *a: duel(torpedo_strike, *a, max_checkpoints=12, record_predictions=False)),
+    "torpedo_attack_run_demo": (8, attack_run),
     "torpedo_lasers_demo": (3, torpedo_lasers),
 }
 
