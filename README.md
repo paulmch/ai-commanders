@@ -156,7 +156,7 @@ Each class has its own design with its real armament. Gun turrets and point-defe
 
 Every shot also pushes the ship that fires it. The siege coiler slows its dreadnought by 45 cm/s a round, and a turret off to the side turns and rolls the hull. The fixed guns therefore sit on the ship's centre line, and the thrusters, with a short puff of the main drive when they are too weak, hold the ship steady ([numbers](docs/ships.md#recoil)).
 
-To see it in the viewer, follow TIS Broadside in the [coilgun duel](https://paulmch.github.io/ai-commanders/?demo=duel&ship=alpha&t=39&director=0) and slow playback as you approach T+41 s.
+To see it in the viewer, follow TIS Broadside in the [coilgun duel](https://paulmch.github.io/ai-commanders/?demo=duel&ship=alpha&t=39&director=0) and slow playback as you approach T+41 s. The puff of the drive shows on TIS Valiant in the [mixed fleet battle](https://paulmch.github.io/ai-commanders/?demo=fleet&ship=alpha_2&t=100&director=0): its bow gun fires at T+102 s, the engines flash for less than half a second and the thrusters settle the rest.
 
 ### Torpedoes
 

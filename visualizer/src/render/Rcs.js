@@ -5,6 +5,7 @@ import { RCS_S, fitScale } from './Hulls.js';
 import { PLUME_RAY_GLSL } from './PlumeProfile.js';
 import { Ribbon } from './Trails.js';
 import { hullBasis, validUp } from '../HullFrame.js';
+import { PUFF_THROTTLE, firedAt, isKick, puffEnd } from './GunKick.js';
 
 /**
  * RCS attitude jets.
@@ -285,6 +286,8 @@ export function buildShipKinematics(trace, shipId, shipType) {
   const recOmega = new Float32Array(3 * n);
   const turn = new Int8Array(n).fill(-1);
   const thrust = new Float32Array(n);
+  const lit = new Uint8Array(n);
+  const fired = new Uint8Array(n);
 
   for (let i = 0; i < n; i++) {
     const f = trace[i];
@@ -301,9 +304,9 @@ export function buildShipKinematics(trace, shipId, shipType) {
       k.up[3 * i] = s.up[0]; k.up[3 * i + 1] = s.up[1]; k.up[3 * i + 2] = s.up[2];
     }
     thrust[i] = s.thrust ?? s.throttle ?? 0;
-    if (i && k.alive[i] && k.alive[i - 1] && (thrust[i] > 0.02) !== (thrust[i - 1] > 0.02)) {
-      k.drive[i] = thrust[i] > 0.02 ? -1 : 1;
-    }
+    // (a puff against a gun's kick is no burn to settle the ship for)
+    lit[i] = thrust[i] > 0.02 && !(puffEnd(s) >= 0) ? 1 : 0;
+    if (i && k.alive[i] && k.alive[i - 1] && lit[i] !== lit[i - 1]) k.drive[i] = lit[i] ? -1 : 1;
     if (Array.isArray(s.alpha)) {
       recA[i] = 1;
       recAlpha[3 * i] = s.alpha[0]; recAlpha[3 * i + 1] = s.alpha[1]; recAlpha[3 * i + 2] = s.alpha[2];
@@ -314,6 +317,7 @@ export function buildShipKinematics(trace, shipId, shipType) {
     }
     if ('turn' in s) turn[i] = s.turn === 'rcs' ? MODE_RCS : s.turn === 'tv' ? MODE_TV : MODE_NONE;
     jink[i] = jinkOf(s);
+    fired[i] = firedAt(s) ? 1 : 0;
   }
 
   // Match ROLL_RCS_AUTHORITY_FACTOR in weapon_arcs.py.
@@ -353,6 +357,7 @@ export function buildShipKinematics(trace, shipId, shipType) {
   }
 
   const ax = [0, 0, 0];
+  const kick = [0, 0, 0];   // what a gun did to the spin at the previous frame
   for (let i = 0; i < n; i++) {
     if (!ok(i)) continue;
     const mode = k.mode[i];
@@ -365,6 +370,16 @@ export function buildShipKinematics(trace, shipId, shipType) {
       // slerp shows at frame i is omega[i+1] - omega[i]; noise-free
       const h = k.t[i + 1] - k.t[i] || 1;
       for (let c = 0; c < 3; c++) ax[c] = (recOmega[3 * (i + 1) + c] - recOmega[3 * i + c]) / h;
+      // The ship's own shot turns it too, and no thruster did that: the jets
+      // answer from the next frame on, against the kick (an answer that may
+      // itself fall on a shot)
+      const answer = ax[0] * kick[0] + ax[1] * kick[1] + ax[2] * kick[2] < 0;
+      kick[0] = kick[1] = kick[2] = 0;
+      if (fired[i] && !answer && thrust[i + 1] <= PUFF_THROTTLE + 1e-6
+          && isKick(recOmega, 3 * i, 3 * (i + 1), ok(i + 2) && recW[i + 2] ? 3 * (i + 2) : -1, aRcs * h,
+            thrust[i + 1] < PUFF_THROTTLE - 1e-6)) {
+        for (let c = 0; c < 3; c++) { kick[c] = ax[c]; ax[c] = 0; }
+      }
     } else if (ok(i + 1) && recA[i + 1]) {
       // recorded alpha = change of that omega: one frame late for frame i
       for (let c = 0; c < 3; c++) ax[c] = recAlpha[3 * (i + 1) + c];

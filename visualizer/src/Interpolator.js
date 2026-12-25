@@ -1,4 +1,5 @@
 import { validUp, interpAttitude } from './HullFrame.js';
+import { puffThrottle } from './render/GunKick.js';
 /**
  * Interpolator - Smoothly interpolates between 1Hz simulation frames
  */
@@ -146,6 +147,8 @@ export class Interpolator {
         name: state1.name || shipId,
         interpolated: true
       };
+      // ... except that a puff against a gun's kick burns only part of its tick
+      puffThrottle(state0, state1, frame0.t, frame1.t, frame0.t + alpha * (frame1.t - frame0.t), result[shipId]);
     }
 
     return result;

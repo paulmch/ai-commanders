@@ -504,6 +504,10 @@ hashed by the perf harness) is unchanged.
   A point-defence beam has its real width (`render/PdBeam.js`, bound to the engine's beam
   constants by `tests/pd_beam.test.js`): from the 0.5 m mirror to the spot it covers at that
   range, dimmer the wider it gets, with a hairline core; never a solid bar.
+  A gun's kick is not thruster work: `render/GunKick.js` (`tests/gun_kick.test.js`) marks shots in a
+  WeakMap (the recording is never written to). A trim puff averages 1-4 % over its tick in the trace and
+  is drawn as what it was, 5 % throttle for that part of the tick; RCS jets skip the change of spin a
+  shot caused (more than the RCS can do, or undone in the next tick) and only answer it.
   Guns drive the slug with PLASMA (`GunLooks.js`, `Discharge.js`): light climbs the coils
   and fills the bore, then torn gas bursts free behind the slug and flies on at constant
   speed, white to blue to violet. Never hoops, lightning or star glints on a gun: they

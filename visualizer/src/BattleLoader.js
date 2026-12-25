@@ -3,6 +3,7 @@ import { buildHudIndex, appendHudIndex } from './HudIndex.js';
 import { getModulesForShipType } from './shipModules.js';
 import { fetchRecording } from './RecordingCodec.js';
 import { isMainReactor, reactorFlashPower } from './DamageTimeline.js';
+import { markShots } from './render/GunKick.js';
 
 /** Absolute sub-step contact in new recordings, travel estimate for older slugs. */
 export function projectileImpactTime(hit, last) {
@@ -119,6 +120,12 @@ export class BattleLoader {
    * @param {{frames: Array, events: Array}|null} delta
    */
   rebuildDerivedState(delta = null) {
+    // Shots and the drive puffs that hold a ship steady against them. A puff
+    // is known two frames after its shot, so an append looks back that far
+    const known = delta ? this.simTrace[this.simTrace.length - delta.frames.length - 3] : null;
+    const since = Math.min(known?.t ?? -Infinity, delta?.events[0]?.timestamp ?? Infinity);
+    markShots(this.simTrace, this.events.slice(lowerBoundByTime(this.events, since)));
+
     // Projectile hit map for extrapolation
     this.buildProjectileHitMap(delta);
 
