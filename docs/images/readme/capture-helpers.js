@@ -32,13 +32,15 @@ function readmeLineup({ az = 20, el = 6, gap = 1.2, mid = 4, margin = 1.1, thrus
   const r = new T().crossVectors(new T(0, 1, 0), c).normalize();
   const u = new T().crossVectors(c, r).normalize();
   const C = new T(9000, 4000, -6000);                       // far from any battle
+  // every mount trained dead ahead ([azimuth, elevation, state] as a trace has it)
+  const ahead = Array.from({ length: 16 }, () => [0, 0, 0]), tur = { a: ahead, b: ahead, f: 0 };
   const put = (id, faction, type, x, y, fwd) => {
     const ship = s.ships.get(id) || s.createShip(id, faction, type);
     const p = C.clone().addScaledVector(r, x).addScaledVector(u, y);
     ship.up.copy(u);
     ship.userData.smoothThrust = thrust;
     s.updateShip(id, { position: [p.x * 1000, p.y * 1000, p.z * 1000], forward: [fwd.x, fwd.y, fwd.z],
-      thrust, hull: 100, radiatorsExtended: false });
+      thrust, hull: 100, radiatorsExtended: false, tur });
     ship.userData.smoothThrust = thrust;
   };
   const H = CLASSES.reduce((sum, t) => sum + ext[t].h, 0) + gap * (CLASSES.length - 1);

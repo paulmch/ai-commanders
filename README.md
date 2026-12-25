@@ -152,9 +152,11 @@ Each class has its own design with its real armament. Gun turrets and point-defe
 
 ![A siege dreadnought fires its bow gun: a white-hot burst of plasma opens in front of the muzzle, the coils of the barrel glow orange and the slug is already a blue streak ahead of it](docs/images/readme/siege-coiler.webp)
 
-*A siege coiler has just fired through the bow of its dreadnought. The coils push a pulse of plasma from breech to muzzle, and the plasma throws the slug. When the round is out, the gas bursts free behind it and thins out in the vacuum while the barrel is still glowing. The same in slow motion with three different guns, filmed before the fixed guns moved to the centre line: [MP4](docs/images/readme/clip-guns.mp4), [WebP](docs/images/readme/clip-guns.webp).*
+*A siege coiler has just fired through the bow of its dreadnought. The coils push a pulse of plasma from breech to muzzle, and the plasma throws the slug. When the round is out, the gas bursts free behind it and thins out in the vacuum while the barrel is still glowing. The same in slow motion with three different guns: [MP4](docs/images/readme/clip-guns.mp4), [WebP](docs/images/readme/clip-guns.webp).*
 
-Every shot also pushes the ship that fires it. The siege coiler slows its dreadnought by 45 cm/s a round, and a turret off to the side turns and rolls the hull. The fixed guns therefore sit on the ship's centre line, where a ball joint lets them swing up to 30° (the siege coiler 20°), and the thrusters, with a short puff of the main drive when they are too weak, hold the ship steady ([numbers](docs/ships.md#recoil)).
+Every shot also pushes the ship that fires it. The siege coiler slows its dreadnought by 45 cm/s a round, and a turret off to the side turns and rolls the hull. The fixed guns therefore sit on the ship's centre line, in an armoured housing that grows out of the bow. A ball joint lets them swing up to 30° (the siege coiler 20°), so the barrel points where the shot goes. The thrusters, with a short puff of the main drive when they are too weak, hold the ship steady ([numbers](docs/ships.md#recoil)).
+
+**How hard is that?** The standard spinal gun throws an 88 kg slug, the weight of a grown adult, at 9.9 km/s. Each shot carries 4.3 GJ, about as much as a tonne of TNT. In a barrel of about 25 m, like the cruiser's, that takes 5 milliseconds at about 200,000 g. If the plasma pushes on a face half a metre wide (our assumption, the simulation only knows weight and speed), the coils need about 47 tesla, some 15 times the field of a hospital MRI scanner.
 
 To see it in the viewer, follow TIS Broadside in the [coilgun duel](https://paulmch.github.io/ai-commanders/?demo=duel&ship=alpha&t=39&director=0) and slow playback as you approach T+41 s. The puff of the drive shows on TIS Valiant in the [mixed fleet battle](https://paulmch.github.io/ai-commanders/?demo=fleet&ship=alpha_2&t=100&director=0): its bow gun fires at T+102 s, the engines flash for less than half a second and the thrusters settle the rest.
 
@@ -180,9 +182,9 @@ To see it in the viewer, follow TIS Broadside in the [coilgun duel](https://paul
 
 The bell reddens during a burn and cools between pulses, and a point-defense laser heats a small patch on the nose. Look at [the heated metal](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=body&hud=0), [down the plume](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=rear&hud=0) or [at a thruster port](https://paulmch.github.io/ai-commanders/?demo=burn&burn=terminal&burnFrame=rcs&hud=0). These colours illustrate recorded activity and do not represent measured temperatures. Recordings without throttle data show **EST. TERMINAL** when the viewer infers the burn from the flight.
 
-![Two battleships under thrust, their point-defense lasers converging on torpedoes that burn toward them past a ringed planet, while a strike throws sparks off one hull](docs/images/readme/torpedo-salvo.webp)
+![Two battleships with long bow guns, one with the glow of a shot still at its muzzle, their point-defense lasers meeting on two torpedoes that burn toward them above a ringed planet](docs/images/readme/torpedo-salvo.webp)
 
-*Point-defense lasers dwell on inbound torpedoes while another round strikes the hull (cinematic scale: the two battleships are about 20 km apart).*
+*The point-defense lasers of two battleships meet on the same inbound torpedoes (cinematic scale: the ships are about 26 km apart).*
 
 ### Damage
 

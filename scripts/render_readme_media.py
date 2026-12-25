@@ -77,8 +77,8 @@ SHOTS = {
     "relay-station": shot("det_orbital_approach.json.gz", 650, js="readmeRelay()"),
     "rcs-jets": shot(FLEET, 88.12, dict(focus="alpha_1", off=[0.95, 0.48, 0.82], fov=29)),
     # --- weapons
-    "torpedo-salvo": shot("p4c_vfix_showcase_s7.json", 203.3, dict(
-        camera=[-100.27, -14.827, 34.354], target=[-112.369, -24.971, 1.112]), query=CINE),
+    "torpedo-salvo": shot("p4c_vfix_showcase_s7.json", 285.5, dict(
+        camera=[18.5, 13.5, 50], target=[1, -0.5, -6]), query=CINE),
     "siege-coiler": shot(RELAY_QWEN, 420.15, js="readmePlanet('beta_1', 3.3, 6.5, 3, 24, -0.12)"),
     "launch-cells": shot(LAUNCH, 30.35, dict(focus="alpha", off=[0.22, 0.3, 0.12], aim=[0.02, 0.22, 0.23], fov=40)),
     "launch-separation": shot(LAUNCH, 33.05, dict(torpedo="torp_alpha_0001", off=[1.7, 0.6, 0.9])),
@@ -131,8 +131,8 @@ CLIPS = {
     # spinal coiler, heavy battery, siege coiler
     "clip-guns": clip(
         part(DUEL, 40.35, 41.75, [
-            (40.35, dict(focus="alpha", off=[0.45, 0.2, 0.42], aim=[0, -0.03, 0.44], fov=32)),
-            (41.75, dict(focus="alpha", off=[0.75, 0.25, 0.5], aim=[0, -0.03, 0.5], fov=36))], slow=2.6),
+            (40.35, dict(focus="alpha", off=[0.45, 0.2, 0.42], aim=[0, 0, 0.52], fov=34)),
+            (41.75, dict(focus="alpha", off=[0.75, 0.25, 0.5], aim=[0, 0, 0.57], fov=38))], slow=2.6),
         part(FLEET, 81.4, 82.8, [
             (81.4, dict(focus="beta_1", off=[0.42, 0.34, 0.62], aim=[0, 0.06, 0.2], fov=34)),
             (82.8, dict(focus="beta_1", off=[0.3, 0.45, 0.62], aim=[0, 0.04, 0.22], fov=36))], slow=2.6),
