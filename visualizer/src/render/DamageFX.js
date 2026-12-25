@@ -571,7 +571,8 @@ class ShipView {
       const pos = p.geom?.attributes?.position;
       if (!pos) continue;
       if (!p.geom.boundingBox) p.geom.computeBoundingBox();
-      this.parts.push(p);
+      // (the fixed gun swings: marks stay on the plating round it)
+      if (!p.spinal) this.parts.push(p);
       this.bbox.union(p.geom.boundingBox);
     }
     if (!this.parts.length) {

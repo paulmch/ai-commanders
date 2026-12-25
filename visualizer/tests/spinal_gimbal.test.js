@@ -1,0 +1,76 @@
+// The fixed gun in the bow swings in its gimbal, and the shot leaves along the
+// barrel as it is drawn (HullRigs.spinalAim / poseSpinal, Projectiles.localMuzzle).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import * as THREE from 'three';
+import { BattleLoader } from '../src/BattleLoader.js';
+import { hullQuat } from '../src/HullFrame.js';
+import { spinalAim, poseSpinal } from '../src/render/HullRigs.js';
+import { arcsFor } from '../src/render/TurretArcs.js';
+import { Projectiles } from '../src/render/Projectiles.js';
+
+const DEG = Math.PI / 180, Z = new THREE.Vector3(0, 0, 1);
+const spinalOf = type => arcsFor(type)?.mounts.find(m => m.kind === 'spinal');
+const load = name => {
+  const l = new BattleLoader();
+  l.parse(JSON.parse(gunzipSync(readFileSync(new URL(`../../data/recordings/${name}.json.gz`, import.meta.url)))));
+  return l;
+};
+
+// (a paid battle flown long before the viewer could show it, and the demo)
+for (const name of ['showcase_fleet_battle', 'opus_vs_neon_relay']) {
+  test(`${name}: the barrel lies along every shot as it leaves`, () => {
+    const l = load(name), at = new Map(l.simTrace.map(f => [f.t, f]));
+    const q = new THREE.Quaternion(), aim = new THREE.Vector3(), again = new THREE.Vector3(), dir = new THREE.Vector3();
+    let shots = 0, wide = 0;
+    for (const e of l.events) {
+      if (e.event_type !== 'shot_fired' || e.data.is_turreted) continue;
+      const s = at.get(e.timestamp)?.ships[e.ship_id], arc = spinalOf(l.ships[e.ship_id].type);
+      if (!s?.up || e.timestamp >= l.duration) continue;
+      dir.fromArray(e.data.fire_direction.replace(/[()]/g, '').split(',').map(Number)).normalize();
+      dir.applyQuaternion(q.fromArray(hullQuat(s.fwd, s.up)).invert());
+      spinalAim(l, e.ship_id, arc, e.timestamp, null, null, aim);
+      assert.ok(aim.angleTo(dir) < 1.2 * DEG, `${e.ship_id} at ${e.timestamp}: ${aim.angleTo(dir) / DEG} deg off the barrel`);
+      assert.ok(aim.angleTo(Z) < arc.gimbal + 0.6 * DEG);
+      // seeking away and back gives the same pose
+      spinalAim(l, e.ship_id, arc, 7.3, null, null, again);
+      assert.deepEqual(spinalAim(l, e.ship_id, arc, e.timestamp, null, null, again).toArray(), aim.toArray());
+      shots++;
+      if (dir.angleTo(Z) > 10 * DEG) wide++;
+    }
+    assert.ok(shots > 100 && wide > 40, `${shots} shots, ${wide} of them wide`);
+  });
+}
+
+test('barrel and slug share one muzzle at any swing', () => {
+  const muzzle = new THREE.Vector3(0, 0, 6), joint = new THREE.Vector3(0, 0, 5);
+  const ud = { size: { width: 2, length: 10 }, spinalMuzzle: muzzle, spinalJoint: joint, spinalGun: new THREE.Object3D() };
+  const pick = Object.create(Projectiles.prototype);
+  for (const [az, el] of [[0, 0], [30, 0], [0, -30], [-14, 14]]) {
+    const dir = new THREE.Vector3(Math.sin(az * DEG) * Math.cos(el * DEG), Math.sin(el * DEG), Math.cos(az * DEG) * Math.cos(el * DEG));
+    poseSpinal(ud, dir);
+    const tip = ud.spinalGun.localToWorld(muzzle.clone());
+    const out = pick.localMuzzle({ userData: ud }, { spinal: true }, dir, { pos: new THREE.Vector3(), dir: new THREE.Vector3() });
+    assert.ok(tip.distanceTo(out.pos) < 1e-9 && out.dir.distanceTo(dir) < 1e-9);
+    assert.ok(ud.spinalGun.localToWorld(joint.clone()).distanceTo(joint) < 1e-9, 'the joint stays put');
+  }
+});
+
+test('recordings without mount aims: followed inside the gimbal, held at its edge, let go astern', () => {
+  const arc = { index: 0, gimbal: 30 * DEG }, out = new THREE.Vector3();
+  const at = deg => spinalAim(null, 's', arc, 5, { position: new THREE.Vector3() },
+    new THREE.Vector3(Math.sin(deg * DEG), 0, Math.cos(deg * DEG)).multiplyScalar(300), out).angleTo(Z) / DEG;
+  assert.ok(Math.abs(at(12) - 12) < 1e-6);
+  assert.ok(Math.abs(at(75) - 30) < 1e-6);
+  assert.ok(at(179) < 1.2);
+  let last = 0;
+  for (let d = 1; d < 180; d++) { const a = at(d); assert.ok(Math.abs(a - last) < 1.1, `jump at ${d}`); last = a; }
+  assert.deepEqual(spinalAim(null, 's', arc, 5, null, null, out).toArray(), [0, 0, 1]);
+});
+
+test('the limits are the engine\'s: 30 degrees, the siege gun 20', () => {
+  for (const type of ['destroyer', 'cruiser', 'battlecruiser', 'battleship', 'dreadnought']) assert.ok(Math.abs(spinalOf(type).gimbal - 30 * DEG) < 1e-9, type);
+  assert.ok(Math.abs(spinalOf('dreadnought_siege').gimbal - 20 * DEG) < 1e-9);
+});

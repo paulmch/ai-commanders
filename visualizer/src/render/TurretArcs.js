@@ -72,6 +72,7 @@ export function arcsFor(shipType, data = HULL_MOUNTS) {
       rate: (TRAVERSE_DEG_S[m.type] || 0) * D2R,
       mask: unpackMask(m.blocked),
       axis: new THREE.Vector3(m.axis[1], m.axis[2], m.axis[0]),
+      gimbal: (m.gimbal_deg || 0) * D2R,   // a fixed gun's swing about its axis
       near: null
     }));
     arcs = { mounts, bySlot: new Map(mounts.map(m => [m.slot, m])), pds: mounts.filter(m => m.kind === 'pd') };

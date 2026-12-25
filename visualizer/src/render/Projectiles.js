@@ -614,6 +614,9 @@ export class Projectiles {
     // direction rather than hardcoding straight-ahead +Z.
     if (aim && aim.lengthSq() > 1e-8 && aim.z > 0.1) out.dir.copy(aim).normalize();
     else out.dir.copy(Z);
+    // the whole barrel is laid along it, about its ball in the bow
+    const joint = ud.spinalJoint;
+    if (joint) out.pos.copy(joint).addScaledVector(out.dir, ud.spinalMuzzle.z - joint.z);
     out.rig = null;
     return out;
   }
@@ -1238,6 +1241,10 @@ export class Projectiles {
           if (barrel) {
             barrel.localToWorld(this.a.set(0, 0, TURRET_MUZZLE_Z * rig.s));
             this.dir.copy(Z).transformDirection(barrel.matrixWorld);
+          } else if (ship.userData.spinalGun) {
+            const gun = ship.userData.spinalGun;
+            gun.localToWorld(this.a.copy(ship.userData.spinalMuzzle));
+            this.dir.copy(Z).transformDirection(gun.matrixWorld);
           } else this.dir.copy(Z).applyQuaternion(ship.quaternion);
         }
         drawCharge(this, coils, this.a, this.dir, age, cls, hk, m.seed);

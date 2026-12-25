@@ -21,6 +21,8 @@ import { contactTimes } from '../DamageTimeline.js';
  *     enemy), slew onto the next shot's target at their class traverse rate
  *     so they arrive as it fires, and never aim into a direction their arc
  *     mask (data/hull_mounts.json) blocks: a masked mount rests at the edge
+ *   - the fixed gun in the bow swings in its ball joint, inside its gimbal:
+ *     where the engine laid it (`tur`), else toward the target (spinalAim)
  *   - PD ball turrets slew onto the torpedo / slug their dwell segment is
  *     burning (TurretArcs.pdPlan: the recorded turret, or on old recordings
  *     a mount with a clear line), arriving as the dwell starts, else sweep
@@ -412,6 +414,37 @@ export function fallbackGunAim(rig, arc, target, next, tNext, t, out) {
   return masked;
 }
 
+const Z = new THREE.Vector3(0, 0, 1);
+const _tur = { a: null, b: null, f: 0 };
+/**
+ * Where the fixed gun points at battle time t (hull-local unit vector).
+ * A frame's `tur` is the aim of the tick that ENDS there, and a shot is
+ * stamped with the tick's start: read one frame ahead, the barrel lies along
+ * the slug's launch direction as it fires. `target` (a world point) serves
+ * recordings without it: followed to the edge of the gimbal, let go once it
+ * is far off the bow. Pure in (t, recording).
+ */
+export function spinalAim(loader, shipId, arc, t, joint, target, out) {
+  const at = arc && loader?.getFrameAt?.(t + 1);
+  if (at) {
+    _tur.a = at.frame0?.ships?.[shipId]?.tur;
+    _tur.b = at.frame1?.ships?.[shipId]?.tur;
+    _tur.f = at.alpha;
+    if (turAim(_tur, arc.index, out) >= 0) return out;
+  }
+  if (!target || !arc) return out.copy(Z);
+  localDirTo(_m, joint, target, _dA);
+  const off = _dA.angleTo(Z), limit = arc.gimbal;
+  return slewDir(Z, _dA, Math.min(off, limit * THREE.MathUtils.clamp(3 - off / (2 * limit), 0, 1)) / (off || 1), out);
+}
+
+/** Turn the fixed gun about its joint so that it lies along hull-local `dir`. */
+export function poseSpinal(ud, dir) {
+  const gun = ud.spinalGun, joint = ud.spinalJoint;
+  gun.quaternion.setFromUnitVectors(Z, dir);
+  gun.position.copy(joint).applyQuaternion(gun.quaternion).negate().add(joint);
+}
+
 /**
  * PD ball aim without the engine's `tur`: a search sweep, slewing at the
  * PD traverse rate onto the round of this turret's next dwell so it is on
@@ -551,6 +584,13 @@ export function updateHullDetails(ship, state, scene) {
         rig.pitch.position.z = rig.pitchZ - k * rig.s * 0.3;
       }
     }
+  }
+
+  // --- the fixed gun ----------------------------------------------------------
+  if (ud.spinalGun) {
+    const arc = arcs?.mounts.find(m => m.kind === 'spinal');
+    const target = dying || tur ? null : gunTarget(ship, scene, idx, t);
+    poseSpinal(ud, spinalAim(scene.loader, ud.shipId, arc, t, { position: ud.spinalJoint }, target?.position, _dC));
   }
 
   // --- PD ball turrets -------------------------------------------------------

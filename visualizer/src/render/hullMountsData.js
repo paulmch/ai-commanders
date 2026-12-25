@@ -245,6 +245,7 @@ export default {
       0,
       0
      ],
+     "gimbal_deg": 30,
      "blocked": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3ffffffffffffffff00fffffffffffffffe007ffffffffffffffe007ffffffffffffffc003ffffffffffffffc003ffffffffffffffc003ffffffffffffffc003ffffffffffffffe007ffffffffffffffe007fffffffffffffff00ffffffffffffffffc3ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
     },
     {
@@ -313,6 +314,7 @@ export default {
       0,
       0
      ],
+     "gimbal_deg": 30,
      "blocked": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3ffffffffffffffff00fffffffffffffffe007ffffffffffffffe007ffffffffffffffc003ffffffffffffffc003ffffffffffffffc003ffffffffffffffc003ffffffffffffffe007ffffffffffffffe007fffffffffffffff00ffffffffffffffffc3ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
     },
     {
@@ -397,6 +399,7 @@ export default {
       0,
       0
      ],
+     "gimbal_deg": 30,
      "blocked": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3ffffffffffffffff00fffffffffffffffe007ffffffffffffffe007ffffffffffffffc003ffffffffffffffc003ffffffffffffffc003ffffffffffffffc003ffffffffffffffe007ffffffffffffffe007fffffffffffffff00ffffffffffffffffc3ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
     },
     {
@@ -481,6 +484,7 @@ export default {
       0,
       0
      ],
+     "gimbal_deg": 30,
      "blocked": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3ffffffffffffffff00fffffffffffffffe007ffffffffffffffe007ffffffffffffffc003ffffffffffffffc003ffffffffffffffc003ffffffffffffffc003ffffffffffffffe007ffffffffffffffe007fffffffffffffff00ffffffffffffffffc3ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
     },
     {
@@ -613,6 +617,7 @@ export default {
       0,
       0
      ],
+     "gimbal_deg": 30,
      "blocked": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3ffffffffffffffff00fffffffffffffffe007ffffffffffffffe007ffffffffffffffc003ffffffffffffffc003ffffffffffffffc003ffffffffffffffc003ffffffffffffffe007ffffffffffffffe007fffffffffffffff00ffffffffffffffffc3ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
     },
     {
@@ -793,6 +798,7 @@ export default {
       0,
       0
      ],
+     "gimbal_deg": 20,
      "blocked": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc3ffffffffffffffff81ffffffffffffffff00ffffffffffffffff00ffffffffffffffff00ffffffffffffffff00ffffffffffffffff81ffffffffffffffffc3ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
     },
     {

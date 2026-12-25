@@ -586,7 +586,11 @@ hashed by the perf harness) is unchanged.
   `tur` ([az, el, state] per mount, hull_mounts order) when present; otherwise
   `render/HullRigs.js` aims from the event log, clamped to the masks and slewed
   at the engine's class rates (`MountLimits.TRAVERSE_DEG_S` mirrors
-  `src/weapon_arcs.py`), as pure functions of battle time.
+  `src/weapon_arcs.py`), as pure functions of battle time. The fixed gun swings too
+  (`pivot_range_deg`: 30 deg, siege 20): `spinalAim` / `poseSpinal` turn its barrel about the ball in
+  the bow port, reading `tur` one frame ahead (a shot is stamped with the start of its tick, the aim
+  with the end), and `Projectiles.localMuzzle` fires from that tip (`tests/spinal_gimbal.test.js`).
+  Wounds never lie on the barrel, it moves.
 - Tactical layer (fleet range): `src/TacticalLayout.js` is the pure layout (no DOM/THREE):
   label density (`auto|minimal|full`, L key, `?labels=`, localStorage `aic.viewer.labels`),
   single-linkage same-side clustering in screen px (`CLUSTER_PX`, group chips), chip placement

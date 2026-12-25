@@ -14,8 +14,11 @@ const CORE = [0.025, 0.036, 0.056];
  * The three induction bands, metal shoulders and bore share a draw. UVs
  * store the finish (1..4 for powered bands) and distance across that
  * strip. Plain metal (0) uses the second channel for cavity exposure.
+ * `joint`: how far behind the muzzle a fixed gun turns in its bow, where a
+ * ball closes the opening at every angle. What lies behind it is never seen
+ * and is left out.
  */
-export function coilgunGeometry(length, radius, { heavy = false, spinal = false } = {}) {
+export function coilgunGeometry(length, radius, { heavy = false, spinal = false, joint = 0 } = {}) {
   const sides = spinal ? 10 : 16;
   const positions = [], normals = [], colors = [], uv = [], indices = [], coarse = [];
   const shaft = heavy ? 0.69 : 0.66;
@@ -23,6 +26,7 @@ export function coilgunGeometry(length, radius, { heavy = false, spinal = false 
   // Each strip has its own normals for a crisp change in finish at a cut.
   function strip(end, width, tint, band = 0, exposure = 1, endExposure = exposure) {
     const z1 = end * length, r1 = width * radius;
+    if (joint && z1 <= -joint) { z = z1; r = r1; return; }
     const dz = z1 - z, dr = r1 - r, inv = 1 / Math.hypot(dr, dz);
     const start = positions.length / 3;
     for (let i = 0; i < sides; i++) {
@@ -77,6 +81,12 @@ export function coilgunGeometry(length, radius, { heavy = false, spinal = false 
   strip(-crown * 0.66, 0.52, COPPER, 4, 0.08);
   if (!spinal) strip(-0.45, 0.52, CORE, 0, 0.012, 0.001);
   strip(-0.45, 0, CORE, 0, 0.001);
+  if (joint) {
+    for (const a of [96, 70, 48].map(d => d * Math.PI / 180)) {
+      const at = (radius * Math.cos(a) - joint) / length, width = Math.sin(a);
+      if (a > Math.PI / 2) { z = at * length; r = width * radius; } else strip(at, width, STEEL);
+    }
+  }
   const geometry = new THREE.BufferGeometry();
   geometry.setIndex(indices.concat(coarse));
   geometry.setDrawRange(0, indices.length);
