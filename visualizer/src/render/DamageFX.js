@@ -22,6 +22,7 @@ import { bakeScale, FREE_TRUE_K, trueK } from './Scale.js';
 import { hullQuat } from '../HullFrame.js';
 import { torpedoEntry } from './TorpedoContact.js';
 import { spinalMuzzleInto } from './WeaponTimeline.js';
+import { arcsFor } from './TurretArcs.js';
 import { BlastShells } from './BlastShell.js';
 import { engineStateAt } from '../DamageTimeline.js';
 
@@ -480,6 +481,22 @@ function clearSmokeSlot(S0, S1, S2, slot) {
 // ---------------------------------------------------------------------------
 // Per-ship view: craters, vents, sparks, arcs, smoke, flicker, radiators
 // ---------------------------------------------------------------------------
+/**
+ * The box hit marks are laid out in: the plating, and the hull's gun as far
+ * as the simulation has it, so that marks stay put however long the barrel
+ * is drawn.
+ */
+export function markBox(parts, shipType) {
+  const box = new THREE.Box3();
+  for (const { geom } of parts) {
+    if (!geom.boundingBox) geom.computeBoundingBox();
+    box.union(geom.boundingBox);
+  }
+  const gun = arcsFor(shipType)?.mounts.find(m => m.kind === 'spinal');
+  if (gun) box.max.z = Math.max(box.max.z, gun.pos[0] / 1000 / trueK(shipType));
+  return box;
+}
+
 class ShipView {
   constructor(fx, sd, group) {
     this.fx = fx;
@@ -564,18 +581,9 @@ class ShipView {
   }
 
   _buildPartIndex() {
-    const parts = this.group.userData.parts || [];
-    this.parts = [];
-    this.bbox = new THREE.Box3();
-    for (const p of parts) {
-      const pos = p.geom?.attributes?.position;
-      if (!pos) continue;
-      if (!p.geom.boundingBox) p.geom.computeBoundingBox();
-      // The fixed gun swings: marks stay on the plating round it
-      if (p.spinal) continue;
-      this.parts.push(p);
-      this.bbox.union(p.geom.boundingBox);
-    }
+    // The fixed gun swings: marks stay on the plating round it
+    this.parts = (this.group.userData.parts || []).filter(p => p.geom?.attributes?.position && !p.spinal);
+    this.bbox = markBox(this.parts, this.group.userData.shipType);
     if (!this.parts.length) {
       this.bbox.min.set(-this.W / 2, -this.W / 2, -this.L / 2);
       this.bbox.max.set(this.W / 2, this.W / 2, this.L / 2);

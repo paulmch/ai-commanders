@@ -12,6 +12,7 @@ import { arcsFor } from '../src/render/TurretArcs.js';
 import { Projectiles } from '../src/render/Projectiles.js';
 import { assembleHull, hullSize } from '../src/render/Hulls.js';
 import { SceneManager } from '../src/SceneManager.js';
+import { markBox } from '../src/render/DamageFX.js';
 import { SPINAL_PUSH } from '../scripts/export_hull_mounts.mjs';
 
 const DEG = Math.PI / 180, Z = new THREE.Vector3(0, 0, 1);
@@ -109,5 +110,8 @@ test('the drawn length of a gun is not the simulation\'s business', () => {
   for (const [type, z] of Object.entries(SPINAL_PUSH)) {
     const h = data.hulls[type], m = h.mounts.find(e => e.kind === 'spinal');
     assert.ok(Math.abs(m.pos[0] - z * h.length_m) < 0.006 && m.pos[1] === 0 && m.pos[2] === 0, type);
+    // nor do hit marks move with it
+    const size = hullSize(type), k = assembleHull(type, size, SceneManager.prototype.getEngineConfig.call(null, type, size), 1234, 'alpha');
+    assert.ok(Math.abs(markBox(k.parts.filter(p => !p.spinal), type).max.z - z * k.L) < 1e-3 * k.L, `${type}: hit marks`);
   }
 });

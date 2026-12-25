@@ -68,7 +68,7 @@ export function arcsFor(shipType, data = HULL_MOUNTS) {
   let arcs = null;
   if (h) {
     const mounts = h.mounts.map((m, index) => ({
-      index, slot: m.slot, kind: m.kind, type: m.type,
+      index, slot: m.slot, kind: m.kind, type: m.type, pos: m.pos,
       rate: (TRAVERSE_DEG_S[m.type] || 0) * D2R,
       mask: unpackMask(m.blocked),
       axis: new THREE.Vector3(m.axis[1], m.axis[2], m.axis[0]),
