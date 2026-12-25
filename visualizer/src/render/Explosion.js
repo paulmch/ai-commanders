@@ -176,6 +176,7 @@ export function blastExtentOver(kind, scale, fromAge, toAge, floor = 0.25) {
 // sparks             points;  streaks  fragments drawing `trail` seconds of path
 // puffs              cards of the same fire thrown out with the spall
 // cone               0 all round .. 1 along the surface normal
+// curtain            most of the spall leaves as one thin funnel (Particles.js aimFragment)
 const KINDS = {
   // Fusion reactor breach - the ship-killer
   reactor: {
@@ -220,9 +221,9 @@ const KINDS = {
     fireR: 0,
     ringR: 2.0, ringLife: 0.42,
     sparks: 260, sparkSpeed: [3, 18], sparkLife: [0.35, 1.9], sparkSize: 0.036,
-    streaks: 130, streakSpeed: [6, 24], streakLife: [0.25, 1.3], trail: 0.075, streakW: 0.018,
+    streaks: 170, streakSpeed: [6, 24], streakLife: [0.25, 1.3], trail: 0.10, streakW: 0.009,
     puffs: 3, puffSize: [0.35, 0.65], puffSpeed: [0.7, 1.8], puffLife: 1.7,
-    light: 6, lightLife: 0.35, crater: true, cone: 0.9
+    light: 6, lightLife: 0.35, crater: true, cone: 0.9, curtain: true
   },
   // Slug skidding off the plating far from the normal: a fan of sparks
   // along the surface and a shallow gouge, hardly any vapour
@@ -231,7 +232,7 @@ const KINDS = {
     core: { life: 0.06, level: 7 },
     fireR: 0,
     sparks: 170, sparkSpeed: [3, 14], sparkLife: [0.3, 1.4], sparkSize: 0.030,
-    streaks: 110, streakSpeed: [4, 16], streakLife: [0.25, 1.1], trail: 0.085, streakW: 0.018,
+    streaks: 130, streakSpeed: [4, 16], streakLife: [0.25, 1.1], trail: 0.11, streakW: 0.009,
     puffs: 1, puffSize: [0.3, 0.5], puffSpeed: [0.4, 0.9], puffLife: 1.1,
     light: 3, lightLife: 0.3, crater: true, craterK: 0.55, cone: 0.92
   },
@@ -243,9 +244,9 @@ const KINDS = {
     fireR: 0.95, fireGrow: 0.35, fireLife: 1.5, jet: 1,
     ringR: 1.4, ringLife: 0.35,
     sparks: 280, sparkSpeed: [4, 22], sparkLife: [0.4, 2.2], sparkSize: 0.036,
-    streaks: 160, streakSpeed: [8, 30], streakLife: [0.3, 1.5], trail: 0.085, streakW: 0.018,
+    streaks: 200, streakSpeed: [8, 30], streakLife: [0.3, 1.5], trail: 0.11, streakW: 0.009,
     puffs: 3, puffSize: [0.35, 0.65], puffSpeed: [0.8, 2.0], puffLife: 2.0,
-    light: 6, lightLife: 0.45, crater: true, cone: 0.95
+    light: 6, lightLife: 0.45, crater: true, cone: 0.95, curtain: true
   },
   // Kinetic torpedo stopped by the armour: a white flash, a plume of
   // vaporised armour blown off the plating and a spall cone - no fireball:
@@ -256,9 +257,9 @@ const KINDS = {
     fireR: 0,
     ringR: 3.8, ringLife: 0.6,
     sparks: 420, sparkSpeed: [3, 18], sparkLife: [0.4, 2.6], sparkSize: 0.038,
-    streaks: 220, streakSpeed: [5, 24], streakLife: [0.3, 1.9], trail: 0.10, streakW: 0.020,
+    streaks: 220, streakSpeed: [5, 24], streakLife: [0.3, 1.9], trail: 0.12, streakW: 0.011,
     puffs: 7, puffSize: [0.45, 0.95], puffSpeed: [0.9, 2.6], puffLife: 2.2,
-    light: 12, lightLife: 0.35, crater: true, cone: 0.85
+    light: 12, lightLife: 0.35, crater: true, cone: 0.85, curtain: true
   },
   // Kinetic torpedo through the armour: entry flash, a jet of spall and
   // vapour blown back out of the hole and a small fire inside it (the
@@ -269,9 +270,9 @@ const KINDS = {
     fireR: 1.6, fireGrow: 0.35, fireLife: 2.2, jet: 1,
     ringR: 3.0, ringLife: 0.55,
     sparks: 420, sparkSpeed: [3, 18], sparkLife: [0.5, 2.8], sparkSize: 0.038,
-    streaks: 230, streakSpeed: [5, 24], streakLife: [0.4, 2.1], trail: 0.11, streakW: 0.020,
+    streaks: 230, streakSpeed: [5, 24], streakLife: [0.4, 2.1], trail: 0.13, streakW: 0.011,
     puffs: 6, puffSize: [0.4, 0.9], puffSpeed: [0.8, 2.2], puffLife: 2.6,
-    light: 13, lightLife: 0.55, crater: true, cone: 0.93
+    light: 13, lightLife: 0.55, crater: true, cone: 0.93, curtain: true
   },
   // A penetrating torpedo coming out of the far side of a narrow hull: a
   // tight, fast jet of plasma, spall and fire along its line of flight
@@ -280,7 +281,7 @@ const KINDS = {
     core: { life: 0.10, level: 13 },
     fireR: 1.4, fireGrow: 0.5, fireLife: 1.5, jet: 1,
     sparks: 320, sparkSpeed: [6, 26], sparkLife: [0.4, 2.4], sparkSize: 0.036,
-    streaks: 210, streakSpeed: [10, 34], streakLife: [0.3, 1.6], trail: 0.095, streakW: 0.018,
+    streaks: 210, streakSpeed: [10, 34], streakLife: [0.3, 1.6], trail: 0.12, streakW: 0.010,
     puffs: 5, puffSize: [0.35, 0.8], puffSpeed: [1.4, 3.6], puffLife: 1.8,
     light: 7, lightLife: 0.4, cone: 0.96
   },
@@ -453,21 +454,24 @@ export class Blast {
       this.group.add(this.fans);
     }
     const share = (preset?.fxScale ?? 1) * (ctx.mobile && K.fans ? 0.7 : 1);
+    // Nothing slows a fragment down out here. (A reactor's own debris is held
+    // back so the cloud stays in frame.)
+    const drag = K.fans ? 0.45 : 0;
     this.sparks = new SparkBurst({
       count: Math.ceil(K.sparks * share), speed: K.sparkSpeed.map(v => v * s), life: K.sparkLife,
-      size: K.sparkSize * s, drag: K.fans ? 0.45 : 0.35, spread: s * 0.25, rnd,
+      size: K.sparkSize * s, drag, spread: s * 0.25, rnd,
       warm: hue ? [0.5, 0.8, 1.9] : undefined, cool: hue ? [0.25, 0.06, 0.55] : undefined,
-      dir, cone: K.cone ?? 0, intensity: 1.3
+      dir, cone: K.cone ?? 0, curtain: K.curtain, intensity: 1.3
     });
     this.sparks.object.renderOrder = 37;
     this.group.add(this.sparks.object);
     this.streaks = new StreakBurst({
       count: Math.ceil(K.streaks * share), speed: K.streakSpeed.map(v => v * s), life: K.streakLife,
-      trail: K.trail, width: K.streakW * s, drag: K.fans ? 0.5 : 0.3, spread: s * 0.2, rnd,
+      trail: K.trail, width: K.streakW * s, drag: drag && 0.5, spread: s * 0.2, rnd,
       hot: hue ? [1.5, 2.1, 3.0] : K.fans ? [2.3, 1.45, 0.70] : undefined,
       warm: hue ? [0.45, 0.65, 2.0] : K.fans ? [1.7, 0.55, 0.12] : undefined,
       cool: hue ? [0.30, 0.06, 0.70] : undefined,
-      dir, cone: K.cone ?? 0, intensity: 1.4
+      dir, cone: K.cone ?? 0, curtain: K.curtain, intensity: 1.4
     });
     this.streaks.object.renderOrder = 38;
     this.group.add(this.streaks.object);

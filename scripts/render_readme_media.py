@@ -16,7 +16,8 @@ one comes from). Give names to render only those.
 
 A camera is a dict: `focus` a ship, then either `off` (camera offset in the
 hull's own frame: port, dorsal, bow, in hull lengths) or `az`/`el`/`dist`
-(world frame), with `aim` the point looked at, in the hull frame. Or an
+(world frame), with `aim` the point looked at, in the hull frame; `level` puts the hull's
+dorsal side up in the picture. Or an
 explicit `camera`/`target` in km, or `torpedo` with `off`/`ahead` in lengths of
 that round (readmeTorpedo in capture-helpers.js). `fov` is the vertical field of view.
 """
@@ -42,6 +43,7 @@ DUEL = "showcase_gun_duel.json.gz"
 LAUNCH = "p5_plume2_launch_showcase.json.gz"
 BURN = "terminal_burn_demo.json.gz"
 RELAY_QWEN = "sonnet_vs_qwen_relay.json.gz"
+RELAY_NEON = "opus_vs_neon_relay.json.gz"
 PHONE = dict(hud=True, size=(390, 844), scale=2, gfx="low", mobile=True)
 HUD = dict(hud=True, size=(1360, 765), scale=1.5)
 
@@ -86,8 +88,8 @@ SHOTS = {
     "impact-physics-hull": shot(FLEET, 154, {**SOVEREIGN, "off": [-0.65, 0.18, 0.48], "aim": [0, 0, 0.32], "fov": 24}),
     "damage-hulk": shot(FLEET, 170.2, {**SOVEREIGN, "off": [-1.27, 0.45, -0.66], "aim": [0, 0, -0.045], "fov": 26}),
     "reactor-breach": shot(FLEET, 172.5, {**SOVEREIGN, "dist": 160}),
-    "damage-bow": shot("p5_sonnet5_vs_sonnet55_d.json", 297.6, js="readmeNear('alpha_1', -0.66, 0.2, 0.3, 0.36)"),
-    "damage-mounts": shot("p5_sonnet55_vs_sonnet5_c.json", 478, js="readmeNear('beta_1', -0.35, 0.55, 0.45, 0.15)"),
+    "damage-bow": shot(RELAY_NEON, 384, dict(focus="beta_2", off=[0.29, 0.109, 0.254], aim=[0.05, 0, 0.3], level=True)),
+    "damage-breach": shot(RELAY_NEON, 384, dict(focus="beta_2", off=[0.105, 0.127, 0.042], aim=[0.05, 0.13, 0.1], level=True)),
     "damage-cookoff": shot("p5_sonnet55_vs_sonnet5_c.json", 451.9, js="readmeNear('beta_1', -1.1, 0.3, 0.8, 0.2)"),
     "blast-shell": shot("p5_damage_demo.json", 151.82, dict(focus="beta_5", az=30, el=18, dist=5.5), query=CINE),
     "plume-wash": shot("p5_plume_demo.json", 62, js="readmeNear('alpha_1', -1.1, 0.5, 1.5, -14)"),
@@ -172,6 +174,7 @@ PLACE = """
     let centre = ship.position;
     if (!ship.visible) centre = (s.destructionEffects || []).find(e => e.shipId === o.focus)?.position || centre;
     const q = o.q ? ship.quaternion.clone().set(...o.q) : ship.quaternion;
+    if (o.level) s.camera.up.set(0, 1, 0).applyQuaternion(q);
     const aim = new V(...(o.aim || [0, 0, 0])).multiplyScalar(L).applyQuaternion(q).add(centre);
     let off;
     if (o.off) off = new V(...o.off).multiplyScalar(L).applyQuaternion(q);

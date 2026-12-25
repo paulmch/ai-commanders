@@ -5,9 +5,11 @@ import * as THREE from 'three';
 import { breachBurn, buildDamageTimeline, burnFeed, damageStateAt, reactorPulseAt, shipBurnAt, ventStrength } from '../src/DamageTimeline.js';
 import { labelPlates, plateField, plateLean, shardPixels, shardTexture } from '../src/render/DamageLook.js';
 import {
-  WOUND, alongAngle, craterTier, decalFrame, packWounds, petalCount, tornPetals, woundGeometry, woundLook, woundVertices
+  CELL_WOUNDS, PLATING, WOUND, WoundSkin, alongAngle, craterMaterial, craterTier, decalFrame, exitLook, gunOf, mountLook,
+  plateDetail, setCraterTier, tornPlate, woundLook
 } from '../src/render/Craters.js';
-import { DamageFX, projectCraterTriangles } from '../src/render/DamageFX.js';
+import { HullCells } from '../src/render/HullCells.js';
+import { DamageFX } from '../src/render/DamageFX.js';
 import { getHullTextures } from '../src/render/HullPlates.js';
 import { SCARS, newScars, scarsAt } from '../src/render/HullWear.js';
 import { ARCS, ARC_POINTS, FIRE_CAP, arcGeometry, fireGeometry, sparkGeometry, strikeArcs } from '../src/render/HullFire.js';
@@ -30,61 +32,225 @@ test('a wound frame is orthonormal and its long axis can follow the round', () =
   assert.equal(alongAngle(V(0, 0, 1), [0, 0, -1]), null, 'a square hit has no direction');
 });
 
+const hit = (o) => ({ kind: 'slug', severity: 0.8, energy: 5, penetrated: false, seed: 5, worn: 0, ...o });
+/** How deep a wound goes at its deepest, in armour thicknesses. */
+const depth = (w) => w.core + w.shelf;
+
 test('the wound follows the hit: gouge, dent, breach, scorch', () => {
-  const hit = (o) => ({ kind: 'slug', severity: 0.8, penetrated: false, seed: 5, ...o });
   const graze = woundLook(hit({ strike: 'graze' }), 0.2, 2), dent = woundLook(hit(), 1, 2);
   const hole = woundLook(hit({ penetrated: true }), 1, 2), slant = woundLook(hit({ penetrated: true }), 0.4, 2);
   const torpedo = woundLook(hit({ kind: 'torpedo', penetrated: true }), 1, 2);
   assert.deepEqual([graze, dent, hole].map(w => w.kind), [WOUND.gouge, WOUND.dent, WOUND.breach]);
-  assert.equal(woundLook(hit({ kind: 'scorch' }), 1, 2).hole, 0, 'blast wash opens nothing');
+  assert.equal(depth(woundLook(hit({ kind: 'scorch' }), 1, 2)), 0, 'blast wash opens nothing');
   assert.ok(graze.stretch > 3 && dent.stretch === 1 && slant.stretch > 1.5);
-  assert.ok(torpedo.radius * torpedo.hole > 1.3 * hole.radius * hole.hole, 'a penetrator leaves the bigger hole');
-  for (const w of [graze, dent, hole, slant, torpedo]) {
-    assert.ok(w.hole * w.stretch * 1.2 < 1, 'the ragged rim stays inside its decal');
+  assert.ok(torpedo.H > 1.3 * hole.H, 'a penetrator leaves the bigger hole');
+  near(slant.H * Math.sqrt(slant.stretch), hole.H, 1e-9);     // an oval, not a bigger hole
+  // Only what the engine calls a penetration opens the hull, whatever the gun
+  for (const weapon of [undefined, 'light', 'battery', 'heavy', 'spinal', 'siege']) for (const worn of [0, 0.5, 1, NaN]) {
+    for (const severity of [0, 1]) for (const cos of [1, 0.6, 0.1]) {
+      const stopped = woundLook(hit({ weapon, worn, severity }), cos, 2), through = woundLook(hit({ weapon, worn, severity, penetrated: true }), cos, 2);
+      assert.ok(stopped.core < 1 && through.core > 1.2, `${weapon} ${worn}`);
+      for (const w of [stopped, through]) {
+        assert.ok(Object.values(w).every(Number.isFinite));
+        assert.ok(w.k0 < w.k1 && w.k1 < w.k3 && w.k3 < w.reach, 'pit, shelf and marks lie inside each other');
+      }
+    }
   }
+});
+
+test('each gun digs its own crater, and a worn panel is dug deeper', () => {
+  const of = (weapon, o) => woundLook(hit({ weapon, ...o }), 1, 2);
+  const [battery, heavy, spinal, siege] = ['battery', 'heavy', 'spinal', 'siege'].map(w => of(w));
+  assert.ok(battery.H < heavy.H && heavy.H < spinal.H && spinal.H < siege.H);
+  assert.ok(depth(battery) < depth(heavy) && depth(heavy) < depth(spinal) && depth(spinal) < depth(siege));
+  // the siege dart drills a shaft: deepest of all, and narrower than a spinal's pit
+  assert.ok(siege.H * siege.k1 < 0.6 * spinal.H * spinal.k1);
+  // a dreadnought (74 m wide in kit terms): a rim of a few metres, armour drawn 2 m thick
+  const metres = 74 / 2;
+  for (const w of [battery, heavy, spinal, siege]) assert.ok(w.H * metres > 1 && w.H * metres < 5, `${w.H * metres} m`);
+  assert.ok(PLATING * 74 > 1.5 && PLATING * 74 < 3.6);
+  for (const weapon of ['battery', 'heavy', 'spinal', 'siege']) {
+    let last = 0;
+    for (const worn of [0, 0.25, 0.5, 0.75, 1]) { const d = depth(of(weapon, { worn })); assert.ok(d > last); last = d; }
+  }
+  // the same round again looks the same; the next one is not its twin
+  assert.deepEqual(of('spinal'), of('spinal'));
+  assert.notEqual(of('spinal').H, of('spinal', { seed: 6 }).H);
+  // recordings that do not name the gun go by energy; an unknown name does too
+  assert.deepEqual([gunOf({ energy: 1 }), gunOf({ energy: 9 }), gunOf({ kind: 'torpedo' }), gunOf({ weapon: 'siege', energy: 1 }), gunOf({ weapon: 'x' })],
+    ['heavy', 'spinal', 'torpedo', 'siege', 'heavy']);
+});
+
+test('marks know the gun that fired and how worn the panel is', () => {
+  const at = (t, id, left, o) => ({ timestamp: t, ship_id: 's', event_type: 'hit',
+    data: { projectile_id: id, hit_location: 'nose', kinetic_energy_gj: 4, penetrated: false, armor_remaining_cm: left, ...o } });
+  const shot = (id, weapon_type) => ({ timestamp: 1, ship_id: 'e', event_type: 'shot_fired', data: { projectile_id: id, weapon_type } });
+  const guns = { a: 'coilgun_mk3', b: 'heavy_coilgun_mk3', c: 'spinal_coiler_mk3', d: 'heavy_siege_coiler_mk3', e: 'light_coilgun_mk3', f: 'railgun' };
+  const hits = [at(5, 'a', 300), at(6, 'b', 240), at(7, 'c', 90), at(8, 'd', 90), at(9, 'e', 0, { penetrated: true }), at(10, 'f', undefined)];
+  const build = (events, armor) => buildDamageTimeline({ events, ships: { s: { type: 'dreadnought' }, e: { type: 'dreadnought' } },
+    sim_trace: [{ t: 0, ships: { s: { hull: 100, pos: [0, 0, 0], fwd: [1, 0, 0], armor } } }] }).ships.get('s').marks;
+  const marks = build([...Object.entries(guns).map(([id, w]) => shot(id, w)), ...hits], { nose: 300, lateral: 80, tail: 60 });
+  assert.deepEqual(marks.map(m => m.weapon), ['battery', 'heavy', 'spinal', 'siege', 'light', null]);
+  assert.deepEqual(marks.map(m => +m.worn.toFixed(6)), [0, 0.2, 0.7, 0.7, 1, 0]);
+  // An old recording names no gun and no armour: a clean panel, judged by energy
+  const old = build(hits.map(e => ({ ...e, data: { ...e.data, armor_remaining_cm: undefined } })), undefined);
+  assert.deepEqual(old.map(m => [m.weapon, m.worn]), hits.map(e => [null, e.data.penetrated ? 1 : 0]));
+  for (const m of old) assert.ok(Object.values(woundLook(m, 1, 2)).every(Number.isFinite));
+  // Knowing them changes the look and nothing else: air, fire and leaks as before
+  const same = (m) => [m.t, m.vent, m.ventSize, m.ventTau, m.fireAir, m.fireLeft, m.severity, m.seed];
+  assert.deepEqual(marks.map(same), old.map(same));
+});
+
+/** A slab with a skin over it and the wounds of `hits`, resolved as DamageFX does. */
+function slab(hits, detail = plateDetail({ hullDetail: 2 })) {
+  const geom = new THREE.BoxGeometry(2, 2, 8).toNonIndexed();
+  geom.computeBoundingBox();
+  const parts = [{ geom }], cells = new HullCells(parts, 2), skin = new WoundSkin(cells, 2, hits.length);
+  const top = (p) => Math.abs(p[0]) <= 1 && Math.abs(p[2]) <= 4 ? { p: [p[0], 1, p[2]], n: [0, 1, 0] } : null;
+  hits.forEach((h, i) => {
+    const p = V(h.x, 1, h.z), look = h.look || woundLook(hit({ seed: i, ...h }), 1, 2), frame = decalFrame(V(0, 1, 0), h.x);
+    const torn = look.kind === WOUND.breach || look.kind === WOUND.exit;
+    skin.set(i, h.none ? null : { t: i, p, frame, look, sev: 0.8, seed: i, plate: torn ? tornPlate(p, frame, look, i, detail, top) : null });
+  });
+  return { skin, cells };
+}
+const spread = (n) => Array.from({ length: n }, (_, i) => (
+  { x: Math.sin(i * 2.4) * 0.8, z: Math.cos(i * 1.7) * 2.5, penetrated: i % 7 === 3, kind: i % 11 === 5 ? 'scorch' : 'slug', none: i % 13 === 8 }));
+/** What the GPU gets to see: per cell or plate vertex its place and the wounds it reads, and their rows. */
+function drawn(skin) {
+  const { position, aWoundA, aWoundB } = skin.geometry.attributes, out = new Map(), rows = new Set();
+  for (let v = 0; v < skin.geometry.drawRange.count; v++) {
+    const at = (a, n) => Array.from({ length: n }, (_, k) => a.array[v * n + k]);
+    const a = at(aWoundA, 4), b = at(aWoundB, 4), plate = a[1] >= 60000;
+    if (!a[0]) continue;
+    for (const r of plate ? [a[0]] : [...a, ...b]) if (r) rows.add(r);
+    const key = at(position, 3).map(x => x.toFixed(5)).join() + (plate ? ':' + a.join() : '') + ':' + Array.from(skin.geometry.attributes.normal.array.slice(v * 4, v * 4 + 3));
+    (out.get(key) || out.set(key, []).get(key)).push([...a, ...b].join());
+  }
+  for (const list of out.values()) list.sort();
+  const table = Object.fromEntries([...rows].sort((x, y) => x - y).map(r => [r, Array.from(skin.table.image.data.slice((r - 1) * 24, r * 24))]));
+  return { cells: Object.fromEntries([...out].sort((x, y) => x[0] < y[0] ? -1 : 1)), table };
+}
+
+test('the skin shows the same picture at a given moment whichever way it got there', () => {
+  const hits = spread(60), { skin } = slab(hits);
+  const fresh = (n) => { const s = slab(hits).skin; s.show(n); return drawn(s); };
+  assert.equal(skin.geometry.drawRange.count, 0);
+  for (const n of [60, 12, 0, 37, 38, 36, 60, 3, 59]) {
+    skin.show(n);
+    assert.equal(skin.shown, n);
+    assert.deepEqual(drawn(skin), fresh(n), `${n} wounds`);
+  }
+  skin.show(0);
+  assert.deepEqual(drawn(skin), { cells: {}, table: {} }, 'before the first hit the ship is clean');
+});
+
+test('a ship with more wounds than the table has rows drops the oldest, on every path', () => {
+  const hits = spread(620);
+  hits.forEach(h => { h.penetrated = false; });
+  const { skin } = slab(hits), other = slab(hits).skin;
+  assert.equal(skin.rows, 512);
+  for (const n of [500, 612, 540, 620, 200, 530]) skin.show(n);
+  other.show(530);
+  assert.deepEqual(drawn(skin), drawn(other));
+  skin.show(100); other.show(100);
+  assert.deepEqual(drawn(skin), drawn(other));
+});
+
+test('nothing is drawn where nothing hit', () => {
+  const look = woundLook(hit({ seed: 1 }), 1, 2);
+  const { skin, cells } = slab([{ x: 0.2, z: -1 }, { x: 0.2, z: 3, none: true }]);
+  skin.show(2);
+  const P = skin.geometry.attributes.position.array, reach = look.H * look.reach, slack = 2 * cells.edge;
+  assert.ok(skin.geometry.drawRange.count > 0);
+  for (let v = 0; v < skin.geometry.drawRange.count; v++) {
+    assert.ok(Math.hypot(P[v * 3] - 0.2, P[v * 3 + 2] + 1) < 1.1 * reach + slack, 'the skin stays round the hit');
+    near(P[v * 3 + 1], 1, 1e-6);
+  }
+  assert.equal(slab([]).skin.geometry.drawRange.count, 0);
+});
+
+test('hits on one spot share the plating: it is drawn once and every cell reads the ones that matter', () => {
+  const heap = (n) => Array.from({ length: n }, (_, i) => ({ x: 0.03 * Math.sin(i * 2), z: 0.03 * Math.cos(i * 3) }));
+  const one = slab(heap(1)).skin, many = slab(heap(40)).skin;
+  one.show(1); many.show(40);
+  assert.ok(many.geometry.drawRange.count < 2.5 * one.geometry.drawRange.count, 'forty hits do not cost forty layers');
+  const { aWoundA, aWoundB } = many.geometry.attributes;
+  const cellAt = new Map([...many.first].map(([id, v]) => [v, id]));
+  let full = 0;
+  for (let v = 0; v < many.geometry.drawRange.count; v += 3) {
+    const ids = [...aWoundA.array.slice(v * 4, v * 4 + 4), ...aWoundB.array.slice(v * 4, v * 4 + 4)];
+    const used = ids.filter(Boolean);
+    assert.equal(new Set(used).size, used.length, 'no wound twice');
+    const reaching = many.on.get(cellAt.get(v)) || [];
+    assert.equal(used.length, Math.min(CELL_WOUNDS, reaching.length));
+    if (reaching.length <= CELL_WOUNDS) continue;
+    full++;
+    if (reaching.some(([i]) => i === 39)) assert.ok(ids.slice(0, 4).includes(40), 'the latest hit is never the one left out');
+  }
+  assert.ok(full > 0);
+});
+
+test('a hit on a fitting off the hull gets a plate of its own, a hit in space gets nothing', () => {
+  const cells = new HullCells([{ geom: new THREE.BoxGeometry(2, 2, 8).toNonIndexed() }], 2);
+  const w = (patch) => ({ t: 0, p: V(0, 5, 0), frame: decalFrame(V(0, 1, 0), 0), look: woundLook(hit(), 1, 2), sev: 1, seed: 1, patch });
+  const on = new WoundSkin(cells, 2, 1), off = new WoundSkin(cells, 2, 1);
+  on.set(0, w(true)); on.show(1);
+  off.set(0, w(undefined)); off.show(1);
+  assert.equal(on.geometry.drawRange.count, 6);
+  assert.equal(off.geometry.drawRange.count, 0);
 });
 
 test('bent-out plate is rooted on the drawn plating and never hangs in space', () => {
-  const geom = new THREE.BoxGeometry(2, 2, 8).toNonIndexed();
-  geom.computeBoundingBox();
-  const parts = [{ geom }];
-  const look = { kind: WOUND.breach, radius: 0.5, hole: 0.3, stretch: 1 };
-  const build = (x) => {
-    const p = V(x, 1, 0), n = V(0, 1, 0);
-    const decal = projectCraterTriangles(parts, p, n, 0.4, look.radius, 0.35, 0.001);
-    return { decal, petals: tornPetals(decal, decalFrame(n, 0.4), look, 99, 11) };
-  };
-  const { decal, petals } = build(0);
-  assert.ok(petals.pos.length > 0 && petals.pos.length % 27 === 0 && petals.pos.length <= 11 * 27);
-  for (let i = 1; i < petals.pos.length; i += 3) {
-    assert.ok(petals.pos[i] > 0.98 && petals.pos[i] < 1 + look.radius * look.hole * 1.3, 'from the plate up, no further than the hole is wide');
+  const deck = (p) => p[0] <= 1 ? { p: [p[0], 1, p[2]], n: [0, 1, 0] } : null;
+  const look = woundLook(hit({ penetrated: true }), 1, 2), frame = decalFrame(V(0, 1, 0), 0.4);
+  const build = (x, l = look, cast = deck, detail = plateDetail({ hullDetail: 2 })) => tornPlate(V(x, 1, 0), frame, l, 99, detail, cast);
+  const crown = (t) => t.pos.length ? t.code.map((c, i) => c === t.code[0] ? i : -1).filter(i => i >= 0) : [];
+  const t = build(0), n = t.pos.length / 3;
+  assert.ok(n > 0 && n % 3 === 0 && t.nor.length === 3 * n && t.uv.length === 2 * n && t.code.length === n);
+  for (const i of crown(t)) {
+    const y = t.pos[i * 3 + 1] - 1, u = t.uv[i * 2];
+    assert.ok(y > -0.1 * look.H && y < 1.2 * look.H, 'from the plate up, no further than the hole is wide');
+    if (u === 0) assert.ok(Math.abs(y) < 0.03 * look.H, 'its foot stands on the plate');
   }
-  assert.deepEqual(build(0).petals, petals, 'seeded');
-  // half the hole hangs over the edge: no petals out there
-  const edge = build(0.98).petals;
-  assert.ok(edge.pos.length < petals.pos.length);
-  for (let i = 0; i < edge.pos.length; i += 27) assert.ok(edge.pos[i] < 1.1);
-  assert.ok(petalCount({ hullDetail: 0 }) < petalCount({ hullDetail: 2 }));
-
-  // the batch grows, skips empty slots and draws exactly what is in it
-  const w = woundVertices(decal, decalFrame(V(0, 1, 0), 0.4), look, { t: 3, sev: 0.7, seed: 11 }, petals);
-  const g = woundGeometry(4);
-  const n = packWounds(g, [null, w, null, w]);
-  assert.equal(n, 2 * w.pos.length / 3);
-  assert.equal(g.drawRange.count, n);
-  assert.ok(g.attributes.position.count >= n && g.attributes.aNor.count === g.attributes.position.count);
-  const kinds = new Set(Array.from({ length: n }, (_, i) => g.attributes.aCrater.getW(i)));
-  assert.deepEqual([...kinds].sort(), [WOUND.breach, WOUND.breach + 8]);
-  assert.equal(packWounds(g, [null]), 0);
-  assert.equal(g.drawRange.count, 0);
+  assert.deepEqual(build(0), t, 'seeded');
+  // half the hole hangs over the edge, or there is no plate at all: no crown there
+  const edge = build(0.99);
+  assert.ok(crown(edge).length < crown(t).length && crown(edge).length > 0);
+  for (const i of crown(edge)) if (edge.uv[i * 2] === 0) assert.ok(edge.pos[i * 3] <= 1 + 1e-6);
+  assert.equal(build(0, look, () => null, { ...plateDetail({ hullDetail: 2 }), cables: 0 }).pos.length, 0);
+  // the far side is burst outward: a wider hole with longer petals
+  const burst = exitLook(look), high = (x) => Math.max(...crown(x).map(i => x.pos[i * 3 + 1] - 1));
+  assert.ok(burst.H > look.H && burst.core > 1 && high(build(0, burst)) > 1.5 * high(t));
+  assert.ok(mountLook(0.5).H < 0.25 && mountLook(0.5).core > 1);
+  // less of it on a phone
+  const size = (d) => build(0, look, deck, plateDetail({ hullDetail: d })).pos.length;
+  assert.ok(size(0) < 0.4 * size(1) && size(1) < size(2));
 });
 
-test('low quality looks straight down and skips the inner sheets', () => {
-  const u = { uParallax: { value: 9 }, uLayers: { value: 9 } };
-  craterTier(u, { hullDetail: 0 });
-  assert.deepEqual([u.uParallax.value, u.uLayers.value], [0, 1]);
-  craterTier(u, { hullDetail: 1 });
-  assert.deepEqual([u.uParallax.value, u.uLayers.value], [1, 2]);
+test('the wound shader looks into its lists only by loop counter: WebGL 1 compiles nothing else', () => {
+  const src = fs.readFileSync(new URL('../src/render/Craters.js', import.meta.url), 'utf8');
+  const lists = [...src.matchAll(/^\s+(?:float|vec[234]) (w[A-Z]\w*)\[WOUNDS\];/gm)].map(m => m[1]);
+  assert.ok(lists.length >= 7, lists.join());
+  const uses = [...src.matchAll(new RegExp(`\\b(${lists.join('|')}|vWound[AB])\\[([^\\]]+)\\]`, 'g'))].filter(m => m[2] !== 'WOUNDS');
+  assert.ok(uses.length > 20);
+  for (const m of uses) assert.ok(/^(i|i - 4)$/.test(m[2]), m[0]);
+  // and i is the counter of a loop there, never handed to a function
+  assert.ok(!/\w\((?:[^()]*, *)?int \w/.test(src));      // ("for (int i" has a space)
+  assert.ok(!/\b(texelFetch|textureLod|gl_InstanceID|gl_VertexID|flat varying)\b/.test(src));
+});
+
+test('low quality skips the ray march and reads fewer wounds and rooms', () => {
+  const tiers = [0, 1, 2].map(d => craterTier({ hullDetail: d }));
+  for (const k of Object.keys(tiers[0])) assert.ok(tiers[0][k] <= tiers[1][k] && tiers[1][k] <= tiers[2][k], k);
+  assert.ok(tiers[0].STEPS === 0 && tiers[1].STEPS > 0 && tiers[2].WOUNDS <= CELL_WOUNDS);
+  // a change of tier is a new program, the same tier again is not
+  const mat = craterMaterial({ now: { value: 0 }, preset: { hullDetail: 0 } }), v = mat.version;
+  setCraterTier(mat, { hullDetail: 0 });
+  assert.equal(mat.version, v);
+  setCraterTier(mat, { hullDetail: 2 });
+  assert.ok(mat.version > v && mat.defines.STEPS === tiers[2].STEPS);
+  mat.dispose();
 });
 
 test('a breach catches fire, starves, and takes again in a failing ship', () => {
@@ -226,7 +392,7 @@ test('plates are labelled from the drawn joints, across the tile border', () => 
   assert.notDeepEqual(a, shardPixels(48, 4));
 });
 
-test('a mark runs over the edge of its plate and knows how far down it is', () => {
+test('a mark runs over the edge of its plate, and the way down counts', () => {
   // a flat deck (z = 0, x < 0.2) with a steep flank falling away from its edge
   const slope = 2.4;
   const deck = new THREE.BufferGeometry();
@@ -234,20 +400,28 @@ test('a mark runs over the edge of its plate and knows how far down it is', () =
     -2, -2, 0, 0.2, -2, 0, 0.2, 2, 0, -2, -2, 0, 0.2, 2, 0, -2, 2, 0,
     0.2, -2, 0, 1.2, -2, -slope, 1.2, 2, -slope, 0.2, -2, 0, 1.2, 2, -slope, 0.2, 2, 0
   ]), 3));
-  const R = 0.8;
-  const { pos, uv, drop } = projectCraterTriangles([{ geom: deck }], new THREE.Vector3(), new THREE.Vector3(0, 0, 1), 0, R, 2, 0);
-  assert.equal(drop.length, pos.length / 3);
-  assert.equal(uv.length / 2, drop.length);
-  let flank = 0;
-  for (let i = 0; i < drop.length; i++) {
-    assert.ok(Math.abs(drop[i] - Math.max(0, pos[i * 3] - 0.2) * slope / R) < 1e-5, 'depth in decal radii, 0 on the struck plate and at its edge');
-    if (drop[i] > 0.1) flank++;
+  const R = 0.8, O = V(0, 0, 0), frame = decalFrame(V(0, 0, 1), 0);
+  const cells = new HullCells([{ geom: deck }], 1);
+  const { ids } = cells.touch(O, frame, R);
+  let flank = 0, lowest = 0;
+  for (const id of ids) for (let k = 0; k < 3; k++) {
+    const [x, , z] = cells.pos.slice(id * 9 + k * 3, id * 9 + k * 3 + 3);
+    assert.ok(Math.abs(z + Math.max(0, x - 0.2) * slope) < 1e-6, 'on the plating, not on a flat decal');
+    if (z < -0.1) flank++;
+    lowest = Math.min(lowest, z);
   }
   assert.ok(flank > 0, 'the steep face takes part');
+  assert.ok(lowest > -R, 'but no further down than the wound reaches');
+  // two facets that share an edge are cut at the same points: no cracks
+  const along = (deckSide) => new Set(ids.filter(id => (cells.nor[id * 3 + 2] > 0.99) === deckSide).flatMap(id => [0, 1, 2]
+    .map(k => cells.pos.slice(id * 9 + k * 3, id * 9 + k * 3 + 3)).filter(p => Math.abs(p[0] - 0.2) < 1e-6 && Math.abs(p[1]) < 0.4).map(p => p[1].toFixed(6))));
+  const up = along(true), down = along(false);
+  assert.ok(up.size > 3);
+  assert.deepEqual([...up].sort(), [...down].sort());
   // a wall that is edge-on to the wound does not
   const wall = new THREE.BufferGeometry();
   wall.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0.2, -1, 0, 0.2, 0, -1, 0.2, 1, 0]), 3));
-  assert.equal(projectCraterTriangles([{ geom: wall }], new THREE.Vector3(), new THREE.Vector3(0, 0, 1), 0, R, 2, 0).pos.length, 0);
+  assert.equal(new HullCells([{ geom: wall }], 1).touch(O, frame, R).ids.length, 0);
 });
 
 test('soot sources: worst wounds first, grown with time, no pop when one drops out', () => {

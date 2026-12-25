@@ -11,8 +11,9 @@ import { buildDebrisChunks } from './Hulls.js';
 import { HullWear, createWearMaterial, newScars, scarsAt } from './HullWear.js';
 import { HEAT_GLSL, damageClock, disposeDamageTextures, shardTexture } from './DamageLook.js';
 import {
-  alongAngle, craterMaterial, craterTier, decalFrame, packWounds, petalCount, tornPetals, woundGeometry, woundLook, woundVertices, WOUND
+  aimCraters, alongAngle, blankSkin, craterMaterial, decalFrame, exitLook, mountLook, plateDetail, setCraterTier, tornPlate, woundLook, WOUND, WoundSkin
 } from './Craters.js';
+import { HullCells } from './HullCells.js';
 import {
   ARC_HZ, FIRE_CAP, arcGeometry, arcMaterial, fireGeometry, fireMaterial, sparkGeometry, sparkMaterial, strikeArcs
 } from './HullFire.js';
@@ -86,7 +87,6 @@ const REACTOR_PORTS = [
   [-0.034, -0.56, 0.55], [ 0.061,  1.12, 0.66],
   [-0.056,  2.71, 0.76], [ 0.087, -1.96, 0.87]
 ];
-const CRATER_CAP = 192;
 const VENT_CAP = 40;
 const SPARK_EMITTERS = 8;
 const SPARKS_PER = 14;
@@ -99,11 +99,16 @@ const SPALL_BLOCKS = 128;
 // window in which a strike blast is (re)spawned at its recorded age
 const STRIKE_WINDOW = 6;
 const WRECK_CAP = 12;
+/** Frozen vapour round a hole: how much of what comes out of it settles there. */
+const VENT_FROST = { atmo: 0.9, coolant: 0.8, fuel: 0.65 };
+/** A round that came out again on the far side (older recordings: a torpedo's breach, if the hull is narrow). */
+const goesThrough = (m) => m.throughPenetration === true || (m.throughPenetration === undefined && m.strike === 'breach');
 // Hull-local outward normal of each radiator side (+X is port in lookAt's frame)
 const RADIATOR_SIDE = { dorsal: [0, 1], ventral: [0, -1], port: [1, 0], starboard: [-1, 0] };
 
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
+const _c = new THREE.Vector3(), _cd = new THREE.Vector3();
 const _ho = new THREE.Vector3();
 const _hd = new THREE.Vector3();
 const _inv = new THREE.Matrix4();
@@ -243,12 +248,14 @@ function washMaterial() {
       uHeat: { value: 0 }, uSpan: { value: 1 }, uSeed: { value: 0 }, uGain: { value: WASH_GLOW }
     },
     vertexShader: /* glsl */`
+      uniform float uSpan;
       varying vec3 vLocal;
       #include <common>
       #include <logdepthbuf_pars_vertex>
       void main() {
         vLocal = position;
-        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        // clear of the skin that carries the craters (Craters.js LIFT)
+        vec4 mvPosition = modelViewMatrix * vec4(position + normal * uSpan * 0.003, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         #include <logdepthbuf_vertex>
       }`,
@@ -435,18 +442,20 @@ export class DebrisSet {
 }
 
 /**
- * First mark index to re-resolve after a backward seek to `t`: crater slots
- * (mark.index % craterCap) and vent slots (vent order % ventCap) wrap
- * independently, so each must replay its last `cap` entries up to t.
+ * First mark index to re-resolve after a backward seek to `t`: vent slots
+ * (vent order % ventCap) wrap, so the last `cap` of them up to t are replayed.
  */
-export function rewindStart(marks, ventMarks, t, resolved, craterCap, ventCap) {
-  let start = resolved;
-  if (marks.length > craterCap) start = Math.min(start, Math.max(0, marksUpTo(marks, t) - craterCap));
-  if (ventMarks.length > ventCap) {
-    const k = marksUpTo(ventMarks, t);
-    if (k > 0) start = Math.min(start, ventMarks[Math.max(0, k - ventCap)].index);
-  }
-  return Math.min(resolved, start);
+export function rewindStart(ventMarks, t, resolved, ventCap) {
+  if (ventMarks.length <= ventCap) return resolved;
+  const k = marksUpTo(ventMarks, t);
+  return k > 0 ? Math.min(resolved, ventMarks[Math.max(0, k - ventCap)].index) : resolved;
+}
+
+/** A hull's plating in cells. It depends on the hull kit alone, so it outlives a live-mode timeline rebuild. */
+const _cells = new WeakMap();
+function cellsOf(group, parts, W) {
+  if (!_cells.has(group)) _cells.set(group, new HullCells(parts, W));
+  return _cells.get(group);
 }
 
 /** Empty smoke ring slot: t0 far in the future (hidden), no stale data. */
@@ -454,146 +463,6 @@ function clearSmokeSlot(S0, S1, S2, slot) {
   const o = slot * 4;
   for (let j = 0; j < 4; j++) { S0[o + j] = 0; S1[o + j] = 0; S2[o + j] = 0; }
   S0[o + 3] = 1e9;
-}
-
-/** Clip a 3D polygon (array of [x, y, z]) against the half-space sign * p[axis] <= limit. */
-function clipPolyPlane(poly, axis, sign, limit) {
-  const n = poly.length;
-  if (n < 3) return [];
-  const out = [];
-  let a = poly[n - 1];
-  let da = limit - sign * a[axis];
-  for (let i = 0; i < n; i++) {
-    const b = poly[i];
-    const db = limit - sign * b[axis];
-    if (db >= 0) {
-      if (da < 0) {
-        const t = da / (da - db);
-        out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
-      }
-      out.push(b);
-    } else if (da >= 0) {
-      const t = da / (da - db);
-      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
-    }
-    a = b;
-    da = db;
-  }
-  return out;
-}
-
-/**
- * Project a crater decal onto the hull's own triangle mesh via Sutherland-Hodgman
- * clipping against the oriented decal box [-radius, +radius]^2 x [-depth, +depth].
- * Every emitted vertex lies strictly on an outward-facing hull facet (lifted by
- * tiny `eps` along that facet's own normal), so craters wrap cleanly around bevels
- * and pointy prows and never float past sharp edges into empty space.
- */
-export function projectCraterTriangles(parts, center, normal, angle, radius, depth, eps, { allowFallback = false } = {}) {
-  const { T: [tx, ty, tz], B: [bx, by, bz], N: [nx, ny, nz] } = decalFrame(normal, angle);
-
-  const cx = center.x, cy = center.y, cz = center.z;
-  const hx = Math.abs(tx) * radius + Math.abs(bx) * radius + Math.abs(nx) * depth;
-  const hy = Math.abs(ty) * radius + Math.abs(by) * radius + Math.abs(ny) * depth;
-  const hz = Math.abs(tz) * radius + Math.abs(bz) * radius + Math.abs(nz) * depth;
-  const minX = cx - hx, maxX = cx + hx;
-  const minY = cy - hy, maxY = cy + hy;
-  const minZ = cz - hz, maxZ = cz + hz;
-
-  const posOut = [];
-  const uvOut = [];
-  const dropOut = [];
-  const invR = 0.5 / Math.max(radius, 1e-6);
-
-  for (let pi = 0; pi < (parts?.length || 0); pi++) {
-    const geom = parts[pi].geom;
-    const pos = geom?.attributes?.position;
-    if (!pos) continue;
-    const bb = geom.boundingBox;
-    if (bb && (bb.max.x < minX || bb.min.x > maxX || bb.max.y < minY || bb.min.y > maxY || bb.max.z < minZ || bb.min.z > maxZ)) {
-      continue;
-    }
-    const idx = geom.index;
-    const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
-    const arr = pos.array;
-    const iarr = idx ? idx.array : null;
-    for (let ti = 0; ti < triCount; ti++) {
-      const i0 = (iarr ? iarr[ti * 3] : ti * 3) * 3;
-      const i1 = (iarr ? iarr[ti * 3 + 1] : ti * 3 + 1) * 3;
-      const i2 = (iarr ? iarr[ti * 3 + 2] : ti * 3 + 2) * 3;
-      const x0 = arr[i0], y0 = arr[i0 + 1], z0 = arr[i0 + 2];
-      const x1 = arr[i1], y1 = arr[i1 + 1], z1 = arr[i1 + 2];
-      const x2 = arr[i2], y2 = arr[i2 + 1], z2 = arr[i2 + 2];
-      if (Math.max(x0, x1, x2) < minX || Math.min(x0, x1, x2) > maxX
-        || Math.max(y0, y1, y2) < minY || Math.min(y0, y1, y2) > maxY
-        || Math.max(z0, z1, z2) < minZ || Math.min(z0, z1, z2) > maxZ) continue;
-      // Outward triangle normal; skip back-facing or nearly perpendicular facets
-      const e1x = x1 - x0, e1y = y1 - y0, e1z = z1 - z0;
-      const e2x = x2 - x0, e2y = y2 - y0, e2z = z2 - z0;
-      let tnx = e1y * e2z - e1z * e2y;
-      let tny = e1z * e2x - e1x * e2z;
-      let tnz = e1x * e2y - e1y * e2x;
-      const tnl = Math.hypot(tnx, tny, tnz);
-      if (tnl < 1e-10) continue;
-      tnx /= tnl; tny /= tnl; tnz /= tnl;
-      // Skip back-facing and edge-on facets. Steep ones stay: `drop` tells the
-      // shader how far below the struck plate a point lies, so the mark runs
-      // over the edge and fades there. Left out, they cut the glow off in a
-      // straight line and leave it on every small lip that faces the wound.
-      if (tnx * nx + tny * ny + tnz * nz < 0.1) continue;
-
-      // Transform triangle into decal-local coordinates
-      const d0x = x0 - cx, d0y = y0 - cy, d0z = z0 - cz;
-      const d1x = x1 - cx, d1y = y1 - cy, d1z = z1 - cz;
-      const d2x = x2 - cx, d2y = y2 - cy, d2z = z2 - cz;
-      let poly = [
-        [d0x * tx + d0y * ty + d0z * tz, d0x * bx + d0y * by + d0z * bz, d0x * nx + d0y * ny + d0z * nz],
-        [d1x * tx + d1y * ty + d1z * tz, d1x * bx + d1y * by + d1z * bz, d1x * nx + d1y * ny + d1z * nz],
-        [d2x * tx + d2y * ty + d2z * tz, d2x * bx + d2y * by + d2z * bz, d2x * nx + d2y * ny + d2z * nz]
-      ];
-      poly = clipPolyPlane(poly, 0, 1, radius);
-      poly = clipPolyPlane(poly, 0, -1, radius);
-      poly = clipPolyPlane(poly, 1, 1, radius);
-      poly = clipPolyPlane(poly, 1, -1, radius);
-      poly = clipPolyPlane(poly, 2, 1, depth);
-      poly = clipPolyPlane(poly, 2, -1, depth);
-      if (poly.length < 3) continue;
-
-      const ox = tnx * eps, oy = tny * eps, oz = tnz * eps;
-      const emit = (v) => {
-        posOut.push(
-          cx + tx * v[0] + bx * v[1] + nx * v[2] + ox,
-          cy + ty * v[0] + by * v[1] + ny * v[2] + oy,
-          cz + tz * v[0] + bz * v[1] + nz * v[2] + oz
-        );
-        uvOut.push(v[0] * invR + 0.5, v[1] * invR + 0.5);
-        dropOut.push(-v[2] * 2 * invR);
-      };
-      for (let k = 1; k < poly.length - 1; k++) {
-        emit(poly[0]);
-        emit(poly[k]);
-        emit(poly[k + 1]);
-      }
-    }
-  }
-
-  // Fallback only for hits on external fittings not in `parts` (or bare test
-  // mocks with no part meshes); hull marks with no intersecting triangles are
-  // dropped rather than rendered as floating quads in empty space.
-  if (!posOut.length && (allowFallback || !parts || !parts.length)) {
-    const r = radius * 0.55;
-    const ox = nx * eps, oy = ny * eps, oz = nz * eps;
-    const q = (sx, sy) => [
-      cx + tx * sx * r + bx * sy * r + ox,
-      cy + ty * sx * r + by * sy * r + oy,
-      cz + tz * sx * r + bz * sy * r + oz
-    ];
-    const p00 = q(-1, -1), p10 = q(1, -1), p11 = q(1, 1), p01 = q(-1, 1);
-    posOut.push(...p00, ...p10, ...p11, ...p00, ...p11, ...p01);
-    uvOut.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1);
-    dropOut.push(0, 0, 0, 0, 0, 0);
-  }
-  return { pos: new Float32Array(posOut), uv: new Float32Array(uvOut), drop: new Float32Array(dropOut) };
 }
 
 // ---------------------------------------------------------------------------
@@ -616,19 +485,25 @@ class ShipView {
     this.lite = !!fx.sm?.gfx?.mobile || fx.sm?.gfx?.preset?.hullDetail === 0;
     this._buildPartIndex();
 
-    // Craters: single conformal hull-projected decal mesh per ship. The
-    // material is this ship's own (its reactor lights the holes from
-    // inside), the program is shared by all of them.
-    const cap = Math.max(1, Math.min(CRATER_CAP, sd.marks.length));
-    this.craterCap = cap;
-    this.craterSlots = new Array(cap).fill(null);
-    this.craterVertCount = 0;
+    // Everything that marks the plating, in time order: hits, the holes on
+    // the far side of what went clean through, knocked-out mounts. One skin
+    // per ship draws all of it (render/Craters.js). The material is this
+    // ship's own (its reactor lights the holes from inside), the program is
+    // shared by all of them.
+    this.scars = null;
+    this.woundList = [
+      ...sd.marks.map(m => ({ t: m.t, mark: m })),
+      ...sd.marks.filter(goesThrough).map(m => ({ t: m.t + EXIT_JET_DELAY_S, exitOf: m })),
+      ...(sd.wrecks || []).map((w, i) => ({ t: w.t, wreck: i, kind: w.kind })).filter(w => w.kind !== 'radiator').slice(0, WRECK_CAP)
+    ].sort((a, b) => a.t - b.t);
     this.craterMat = fx.uNow ? fx.newCraterMaterial() : fx.craterMat;   // (no clock: tests without a renderer)
-    this.craters = new THREE.Mesh(woundGeometry(256), this.craterMat);
+    this.craters = new THREE.Mesh(undefined, this.craterMat);
     this.craters.frustumCulled = false;
     this.craters.renderOrder = 6;
     this.craters.visible = false;
     this.craters.userData.damageFx = true;
+    this.craters.onBeforeRender = aimCraters;
+    this._newSkin();
     group.add(this.craters);
 
     // Geometry and slot count are bounded even for long, dense battles.
@@ -658,6 +533,22 @@ class ShipView {
     this.wear = fx._takeWear(sd.id, group, sd.seed);
     this.wearIn = { armor: { nose: 1, lateral: 1, tail: 1 } };
     this.wrecks = null;             // resolved mounts (lazy: _assignWrecks)
+  }
+
+  /** Start the skin over: at first, and when the graphics tier changes what stands on it. */
+  _newSkin() {
+    const had = this.skin;
+    this.skin = new WoundSkin(cellsOf(this.group, this.parts, this.W), this.W, this.woundList.length);
+    this.skinDetail = plateDetail(this.fx.sm?.gfx?.preset);
+    this.woundsSet = 0;
+    this.craters.geometry.dispose();
+    this.craters.geometry = this.skin.geometry;
+    had?.dispose();
+    const u = this.craterMat.userData.uniforms;
+    if (!u) return;
+    u.uTable.value = this.skin.table;
+    u.uTexel.value.set(1 / this.skin.table.image.width, 1 / this.skin.table.image.height);
+    u.uW.value = this.W;
   }
 
   _buildPartIndex() {
@@ -865,8 +756,9 @@ class ShipView {
    * Where a round that entered at `res` (hull-local point + outward
    * normal) comes out of the far side: follows the recorded 3D penetration
    * direction `m.hitDir` when available (else straight along `-res.n` for
-   * legacy recordings). Returns {p, n} with n pointing out of the exit, or
-   * null when the hull is too deep along that line.
+   * legacy recordings). Returns {p, n, face} with n pointing out of the exit
+   * and `face` the normal of the plate there, or null when the hull is too
+   * deep along that line.
    */
   exitPoint(res, m = null) {
     let travel = null;
@@ -880,55 +772,61 @@ class ShipView {
       if (!hit) return null;
       const depth = hit.p.distanceTo(res.p);
       if (depth < this.W * 0.18 || depth > (this.L + this.W) * 1.05) return null;
-      return { p: hit.p, n: travel };
+      return { p: hit.p, n: travel, face: hit.n };
     }
     const o = new THREE.Vector3().copy(res.p).addScaledVector(res.n, -(this.L + this.W) * 2);
     const hit = this._cast(o, res.n.clone());
     if (!hit) return null;
     const depth = hit.p.distanceTo(res.p);
     if (depth < this.W * 0.2 || depth > this.W * EXIT_MAX_BEAMS) return null;
-    return { p: hit.p, n: res.n.clone().negate() };
+    return { p: hit.p, n: res.n.clone().negate(), face: hit.n };
   }
 
   /** Resolve (and write instance data for) every mark up to time t. */
   resolveUpTo(t) {
     const marks = this.sd.marks;
-    let wroteCrater = false;
     while (this.resolved < marks.length && marks[this.resolved].t <= t) {
       const m = marks[this.resolved++];
       const res = this.resolve(m);
-      this._writeCrater(m, res);
-      wroteCrater = true;
       if (m.vent && this.vents) {
         const i = this.ventMarks.indexOf(m);
         if (i >= 0) this.ventSlots[i % this.ventCap] = { mark: m, res, end: m.t + ventLife(m) };
       }
     }
-    if (wroteCrater) this._rebuildCraterGeometry();
+    const n = marksUpTo(this.woundList, t);
+    for (; this.woundsSet < n; this.woundsSet++) this.skin.set(this.woundsSet, this._woundOf(this.woundList[this.woundsSet]));
+    this.skin.show(n);
   }
 
-  _writeCrater(m, res) {
-    const slot = m.index % this.craterCap;
-    const W = this.W;
-    const detail = this.fx.sm?.gfx?.preset;
-    let wound = m._wound && m._woundGroup === this.group && m._woundTier === detail ? m._wound : null;
-    if (!wound) {
-      const N = res.n;
-      const dir = Array.isArray(m.hitDir) ? m.hitDir : null;
-      const dl = dir ? Math.hypot(...dir) : 0;
-      const cosI = dl > 1e-6 ? Math.abs(N.x * dir[0] + N.y * dir[1] + N.z * dir[2]) / dl : Math.cos((m.angle || 0) * Math.PI / 180);
-      const look = woundLook(m, cosI, W);
-      // the same hole in a tighter decal: fewer plates to cut, less soot
-      if (this.lite) { look.radius *= 0.8; look.hole /= 0.8; }
-      // The long axis of an oblique hit lies along its direction of travel
-      const along = dl > 1e-6 ? alongAngle(N, dir.map(x => x / dl)) : null;
-      wound = this._wound(res.p, N, along ?? hash01(m.seed, 11) * Math.PI * 2, look,
-        { t: m.t, sev: m.severity, seed: hash01(m.seed, 12) * 97.0, burn: burnFeed(m) }, m.seed, !!m.fitting);
-      m._wound = wound;
-      m._woundGroup = this.group;
-      m._woundTier = detail;
+  /** What one entry of the wound list has done to the plating (WoundSkin.set), or null. */
+  _woundOf(e) {
+    const W = this.W, spin = (seed, k) => hash01(seed, k) * Math.PI * 2;
+    if (e.wreck !== undefined) {
+      if (!this.wrecks) this._assignWrecks();
+      const w = this.wrecks.find(x => x.index === e.wreck && x.local);
+      if (!w) return null;
+      // knocked out: its ring torn open. Struck but working: burnt.
+      const look = w.hitOnly ? { ...woundLook({ kind: 'scorch', severity: 0.3 }, 1, W), H: w.size * 1.1 } : mountLook(w.size);
+      return this._wound(w.local, w.normal, spin(this.seed, 1450 + e.wreck), look,
+        { t: w.t, sev: w.hitOnly ? 0.9 : 1.5, seed: w.seed, patch: w.onRig || undefined });
     }
-    this.craterSlots[slot] = wound;
+    const m = e.mark || e.exitOf, res = this.resolve(m);
+    const dir = Array.isArray(m.hitDir) ? m.hitDir : null;
+    const dl = dir ? Math.hypot(...dir) : 0;
+    if (e.exitOf) {
+      const ex = this.exitPoint(res, m);
+      if (!ex || !m._wound) return null;
+      return this._wound(ex.p, ex.face, alongAngle(ex.face, ex.n.toArray()) ?? spin(m.seed, 13), exitLook(m._wound.look),
+        { t: e.t, sev: m.severity, seed: m.seed + 5, burn: burnFeed(m), frost: 0.6 });
+    }
+    const N = res.n;
+    const cosI = dl > 1e-6 ? Math.abs(N.x * dir[0] + N.y * dir[1] + N.z * dir[2]) / dl : Math.cos((m.angle || 0) * Math.PI / 180);
+    // The long axis of an oblique hit lies along its direction of travel
+    const along = dl > 1e-6 ? alongAngle(N, dir.map(x => x / dl)) : null;
+    const wound = this._wound(res.p, N, along ?? spin(m.seed, 11), woundLook(m, cosI, W),
+      { t: m.t, sev: m.severity, seed: m.seed, burn: burnFeed(m), frost: VENT_FROST[m.vent] || 0, patch: !!m.fitting || undefined });
+    m._wound = wound;
+    return wound;
   }
 
   /** Where the soot comes from at `t`: the ship's worst wounds (HullWear.scarsAt). */
@@ -937,22 +835,16 @@ class ShipView {
     return scarsAt(this.sd.marks, t, this.W, this._scarPoint, this.scars ||= newScars());
   }
 
-  /** Decal + bent plate of one wound at a hull-local point. */
-  _wound(p, n, angle, look, info, seed, allowFallback) {
-    const W = this.W;
-    const decal = projectCraterTriangles(this.parts, p, n, angle, look.radius,
-      Math.max(look.radius * 0.7, W * 0.08), Math.max(W * 0.0018, 1e-4), { allowFallback });
+  /** One wound at a hull-local point, with the bent plate that stands on it. */
+  _wound(p, n, angle, look, info) {
     const frame = decalFrame(n, angle);
-    const petals = look.kind === WOUND.breach && decal.pos.length
-      ? tornPetals(decal, frame, look, seed, petalCount(this.fx.sm?.gfx?.preset)) : null;
-    const wound = woundVertices(decal, frame, look, info, petals);
-    wound.rim = look.radius * look.hole;   // (kit units: fire and arcs start here)
-    wound.T = frame.T;
-    return wound;
-  }
-
-  _rebuildCraterGeometry() {
-    this.craterVertCount = packWounds(this.craters.geometry, this.craterSlots);
+    const torn = look.kind === WOUND.breach || look.kind === WOUND.exit;
+    const plate = torn && this.parts.length ? tornPlate(p, frame, look, info.seed, this.skinDetail, (o, N, far) => {
+      const hit = this._cast(_c.fromArray(o), _cd.set(-N[0], -N[1], -N[2]));
+      return hit && hit.p.distanceTo(_c) < far ? { p: hit.p.toArray(), n: hit.n.toArray() } : null;
+    }) : null;
+    // (rim and T: fire and arcs start here)
+    return { ...info, p, frame, look, plate, seed: hash01(info.seed, 12) * 97, rim: look.H * 0.6, T: frame.T };
   }
 
   _writeVent(slot, m, res) {
@@ -1432,7 +1324,7 @@ class ShipView {
     list.forEach((w, i) => {
       const e = { t: w.t, kind: w.kind, destroyed: !!w.destroyed, rig: null, panel: -1, local: null, normal: null, size: 0,
         slump: (hash01(this.seed, 1200 + i) - 0.5) * 2.2, uid: `${this.id}#w${i}`,
-        hitOnly: !!w.hit, mount: !!w.mount, seed: (this.seed + 7919 * (i + 1)) >>> 0, ordnanceId: w.ordnanceId || null };
+        index: i, hitOnly: !!w.hit, mount: !!w.mount, seed: (this.seed + 7919 * (i + 1)) >>> 0, ordnanceId: w.ordnanceId || null };
       if (w.kind === 'pd') {
         // PD dome by turret name (pd_N), else by index: scorch on the ball
         const pds = ud.pdTurrets || [], mounts = ud.pdMounts || [];
@@ -1514,28 +1406,6 @@ class ShipView {
       }
       if (e.local || e.rig || e.panel >= 0) this.wrecks.push(e);
     });
-    // scorch decals on the wrecked mounts (projected conformally onto the hull
-    // where possible so no scorch ever floats off a nose, edge, or removed gun)
-    const decals = this.wrecks.filter(e => e.local);
-    if (decals.length) {
-      const n = Math.min(WRECK_CAP, decals.length);
-      const wounds = [];
-      for (let i = 0; i < n; i++) {
-        const e = decals[i];
-        const look = { kind: WOUND.breach, radius: e.size * 1.35, hole: 0.3, stretch: 1 };
-        const w = this._wound(e.local, e.normal, hash01(this.seed, 1450 + i) * Math.PI * 2, look,
-          { t: e.t, sev: 1.5, seed: hash01(this.seed, 1400 + i) * 97 }, e.seed, !!e.onRig);
-        if (w.pos.length) wounds.push(w);
-      }
-      if (wounds.length) {
-        this.scorch = new THREE.Mesh(woundGeometry(256), this.craterMat);
-        packWounds(this.scorch.geometry, wounds);
-        this.scorch.frustumCulled = false;
-        this.scorch.renderOrder = 6;
-        this.scorch.userData.damageFx = true;
-        this.group.add(this.scorch);
-      }
-    }
   }
 
   /** Wrecked gun mounts: cradle and barrels gone, the housing slumped. */
@@ -1556,20 +1426,16 @@ class ShipView {
     }
   }
 
-  /**
-   * Backward seek: crater (192) and vent (40) slots wrap independently, so
-   * rewrite from the oldest mark whose slot a later mark may have taken -
-   * the last `cap` marks of each kind up to t. Future marks left in the
-   * other slots are hidden until their impact time.
-   */
+  /** Back to `t`: replay the vent slots that later holes took over (the skin keeps itself, WoundSkin.show). */
   _rewind(t) {
-    this.resolved = rewindStart(this.sd.marks, this.ventMarks, t, this.resolved,
-      this.craterCap, this.vents ? this.ventCap : Infinity);
+    if (this.vents) this.resolved = rewindStart(this.ventMarks, t, this.resolved, this.ventCap);
   }
 
   update(now) {
     const fx = this.fx;
     if (now < this.lastNow) this._rewind(now + 0.25);
+    const preset = fx.sm?.gfx?.preset;
+    if (plateDetail(preset) !== this.skinDetail) this._newSkin();
     this.lastNow = now;
     this.resolveUpTo(now + 0.25);
     const st = damageStateAt(fx.timeline, this.id, now, this.state);
@@ -1580,7 +1446,7 @@ class ShipView {
       if (this.fire) this.fire.visible = false;
       return;
     }
-    this.craters.visible = this.craterVertCount > 0;
+    this.craters.visible = this.skin.shown > 0;
     if (this.vents) this._updateVents(now);
 
     // sparks and arcs once the hull is failing
@@ -1603,9 +1469,9 @@ class ShipView {
     const w = hullWearAt(fx.timeline, this.id, now, st, this.wearIn, death);
     const pulse = w.heat ? reactorPulseAt(this.sd, now, death) : 0;
     this.wear.update(w.armor, w.soot, w.heat, w.reach, pulse, this._scars(now));
-    if (this.craterMat.uniforms) {
-      craterTier(this.craterMat.uniforms, fx.sm?.gfx?.preset);
-      this.craterMat.uniforms.uFail.value = w.heat * (0.8 + 0.2 * pulse);
+    if (this.craterMat.userData.uniforms) {
+      setCraterTier(this.craterMat, preset);
+      this.craterMat.userData.uniforms.uFail.value = w.heat * (0.8 + 0.2 * pulse);
     }
     this._updateReactorVents(w);
     this._updateFire(now, w);
@@ -1614,7 +1480,7 @@ class ShipView {
   dispose() {
     if (this.washGroup) { this.group.remove(this.washGroup); this.washMat.dispose(); this.washGroup = null; }
     this.group.remove(this.craters);
-    this.craters.geometry.dispose();
+    this.skin.dispose();
     if (this.craterMat !== this.fx.craterMat) this.craterMat.dispose();
     for (const mesh of [this.vents, this.reactorVents]) {
       if (!mesh) continue;
@@ -1638,7 +1504,6 @@ class ShipView {
       this.radDamage.clone.dispose();
     }
     this.wear?.dispose();
-    if (this.scorch) { this.group.remove(this.scorch); this.scorch.geometry.dispose(); }
     for (const e of this.wrecks || []) if (e.rig?.pitch) e.rig.pitch.visible = true;
   }
 }
@@ -1718,7 +1583,7 @@ export class DamageFX {
 
   /** Wound material for one ship: own uniforms, one shared program. */
   newCraterMaterial() {
-    return craterMaterial({ now: this.uNow, sun: this.scene?.userData?.sun });
+    return craterMaterial({ now: this.uNow, sun: this.scene?.userData?.sun, preset: this.sm?.gfx?.preset });
   }
 
   /** Visible dummies so SceneManager.warmUp() compiles every program once. */
@@ -1726,7 +1591,7 @@ export class DamageFX {
     const far = new THREE.Vector3(0, -40000, 0);
     const warm = new THREE.Group();
     warm.position.copy(far);
-    warm.add(new THREE.Mesh(woundGeometry(3), this.craterMat));
+    warm.add(new THREE.Mesh(blankSkin(), this.craterMat));
     const vg = ventGeometry(1);
     warm.add(new THREE.InstancedMesh(vg, this.ventMat, 1));
     warm.add(new THREE.Mesh(sparkGeometry(1), this.sparkMat));
@@ -1944,9 +1809,7 @@ export class DamageFX {
       });
       // A round that punches clean through the hull exits out the far side
       // along its true 3D trajectory (or legacy torpedo breach on narrow hulls)
-      const shouldExit = m.throughPenetration === true
-        || (m.throughPenetration === undefined && m.strike === 'breach');
-      if (shouldExit) {
+      if (goesThrough(m)) {
         const ex = v.exitPoint(res, m);
         if (ex) {
           const XP = new THREE.Vector3(), XN = new THREE.Vector3();

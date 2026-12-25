@@ -572,6 +572,7 @@ export function buildDamageTimeline(rec, opts = {}) {
   const wreckEvents = [];
   const blastEvents = [], reactorBlasts = [], cookoffEvents = [];
   const gunShots = new Map();   // ship -> Map(slot -> [t]) (non-spinal guns)
+  const gunOfRound = new Map(); // projectile id -> gun class (gunClass)
   const extractVentSpec = (d) => {
     if (!d || !d.vent_kind) return null;
     const dir = Array.isArray(d.vent_local_dir) && d.vent_local_dir.length === 3
@@ -613,6 +614,7 @@ export function buildDamageTimeline(rec, opts = {}) {
       const gj = recordedEnergy(d.absorbed_gj);
       if (id != null && gj !== undefined) absorbed.set(armorKey(e.ship_id, e.timestamp, id), gj);
     }
+    if (type === 'shot_fired' && d.projectile_id) gunOfRound.set(d.projectile_id, gunClass(d));
     if (type === 'armor_damage' && d.torpedo_id) {
       torpPen.set(d.torpedo_id, !!torpPen.get(d.torpedo_id) || !!d.penetrated);
     } else if (type === 'armor_damage' && d.source === 'kinetic') {
@@ -804,6 +806,7 @@ export function buildDamageTimeline(rec, opts = {}) {
         absorbed: absorbed.get(armorKey(e.ship_id, e.timestamp, d.projectile_id)),
         penetrated: !!d.penetrated, critical: !!d.critical_hit,
         angle: d.impact_angle_deg || 0, ordnanceId: d.projectile_id || null,
+        weapon: gunOfRound.get(d.projectile_id) ?? null, armorLeft: d.armor_remaining_cm,
         ...impactSpecs(e.ship_id, e.timestamp, d.projectile_id, d.penetrated, d),
       }, shooter ? shooter.pos : null);
     } else if (e.event_type === 'torpedo_impact') {
@@ -824,7 +827,7 @@ export function buildDamageTimeline(rec, opts = {}) {
         energy: dmg, penetrated: !!pen, critical: false, explosive,
         // A kinetic armour event only describes part of a mixed hit.
         absorbed: explosive > 0 ? undefined : absorbed.get(armorKey(target, e.timestamp, d.torpedo_id)),
-        speed: d.impact_speed_kps || 0, ordnanceId: d.torpedo_id || null,
+        speed: d.impact_speed_kps || 0, ordnanceId: d.torpedo_id || null, armorLeft: d.armor_remaining_cm,
         ...impactSpecs(target, e.timestamp, d.torpedo_id, pen, d),
       }, roundLast.get(d.torpedo_id)?.pos || null);
     }
@@ -1189,10 +1192,27 @@ export function lastHitAt(sd, now) {
   return lastImpactAt(sd, now)?.t ?? -Infinity;
 }
 
+/**
+ * Class of the gun a recorded shot came from: its slug decides the shape of
+ * the crater (render/Craters.js). Null for a weapon the recording does not name.
+ */
+export function gunClass(d) {
+  const n = String(d?.weapon_type || d?.weapon_name || '').toLowerCase();
+  if (n.includes('siege')) return 'siege';
+  if (n.includes('spinal')) return 'spinal';
+  if (!n.includes('coil')) return null;
+  return n.includes('heavy') ? 'heavy' : n.includes('light') ? 'light' : 'battery';
+}
+
 /** Severity, aim and vent parameters (all seeded, no Math.random). */
 function finishMark(m, sd) {
   const r = (k) => hash01(m.seed, k);
   const E = Math.max(0.05, m.energy);
+  // Share of its armour the struck panel has lost, this hit included: a round
+  // into a chewed-up panel lands at the bottom of the earlier ones. Older
+  // recordings do not say, then every hit finds fresh plate.
+  const built = sd.armor0?.[m.section];
+  m.worn = m.penetrated ? 1 : built > 0 && Number.isFinite(m.armorLeft) ? clamp01(1 - m.armorLeft / built) : 0;
   m.strike = impactPreset(m);
   if (m.strike) {
     // The short flash follows the whole impact. Give absorbed energy most

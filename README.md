@@ -197,10 +197,12 @@ The bell reddens during a burn and cools between pulses, and a point-defense las
 
 | | |
 | --- | --- |
-| ![The bow of OCS Sovereign with plates peeled outward around two craters, sparks at the breach and a fire on the deck behind](docs/images/readme/impact-physics-hull.webp) | ![A blue-grey battlecruiser with its nose shredded and burning](docs/images/readme/damage-bow.webp) |
-| *Craters follow the angle of the plate they hit. The torn metal bends outward.* | *Claude Sonnet 5's battlecruiser after more than thirty hits on the bow, moments before its magazine goes.* |
-| ![A battleship with a gaping hole in its bow, a jet of burning gas and an orange, damaged drive](docs/images/readme/damage-mounts.webp) | ![A fireball swallowing the bow of a battleship in front of a ringed planet](docs/images/readme/damage-cookoff.webp) |
-| *A battleship 27 seconds after its forward magazine burned. The orange exhaust means its drive is damaged too.* | *That magazine cooking off.* |
+| ![The bow of OCS Sovereign: the upper deck torn open with cables standing out of the hole, the face around the main gun chewed up, and a fire on the deck behind the turret](docs/images/readme/impact-physics-hull.webp) | ![The bow of a tan siege dreadnought, its plating chewed up by craters that run into each other](docs/images/readme/damage-bow.webp) |
+| *OCS Sovereign at T+154 s: the deck is torn open, the bow is chewed up around the main gun and a fire burns behind the turret.* | *One of Gemini Neon's siege dreadnoughts after 229 hits. Only 14 of them went through the armor.* |
+| ![Two holes in the upper deck of the same dreadnought, with torn plates and cables and glowing compartments behind them](docs/images/readme/damage-breach.webp) | ![A fireball swallowing the bow of a battleship in front of a ringed planet](docs/images/readme/damage-cookoff.webp) |
+| *The upper deck of the same ship. Behind the torn plates you look into its compartments.* | *A battleship's forward magazine cooking off.* |
+
+**Armor wears away where it is hit.** The plating is a laminate that breaks off ply by ply, so a crater has stepped walls and torn edges, and hits on the same spot dig into each other until the whole face is eroded. A battery slug leaves a broad, shallow bowl, a spinal round digs a pit, and the siege coiler's dart drills a narrow shaft with a wide spalled rim. Only a real penetration opens the hull: you look past bent plates and torn cables into the decks behind, still glowing from the hit. A round that goes clean through leaves a second, wider hole on the far side, burst outward.
 
 Breaches vent until the section behind them is empty. Follow OCS Falchion in the mixed fleet battle: the [first bow hit at T+88 s](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_2&t=86) sends out a fan of vapor and ice, and the [next hit at T+155 s](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_2&t=153) on the same section releases very little. Fires live on the same air: they flare up, starve within seconds, and barely catch in a section that is already empty. A fuel leak then runs on cold, and only a burning magazine brings its own oxidizer. The viewer estimates the remaining air. The recorded motion and outcome stay unchanged.
 
