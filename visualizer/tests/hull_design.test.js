@@ -7,6 +7,7 @@ import {
   chamferBoxGeometry, octSectionGeometry, cellHatchGeometry
 } from '../src/render/Hulls.js';
 import { SceneManager } from '../src/SceneManager.js';
+import { SPINAL_MUZZLE, SPINAL_MUZZLE_DEFAULT } from '../src/render/WeaponTimeline.js';
 import { Projectiles } from '../src/render/Projectiles.js';
 import { NOZZLE_AFT } from '../src/render/PlumeProfile.js';
 import { barrelDetail } from '../src/render/Coilgun.js';
@@ -211,6 +212,10 @@ test('spinal muzzles sit on real barrels where Projectiles fires them from', () 
     const k = kitFor(type);
     if (!k.hasSpinal) { assert.equal(k.spinalMuzzle, null, type); continue; }
     assert.ok(k.spinalMuzzle, `${type}: spinal muzzle exported`);
+    // on the axis: recoil through the centre of mass does not pitch the ship
+    assert.deepEqual([k.spinalMuzzle.x, k.spinalMuzzle.y], [0, 0], `${type}: gun off the axis`);
+    const [ty, tz] = SPINAL_MUZZLE[type] || SPINAL_MUZZLE_DEFAULT;
+    assert.ok(Math.abs(ty) < 1e-9 && Math.abs(tz * k.L - k.spinalMuzzle.z) < 1e-6, `${type}: fallback table`);
     const barrel = k.parts.find(p => p.spinal);
     checkBore(solids(k), k.spinalMuzzle, barrel.geom.userData.coils.radius, type);
     // the userData a built hull carries (Hulls.build exports spinalMuzzle;
@@ -233,7 +238,7 @@ test('spinal muzzles sit on real barrels where Projectiles fires them from', () 
   // the dreadnought's spinal is a real gun now, not an accent bar
   const dn = kitFor('dreadnought');
   assert.ok(dn.parts.some(p => p.mat === 'barrel' && p.geom.boundingBox.min.z > dn.L * 0.35
-    && Math.abs(p.center.y - dn.spinalMuzzle.y) < dn.W * 0.01), 'dreadnought keel barrel');
+    && Math.abs(p.center.y - dn.spinalMuzzle.y) < dn.W * 0.01), 'dreadnought barrel on the axis');
 });
 
 test('no painted crayon prow: livery stays off the bow tip and reaches the aft half', () => {

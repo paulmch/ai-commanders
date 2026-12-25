@@ -308,6 +308,15 @@ WOBBLE_MIN_COURSE_MPS = 50.0
 # Token throttle while turning (thrust vectoring needs a lit drive); the same
 # trick as PRESENT_THROTTLE_MOD and PADLOCK.
 MANEUVER_TURN_THROTTLE = 0.05
+# Recoil trim: a gun kick (src/impact_physics.py gun_recoil) that would keep
+# RCS busy for longer than this is stopped with the drive instead - a puff at
+# most MANEUVER_TURN_THROTTLE strong for a tick, the engine bells swung against
+# the kick (pitch and yaw together, roll against each other). Without it a
+# capital ship that coasts and fires abeam is turned by its own guns: with the
+# keel guns of the old hulls a siege dreadnought by ~120 deg in five minutes, a
+# battleship by ~55; its turrets still roll a dreadnought ~30 deg out of the
+# attitude that lets them bear.
+RECOIL_TRIM_RCS_S = 5.0
 _WOBBLE_JINK_SALT = 0x77AB_B1E5
 
 # HEADING turns first, then burns: the main drive thrusts along the nose, so
@@ -1126,6 +1135,13 @@ class ShipCombatState:
     # Set by _rotate_ship_toward; a tick without an attitude command freezes
     # the attitude, so _update_ship must not bank the rate for the next turn.
     attitude_commanded: bool = False
+    # Pitch/yaw spin (rad/s, world frame) this ship's own guns gave it and
+    # nothing has worked off yet; None: none (_recoil_trim).
+    recoil_spin: Optional[Vector3D] = field(default=None, repr=False)
+    # The same for the hull's roll rate (rad/s), and the shares of the two that
+    # this tick's drive puff takes out.
+    recoil_roll: float = field(default=0.0, repr=False)
+    recoil_shares: tuple = field(default=(0.0, 0.0), repr=False)
     # The maneuver the ship last FLEW (set after its step). On the tick a new
     # order is applied, weapons fire before the ship moves: its drive still
     # shows the last order's burn while current_maneuver is already the new
@@ -1623,4 +1639,4 @@ class EngagementMetrics:
         )
 
 
-__all__ = ['ATTITUDE_TV_HANDOVER_DEG', 'AttitudeControlSpecs', 'BALLISTIC_THREAT_HORIZON_S', 'DEFAULT_DECISION_INTERVAL', 'DEFAULT_TIME_STEP', 'DYING_HIT_TIME_BURN_S_PER_GJ', 'DYING_MAX_DURATION_S', 'DYING_TORCH_THROTTLE_MAX', 'DYING_TORCH_THROTTLE_MIN', 'DYING_TORCH_TOGGLE_MEAN_S', 'DYING_TUMBLE_RATE_MAX_DEG_S', 'DYING_TUMBLE_RATE_MIN_DEG_S', 'EVADE_BURN_ALONG_LINE_DEG', 'EVADE_BURN_ARMOUR_AZIMUTHS', 'EVADE_BURN_CONE_DEG', 'EVADE_BURN_CYCLE_MAX_S', 'EVADE_BURN_CYCLE_MIN_S', 'EVADE_BURN_CYCLE_SHARE', 'EVADE_BURN_GUN_REACH_KM', 'EVADE_BURN_MIN_THROTTLE', 'EVASION_MIN_JINK_S', 'EVASION_OVERLAY_MODES', 'EVASION_TURN_ALLOWANCE_S', 'EngagementMetrics', 'GUIDED_TORPEDO_REACT_RANGE_M', 'GUIDED_TORPEDO_REACT_TIME_S', 'HEADING_BURN_CONE_DEG', 'HEADING_POINT_ARRIVAL_M', 'HIT_DETECTION_RADIUS', 'KEEPER_TURN_DODGE_SHARE', 'MANEUVER_TURN_THROTTLE', 'Maneuver', 'ManeuverType', 'PDLaserState', 'PRESENT_ARC_MARGIN_DEG', 'PRESENT_CANDIDATE_MERGE_DEG', 'PRESENT_HOLD_WINDOW_S', 'PRESENT_THROTTLE_MOD', 'ProjectileInFlight', 'RANGE_ARRIVAL_ROOM_FRACTION', 'RANGE_ARRIVED_MPS', 'RANGE_BRAKE_ACCEL_FRACTION', 'RANGE_BRAKE_MARGIN_S', 'RANGE_HOLD_DEADBAND_MPS', 'RANGE_HOLD_DEADZONE_M', 'RANGE_HOLD_EXIT_M', 'RANGE_HOLD_TAU_S', 'RANGE_HOLD_VEL_TAU_S', 'RANGE_HOLD_ZONE_M', 'RANGE_MIN_PLAN_FRACTION', 'RANGE_RECLOSE_FRACTION', 'REACH_BISECTION_STEPS', 'RUN_MIN_BURN_S', 'RotationState', 'SPIN_AXIS_KEEP_DEG', 'ShipCombatState', 'SimulationEvent', 'SimulationEventType', 'TERMINAL_TURN_MARGIN_CONTESTED', 'TERMINAL_TURN_MARGIN_NEZ', 'TorpedoInFlight', 'WOBBLE_DEADBAND_MPS', 'WOBBLE_HOLD_TAU_S', 'WOBBLE_JINK_ACCEL_S', 'WOBBLE_JINK_CYCLE_S', 'WOBBLE_MIN_COURSE_MPS', 'WRECK_THREAT_HORIZON_S', 'WRECK_THREAT_MISS_KM', 'WeaponState', '_WOBBLE_JINK_SALT', 'fire_control_record', 'maneuver_reacts_to_threats']
+__all__ = ['ATTITUDE_TV_HANDOVER_DEG', 'AttitudeControlSpecs', 'BALLISTIC_THREAT_HORIZON_S', 'DEFAULT_DECISION_INTERVAL', 'DEFAULT_TIME_STEP', 'DYING_HIT_TIME_BURN_S_PER_GJ', 'DYING_MAX_DURATION_S', 'DYING_TORCH_THROTTLE_MAX', 'DYING_TORCH_THROTTLE_MIN', 'DYING_TORCH_TOGGLE_MEAN_S', 'DYING_TUMBLE_RATE_MAX_DEG_S', 'DYING_TUMBLE_RATE_MIN_DEG_S', 'EVADE_BURN_ALONG_LINE_DEG', 'EVADE_BURN_ARMOUR_AZIMUTHS', 'EVADE_BURN_CONE_DEG', 'EVADE_BURN_CYCLE_MAX_S', 'EVADE_BURN_CYCLE_MIN_S', 'EVADE_BURN_CYCLE_SHARE', 'EVADE_BURN_GUN_REACH_KM', 'EVADE_BURN_MIN_THROTTLE', 'EVASION_MIN_JINK_S', 'EVASION_OVERLAY_MODES', 'EVASION_TURN_ALLOWANCE_S', 'EngagementMetrics', 'GUIDED_TORPEDO_REACT_RANGE_M', 'GUIDED_TORPEDO_REACT_TIME_S', 'HEADING_BURN_CONE_DEG', 'HEADING_POINT_ARRIVAL_M', 'HIT_DETECTION_RADIUS', 'KEEPER_TURN_DODGE_SHARE', 'MANEUVER_TURN_THROTTLE', 'Maneuver', 'ManeuverType', 'PDLaserState', 'PRESENT_ARC_MARGIN_DEG', 'PRESENT_CANDIDATE_MERGE_DEG', 'PRESENT_HOLD_WINDOW_S', 'PRESENT_THROTTLE_MOD', 'ProjectileInFlight', 'RANGE_ARRIVAL_ROOM_FRACTION', 'RANGE_ARRIVED_MPS', 'RANGE_BRAKE_ACCEL_FRACTION', 'RANGE_BRAKE_MARGIN_S', 'RANGE_HOLD_DEADBAND_MPS', 'RANGE_HOLD_DEADZONE_M', 'RANGE_HOLD_EXIT_M', 'RANGE_HOLD_TAU_S', 'RANGE_HOLD_VEL_TAU_S', 'RANGE_HOLD_ZONE_M', 'RANGE_MIN_PLAN_FRACTION', 'RANGE_RECLOSE_FRACTION', 'REACH_BISECTION_STEPS', 'RECOIL_TRIM_RCS_S', 'RUN_MIN_BURN_S', 'RotationState', 'SPIN_AXIS_KEEP_DEG', 'ShipCombatState', 'SimulationEvent', 'SimulationEventType', 'TERMINAL_TURN_MARGIN_CONTESTED', 'TERMINAL_TURN_MARGIN_NEZ', 'TorpedoInFlight', 'WOBBLE_DEADBAND_MPS', 'WOBBLE_HOLD_TAU_S', 'WOBBLE_JINK_ACCEL_S', 'WOBBLE_JINK_CYCLE_S', 'WOBBLE_MIN_COURSE_MPS', 'WRECK_THREAT_HORIZON_S', 'WRECK_THREAT_MISS_KM', 'WeaponState', '_WOBBLE_JINK_SALT', 'fire_control_record', 'maneuver_reacts_to_threats']

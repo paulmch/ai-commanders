@@ -98,7 +98,7 @@
    "gj": 0,
    "lost": 0.0,
    "wall": 8,
-   "boats_lost": 1.7,
+   "boats_lost": 2.0,
    "faces": {},
    "first_loss_s": null
   },
@@ -108,7 +108,7 @@
    "gj": 0,
    "lost": 0.0,
    "wall": 8,
-   "boats_lost": 2.0,
+   "boats_lost": 2.3,
    "faces": {},
    "first_loss_s": null
   },
@@ -116,7 +116,7 @@
    "hit_pct": 8,
    "kps": 12.5,
    "gj": 20,
-   "lost": 2.3,
+   "lost": 2.0,
    "wall": 8,
    "boats_lost": 0.0,
    "faces": {
@@ -144,7 +144,7 @@
    "gj": 0,
    "lost": 0.0,
    "wall": 8,
-   "boats_lost": 2.0,
+   "boats_lost": 1.7,
    "faces": {},
    "first_loss_s": null
   },
@@ -201,16 +201,16 @@
    "first_loss_s": 315
   },
   "1000|charge": {
-   "hit_pct": 26,
-   "kps": 15.8,
-   "gj": 30,
-   "lost": 3.3,
+   "hit_pct": 27,
+   "kps": 14.4,
+   "gj": 29,
+   "lost": 2.7,
    "wall": 8,
-   "boats_lost": 2.7,
+   "boats_lost": 2.0,
    "faces": {
     "nose": 14,
-    "lateral": 8,
-    "tail": 2
+    "lateral": 6,
+    "tail": 3
    },
    "first_loss_s": 284
   }

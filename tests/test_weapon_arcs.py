@@ -305,6 +305,7 @@ class TestRollToUnmask:
 
     def test_roll_brings_a_masked_battery_to_bear_rate_limited(self):
         sim, shooter, _ = self._masked_duel(roll=True)
+        sim.gun_recoil = False          # the planned roll alone: a shot kicks the hull
         sim.step()                      # t=0: no gun target yet, nothing to settle on
         # the target drops below the deck: masked from here on without a roll
         sim.ships["b"].kinematic_state.position = Vector3D(120_000, 0, -90_000)

@@ -1718,14 +1718,14 @@ def format_current_config(
 GUN_EXCHANGE_BATTLES = 160
 GUN_EXCHANGE_BUDGET = 150
 GUN_EXCHANGE_BANDS = (
-    ("0-50", 70, 0.12, 14),
-    ("50-100", 62, 0.18, 25),
-    ("100-150", 49, 0.23, 30),
-    ("150-200", 42, 0.22, 19),
-    ("200-300", 33, 0.15, 12),
-    ("300+", 23, 0.04, 1),
+    ("0-50", 69, 0.13, 14),
+    ("50-100", 62, 0.19, 24),
+    ("100-150", 48, 0.25, 30),
+    ("150-200", 41, 0.24, 19),
+    ("200-300", 32, 0.16, 12),
+    ("300+", 22, 0.05, 1),
 )
-GUN_EXCHANGE_INSIDE_150_PCT = 68
+GUN_EXCHANGE_INSIDE_150_PCT = 69
 
 
 def measured_hit_rate(range_km: float) -> Tuple[str, int]:

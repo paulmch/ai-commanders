@@ -1738,6 +1738,19 @@ export class HullKit {
     this.parts.push({ geom, mat: 'barrel', center: geom.boundingBox.getCenter(new THREE.Vector3()), spinal: true });
   }
 
+  /**
+   * The bow the fixed gun runs out through: an armoured collar round the
+   * barrel at z (the front of the bow, w x h there), and the strobe that has
+   * no centre-line tip to sit on. The gun lies on the hull's axis so its
+   * recoil passes through the centre of mass (src/impact_physics.py): in the
+   * old keel mount every shot pitched the nose.
+   */
+  bowPort(z, r, w, h, phase = 0) {
+    const len = this.L * 0.02;
+    this.drum('trim', r * 1.5, len, z + len * 0.2, { rTop: r * 1.25, sides: 8 });
+    this.strobe(0, h / 2 + 0.01 * this.k, z - this.L * 0.012, phase);
+  }
+
   /** Merge the parts into one mesh per material under `group`. */
   _mergeInto(group, mats, retainParts = false) {
     const byMat = new Map();
@@ -2144,7 +2157,7 @@ function rackRoundGeometry(s) {
 // corvette hex needle, frigate sensor dome on a gun head, destroyer chisel,
 // cruiser blunt octagon, torpedo cruiser a short shield cap ringed by its
 // launcher banks, battlecruiser a vertical knife, battleship a wide flat
-// chisel, dreadnought a stepped citadel over its keel spinal. Weapons sit
+// chisel, dreadnought a stepped citadel over its keel ram. Weapons sit
 // where data/fleet_ships.json mounts them (dorsal/ventral/port/starboard,
 // fore/aft) and are drawn at their absolute size.
 // ---------------------------------------------------------------------------
@@ -2291,25 +2304,25 @@ function hullFrigate(k) {
   k.reactorPos.set(0, 0, -L * 0.42);
 }
 
-/** Destroyer: box sections, chisel bow, spinal coiler along the keel. */
+/** Destroyer: box sections, spinal coiler through the chisel bow. */
 function hullDestroyer(k) {
   const L = k.L, W = k.W;
   k.hasSpinal = true;
   const fw = W * 0.6, fh = W * 0.54, aw = W * 0.7, ah = W * 0.62;
   // Shouldered sections (flat faces for the mounts, sloped armour between);
-  // the aft hull keeps a squarer keel for the ventral PD and spinal rail
+  // the aft hull keeps a squarer keel for the ventral PD and the keel beam
   const cf = k.shoulder(fw, fh), ca = k.shoulder(aw, ah), cab = ca * 0.45;
   k.section('hull', fw, fh, L * 0.32, 0, 0, L * 0.2);
-  k.wedgeBow({ z0: L * 0.36, len: L * 0.14, w: fw, h: fh, tw: 0.8, th: 0.2 });
+  k.wedgeBow({ z0: L * 0.36, len: L * 0.14, w: fw, h: fh, tw: 0.8, th: 0.42 });
   k.graphite(() => k.section('hull', aw, ah, L * 0.4, 0, 0, -L * 0.16, { cb: cab }));
   k.taper('hull', aw, ah, fw, fh, L * 0.032, 0, 0, L * 0.04, { c0: ca, cb0: cab, c1: cf });
   k.section('trim', aw * 1.03, ah * 1.03, L * 0.03, 0, 0, L * 0.04, { ct: ca * 1.03, cb: cab * 1.03 }); // frame band
-  // Spinal coilgun: rail + breech housing, muzzle proud of the chisel
-  // (Projectiles' SPINAL default: y -0.31 W, z 0.56 L)
-  k.box('accent', W * 0.07, W * 0.04, L * 0.78, 0, -W * 0.31, L * 0.05, { bevel: 0 });
-  k.box('trim', W * 0.15, W * 0.1, L * 0.8, 0, -W * 0.29, L * 0.03, { bevel: 0.3 });
-  k.spinal(-W * 0.31, L * 0.56, L * 0.12, W * 0.085);
-  k.box('trim', W * 0.22, W * 0.14, L * 0.12, 0, -W * 0.3, -L * 0.3, { bevel: 0.3 });
+  // Spinal coilgun on the axis, muzzle proud of the chisel; keel beam below
+  // (WeaponTimeline's SPINAL_MUZZLE default: 0.56 L)
+  k.box('accent', W * 0.07, W * 0.04, L * 0.68, 0, -W * 0.31, L * 0.0, { bevel: 0 });
+  k.box('trim', W * 0.15, W * 0.1, L * 0.7, 0, -W * 0.29, -L * 0.01, { bevel: 0.3 });
+  k.spinal(0, L * 0.56, L * 0.12, W * 0.085);
+  k.bowPort(L * 0.5, W * 0.085, fw * 0.8, fh * 0.42);
   // flank armour + pipes
   for (const sx of [-1, 1]) {
     k.armorBelt(W * 0.06, W * 0.4, L * 0.3, sx * W * 0.36, W * 0.02, -L * 0.2, { face: sx > 0 ? '+x' : '-x' });
@@ -2327,11 +2340,11 @@ function hullDestroyer(k) {
   k.mast(k.mastH, W * 0.2, ah / 2, -L * 0.12, 0.1);
   // weapon_1: dorsal battery behind the spinal mount (weapon_0)
   k.turret('coilgun', 0, fh / 2, L * 0.19);
-  // PD aft: dorsal pd_0, ventral pd_1 (clear of the spinal rail)
+  // PD aft: dorsal pd_0, ventral pd_1 (clear of the keel beam)
   // dorsal mast on the aft hull, tall enough to look over the battery at
   // the bow and over the engine block astern (and far enough aft to stay
   // out of the battery's field); ventral pedestal off the keel line, clear
-  // of the spinal rail. Between them no cell of the nose or stern cone is
+  // of the keel beam. Between them no cell of the nose or stern cone is
   // left without a turret (ships meet torpedo salvos nose-on)
   k.pd(0, ah / 2, -L * 0.16, 0, { raise: 1.8 });
   k.pd(W * 0.2, -ah / 2, -L * 0.2, Math.PI, { raise: 0.9 });
@@ -2342,7 +2355,6 @@ function hullDestroyer(k) {
   k.runningLights(W * 0.405, W * 0.1, -L * 0.1);
   k.markings2(W * 0.335, 0, L * 0.15, W * 0.08);
   k.rcsStation(L * 0.3, fw / 2 - cf / 2, fh / 2 - cf / 2, k.rcsS, { diag: true });
-  k.strobe(0, 0, L * 0.505, 0);
   k.formationLamp(W * 0.2, ah / 2 + 0.02, -L * 0.35);
   k.formationLamp(-W * 0.2, ah / 2 + 0.02, -L * 0.35);
   const rad = k.radiatorSize(2, { maxSpan: W * 1.1, maxLen: L * 0.3 });
@@ -2362,7 +2374,7 @@ function hullCruiser(k, opts = {}) {
   k.livery(L * 0.285, L * 0.075, (zc, t) => k.rib('paint', Rc * 1.06, t, zc));
   k.opsDeck(Rc, L * 0.215);
   if (torpedo) k.noseCap({ z0: L * 0.36, len: L * 0.09, r: Rc, sides: 8, taper: 0.74, layers: 2, step: 0.96 });
-  else k.noseCap({ z0: L * 0.36, len: L * 0.14, r: Rc, sides: 8, taper: 0.42, layers: 3, step: 0.96 });
+  else k.noseCap({ z0: L * 0.36, len: L * 0.14, r: Rc, sides: 8, taper: 0.42, layers: 3, step: 0.96, tip: null });
   const body = () => k.drum('hull', R, L * 0.5, -L * 0.02);
   if (torpedo) k.graphite(body); else body();
   for (let i = 0; i < 5; i++) k.rib('trim', R * 1.035, L * 0.014, -L * 0.24 + i * L * 0.11);
@@ -2384,10 +2396,11 @@ function hullCruiser(k, opts = {}) {
     k.pipe('barrel', W * 0.022, L * 0.18, Math.cos(a) * W * 0.4, Math.sin(a) * W * 0.4, -L * 0.3, { clamps: 2 });
   }
   if (!torpedo) {
-    // Spinal: ventral rail, muzzle under the bow (SPINAL cruiser: -0.42 W, 0.5 L)
+    // Spinal on the axis, out through the nose cap (SPINAL_MUZZLE cruiser: 0.56 L)
     k.box('accent', W * 0.06, W * 0.04, L * 0.7, 0, -W * 0.42, L * 0.05, { bevel: 0 });
     k.box('trim', W * 0.14, W * 0.1, L * 0.72, 0, -W * 0.4, L * 0.03, { bevel: 0.3 });
-    k.spinal(-W * 0.42, L * 0.5, L * 0.12, W * 0.08);
+    k.spinal(0, L * 0.56, L * 0.12, W * 0.08);
+    k.bowPort(L * 0.5, W * 0.08, Rc * 0.84, Rc * 0.84);
     // weapon_1 port (+X), weapon_2 starboard (-X) batteries
     k.turret('coilgun', ap, 0, L * 0.15, -Math.PI / 2);
     k.turret('coilgun', -ap, 0, L * 0.15, Math.PI / 2);
@@ -2411,13 +2424,13 @@ function hullCruiser(k, opts = {}) {
   k.sensorCluster(0.4 * k.k, torpedo ? -0.044 * W : 0, ap, L * (torpedo ? -0.18 : 0.06));
   k.mast(k.mastH * 1.1, W * 0.14, ap, L * (torpedo ? -0.18 : -0.03), -0.12);
   k.greebles('+y', ap, [-W * 0.2, W * 0.2], [-L * 0.24, -L * 0.2], 3, W * 0.035, W * 0.07);
-  k.greebles('-y', -ap, [-W * 0.2, W * 0.2], [-L * 0.24, -L * 0.12], 6, W * 0.035, W * 0.07);
+  k.greebles('-y', -ap, [-W * 0.2, W * 0.2], [-L * 0.24, -L * 0.12], torpedo ? 6 : 3, W * 0.035, W * 0.07);
   // (the torpedo cruiser's flank banks cover the drum flats: its running
   // lights go on the collar, ahead of the livery band)
   if (torpedo) k.runningLights(Rc * Math.cos(Math.PI / 8) + 0.01, 0, L * 0.34);
   else k.runningLights(ap + 0.01, 0, L * 0.05);
   k.rcsStation(L * 0.172, W * 0.287, W * 0.287, k.rcsS, { diag: true });
-  k.strobe(0, 0, L * (torpedo ? 0.452 : 0.502), 0);
+  if (torpedo) k.strobe(0, 0, L * 0.452, 0);
   k.formationLamp(0, Rc + 0.02, L * 0.24);
   k.formationLamp(0, -Rc - 0.02, L * 0.24);
   // Four radiator wings in an X around the aft drum
@@ -2513,7 +2526,7 @@ function hullBattlecruiser(k) {
   const fw = W * 0.5, fh = W * 0.44, aw = W * 0.62, ah = W * 0.54;
   const cf = k.shoulder(fw, fh), ca = k.shoulder(aw, ah);
   k.section('hull', fw, fh, L * 0.38, 0, 0, L * 0.21);
-  k.wedgeBow({ z0: L * 0.4, len: L * 0.15, w: fw, h: fh, tw: 0.2, th: 0.7 });
+  k.wedgeBow({ z0: L * 0.4, len: L * 0.15, w: fw, h: fh, tw: 0.36, th: 0.7 });
   k.section('trim', fw * 1.04, fh * 1.04, L * 0.03, 0, 0, L * 0.03, { ct: cf * 1.04 });
   k.truss('trim', W * 0.17, L * 0.18, -L * 0.07);
   k.pipe('barrel', W * 0.03, L * 0.19, W * 0.08, -W * 0.06, -L * 0.07, { clamps: 2 });
@@ -2527,11 +2540,12 @@ function hullBattlecruiser(k) {
   // Sensors on the forward hull
   k.sensorCluster(0.36 * k.k, 0, fh / 2, L * 0.27);
   k.mast(k.mastH * 1.1, W * 0.12, fh / 2, L * 0.17, 0);
-  // Dorsal spine + ventral spinal gun (SPINAL battlecruiser: -0.245 W, 0.56 L)
+  // Dorsal spine, keel beam, spinal gun on the axis (SPINAL_MUZZLE battlecruiser: 0.61 L)
   k.box('trim', W * 0.07, W * 0.07, L * 0.7, 0, W * 0.26, -L * 0.02, { bevel: 0.3 });
-  k.box('accent', W * 0.06, W * 0.04, L * 0.75, 0, -W * 0.245, L * 0.05, { bevel: 0 });
-  k.box('trim', W * 0.13, W * 0.09, L * 0.76, 0, -W * 0.23, L * 0.04, { bevel: 0.3 });
-  k.spinal(-W * 0.245, L * 0.56, L * 0.12, W * 0.07);
+  k.box('accent', W * 0.06, W * 0.04, L * 0.72, 0, -W * 0.245, L * 0.03, { bevel: 0 });
+  k.box('trim', W * 0.13, W * 0.09, L * 0.73, 0, -W * 0.23, L * 0.025, { bevel: 0.3 });
+  k.spinal(0, L * 0.61, L * 0.12, W * 0.07);
+  k.bowPort(L * 0.55, W * 0.07, fw * 0.36, fh * 0.7);
   for (const sx of [-1, 1]) {
     k.armorBelt(W * 0.05, W * 0.3, L * 0.34, sx * W * 0.26, 0, L * 0.19, { face: sx > 0 ? '+x' : '-x', mat: 'paint' });
     k.armorBelt(W * 0.05, W * 0.36, L * 0.22, sx * W * 0.32, 0, -L * 0.3, { face: sx > 0 ? '+x' : '-x' });
@@ -2550,7 +2564,6 @@ function hullBattlecruiser(k) {
   k.runningLights(fw / 2 + 0.01, W * 0.05, L * 0.37);
   k.markings2(W * 0.345, 0, -L * 0.3, W * 0.08);
   k.rcsStation(L * 0.3, fw / 2 - cf / 2, fh / 2 - cf / 2, k.rcsS, { diag: true });
-  k.strobe(0, 0, L * 0.555, 0);
   k.formationLamp(0, W * 0.3, L * 0.02);
   k.formationLamp(0, W * 0.295 + 0.02, -L * 0.3);   // on the dorsal spine (top 0.295 W)
   const rad = k.radiatorSize(2, { maxSpan: W * 0.9, maxLen: L * 0.17 });
@@ -2570,7 +2583,7 @@ function hullBattleship(k) {
   const sw = W * 0.95, sh = W * 0.48;
   const cs = k.shoulder(sw, sh);
   k.graphite(() => k.section('hull', sw, sh, L * 0.64, 0, 0, -L * 0.04));
-  k.wedgeBow({ z0: L * 0.28, len: L * 0.14, w: sw, h: sh, tw: 0.66, th: 0.22 });
+  k.wedgeBow({ z0: L * 0.28, len: L * 0.14, w: sw, h: sh, tw: 0.66, th: 0.44 });
   // Layered applique armour slabs
   const top = W * 0.33;
   k.armorBelt(W * 0.74, W * 0.08, L * 0.5, 0, W * 0.27, -L * 0.04, { face: '+y' });
@@ -2584,10 +2597,11 @@ function hullBattleship(k) {
   for (const z of [L * 0.22, L * 0.06, -L * 0.1, -L * 0.24]) {
     k.deckBand(sw, sh, z, { top: false, bottom: false, c: cs });
   }
-  // Heavy spinal rail (SPINAL battleship: -0.335 W, 0.5 L)
-  k.box('accent', W * 0.06, W * 0.04, L * 0.66, 0, -W * 0.335, L * 0.08, { bevel: 0 });
-  k.box('trim', W * 0.14, W * 0.1, L * 0.68, 0, -W * 0.32, L * 0.06, { bevel: 0.3 });
-  k.spinal(-W * 0.335, L * 0.5, L * 0.12, W * 0.08);
+  // Keel beam; spinal on the axis through the chisel (SPINAL_MUZZLE battleship: 0.5 L)
+  k.box('accent', W * 0.06, W * 0.04, L * 0.54, 0, -W * 0.335, 0, { bevel: 0 });
+  k.box('trim', W * 0.14, W * 0.1, L * 0.56, 0, -W * 0.32, 0, { bevel: 0.3 });
+  k.spinal(0, L * 0.5, L * 0.12, W * 0.08);
+  k.bowPort(L * 0.42, W * 0.08, sw * 0.66, sh * 0.44);
   // Sensor farm aft of the raised battery
   k.sensorCluster(0.5 * k.k, -W * 0.28, top, -L * 0.13);
   k.sensorCluster(0.4 * k.k, W * 0.28, top, -L * 0.13);
@@ -2613,7 +2627,7 @@ function hullBattleship(k) {
       k.box('barrel', W * 0.012, W * 0.075, W * 0.009, sx * W * 0.018, 0, W * 0.036 * j, { bevel: 0, parent: cheek });
     }
   }
-  // Ventral gun platforms straddle the spinal rail. Carry the smaller
+  // Ventral gun platforms straddle the keel beam. Carry the smaller
   // battery outboard and down so it can also bear directly over the bow.
   const port = W * 0.29, stbd = -W * 0.365, waist = L * 0.065;
   const down = k.xf(0, 0, 0, Math.PI / 2);
@@ -2644,7 +2658,6 @@ function hullBattleship(k) {
   k.runningLights(W * 0.535, W * 0.1, L * 0.2);
   k.markings2(W * 0.52, W * 0.11, -L * 0.02, W * 0.07);
   k.rcsStation(L * 0.24, sw / 2 - cs / 2, sh / 2 - cs / 2, k.rcsS, { diag: true });
-  k.strobe(0, 0, L * 0.425, 0);
   k.formationLamp(W * 0.5, W * 0.1, L * 0.24);
   k.formationLamp(-W * 0.5, W * 0.1, L * 0.24);
   const rad = k.radiatorSize(4, { maxSpan: W * 0.4, maxLen: L * 0.2 });
@@ -2658,8 +2671,8 @@ function hullBattleship(k) {
 
 /**
  * Dreadnought: Donnager-class quad-lobe fortress on a drive skirt, the
- * spinal coiler along the keel and its muzzle under a stepped citadel bow.
- * The siege variant carries the triple siege coiler instead.
+ * spinal coiler on its axis, out through a stepped citadel bow. The siege
+ * variant carries the siege coiler instead.
  */
 function hullDreadnought(k, opts = {}) {
   const L = k.L, W = k.W;
@@ -2669,8 +2682,7 @@ function hullDreadnought(k, opts = {}) {
   // spine, keel and two flank strakes - runs the length of the citadel
   // and carries the PD galleries; the four sponsons sit in its quadrants
   // as shoulder pods. Fore, the arms slope down onto the bow citadel; aft,
-  // onto the drive skirt. The keel runs on under the bow as a ram that
-  // houses the spinal coiler.
+  // onto the drive skirt. The keel runs on under the bow as a ram.
   k.drum('hull', W * 0.3, L * 0.78, -L * 0.03);
   for (const a of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
     const P = k.xf(0, 0, 0, 0, 0, a);
@@ -2684,7 +2696,7 @@ function hullDreadnought(k, opts = {}) {
       k.section('trim', W * 0.455, W * 0.375, L * 0.014, 0, W * 0.36, fz, { ct: W * 0.073, cb: 0, parent: P });
     }
   }
-  // Keel ram under the bow citadel: the spinal coiler's housing
+  // Keel ram under the bow citadel
   k.taper('hull', W * 0.18, W * 0.3, W * 0.165, W * 0.16, L * 0.23, 0, -W * 0.4, L * 0.2,
     { c0: 0, cb0: W * 0.05, c1: 0, cb1: W * 0.04, dy: W * 0.07 });
   for (const sx of [-1, 1]) {
@@ -2707,28 +2719,22 @@ function hullDreadnought(k, opts = {}) {
       k.taper('hull', W * 0.32, W * 0.32, W * 0.24, W * 0.24, L * 0.05, px, py, L * 0.18, { c1: W * 0.06 });
     }
   }
-  // Bow: the citadel steps in once, then one long glacis to the sensor
-  // lens (shoulders kept shallow on the citadel: the ventral heavy battery
+  // Bow: the citadel steps in once, then one long glacis to the gun's
+  // collar (shoulders kept shallow on the citadel: the ventral heavy battery
   // and both bow RCS stations stand on its faces)
-  const cb5 = W * 0.075, cb6 = W * 0.02;
+  const cb5 = W * 0.075, cb6 = W * 0.02, bow = opts.siege ? 0.52 : 0.46;
   k.section('hull', W * 0.5, W * 0.5, L * 0.1, 0, 0, L * 0.39, { ct: cb5 });
   k.section('hull', W * 0.64, W * 0.64, L * 0.14, 0, 0, L * 0.3, { ct: cb6 });
   k.livery(L * 0.235, L * 0.04, (zc, t) => k.section('paint', W * 0.66, W * 0.66, t, 0, 0, zc, { ct: cb6 * 1.03 }));
   k.opsBand(W * 0.5, W * 0.5, L * 0.43, W * 0.012, cb5);
   k.deckBand(W * 0.5, W * 0.5, L * 0.405, { c: cb5 });
   k.deckBand(W * 0.64, W * 0.64, L * 0.33, { c: cb6 });
-  k.wedgeBow({ z0: L * 0.44, len: L * 0.13, w: W * 0.5, h: W * 0.5, c: cb5, tw: 0.4, th: 0.4, tip: 'lens' });
+  k.wedgeBow({ z0: L * 0.44, len: L * 0.13, w: W * 0.5, h: W * 0.5, c: cb5, tw: bow, th: bow });
   k.greebles('+y', W * 0.32, [-W * 0.26, -W * 0.1], [L * 0.27, L * 0.36], 3, W * 0.03, W * 0.05);
   if (!opts.siege) {
-    // Spinal coiler along the keel, between the lower sponsons; the barrel
-    // runs out under the glacis to the bow line. Its muzzle is the shared
-    // default spinal muzzle (-0.31 W, 0.56 L, as on the destroyer), so
-    // Projectiles needs no per-hull entry for it - hull_design.test.js
-    // pins the two together.
-    const ky = -W * 0.31;
-    k.box('trim', W * 0.16, W * 0.15, L * 0.605, 0, ky, L * 0.1275, { bevel: 0.3 });
-    k.box('accent', W * 0.03, W * 0.03, L * 0.58, 0, ky - W * 0.077, L * 0.13, { bevel: 0 });
-    k.spinal(ky, L * 0.56, L * 0.145, W * 0.09);
+    // Spinal coiler on the axis, out through the glacis (SPINAL_MUZZLE dreadnought: 0.64 L)
+    k.spinal(0, L * 0.64, L * 0.155, W * 0.09);
+    k.bowPort(L * 0.57, W * 0.09, W * 0.5 * bow, W * 0.5 * bow);
   }
   // Sensor farms along the keel line instead of towers
   for (const [tz, sz] of [[L * 0.12, 0.6], [-L * 0.3, 0.5]]) {
@@ -2742,7 +2748,7 @@ function hullDreadnought(k, opts = {}) {
     k.catwalk(sx * W * 0.185, W * 0.54, -L * 0.34, -L * 0.215, { side: sx });
   }
   // Batteries where fleet_ships mounts them: weapon_1 heavy dorsal fwd,
-  // weapon_2 heavy ventral fwd (beside the keel spinal), weapon_3 heavy
+  // weapon_2 heavy ventral fwd (off the keel ram), weapon_3 heavy
   // port, weapon_4 heavy starboard, weapon_5 heavy mid dorsal, weapon_6
   // (standard) mid ventral
   k.turret('heavy', 0, W * 0.32, L * 0.3);
@@ -2773,12 +2779,12 @@ function hullDreadnought(k, opts = {}) {
   k.markings2(W * 0.52, W * 0.43, -L * 0.1, W * 0.06);
   k.rcsStation(L * 0.27, W * 0.32 - cb6 / 2, W * 0.32 - cb6 / 2, k.rcsS, { diag: true });
   k.rcsStation(L * 0.38, W * 0.25 - cb5 / 2, W * 0.25 - cb5 / 2, k.rcsS, { diag: true });
-  k.strobe(0, 0, L * 0.582, 0);
   for (const sx of [-1, 1]) for (const sy of [-1, 1]) k.formationLamp(sx * W * 0.36, sy * W * 0.36, L * 0.2335);
   if (opts.siege) {
-    // Siege coiler: one long barrel through the glacis (SPINAL dreadnought_siege: -0.2 W, 0.8 L)
-    k.drum('barrel', W * 0.07, L * 0.335, L * 0.3675, { y: -W * 0.2, sides: 12 });
-    k.spinal(-W * 0.2, L * 0.8, L * 0.28, W * 0.1);
+    // Siege coiler: one long barrel on the axis through the glacis
+    // (SPINAL_MUZZLE dreadnought_siege: 0.8 L)
+    k.spinal(0, L * 0.8, L * 0.28, W * 0.1);
+    k.bowPort(L * 0.57, W * 0.1, W * 0.5 * bow, W * 0.5 * bow);
     // fire-control mast stands on the bow citadel (top at 0.32 W)
     k.mast(k.mastH * 1.6, W * 0.14, W * 0.32, L * 0.3, -0.3);
   }

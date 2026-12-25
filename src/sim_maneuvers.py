@@ -681,6 +681,76 @@ class _SimManeuverMixin:
             ship.angular_velocity_rad_s = w_new
             ship.rotation_state = None
 
+    def _recoil_trim(self, ship: ShipCombatState, throttle: float, dt: float) -> float:
+        """
+        The drive throttle this tick needs to stop what the ship's own guns -
+        fixed gun and turrets alike - did to its attitude (ship.recoil_spin in
+        pitch and yaw, ship.recoil_roll), 0 when none is needed.
+
+        RCS works kicks off by itself up to RECOIL_TRIM_RCS_S worth of them.
+        The rest is stopped by swinging the engine bells: together against
+        pitch and yaw, against each other round the engine ring for roll
+        (_stop_recoil_spin takes the shares noted here). A coasting drive is
+        lit for it at token throttle, in proportion to the part of the tick it
+        takes; a burn that is steering an attitude command already holds pitch
+        and yaw.
+        """
+        ship.recoil_shares = (0.0, 0.0)
+        if ship.crew_incapacitated:
+            ship.recoil_spin, ship.recoil_roll = None, 0.0
+            return 0.0
+        a_rcs, _ = self._get_rotation_params(ship, False)
+        a_tv, _ = self._get_rotation_params(ship, True)
+        lit = (a_tv > a_rcs and ship.get_effective_thrust_fraction() > 0.0
+               and ship.kinematic_state.propellant_kg > 0.0)
+
+        turn = 0.0
+        if ship.recoil_spin is not None:
+            owed = ship.recoil_spin.magnitude
+            left = owed - a_rcs * dt        # RCS did its part this tick
+            if left <= 0.0 or (throttle > 0.0 and ship.attitude_commanded):
+                ship.recoil_spin = None
+            else:
+                ship.recoil_spin = ship.recoil_spin * (left / owed)
+                if lit and left > a_rcs * RECOIL_TRIM_RCS_S:
+                    turn = left / (a_tv * dt)
+
+        roll = 0.0
+        if ship.recoil_roll != 0.0:
+            by_rcs = a_rcs * weapon_arcs.ROLL_RCS_AUTHORITY_FACTOR
+            owed = abs(ship.recoil_roll)
+            left = max(0.0, owed - by_rcs * dt)
+            ship.recoil_roll *= left / owed
+            if lit and left > by_rcs * RECOIL_TRIM_RCS_S:
+                roll = left / (a_tv * weapon_arcs.ROLL_TV_AUTHORITY_FACTOR * dt)
+
+        need = turn + roll
+        if need <= 0.0:
+            return 0.0
+        done = min(1.0, 1.0 / need)
+        ship.recoil_shares = (done if turn else 0.0, done if roll else 0.0)
+        return max(throttle, MANEUVER_TURN_THROTTLE * min(1.0, need))
+
+    @staticmethod
+    def _stop_recoil_spin(ship: ShipCombatState, share: float) -> None:
+        """Take the shares _recoil_trim noted out of the ship's spin and roll
+        rate; ``share``: what the drive interlock left of the puff."""
+        share = max(0.0, min(1.0, share))
+        turn, roll = (part * share for part in ship.recoil_shares)
+        if turn > 0.0:
+            owed = ship.recoil_spin
+            axis = ship.angular_axis
+            rate = ship.angular_velocity_rad_s or 0.0
+            spin = axis * rate if (axis is not None and rate > 0.0) else Vector3D(0.0, 0.0, 0.0)
+            spin = spin - owed * turn
+            rate = spin.magnitude
+            ship.angular_velocity_rad_s = rate if rate > 1e-12 else 0.0
+            ship.angular_axis = spin * (1.0 / rate) if rate > 1e-12 else None
+            ship.recoil_spin = owed * (1.0 - turn) if turn < 1.0 - 1e-9 else None
+        if roll > 0.0:
+            ship.arcs.roll_rate -= ship.recoil_roll * roll
+            ship.recoil_roll = ship.recoil_roll * (1.0 - roll) if roll < 1.0 - 1e-9 else 0.0
+
     @staticmethod
     def _stop_rotation(ship: ShipCombatState) -> None:
         ship.angular_velocity_rad_s = 0.0

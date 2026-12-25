@@ -75,6 +75,29 @@ TI Mk3 templates, except for the siege coiler, which is ours: TI's fires the sam
 heat a shot), and its long dart digs a narrow crater (0.14 m² instead of the 0.30 m² its
 mass would give), so one hit takes three to four times the armor of a spinal slug.
 
+#### Recoil
+
+Every slug pushes the ship that fires it with the momentum it takes along, at the place
+where the gun stands on the hull (`data/hull_mounts.json`). The push slows the ship a
+little; off the centre of mass it also turns or rolls it.
+
+| Gun on hull | Push per shot | Turn: fired straight ahead | Turn: fired across the bow |
+|-------------|---------------|----------------------------|----------------------------|
+| Siege coiler, siege dreadnought | 45 cm/s | none | 0.30°/s (at its 20° limit) |
+| Spinal coiler, dreadnought | 9 cm/s | none | 0.07°/s (at its 30° limit) |
+| Spinal coiler, battleship | 15 cm/s | none | 0.12°/s |
+| Spinal coiler, battlecruiser / cruiser | 22 cm/s | none | 0.25 / 0.23°/s |
+| Spinal coiler, destroyer | 29 cm/s | none | 0.43°/s |
+| Heavy battery, dreadnought | 4 cm/s | 0.01-0.02°/s | up to 0.03°/s, and 0.2°/s of roll |
+| Coilgun battery, frigate | 12 cm/s | 0.09°/s | 0.28°/s, and 1.1°/s of roll |
+
+The fixed guns lie on the hull's axis, so a shot straight ahead goes through the centre of
+mass. The thrusters work small kicks off by themselves. What would keep them busy for more
+than 5 s is stopped by the main drive: a puff of at most 5 % throttle, one or two seconds
+long, with the engine bells swung against the turn (against each other to stop a roll). A
+coasting ship that fires everything it has stays within 1.5° of its heading; its drive
+flickers while it does.
+
 ### Torpedoes
 
 | Weapon | Penetrator Mass (kg) | Delta-V (km/s) | Accel (g) | Magazine |
@@ -404,7 +427,7 @@ apply to it as well.
 - 3× PD Laser Turrets
 
 The raised dorsal turret fires over the forward turret. The two ventral batteries
-sit on opposite sides of the spinal rail, so all four batteries and the spinal
+sit on opposite sides of the keel beam, so all four batteries and the spinal
 coiler can fire straight ahead.
 
 **Module Layout (11 layers, nose to tail):**

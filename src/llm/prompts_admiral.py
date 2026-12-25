@@ -112,13 +112,13 @@ MANEUVERS (tell captains which to use):
   leaves the line to burn away. Measured (seeded, 24 runs each): a destroyer burning
   across the line of fire of 3 gun ships 120-200 km off (nose already on its heading)
   burned on its order 97% of the time under fire and took 13% of the rounds fired at it,
-  36% without the overlay; a dreadnought (a narrower, slower swing) 47% against 50%. A
-  destroyer burning straight away from 2 gun ships 150 km off took 35% of the rounds
+  36% without the overlay; a dreadnought (a narrower, slower swing) 47% against 51%. A
+  destroyer burning straight away from 2 gun ships 150 km off took 34% of the rounds
   (36% without), on the tail and flank; tail hits wreck the drive, and a damaged drive
-  dodges far less (14% of rounds hit while it was intact, 55% after): it was lost in 9
+  dodges far less (14% of rounds hit while it was intact, 53% after): it was lost in 10
   of 24 runs with the overlay, 24 of 24 without. A destroyer cancelling 2 km/s of
   closure with its nose still on the enemy: closing at 1.64 km/s after 60 s with the
-  overlay, 1.75 without it (lost in 0 and 16 of 24 runs). On an order that does not
+  overlay, 1.75 without it (lost in 1 and 16 of 24 runs). On an order that does not
   burn (PADLOCK, MAINTAIN, throttle 0) the overlay flies the drive: jinks at full
   throttle, TANK (half throttle) or BRACE (drive off).
 - BRAKE: burn against the ship's own (world-frame) velocity
@@ -333,11 +333,11 @@ FACING_SPINAL_HITS_TO_KILL = (
 # Seeded battles, all guns pooled: (class, nose pen %, nose hull GJ/hit, flank pen %,
 # flank hull GJ/hit). Only classes whose nose-vs-flank order held under BOTH
 # heuristic doctrines separately. Left out: battlecruiser and cruiser (the order
-# turned round), battleship (equal under legacy), dreadnought (less got through its
+# turned round), battleship (1 % against 2 % under legacy), dreadnought (less got through its
 # 80 cm sides, whose belt sections share the hits, than through its one nose cap).
 FACING_MEASURED = (
-    ("destroyer", 7, 0.07, 14, 0.19),
-    ("frigate", 19, 0.44, 26, 0.46),
+    ("destroyer", 6, 0.06, 14, 0.19),
+    ("frigate", 20, 0.48, 25, 0.48),
 )
 # The pass example in RANGE CONTROL and the CROSSFIRE example geometry.
 MERGE_EXAMPLE_KPS = 5.0

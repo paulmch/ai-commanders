@@ -74,13 +74,19 @@ TRAVERSE_DEG_S_BY_WEAPON = {
 # tick fires in it).
 AIM_TOLERANCE_DEG = 0.5
 
-# Roll to unmask. Roll torque comes from the RCS quads only (thrust vectoring
-# cannot roll a ship). For a hull of length L and radius r the quads' lever
+# Roll to unmask. Roll torque comes from the RCS quads only (a planned roll
+# never lights the drive). For a hull of length L and radius r the quads' lever
 # arm is r instead of L/2 while the roll inertia is ~m r^2/2 against
 # ~m L^2/12 in pitch: roll acceleration = pitch RCS acceleration x L/(3 r),
 # about 3.3 for the fleet's L/r ~ 10. The roll RATE is capped at the same
 # multiple of the RCS pitch rate cap.
 ROLL_RCS_AUTHORITY_FACTOR = 3.3
+# Recoil trim only (CombatSimulation._recoil_trim): the engines stand in a ring,
+# and bells swung against each other round it roll the hull. Lever arm half the
+# hull radius r instead of L/2, roll inertia 6 r^2 / L^2 of the pitch inertia:
+# roll acceleration = pitch thrust-vectoring acceleration x L/(6 r), 1.33 for
+# the hulls' L/r = 8.
+ROLL_TV_AUTHORITY_FACTOR = 1.33
 # The roll goal is re-planned on this battle-time lattice (every ship on the
 # same ticks, so mirrored fleets plan on the same instants).
 ROLL_REPLAN_INTERVAL_S = 5.0
@@ -285,10 +291,11 @@ class MountState:
 
     __slots__ = ("slot", "kind", "index", "mask", "rate", "ax", "ay", "az",
                  "trained", "state", "target_id", "wx", "wy", "wz", "has_want",
-                 "masked_since", "masked_reported", "stamp", "fallback_id")
+                 "masked_since", "masked_reported", "stamp", "fallback_id", "pos")
 
     def __init__(self, mount: HullMount, rate_deg_s: float):
         self.slot = mount.slot
+        self.pos = mount.pos        # body frame (m): where the gun pushes the hull
         self.kind = mount.kind
         self.index = mount.index
         self.mask = mount.mask

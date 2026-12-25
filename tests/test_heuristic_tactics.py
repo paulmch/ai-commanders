@@ -705,7 +705,11 @@ def test_the_formation_throttle_is_what_the_ship_flies():
 # the skin, tank walls and electronics they fall on, blinded rounds fly on whatever
 # stuck, tubes fire 1 s apart and rounds can touch; the legacy captain itself is
 # unchanged. Same hash on Python 3.11, 3.12 and 3.13.)
-LEGACY_GOLDEN_SHA256 = "32798051a9607d20e18c457ef78b7a76a8780db68aa87ffa0f44e21f92a5ce3f"
+# (Re-pinned 2026-12-25 for gun recoil: every shot pushes and turns the ship that
+# fires it, shot_fired carries `recoil`, and the fixed guns moved onto the hull
+# axis; the legacy captain itself is unchanged. Same hash on Python 3.10, 3.11
+# and 3.12.)
+LEGACY_GOLDEN_SHA256 = "b1e6c70e6639f81af22df6febe194fe55d3f4e0429acce34b8ac56ae9372a874"
 
 
 def test_legacy_battle_event_stream_is_pinned(tmp_path):
@@ -828,12 +832,12 @@ def test_a_coasting_gun_ship_holds_its_aspect_not_nose_on():
 
 
 @pytest.mark.parametrize("hull", ["battleship", "dreadnought_siege"])
-def test_capital_hulls_padlock_instead_of_holding_an_aspect(hull):
+def test_capital_hulls_padlock_instead_of_holding_an_aspect(hull, monkeypatch):
     sim = CombatSimulation(seed=12, time_step=1.0)
     _ship(sim, "me", hull, "alpha", (0, 0, 0), vel_kps=(1.0, 0, 0))
     _ship(sim, "foe", "battleship", "beta", (120, 0, 0), fwd=(-1, 0, 0))
-    if hull == "dreadnought_siege":
-        assert T.gun_aspect_deg(hull) > 0.0  # Even with a gain, a slow hull cannot hold it.
+    # Even with something to gain off the line, a slow hull cannot hold it.
+    monkeypatch.setitem(T._ASPECT_CACHE, hull, 10.0)
     m = _maneuver(_captain(hull).decide("me", sim))
     assert m.maneuver_type == ManeuverType.PADLOCK
 

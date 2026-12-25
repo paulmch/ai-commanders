@@ -195,6 +195,15 @@ ai-commanders/
   cooldown (5 per 60 s), spinals 5 per 72 s, siege coiler
   2 shots 30 s apart then 50 s (ours, not TI's: 7 km/s, 16.08 GJ, and a dart with a narrow
   crater, `crater_area_m2` 0.14 instead of the 0.30 m2 its mass gives; `Weapon.impact_area_m2`)
+- Gun recoil (`impact_physics.gun_recoil`, `CombatSimulation._apply_recoil`,
+  `tests/test_gun_recoil.py`, table in `docs/ships.md`): every slug pushes its ship at the mount's
+  place in `data/hull_mounts.json` (siege coiler 45 cm/s a shot). Kicks of a tick are noted in
+  `_pending_recoil` and applied once, after all fire is resolved. Fixed guns lie on the hull axis
+  (kit `spinal(0, z, ...)`, pinned by `tests/hull_design.test.js`): keep them there, a keel mount
+  pitches the ship with every shot. RCS works kicks off; what would take it more than
+  `RECOIL_TRIM_RCS_S` (5 s) is stopped by a puff of the drive at token throttle, pitch / yaw and roll
+  (`_recoil_trim`; shares its budget, obeys the drive interlock, not logged as `execution_state`).
+  `AIC_GUN_RECOIL=0` / `sim.gun_recoil = False` for measurement only
 - Heat (TI-derived): Mk3 guns 0.7 efficient (coil 0.31 / heavy 0.52 / spinal
   1.84 / siege 6.89 GJ per shot), PD 30 MW while dwelling; every hull has 60 t
   radiators (780 MW extended) + a 320 GJ sink (both dreadnoughts 70 t, 910 MW, 373 GJ),

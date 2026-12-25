@@ -157,6 +157,8 @@ Each class has its own design with its real armament. Gun turrets and point-defe
 
 *A spinal coiler, two heavy batteries and a siege coiler in slow motion. The coils push a pulse of plasma from breech to muzzle, and the plasma throws the slug. When the round is out, the gas bursts free behind it and thins out in the vacuum while the barrel is still glowing ([MP4](docs/images/readme/clip-guns.mp4)).*
 
+Every shot also pushes the ship that fires it. The siege coiler slows its dreadnought by 45 cm/s a round, and a turret off to the side turns and rolls the hull. The fixed guns therefore sit on the ship's centre line, and the thrusters, with a short puff of the main drive when they are too weak, hold the ship steady ([numbers](docs/ships.md#recoil)).
+
 To see it in the viewer, follow TIS Broadside in the [coilgun duel](https://paulmch.github.io/ai-commanders/?demo=duel&ship=alpha&t=39&director=0) and slow playback as you approach T+41 s.
 
 ### Torpedoes

@@ -389,6 +389,11 @@ class CombatSimulation(
         # cell, drift clear and turn before the torch lights. False: the old
         # instant ignition at the ship's centre (measurement only).
         self.launch_sequence: bool = torpedo_launch.LAUNCH_SEQUENCE_DEFAULT
+        # Recoil (src/impact_physics.py gun_recoil): every slug pushes the ship
+        # that fires it, at its mount. Noted per ship at the shot, applied
+        # before the ships move. False: guns without recoil (measurement only).
+        self.gun_recoil: bool = os.environ.get('AIC_GUN_RECOIL', '1') != '0'
+        self._pending_recoil: dict = {}
         # Start-of-tick hull snapshot the launch rules read (step(), before
         # the ships move); None when no round is in its sequence.
         self._launch_snap = None
@@ -1563,6 +1568,18 @@ class CombatSimulation(
         shooter.shots_fired += 1
         self.metrics.total_shots_fired += 1
 
+        # Recoil: noted now, applied once everybody has fired (_apply_recoil),
+        # so no other gun or ship aims on a hull that is already kicked.
+        recoil = None
+        if self.gun_recoil:
+            mount = weapon_state.mount
+            recoil = impact_physics.gun_recoil(
+                shooter, weapon.warhead_mass_kg, weapon.muzzle_velocity_kps * 1000.0,
+                fire_direction, mount.pos if mount is not None else None)
+            push, turn = self._pending_recoil.get(
+                shooter.ship_id, (Vector3D.zero(), Vector3D.zero()))
+            self._pending_recoil[shooter.ship_id] = (push + recoil[0], turn + recoil[1])
+
         # Shot heat is charged once, by the capacitor discharge at the call
         # site (power.fire_weapon: shot energy x (1 - efficiency)). The flat
         # 0.5 GJ adder that used to sit here double-counted every shot.
@@ -1591,6 +1608,11 @@ class CombatSimulation(
             event_data['conversion_probability'] = conversion_probability
         if fire_control:
             event_data['fc'] = fire_control
+        if recoil is not None:
+            # What this shot does to the shooter: m/s, pitch/yaw deg/s, roll deg/s
+            dv, spin, roll = impact_physics.recoil_motion(shooter, *recoil)
+            event_data['recoil'] = [round(dv.magnitude, 3), round(math.degrees(spin.magnitude), 4),
+                                    round(math.degrees(roll), 4)]
         if weapon_slot is not None:
             event_data['weapon_slot'] = weapon_slot
             self._projectile_slots[proj_id] = weapon_slot
@@ -1694,6 +1716,10 @@ class CombatSimulation(
         if arcs_on and self.roll_to_unmask:
             self._arcs_update_rolls(dt)
 
+        # The guns' recoil reaches the hulls (velocity, spin, roll rate): after
+        # everything that reads the start-of-step picture, before they move.
+        self._apply_recoil()
+
         # Launch sequence: the hulls as they are now, before anyone moves -
         # what every round still ejecting / separating clears against.
         self._launch_snap = (torpedo_launch.snapshot(self)
@@ -1736,6 +1762,16 @@ class CombatSimulation(
         # Return the events generated during this step (the old code returned
         # a list that was never appended to, so callers always saw nothing)
         return self.events[events_before:]
+
+    def _apply_recoil(self) -> None:
+        """Push and turn every ship that fired this tick by its shots' recoil."""
+        if not self._pending_recoil:
+            return
+        pending, self._pending_recoil = self._pending_recoil, {}
+        for ship_id, (push, turn) in pending.items():
+            ship = self.ships.get(ship_id)
+            if ship is not None and not ship.is_destroyed and not ship.is_dying:
+                impact_physics.apply_recoil(ship, push, turn, roll=self.roll_to_unmask)
 
     def stop(self) -> None:
         """Stop the simulation."""
@@ -1912,9 +1948,18 @@ class CombatSimulation(
         # reaction thrust and off-axis torque (bleeding fuel on tank ruptures).
         impact_physics.step_hull_vents(ship, dt)
 
+        # Recoil trim: a puff of the drive against a kick from the ship's own
+        # guns that RCS cannot hold.
+        trim = (self._recoil_trim(ship, throttle, dt)
+                if ship.recoil_spin is not None or ship.recoil_roll != 0.0 else 0.0)
+        ordered = throttle
+        throttle = max(throttle, trim)
+
         # Drive interlock: never cook a friendly astern (src/drive_plume.py).
         if throttle > 0.0 or getattr(ship, 'drive_interlock', None) is not None:
             throttle = drive_plume.apply_interlock(self, ship, throttle, dt)
+        if trim > 0.0:
+            self._stop_recoil_spin(ship, throttle / trim)
 
         # Apply engine damage to effective thrust
         engine_eff = ship.get_effective_thrust_fraction()
@@ -1931,7 +1976,9 @@ class CombatSimulation(
         ship.applied_throttle = max(0.0, min(1.0, effective_throttle)) * fuel_fraction
         if ship.execution_mode == 'COAST' and ship.current_maneuver:
             ship.execution_mode = ship.current_maneuver.maneuver_type.name
-        execution = (ship.execution_mode, round(ship.applied_throttle, 2), round(requested, 2),
+        # (a trim puff is no change of what the drive is doing: not logged)
+        execution = (ship.execution_mode,
+                     round(ship.applied_throttle if ordered > 0.0 else 0.0, 2), round(requested, 2),
                      ship.evade_swing, ship.evade_off_line)
         key = (ship.ship_id, 'execution')
         if self.evidence.transitions.get(key) != execution:

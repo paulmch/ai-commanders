@@ -201,6 +201,8 @@ def _ghost_ship(ship: ShipCombatState) -> _GhostShip:
     # EVASIVE, or any maneuver with the evasion overlay (Maneuver.evade).
     if maneuver_reacts_to_threats(ship.current_maneuver):
         ghost.armor = _ghost_armor(ship.armor)
+    # The hull's roll is the real ship's object (arcs): never trimmed here.
+    ghost.recoil_roll = 0.0
     # Subsystems the shadow must not tick.
     ghost.thermal_system = None
     ghost.power_system = None

@@ -7,6 +7,9 @@ conservation of linear and angular momentum:
     delta-v (J / M) and 3D angular velocity stagger (I^-1 (r x J)) onto the
     struck warship. The ship's attitude controller damps the stagger at real
     RCS/thrust-vectoring authority, visibly firing opposing RCS thrusters.
+  - A gun pushes the ship that fires it (gun_recoil / apply_recoil) with the
+    slug's momentum, at the place of the mount (data/hull_mounts.json): a small
+    delta-v, a pitch/yaw kick and a roll kick.
   - Penetrating breaches and magazine cook-offs open exponentially decaying
     gas vents (atmosphere, coolant, cryogenic propellant, or cook-off fire)
     that obey the rocket equation F(t) = -dm/dt * v_e along the outward breach
@@ -301,6 +304,78 @@ def compute_impact_geometry_body(
     return pos, out
 
 
+def _add_live_spin(ship: Any, d_omega: Vector3D) -> None:
+    """Add a world-frame spin change to a live ship's spin vector (capped)."""
+    cur_axis = getattr(ship, "angular_axis", None)
+    cur_rate = float(getattr(ship, "angular_velocity_rad_s", 0.0) or 0.0)
+    cur_vec = cur_axis * cur_rate if (cur_axis is not None and cur_rate > 0.0) else Vector3D.zero()
+    new_vec = cur_vec + d_omega
+    new_mag = min(MAX_LIVE_SPIN_RAD_S, new_vec.magnitude)
+    if new_mag > 1e-9:
+        ship.angular_axis = new_vec.normalized()
+        ship.angular_velocity_rad_s = new_mag
+    else:
+        ship.angular_axis = None
+        ship.angular_velocity_rad_s = 0.0
+
+
+def gun_recoil(
+    ship: Any,
+    slug_kg: float,
+    muzzle_velocity_ms: float,
+    fire_direction: Vector3D,
+    mount_pos: Optional[Sequence[float]] = None,
+) -> Tuple[Vector3D, Vector3D]:
+    """
+    What one shot does to the ship that fires it: (impulse in N s, angular
+    impulse about the centre of mass in N m s), both in the world frame.
+
+    The slug leaves with ``slug_kg * muzzle_velocity_ms`` along
+    ``fire_direction`` and the ship gets the same momentum the other way, at
+    the gun: ``mount_pos`` is the mount in the hull_mounts body frame (x
+    forward, y port, z dorsal, metres; a spinal's is its muzzle, where the
+    slug is steered off the bore line). Without one the push goes through the
+    centre of mass.
+    """
+    impulse = fire_direction.normalized() * (-slug_kg * muzzle_velocity_ms)
+    if mount_pos is None:
+        return impulse, Vector3D.zero()
+    x, y, z = mount_pos
+    lever = body_to_world(ship, Vector3D(x, -y, z))     # body_basis has starboard as y
+    return impulse, lever.cross(impulse)
+
+
+def recoil_motion(
+    ship: Any, impulse: Vector3D, angular_impulse: Vector3D
+) -> Tuple[Vector3D, Vector3D, float]:
+    """(velocity change m/s, pitch/yaw spin change rad/s, both world frame;
+    roll rate change rad/s about the nose) a gun_recoil gives the ship."""
+    i_pitch, i_roll = ship_moments_of_inertia(ship)
+    fwd, _, _ = body_basis(ship)
+    along = angular_impulse.dot(fwd)
+    return (impulse * (1.0 / max(1e4, ship_mass_kg(ship))),
+            (angular_impulse - fwd * along) * (1.0 / i_pitch), along / i_roll)
+
+
+def apply_recoil(
+    ship: Any, impulse: Vector3D, angular_impulse: Vector3D, roll: bool = True
+) -> None:
+    """
+    Apply the summed gun_recoil of one tick's shots to a live ship: velocity,
+    the pitch/yaw spin its attitude control then has to brake, and the roll
+    rate of the hull (ship.arcs, which never moves the drive axis). ``roll``
+    False, or a hull without arcs: nothing flies the roll, that part is dropped.
+    """
+    dv, d_omega, d_roll = recoil_motion(ship, impulse, angular_impulse)
+    ship.kinematic_state.velocity = ship.kinematic_state.velocity + dv
+    if d_omega.magnitude > 1e-12:
+        _add_live_spin(ship, d_omega)
+        ship.recoil_spin = d_omega if ship.recoil_spin is None else ship.recoil_spin + d_omega
+    if roll and ship.arcs is not None and abs(d_roll) > 1e-12:
+        ship.arcs.roll_rate += d_roll
+        ship.recoil_roll += d_roll
+
+
 def apply_impulse_to_ship(
     ship: Any,
     impulse_world: Vector3D,
@@ -351,17 +426,7 @@ def apply_impulse_to_ship(
             else:
                 ship.dying_tumble_rate_rad_s = 0.0
         else:
-            cur_axis = getattr(ship, "angular_axis", None)
-            cur_rate = float(getattr(ship, "angular_velocity_rad_s", 0.0) or 0.0)
-            cur_vec = cur_axis * cur_rate if (cur_axis is not None and cur_rate > 0.0) else Vector3D.zero()
-            new_vec = cur_vec + d_omega
-            new_mag = min(MAX_LIVE_SPIN_RAD_S, new_vec.magnitude)
-            if new_mag > 1e-9:
-                ship.angular_axis = new_vec.normalized()
-                ship.angular_velocity_rad_s = new_mag
-            else:
-                ship.angular_axis = None
-                ship.angular_velocity_rad_s = 0.0
+            _add_live_spin(ship, d_omega)
 
     return dv_vec.magnitude, math.degrees(domega_mag)
 

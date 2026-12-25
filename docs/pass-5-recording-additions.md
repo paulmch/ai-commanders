@@ -1461,3 +1461,19 @@ touched slowly and flew on.
 A ship's tubes fire, and its rounds light up, at least 1 s apart
 (`TUBE_STAGGER_S`), so a salvo arrives as a string ~10 km apart instead of a bunch
 whose members destroy each other.
+
+## Gun recoil (2026-12-25)
+
+A gun pushes the ship that fires it, at its mount (`gun_recoil` / `apply_recoil` in
+`src/impact_physics.py`). The kicks of one tick are summed and reach the hull after
+everybody has fired and before the ships move, so no gun aims from a hull that has already
+been kicked.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `shot_fired.recoil` | `[m/s, deg/s, deg/s]` | what this shot does to the shooter: speed change (against `fire_direction`), pitch/yaw rate change, roll rate change about the nose (signed, + = port side up). Absent in older recordings and with `AIC_GUN_RECOIL=0`. |
+
+What follows shows in the trace: `omega` jumps and is braked, `up` rolls, and `thrust`
+shows puffs of up to 0.05 while a coasting ship stops a kick with its drive
+(`CombatSimulation._recoil_trim`). These puffs are part of holding the attitude, so
+`execution_state` does not report them.

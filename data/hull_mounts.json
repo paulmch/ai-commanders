@@ -277,7 +277,7 @@
      "pos": [
       70,
       0,
-      -8.52
+      0
      ],
      "axis": [
       1,
@@ -357,9 +357,9 @@
      "kind": "spinal",
      "type": "spinal_coiler_mk3",
      "pos": [
-      87.5,
+      98,
       0,
-      -16.96
+      0
      ],
      "axis": [
       1,
@@ -458,9 +458,9 @@
      "kind": "spinal",
      "type": "spinal_coiler_mk3",
      "pos": [
-      98,
+      106.75,
       0,
-      -7.8
+      0
      ],
      "axis": [
       1,
@@ -561,7 +561,7 @@
      "pos": [
       100,
       0,
-      -18.43
+      0
      ],
      "axis": [
       1,
@@ -607,9 +607,9 @@
       -1
      ],
      "min_elevation_deg": -10,
-     "blocked": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007e00000000000000007e00000000000000f0ff0001e000000000ffff0007e000000007ffff803fe00000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-     "open_fraction": 0.5368,
-     "self_blocked_fraction": 0.0852
+     "blocked": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007e00000000000000007e00000000000000f0ff00000000000000ffff00000000000007ffff8000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+     "open_fraction": 0.5483,
+     "self_blocked_fraction": 0.0657
     },
     {
      "slot": "weapon_3",
@@ -645,9 +645,9 @@
       -1
      ],
      "min_elevation_deg": -10,
-     "blocked": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ff0000000000000000ff0001ec000000007cff001ffc000000007fff01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-     "open_fraction": 0.5422,
-     "self_blocked_fraction": 0.076
+     "blocked": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ff0000000000000000ff0001ec0000000000ff001ffc000000001fff01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+     "open_fraction": 0.5464,
+     "self_blocked_fraction": 0.0688
     },
     {
      "slot": "pd_0",
@@ -717,9 +717,9 @@
      "kind": "spinal",
      "type": "spinal_coiler_mk3",
      "pos": [
-      154,
+      176,
       0,
-      -22.95
+      0
      ],
      "axis": [
       1,
@@ -765,9 +765,9 @@
       -1
      ],
      "min_elevation_deg": -10,
-     "blocked": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fffe00000000000001fffffc0000000001ffffffffe000000003fffffffffff0000007fffffffffff0000007fffffffffff0000007ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-     "open_fraction": 0.4519,
-     "self_blocked_fraction": 0.2299
+     "blocked": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fffe00000000000001fffffc0000000001ffffffffe000000003ffffffffff00000007ffffffffffe0000007ffffffffffe0000007ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+     "open_fraction": 0.4555,
+     "self_blocked_fraction": 0.2237
     },
     {
      "slot": "weapon_3",
@@ -934,7 +934,7 @@
      "pos": [
       220,
       0,
-      -14.81
+      0
      ],
      "axis": [
       1,
@@ -961,9 +961,9 @@
       1
      ],
      "min_elevation_deg": -10,
-     "blocked": "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc000000001fbffffffc000000001fbffffffc000000001fbffffff8000000001f9fffff80000000001f81fffc00000000001f003fe000000000001f00070000000000000f00000000000000000f00000000000000000f0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-     "open_fraction": 0.4697,
-     "self_blocked_fraction": 0.1995
+     "blocked": "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc00003c001fbffffffc000000001fbffffffc000000001fbffffff8000000001f9fffff80000000001f81fffc00000000001f003fe000000000001f00070000000000000f00000000000000000f00000000000000000f0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+     "open_fraction": 0.4673,
+     "self_blocked_fraction": 0.2036
     },
     {
      "slot": "weapon_2",
@@ -980,9 +980,9 @@
       -1
      ],
      "min_elevation_deg": -10,
-     "blocked": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fffe00000000000001fffffc0000000001ffffffffe000000003ffffffffff00000007fffffffffff8000007fffffffffff8000007ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-     "open_fraction": 0.4531,
-     "self_blocked_fraction": 0.2279
+     "blocked": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fffe00000000000001fffffc0000000001ffffffffe000000003ffffffffff00000007ffffffffffe0000007fffffffffff8000007ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+     "open_fraction": 0.4543,
+     "self_blocked_fraction": 0.2258
     },
     {
      "slot": "weapon_3",
@@ -999,9 +999,9 @@
       0
      ],
      "min_elevation_deg": -10,
-     "blocked": "0007e000000000000003ffffff80000000000fffffff80000000001fffffff80000000003fffffff80000000007fffffff8000000000ffffffffc000000000ffffffffc000000000ffffffffc000000000ffffffffc000000000ffffffffc000000001ffffffffc000000001ffffffffc000000001ffffffffe000000001ffffffffe000000001ffffffffe000000001ffffffffe000000001ffffffffe000000001ffffffffc000000001ffffffffc000000001ffffffffc000000001ffffffffc0000000013fffffffc0000000003fffffffc0000000003fffffffc0000000001fffffff80000000001fffffff80000000001fffffff80000000001fffffff80000000000fffffff00000000000fffffff000000000007fffffe000000000001fffff80000000000001fff800000000000000000000000000000000000000000000000",
-     "open_fraction": 0.5459,
-     "self_blocked_fraction": 0.0671
+     "blocked": "0007e000000000000003ffffff80000000000fffffff80000000001fffffff80000000003fffffff80000000007fffffff8000000000ffffffffc000000000ffffffffc000000000ffffffffc000000000ffffffffc000000000ffffffffc000000001ffffffffc000000001ffffffffc000000001ffffffffc000000001ffffffffe000000001ffffffffe000000001ffffffffe000000001ffffffffe000000001ffffffffc000000001ffffffffc000000001ffffffffc000000001ffffffffc0000000013fffffffc0000000003fffffffc0000000003fffffffc0000000001fffffff80000000001fffffff80000000001fffffff80000000001fffffff80000000000fffffff00000000000fffffff000000000007fffffe000000000001fffff80000000000001fff800000000000000000000000000000000000000000000000",
+     "open_fraction": 0.5464,
+     "self_blocked_fraction": 0.0661
     },
     {
      "slot": "weapon_4",
@@ -1018,9 +1018,9 @@
       0
      ],
      "min_elevation_deg": -10,
-     "blocked": "00000000000007e0000000000001ffffffc00000000001fffffff00000000001fffffff80000000001fffffffc0000000001fffffffe0000000003ffffffff0000000003ffffffff0000000003ffffffff0000000003ffffffff8000000003ffffffff8000000003ffffffff8000000003ffffffff8000000007ffffffff8000000007ffffffff8000000007ffffffff8000000007ffffffff8000000007ffffffff8000000003ffffffff8000000003ffffffff8000000003ffffffff8000000003ffffffff0000000003fffffffc0000000003fffffffc0000000003fffffffc0000000001fffffff80000000001fffffff80000000001fffffff80000000001fffffff80000000000fffffff00000000000fffffff000000000007fffffe000000000001fffff80000000000001fff800000000000000000000000000000000000000",
-     "open_fraction": 0.5459,
-     "self_blocked_fraction": 0.0671
+     "blocked": "00000000000007e0000000000001ffffffc00000000001fffffff00000000001fffffff80000000001fffffffc0000000001fffffffe0000000003ffffffff0000000003ffffffff0000000003ffffffff0000000003ffffffff8000000003ffffffff8000000003ffffffff8000000003ffffffff8000000003ffffffff8000000007ffffffff8000000007ffffffff8000000007ffffffff8000000007ffffffff8000000003ffffffff8000000003ffffffff8000000003ffffffff8000000003ffffffff0000000003fffffffc0000000003fffffffc0000000003fffffffc0000000001fffffff80000000001fffffff80000000001fffffff80000000001fffffff80000000000fffffff00000000000fffffff000000000007fffffe000000000001fffff80000000000001fff800000000000000000000000000000000000000",
+     "open_fraction": 0.5464,
+     "self_blocked_fraction": 0.0661
     },
     {
      "slot": "weapon_5",

@@ -380,15 +380,14 @@ export function shotClass(d) {
 }
 
 /**
- * Spinal muzzle per hull: [fraction of hull width below the axis, of length
- * forward]. Fallback for hull kits that do not export their own muzzle
+ * Spinal muzzle per hull: [fraction of hull width above the axis, of length
+ * forward]; every fixed gun lies on the axis. Fallback for hull kits that do not export their own muzzle
  * point (userData.spinalMuzzle); the entries match the kit's barrels.
  */
 export const SPINAL_MUZZLE = {
-  cruiser: [-0.42, 0.5], battlecruiser: [-0.245, 0.56], battleship: [-0.335, 0.5],
-  dreadnought: [-0.31, 0.56], dreadnought_siege: [-0.2, 0.8]
+  battlecruiser: [0, 0.61], battleship: [0, 0.5], dreadnought: [0, 0.64], dreadnought_siege: [0, 0.8]
 };
-export const SPINAL_MUZZLE_DEFAULT = [-0.31, 0.56];
+export const SPINAL_MUZZLE_DEFAULT = [0, 0.56];
 
 /**
  * Hull-local spinal muzzle into `out` (a THREE.Vector3): the hull kit's own
