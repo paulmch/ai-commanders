@@ -7,7 +7,7 @@ import {
   buildDamageTimeline, impactPreset, impactScale, craterHeat, buildWrecks, wrecksAt, armorStateAt,
   detonationTime, reactorFailureAt, reactorPulseRate, lastHitAt, GRAZE_DEG, hullWearAt
 } from '../src/DamageTimeline.js';
-import { strikeSpallDir, DamageFX, breakHull } from '../src/render/DamageFX.js';
+import { strikeSpallDir, DamageFX, PREPARE_S, breakHull } from '../src/render/DamageFX.js';
 import { shipStateAt, localBasis } from '../src/DamageTimeline.js';
 import { blastKinds, blastLook } from '../src/render/Explosion.js';
 import { CURTAIN_ANGLE, CURTAIN_SPREAD, SparkBurst, StreakBurst, aimFragment } from '../src/render/Particles.js';
@@ -554,6 +554,63 @@ test('the plating carries one wound per hit, and a hole on the far side only whe
   assert.equal(view.skin.geometry.drawRange.count, drawn);
   assert.deepEqual(view.skin.geometry.attributes.aWoundA.array, list);
   assert.equal(clean, null, 'the ship nobody hit has no skin at all');
+});
+
+test('a frame costs nothing for damage that is already there, and hulls out of the picture wait', () => {
+  // (the skin of every ship was once cut anew in every frame: 150 ms on a desktop, a slide show on a phone)
+  const hitAt = (ship, t) => ({ timestamp: t, ship_id: ship, event_type: 'hit', data: { projectile_id: ship + t, hit_location: 'lateral',
+    kinetic_energy_gj: 6, penetrated: t % 2 === 0, hit_local_pos: [1, 0.05 * t, 0], hit_local_dir: [-1, 0, 0] } });
+  const events = [];
+  for (let t = 3; t < 23; t++) events.push(hitAt('beta_1', t), hitAt('alpha_1', t));
+  const { fx } = stubFx({ events }, new Map([['beta_1', boxShip(8, 2)], ['alpha_1', boxShip(8, 2)]]));
+  const camera = new THREE.PerspectiveCamera(50, 2, 0.01, 1e5);
+  Object.assign(fx.sm, { camera, viewport: { width: 800, height: 400 }, gfx: { preset: { hullDetail: 0, fleetPixels: 64 } } });
+  const ids = ['beta_1', 'alpha_1'], [beta, alpha] = ids.map(id => fx.view(id));
+  const count = { cut: 0, whole: 0 };
+  for (const [v, x] of [[beta, 0], [alpha, 500]]) {
+    v.group.position.set(x, 0, 0);
+    v.group.userData.drawn = { length: 8, width: 2 };
+    const newSkin = v._newSkin.bind(v), make = v._makeWound.bind(v);
+    v._newSkin = () => { count.whole++; newSkin(); };
+    v._makeWound = () => { count.cut++; make(); };
+  }
+  const look = (x) => { camera.position.set(x, 0, 20); camera.lookAt(x, 0, 0); };
+  // what DamageFX.update and ShipView.update do about the plating
+  const frame = (t) => {
+    count.cut = count.whole = 0;
+    fx.shipIds = ids;
+    fx._aimFrustum();
+    fx.woundsMade = 0;
+    for (const v of [beta, alpha]) v.updateSkin(t);
+    fx._prepare(t + PREPARE_S);
+  };
+  look(0);
+  for (let t = 0; t < 30; t += 0.05) {
+    frame(t);
+    assert.equal(count.whole, 0, 'no skin is started over');
+    assert.ok(count.cut <= 1, `one wound a frame at most, not ${count.cut} (t = ${t})`);
+    assert.equal(alpha.craters.visible, false);
+  }
+  assert.equal(beta.skin.shown, beta.woundList.length);
+  assert.equal(alpha.skin.shown, 0, 'nobody looks');
+  assert.equal(alpha.woundsSet, alpha.woundList.length, 'but ready for the moment somebody does');
+  look(500);
+  frame(30);
+  assert.equal(count.cut, 0);
+  assert.equal(alpha.skin.shown, alpha.woundList.length);
+  assert.equal(alpha.craters.visible, true);
+  assert.equal(beta.craters.visible, false);
+  // far off the hull is one merged shape without a skin
+  camera.position.set(500, 0, 5000);
+  frame(30);
+  assert.equal(alpha.craters.visible, false);
+  // another graphics tier: once
+  fx.sm.gfx.preset = { hullDetail: 2, fleetPixels: 32 };
+  look(500);
+  frame(30);
+  assert.equal(count.whole, 2);
+  frame(30);
+  assert.equal(count.whole, 0);
 });
 
 test('what a hit throws up flies in straight lines at constant speed, most of it in one thin funnel', () => {

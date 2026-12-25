@@ -212,10 +212,12 @@ export function tornPlate(center, frame, look, seed, detail, cast) {
   return { pos, nor, uv, code };
 }
 
-/** Bent plate and cables per breach on a tier. */
-export const plateDetail = (preset) => [
+// (one object per tier: a view compares them to see whether the tier has changed)
+const PLATE_DETAIL = [
   { teeth: 9, rows: 1, cables: 1, bends: 3 }, { teeth: 14, rows: 2, cables: 3, bends: 5 }, { teeth: 20, rows: 3, cables: 5, bends: 7 }
-][preset?.hullDetail ?? 2];
+];
+/** Bent plate and cables per breach on a tier. */
+export const plateDetail = (preset) => PLATE_DETAIL[preset?.hullDetail ?? 2];
 
 // ---------------------------------------------------------------------------
 // The skin of one ship
@@ -235,6 +237,7 @@ function skinGeometry(capacity) {
 export const blankSkin = () => skinGeometry(3);
 
 const NO_WOUND = { ids: [], near: [] };
+const _topScore = new Float64Array(CELL_WOUNDS), _topWound = new Int32Array(CELL_WOUNDS);
 
 /**
  * Table, cells and triangles of one ship's wounds. `show(n)` draws the first
@@ -256,8 +259,8 @@ export class WoundSkin {
     this.table.generateMipmaps = false;
     this.geometry = skinGeometry(256);
     this.vertices = 0;
-    this.first = new Map();   // cell -> its first vertex
-    this.on = new Map();      // cell -> [wound, how near] pairs, oldest first
+    this.first = [];          // cell -> its first vertex
+    this.on = [];             // cell -> wound, how near, wound, how near ... oldest first
     this.wounds = [];         // resolved, by index
     this.shown = 0;
     this._spans = [];         // [first vertex, count] rewritten since the last upload
@@ -298,12 +301,12 @@ export class WoundSkin {
   }
 
   _cell(id) {
-    let v = this.first.get(id);
+    let v = this.first[id];
     if (v !== undefined) return v;
     this._room(3);
     v = this.vertices;
     this.vertices += 3;
-    this.first.set(id, v);
+    this.first[id] = v;
     const { pos, nor } = this.cells, A = this.geometry.attributes;
     for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) {
       const n = nor[id * 3 + k];
@@ -359,20 +362,29 @@ export class WoundSkin {
 
   /** How much a wound matters to a cell: pits before their surroundings, the freshest always. */
   _score(i, near) {
-    const { look } = this.wounds[i];
     if (i >= this.shown - 2) return 100 + i;
-    const size = look.H / this.W;
+    const { look } = this.wounds[i], size = look.H / this.W;
     if (look.kind === WOUND.scorch) return 1 - near + size;
     return near < look.k3 ? 10 + (look.core + look.shelf) * (1 - near / look.k3) + 20 * size : Math.max(0, 1 - (near - look.k3) / (look.reach - look.k3)) + 5 * size;
   }
 
+  /** Name the wounds that matter most to a cell, the first of them first (of two equals the later one). */
   _pick(id) {
-    const v = this._cell(id), list = this.on.get(id) || [];
-    const pick = list.map(([i, near]) => [i, this._score(i, near)]).sort((a, b) => b[1] - a[1] || b[0] - a[0]);
+    const v = this._cell(id), list = this.on[id];
+    let n = 0;
+    for (let e = 0; e < list.length; e += 2) {      // (every cell of a hit comes by here: no garbage)
+      const i = list[e], score = this._score(i, list[e + 1]);
+      let at = n;
+      while (at > 0 && score >= _topScore[at - 1]) at--;
+      if (at >= CELL_WOUNDS) continue;
+      n = Math.min(n + 1, CELL_WOUNDS);
+      for (let j = n - 1; j > at; j--) { _topScore[j] = _topScore[j - 1]; _topWound[j] = _topWound[j - 1]; }
+      _topScore[at] = score; _topWound[at] = i;
+    }
     const A = this.geometry.attributes.aWoundA.array, B = this.geometry.attributes.aWoundB.array;
     for (let j = 0; j < CELL_WOUNDS; j++) {
-      const code = pick[j] ? pick[j][0] % this.rows + 1 : 0, out = j < 4 ? A : B;
-      for (let k = 0; k < 3; k++) out[(v + k) * 4 + (j & 3)] = code;
+      const code = j < n ? _topWound[j] % this.rows + 1 : 0, out = j < 4 ? A : B, o = v * 4 + (j & 3);
+      out[o] = out[o + 4] = out[o + 8] = code;
     }
     this._spans.push([v, 3]);
   }
@@ -402,8 +414,10 @@ export class WoundSkin {
       for (const id of this.wounds[i].ids) dirty.add(id);
     }
     for (const id of dirty) {
-      const list = this.on.get(id);
-      while (list.length && (over || list[list.length - 1][0] >= keep)) list.pop();
+      const list = this.on[id];
+      let end = list.length;
+      while (end && (over || list[end - 2] >= keep)) end -= 2;
+      list.length = end;
     }
     this.shown = n;
     for (let i = first; i < n; i++) {
@@ -411,8 +425,7 @@ export class WoundSkin {
       this._plate(i, true);
       const { ids, near } = this.wounds[i];
       for (let j = 0; j < ids.length; j++) {
-        if (!this.on.has(ids[j])) this.on.set(ids[j], []);
-        this.on.get(ids[j]).push([i, near[j]]);
+        (this.on[ids[j]] ||= []).push(i, near[j]);
         dirty.add(ids[j]);
       }
     }
@@ -742,7 +755,9 @@ const FRAGMENT_MAIN = /* glsl */`
       } else {
         // Slope of the relief: finer than a pixel it averages out
         float e = max(0.8 * pix, 0.0009 * uW);
-        vec2 g = vec2(carve(at + t1 * e) - D, carve(at + t2 * e) - D) / e;
+        vec2 g = vec2(0.0);
+        // (most of a wound is soot on whole plate, and that is flat)
+        if (D > 0.0) g = vec2(carve(at + t1 * e) - D, carve(at + t2 * e) - D) / e;
         float steep = length(g);
         g *= min(1.0, 2.6 / max(steep, 1e-4));
         float wall = smoothstep(0.45, 1.5, steep);
@@ -943,7 +958,7 @@ export function craterMaterial({ now, sun, preset } = {}) {
         reflectedLight.indirectSpecular *= gAir * gAir;`)
       .replace('#include <opaque_fragment>', 'gl_FragColor = vec4((totalDiffuse + totalSpecular) * gAlpha + totalEmissiveRadiance, gAlpha);');
   };
-  mat.customProgramCacheKey = () => 'armour-relief-v4';
+  mat.customProgramCacheKey = () => 'armour-relief-v5';
   return mat;
 }
 

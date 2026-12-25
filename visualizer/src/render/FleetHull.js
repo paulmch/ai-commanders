@@ -104,6 +104,12 @@ function engineStrip(ud) {
   return strip;
 }
 
+/** Is a hull under `threshold` pixels long on a screen `height` high? Then it is drawn as its merged stand-in. */
+export function tooSmall(ship, camera, height, threshold) {
+  const depth = -eye.copy(ship.position).applyMatrix4(camera.matrixWorldInverse).z;
+  return depth * threshold > ship.userData.drawn.length * height / (2 * Math.tan(camera.fov * Math.PI / 360));
+}
+
 export class FleetHulls {
   constructor(scene) {
     this.scene = scene;
@@ -133,7 +139,7 @@ export class FleetHulls {
       if (!ship.visible) continue;
       const ud = ship.userData;
       const depth = -eye.copy(ship.position).applyMatrix4(camera.matrixWorldInverse).z;
-      if (depth * threshold <= ud.drawn.length * focal) {
+      if (!tooSmall(ship, camera, height, threshold)) {
         if (ud.barrelModels) {
           const pixelsPerUnit = focal * ship.scale.x / Math.max(camera.near, depth);
           for (const barrel of ud.barrelModels) barrelDetail(barrel, pixelsPerUnit);

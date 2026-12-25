@@ -176,17 +176,17 @@ test('hits on one spot share the plating: it is drawn once and every cell reads 
   one.show(1); many.show(40);
   assert.ok(many.geometry.drawRange.count < 2.5 * one.geometry.drawRange.count, 'forty hits do not cost forty layers');
   const { aWoundA, aWoundB } = many.geometry.attributes;
-  const cellAt = new Map([...many.first].map(([id, v]) => [v, id]));
+  const cellAt = new Map(Object.entries(many.first).map(([id, v]) => [v, id]));
   let full = 0;
   for (let v = 0; v < many.geometry.drawRange.count; v += 3) {
     const ids = [...aWoundA.array.slice(v * 4, v * 4 + 4), ...aWoundB.array.slice(v * 4, v * 4 + 4)];
     const used = ids.filter(Boolean);
     assert.equal(new Set(used).size, used.length, 'no wound twice');
-    const reaching = many.on.get(cellAt.get(v)) || [];
+    const reaching = (many.on[cellAt.get(v)] || []).filter((_, i) => i % 2 === 0);
     assert.equal(used.length, Math.min(CELL_WOUNDS, reaching.length));
     if (reaching.length <= CELL_WOUNDS) continue;
     full++;
-    if (reaching.some(([i]) => i === 39)) assert.ok(ids.slice(0, 4).includes(40), 'the latest hit is never the one left out');
+    if (reaching.includes(39)) assert.ok(ids.slice(0, 4).includes(40), 'the latest hit is never the one left out');
   }
   assert.ok(full > 0);
 });

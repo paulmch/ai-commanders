@@ -14,6 +14,7 @@ import {
   aimCraters, alongAngle, blankSkin, craterMaterial, decalFrame, exitLook, mountLook, plateDetail, setCraterTier, tornPlate, woundLook, WOUND, WoundSkin
 } from './Craters.js';
 import { HullCells } from './HullCells.js';
+import { tooSmall } from './FleetHull.js';
 import {
   ARC_HZ, FIRE_CAP, arcGeometry, arcMaterial, fireGeometry, fireMaterial, sparkGeometry, sparkMaterial, strikeArcs
 } from './HullFire.js';
@@ -28,6 +29,10 @@ import { engineStateAt } from '../DamageTimeline.js';
 export const EXIT_MAX_BEAMS = 1.6;
 /** Seconds between a torpedo's entry flash and its exit jet. */
 export const EXIT_JET_DELAY_S = 0.06;
+/** How long before a hit its wound may be worked out (DamageFX._prepare). */
+export const PREPARE_S = 4;
+/** Where the fire and the sparks of a wound start, in its rim radii. */
+const RIM = 0.6;
 
 /** A destroyed mount keeps spitting sparks this long, thinning out. */
 export const MOUNT_VENT_S = 26;
@@ -115,6 +120,7 @@ const _inv = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
+const _sphere = new THREE.Sphere();
 const _s = new THREE.Vector3();
 const _Z = new THREE.Vector3(0, 0, 1);
 const _Y = new THREE.Vector3(0, 1, 0);
@@ -451,6 +457,12 @@ export function rewindStart(ventMarks, t, resolved, ventCap) {
   return k > 0 ? Math.min(resolved, ventMarks[Math.max(0, k - ventCap)].index) : resolved;
 }
 
+/** Cosine of the angle a mark's round came in at, from the normal `n` of the plate it struck. */
+function incidence(m, n) {
+  const d = Array.isArray(m.hitDir) ? m.hitDir : null, l = d ? Math.hypot(...d) : 0;
+  return l > 1e-6 ? Math.abs(n.x * d[0] + n.y * d[1] + n.z * d[2]) / l : Math.cos((m.angle || 0) * Math.PI / 180);
+}
+
 /** A hull's plating in cells. It depends on the hull kit alone, so it outlives a live-mode timeline rebuild. */
 const _cells = new WeakMap();
 function cellsOf(group, parts, W) {
@@ -782,8 +794,12 @@ class ShipView {
     return { p: hit.p, n: res.n.clone().negate(), face: hit.n };
   }
 
-  /** Resolve (and write instance data for) every mark up to time t. */
-  resolveUpTo(t) {
+  /**
+   * Resolve (and write instance data for) every mark up to time t. `skin`
+   * false leaves the plating as it was: nobody can see it now, and it
+   * catches up in one go when somebody does (WoundSkin.show).
+   */
+  resolveUpTo(t, skin = true) {
     const marks = this.sd.marks;
     while (this.resolved < marks.length && marks[this.resolved].t <= t) {
       const m = marks[this.resolved++];
@@ -793,9 +809,29 @@ class ShipView {
         if (i >= 0) this.ventSlots[i % this.ventCap] = { mark: m, res, end: m.t + ventLife(m) };
       }
     }
+    if (!skin) return;
     const n = marksUpTo(this.woundList, t);
-    for (; this.woundsSet < n; this.woundsSet++) this.skin.set(this.woundsSet, this._woundOf(this.woundList[this.woundsSet]));
+    while (this.woundsSet < n) { this._makeWound(); this.fx.woundsMade++; }
     this.skin.show(n);
+  }
+
+  _makeWound() { this.skin.set(this.woundsSet, this._woundOf(this.woundList[this.woundsSet++])); }
+
+  /** Work out the next wound ahead of its hit, if it comes before `t` (DamageFX._prepare). */
+  prepareNext(t) {
+    if (!(this.woundList[this.woundsSet]?.t <= t)) return false;
+    this._makeWound();
+    return true;
+  }
+
+  /** Is this hull in the picture, and large enough that it is drawn with its plating? */
+  _seen() {
+    const { sm, frustum } = this.fx, ud = this.group.userData;
+    if (!frustum || !ud.drawn) return true;     // (tests: no camera)
+    if (!this.group.visible) return false;
+    _sphere.center.copy(this.group.position);
+    _sphere.radius = ud.drawn.length * 0.75;
+    return frustum.intersectsSphere(_sphere) && !tooSmall(this.group, sm.camera, sm.viewport.height, sm.gfx.preset.fleetPixels);
   }
 
   /** What one entry of the wound list has done to the plating (WoundSkin.set), or null. */
@@ -819,8 +855,7 @@ class ShipView {
       return this._wound(ex.p, ex.face, alongAngle(ex.face, ex.n.toArray()) ?? spin(m.seed, 13), exitLook(m._wound.look),
         { t: e.t, sev: m.severity, seed: m.seed + 5, burn: burnFeed(m), frost: 0.6 });
     }
-    const N = res.n;
-    const cosI = dl > 1e-6 ? Math.abs(N.x * dir[0] + N.y * dir[1] + N.z * dir[2]) / dl : Math.cos((m.angle || 0) * Math.PI / 180);
+    const N = res.n, cosI = incidence(m, N);
     // The long axis of an oblique hit lies along its direction of travel
     const along = dl > 1e-6 ? alongAngle(N, dir.map(x => x / dl)) : null;
     const wound = this._wound(res.p, N, along ?? spin(m.seed, 11), woundLook(m, cosI, W),
@@ -843,8 +878,8 @@ class ShipView {
       const hit = this._cast(_c.fromArray(o), _cd.set(-N[0], -N[1], -N[2]));
       return hit && hit.p.distanceTo(_c) < far ? { p: hit.p.toArray(), n: hit.n.toArray() } : null;
     }) : null;
-    // (rim and T: fire and arcs start here)
-    return { ...info, p, frame, look, plate, seed: hash01(info.seed, 12) * 97, rim: look.H * 0.6, T: frame.T };
+    // (rim and T: fire starts here)
+    return { ...info, p, frame, look, plate, seed: hash01(info.seed, 12) * 97, rim: look.H * RIM, T: frame.T };
   }
 
   _writeVent(slot, m, res) {
@@ -1026,7 +1061,7 @@ class ShipView {
       rest.sort((a, b) => b.severity - a.severity || a.index - b.index);
       for (const m of rest) { if (pick.length >= SPARK_EMITTERS) break; pick.push(m); }
     }
-    this.emitters = pick.map(m => { const at = this.resolve(m); return { p: at.p, n: at.n, rim: m._wound?.rim || 0 }; });
+    this.emitters = pick.map(m => { const at = this.resolve(m); return { p: at.p, n: at.n, rim: woundLook(m, incidence(m, at.n), this.W).H * RIM }; });
     // with no wound yet, sparks come from seeded spots on the flanks
     if (!this.emitters.length) {
       for (let e = 0; e < 3; e++) {
@@ -1431,13 +1466,19 @@ class ShipView {
     if (this.vents) this.resolved = rewindStart(this.ventMarks, t, this.resolved, this.ventCap);
   }
 
+  /** The plating at `now`: work only where a wound came or went, and only for a hull somebody can see. */
+  updateSkin(now) {
+    if (plateDetail(this.fx.sm?.gfx?.preset) !== this.skinDetail) this._newSkin();
+    this.seen = this._seen();
+    this.resolveUpTo(now + 0.25, this.seen);
+    this.craters.visible = this.seen && this.skin.shown > 0;
+  }
+
   update(now) {
     const fx = this.fx;
     if (now < this.lastNow) this._rewind(now + 0.25);
-    const preset = fx.sm?.gfx?.preset;
-    if (plateDetail(preset) !== this.skinDetail) this._newSkin();
     this.lastNow = now;
-    this.resolveUpTo(now + 0.25);
+    this.updateSkin(now);
     const st = damageStateAt(fx.timeline, this.id, now, this.state);
     const visible = this.group.visible;
     this._updateSmoke(now);
@@ -1446,7 +1487,6 @@ class ShipView {
       if (this.fire) this.fire.visible = false;
       return;
     }
-    this.craters.visible = this.skin.shown > 0;
     if (this.vents) this._updateVents(now);
 
     // sparks and arcs once the hull is failing
@@ -1470,7 +1510,7 @@ class ShipView {
     const pulse = w.heat ? reactorPulseAt(this.sd, now, death) : 0;
     this.wear.update(w.armor, w.soot, w.heat, w.reach, pulse, this._scars(now));
     if (this.craterMat.userData.uniforms) {
-      setCraterTier(this.craterMat, preset);
+      setCraterTier(this.craterMat, fx.sm?.gfx?.preset);
       this.craterMat.userData.uniforms.uFail.value = w.heat * (0.8 + 0.2 * pulse);
     }
     this._updateReactorVents(w);
@@ -1566,6 +1606,7 @@ export class DamageFX {
     this.probe.updateMatrixWorld();
     this._cands = [];
     this._hits = [];
+    this.woundsMade = 0;     // this frame (_prepare)
     this._ds = {};
     this._st = { pos: [0, 0, 0], vel: [0, 0, 0], fwd: [0, 0, 1], hull: 1, dying: false, destroyed: false };
 
@@ -1934,6 +1975,29 @@ export class DamageFX {
     return true;
   }
 
+  /** What the camera sees this frame (settled before the effects are placed, main.js). */
+  _aimFrustum() {
+    const cam = this.sm?.camera;
+    if (!cam?.isCamera || !this.sm.viewport) { this.frustum = null; return; }
+    cam.updateMatrixWorld();
+    this.frustum = (this.frustum || new THREE.Frustum()).setFromProjectionMatrix(_m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+  }
+
+  /**
+   * Cutting the plating for a wound takes a phone the better part of a
+   * frame. So wounds are worked out before anybody needs them, one a frame
+   * and only on frames that had none to make: first the coming hits on the
+   * hulls in the picture, then whatever the others have collected. What is
+   * drawn does not depend on it.
+   */
+  _prepare(t) {
+    if (this.woundsMade) return;
+    for (const inPicture of [true, false]) for (const id of this.shipIds) {
+      const v = this.views.get(id);
+      if (v && v.seen === inPicture && v.prepareNext(t)) return;
+    }
+  }
+
   /** Per-frame: called by SceneManager with the playback time. */
   update(now) {
     if (this._warm) {
@@ -1947,10 +2011,13 @@ export class DamageFX {
       this.sm._clearBlasts('damage');
       this.blastSpawned.clear();
     }
+    this._aimFrustum();
+    this.woundsMade = 0;
     for (let i = 0; i < this.shipIds.length; i++) {
       const v = this.view(this.shipIds[i]);
       if (v) v.update(now);
     }
+    this._prepare(now + PREPARE_S);
     this._updateSpall(now);
     this._updateBlasts(now);
     this.shells.update(this.timeline.blasts, now, this.SCALE);
