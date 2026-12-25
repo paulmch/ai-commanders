@@ -160,44 +160,66 @@ test('coilgun marks use the travel-adjusted impact time when known', () => {
   assert.equal(visualImpactTime(loader, recording().events[1]), 11);
 });
 
-test('a backward seek replays vent slots even when craters never wrap', async () => {
+test('a backward seek replays the vent slots that later holes took over', async () => {
   const { rewindStart } = await import('../src/render/DamageFX.js');
-  // 60 marks, every other one vents: 30 vents > a 20-slot vent buffer,
-  // while 60 marks fit the crater buffer (no crater wrap)
+  // 60 marks, every other one vents: 30 vents > a 20-slot vent buffer
   const marks = Array.from({ length: 60 }, (_, i) => ({ t: i, index: i, vent: i % 2 ? 'atmo' : null }));
   const vents = marks.filter(m => m.vent);
   // resolved through t=59; seek back to t=30.5: vents 1,3,...,29 (15) all
   // must be rewritten, the oldest being mark 1
-  assert.equal(rewindStart(marks, vents, 30.5, 60, 192, 20), 1);
+  assert.equal(rewindStart(vents, 30.5, 60, 20), 1);
   // seek back to t=50.5: 25 vents so far, slots hold the last 20 -> from vent #5 (mark 11)
-  assert.equal(rewindStart(marks, vents, 50.5, 60, 192, 20), 11);
+  assert.equal(rewindStart(vents, 50.5, 60, 20), 11);
+  // before the first vent nothing is in the slots; a mark not resolved yet stays so
+  assert.equal(rewindStart(vents, 0.5, 60, 20), 60);
+  assert.equal(rewindStart(vents, 50.5, 7, 20), 7);
   // nothing wraps: keep going from where we are
-  assert.equal(rewindStart(marks, vents, 50.5, 60, 192, 40), 60);
-  // crater wrap alone: last 16 marks up to t=40.5 -> from mark 25
-  assert.equal(rewindStart(marks, [], 40.5, 60, 16, 40), 25);
+  assert.equal(rewindStart(vents, 50.5, 60, 40), 60);
+  assert.equal(rewindStart([], 40.5, 60, 40), 60);
 });
 
-test('conformal crater decals clip flush onto a pointy wedge prow with zero overhang', async () => {
+test('the wound skin lies on a pointy wedge prow with zero overhang', async () => {
   const THREE = await import('three');
   const { HullKit } = await import('../src/render/Hulls.js');
-  const { projectCraterTriangles } = await import('../src/render/DamageFX.js');
-  const kit = new HullKit({ length: 10, width: 2 }, 42);
+  const { HullCells, CELL_EDGE } = await import('../src/render/HullCells.js');
+  const { decalFrame } = await import('../src/render/Craters.js');
+  const W = 2;
+  const kit = new HullKit({ length: 10, width: W }, 42);
   const prow = kit.prow('hull', 1, 0.8, 3, 4);
   prow.computeBoundingBox();
   const bb = prow.boundingBox;
   // Hit right near the pointy tip of the wedge prow on the angled port-nose face
   const center = new THREE.Vector3(0.18, 0.15, bb.max.z - 0.15);
   const normal = new THREE.Vector3(0.75, 0.35, 0.56).normalize();
-  const eps = 0.004;
-  const { pos, uv } = projectCraterTriangles([{ geom: prow }], center, normal, 0.4, 0.9, 0.75, eps);
-  assert.ok(pos.length >= 9, 'emits clipped hull triangles');
-  assert.equal(uv.length / 2, pos.length / 3);
-  // Every projected vertex stays tightly within the prow bounding box (+ eps lift)
-  for (let i = 0; i < pos.length; i += 3) {
-    assert.ok(pos[i] >= bb.min.x - eps - 1e-4 && pos[i] <= bb.max.x + eps + 1e-4, `x=${pos[i]}`);
-    assert.ok(pos[i + 1] >= bb.min.y - eps - 1e-4 && pos[i + 1] <= bb.max.y + eps + 1e-4, `y=${pos[i + 1]}`);
-    assert.ok(pos[i + 2] >= bb.min.z - eps - 1e-4 && pos[i + 2] <= bb.max.z + eps + 1e-4, `z=${pos[i + 2]}`);
+  const cells = new HullCells([{ geom: prow }], W);
+  const { ids, near } = cells.touch(center, decalFrame(normal, 0.4), 0.9);
+  assert.ok(ids.length > 4 && near.length === ids.length, 'the prow is cut into cells');
+  assert.ok(near.every(d => d >= 0 && d < 0.9));
+  // Every cell is a piece of a prow facet: its corners lie in the facet's
+  // plane and inside the facet, it faces the way the facet does
+  const P = prow.attributes.position, tris = [];
+  for (let i = 0; i < P.count; i += 3) {
+    const t = new THREE.Triangle(...[0, 1, 2].map(k => new THREE.Vector3().fromBufferAttribute(P, i + k)));
+    if (t.getArea() > 1e-9) tris.push(t);
   }
+  const v = new THREE.Vector3(), q = new THREE.Vector3(), n = new THREE.Vector3();
+  let area = 0;
+  for (const id of ids) {
+    const corner = [0, 1, 2].map(k => new THREE.Vector3().fromArray(cells.pos, id * 9 + k * 3));
+    const own = new THREE.Triangle(...corner);
+    const home = tris.find(t => corner.every(c => t.closestPointToPoint(v.copy(c), q).distanceTo(c) < 1e-6)
+      && t.getNormal(n).dot(own.getNormal(new THREE.Vector3())) > 0.999);
+    assert.ok(home, `cell ${id} hangs off the prow`);
+    n.fromArray(cells.nor, id * 3);
+    assert.ok(n.dot(own.getNormal(new THREE.Vector3())) > 0.999 && n.dot(normal) > 0, 'turned towards the hit');
+    for (let k = 0; k < 3; k++) assert.ok(corner[k].distanceTo(corner[(k + 1) % 3]) <= W * CELL_EDGE + 1e-9);
+    area += own.getArea();
+  }
+  assert.ok(area > 0.05);
+  // the same cells serve the next hit there, and nothing is cut twice
+  const count = cells.count;
+  assert.deepEqual(cells.touch(center, decalFrame(normal, 0.4), 0.9), { ids, near });
+  assert.equal(cells.count, count);
   prow.dispose();
 });
 

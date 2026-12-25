@@ -225,8 +225,11 @@ const WEAR_FRAGMENT_MAIN = /* glsl */`
   // Soot: solid at the wound, streaks further out, a soft haze round them.
   // Joints hold more of it.
   float thrown = smoothstep(0.13, 0.58, near + (ray.b * 0.5 + ray.g * 0.5 - 0.5) * 5.0 * sqrt(max(near, 0.0)) * (1.0 - near));
-  float haze = smoothstep(0.50, 0.78, n1.g + 0.25 * near) * 0.42 * smoothstep(0.02, 0.22, near);
+  float haze = smoothstep(0.50, 0.78, n1.g + 0.25 * near) * 0.30 * smoothstep(0.02, 0.22, near);
   float soot = clamp(thrown * (0.55 + 0.45 * uSoot) + uSoot * haze, 0.0, 1.0) * (0.86 + 0.14 * seam);
+  // Baked on in flecks that follow the grain of the plate: an even black
+  // gradient would read as a shadow. The wound's own soot is in its crater.
+  soot *= smoothstep(0.10, 0.62, soot + 0.55 * (shard.b - 0.5) + 0.45 * (shard.a - 0.3)) * 0.82;
   // ablated armour: heat-darkened, pitted steel, scratched, joints still open
   float grit = shard.b;
   // (bluish on purpose: the warm sun turns a neutral grey olive beside the paint)
@@ -442,6 +445,6 @@ export function createWearMaterial(uniforms) {
         totalEmissiveRadiance += wearEmission;`)
       .replace('#include <lights_fragment_begin>', hullLights);
   };
-  mat.customProgramCacheKey = () => 'hull-wear-v5';
+  mat.customProgramCacheKey = () => 'hull-wear-v6';
   return mat;
 }

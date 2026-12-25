@@ -1,31 +1,53 @@
 import * as THREE from 'three';
-import { getNoiseTexture } from './Textures.js';
 import { HEAT_GLSL, shardTexture } from './DamageLook.js';
+import { hullLights } from './Hulls.js';
 import { hash01 } from '../DamageTimeline.js';
 
 /**
- * Wounds in the plating: one conformal decal mesh per ship, shaded as holes
- * you look INTO.
+ * What the hits have done to the plating: one skin per ship, laid over the
+ * hull's own facets (HullCells), shaded as armour that has really been dug
+ * into.
  *
- * Every decal vertex carries the wound's own frame, so the fragment shader
- * can follow the eye ray into the plate and find where it lands, in closed
- * form: a dent is a bowl through the armour layers, a breach is a shaft with
- * two torn inner sheets, walls with frames and decks, and a burning floor.
- * What the ray meets is lit by the sun shaft that falls through the opening,
- * by its own heat and by the fire inside. No geometry is needed for the hole.
- * The plate that was bent outward is real: a few triangles per breach, in
- * the same draw call.
+ * Every wound is a few numbers in a small table (one texture row). Every cell
+ * of the skin names the wounds that reach it, and the fragment shader adds
+ * all of them up to one depth: craters that touch run into each other, and a
+ * facing that was hit fifty times is one eroded landscape instead of fifty
+ * stickers. The armour is a laminate, metal and composite in turn. It breaks
+ * off ply by ply, so the walls of a pit are stepped and the plies line up
+ * from one crater to the next. The eye ray is followed down into that relief,
+ * the normal comes from its slope and the sun throws shadows inside it. The
+ * rest is the hull's own lighting (MeshStandardMaterial: sun, shadow map,
+ * reflections, blasts nearby).
  *
- * On the low tier the ray goes straight down (uParallax 0) and the inner
- * structure is left out: the same outline, ledges and colours, without the
- * depth cue.
+ * Where a wound goes right through, the ray goes on into the ship: decks,
+ * frames and bulkheads on a grid fixed to the hull, so two holes side by side
+ * look into the same compartment. The spall cone has torn away what stood in
+ * its path. It is lit by the sun shaft through the hole, by its own heat, by
+ * the fire (DamageTimeline.burnFeed) and by what is left of the lighting.
+ *
+ * Bent plate and torn cables round a breach are real triangles, in the same
+ * draw call. On the low tier the relief is not ray-marched (the same shape
+ * and plies, seen without the depth cue) and there is less of everything.
  */
 
-/** Wound kinds as the shader reads them (aCrater.w); petals add PETAL. */
-export const WOUND = { dent: 0, breach: 1, scorch: 2, gouge: 3 };
-const PETAL = 8;
-/** Decal radius against the visible hole: room for scratches, soot and temper colours. */
-const REACH = 1.4;
+/** Wound kinds as the shader reads them (table: tangent.w). */
+export const WOUND = { dent: 0, breach: 1, scorch: 2, gouge: 3, exit: 4 };
+/** Wounds one cell can hold, and what a tier reads of them. */
+export const CELL_WOUNDS = 8;
+/** Table rows: the newest wounds of a ship (the oldest go first). */
+export const TABLE_ROWS = 512;
+const TEXELS = 6;
+/** aWoundA.y of bent plate and cables: a list entry never gets there. */
+const PLATE_CODE = 60000;
+const UV_SCALE = 5000;
+/** Repeats of the shard texture along a rim: the size of the teeth its edge is torn into. */
+const TEETH_REPEAT = 1.0;
+/** Drawn thickness of the armour in hull widths (2 m on a dreadnought) and its plies. */
+export const PLATING = 0.030;
+export const PLIES = 4;
+
+/** How far the skin is drawn in front of the plating, in hull widths. */
+export const LIFT = 0.0018;
 
 /** Orthonormal decal frame (T, B, N) of a surface normal, T turned by `angle`. */
 export function decalFrame(normal, angle) {
@@ -54,479 +76,876 @@ export function alongAngle(normal, dir) {
 }
 
 /**
- * Shape of a mark's wound on a hull `W` wide.
- * @param {number} cosI  cosine of the incidence on the drawn plate (1 = square)
- * @returns {{kind, radius, hole, stretch}} radius of the decal in kit units,
- *   hole as a fraction of it, stretch along the direction of travel
+ * Crater of each gun. A battery slug is light and fast and splashes a broad,
+ * shallow bowl; a spinal round digs; the siege coiler's 656 kg dart drills a
+ * narrow shaft with a wide spalled dish round it.
+ *   size   rim radius against a heavy battery's
+ *   core   depth of the pit, in armour thicknesses, falling from k0 to k1 rim radii
+ *   shelf  depth of the plies spalled off round it, out to k3
  */
-export function woundLook(m, cosI, W) {
-  const size = 0.7 + 0.9 * m.severity;
-  if (m.kind === 'scorch') return { kind: WOUND.scorch, radius: W * 0.24 * size, hole: 0, stretch: 1 };
-  const graze = m.strike === 'graze' || (m.kind === 'slug' && !m.penetrated && cosI < 0.42);
-  if (graze) return { kind: WOUND.gouge, radius: W * 0.2 * size, hole: 0.085, stretch: 5.2 };
-  const base = m.kind === 'torpedo' ? 0.15 : m.kind === 'cookoff' ? 0.19 : 0.095;
-  // An oblique round cuts an oval. A heavy penetrator less so than a slug.
-  const stretch = Math.min(m.kind === 'slug' ? 2.1 : 1.45, 1 / Math.max(0.3, cosI));
-  return {
-    kind: m.penetrated ? WOUND.breach : WOUND.dent,
-    radius: W * base * size * REACH * Math.sqrt(stretch),
-    hole: (m.penetrated ? 0.27 : 0.23) * (0.9 + 0.2 * hash01(m.seed, 71)) / Math.sqrt(stretch),
-    stretch
-  };
-}
+const GUNS = {
+  light: { size: 0.72, core: 0.30, k0: 0.0, k1: 1.05, shelf: 0.10, k3: 1.35 },
+  battery: { size: 0.92, core: 0.40, k0: 0.0, k1: 1.05, shelf: 0.14, k3: 1.55 },
+  heavy: { size: 1.0, core: 0.46, k0: 0.0, k1: 1.05, shelf: 0.16, k3: 1.55 },
+  spinal: { size: 1.08, core: 0.70, k0: 0.12, k1: 0.98, shelf: 0.20, k3: 1.65 },
+  siege: { size: 1.18, core: 0.92, k0: 0.26, k1: 0.46, shelf: 0.30, k3: 1.60 },
+  torpedo: { size: 1.75, core: 0.88, k0: 0.10, k1: 0.95, shelf: 0.30, k3: 1.60 }
+};
 
-/** Topmost surface point (null where the decal has no plating) under decal coordinate (x, y) in -1..1. */
-function surfaceUnder(decal, x, y, out) {
-  const { pos, uv, drop } = decal;
-  const u = x * 0.5 + 0.5, v = y * 0.5 + 0.5;
-  let top = Infinity;
-  for (let i = 0; i + 5 < uv.length; i += 6) {
-    const ax = uv[i], ay = uv[i + 1], bx = uv[i + 2] - ax, by = uv[i + 3] - ay, cx = uv[i + 4] - ax, cy = uv[i + 5] - ay;
-    const d = bx * cy - cx * by;
-    if (Math.abs(d) < 1e-12) continue;
-    const px = u - ax, py = v - ay;
-    const s = (px * cy - cx * py) / d, t = (bx * py - px * by) / d;
-    if (s < -1e-4 || t < -1e-4 || s + t > 1.0001) continue;
-    const j = i / 2, h = drop[j] + (drop[j + 1] - drop[j]) * s + (drop[j + 2] - drop[j]) * t;
-    if (h >= top) continue;
-    top = h;
-    const p = j * 3;
-    for (let k = 0; k < 3; k++) out[k] = pos[p + k] + (pos[p + 3 + k] - pos[p + k]) * s + (pos[p + 6 + k] - pos[p + k]) * t;
-  }
-  return top < Infinity ? out : null;
+/** Gun of a mark: what the recording names, else judged by the energy. */
+export function gunOf(m) {
+  if (GUNS[m.weapon]) return m.weapon;
+  if (m.kind === 'torpedo') return 'torpedo';
+  return m.energy >= 4 ? 'spinal' : 'heavy';
 }
 
 /**
- * Plate bent outward round a breach: tapered, twice-folded strips rooted on
- * the drawn plating at the rim (none where the rim hangs over an edge).
- * Three triangles each. Returns {pos, uv (along, across), nor}.
+ * Shape of a mark's wound on a hull `W` wide.
+ * @param {Object} m     mark; `worn` 0..1 is what its panel had lost with this hit
+ * @param {number} cosI  cosine of the incidence on the drawn plate (1 = square)
+ * @returns {{kind, H, stretch, reach, core, k0, k1, shelf, k3}} H rim radius
+ *   across the travel (kit units), `stretch` along it, `reach` how far marks
+ *   go in rim radii, depths in armour thicknesses
  */
-export function tornPetals(decal, frame, look, seed, count) {
-  const pos = [], uv = [], nor = [];
-  const { T, B, N } = frame, R = look.radius, H = look.hole;
-  const root = [0, 0, 0];
-  const at = (o, r, z, side, w, c, s) => [0, 1, 2].map(k =>
-    o[k] + (T[k] * c + B[k] * s) * r * R + (B[k] * c - T[k] * s) * side * w * R + N[k] * z * R);
-  const tri = (a, b, c, ua, ub, uc) => {
+export function woundLook(m, cosI, W) {
+  const size = 0.7 + 0.9 * m.severity;
+  if (m.kind === 'scorch') return { kind: WOUND.scorch, H: W * 0.24 * size, stretch: 1, reach: 1, core: 0, k0: 0, k1: 1, shelf: 0, k3: 1 };
+  const g = GUNS[gunOf(m)], worn = Math.min(1, Math.max(0, m.worn || 0));
+  const graze = m.strike === 'graze' || (m.kind === 'slug' && !m.penetrated && cosI < 0.42);
+  // A long shallow furrow. On a worn panel even that reaches the deeper plies.
+  if (graze) return { kind: WOUND.gouge, H: W * 0.0185 * size, stretch: 5.0, reach: 2.6, core: 0.26 + 0.30 * worn, k0: 0, k1: 1.2, shelf: 0.10, k3: 1.7 };
+  // An oblique round cuts an oval. A heavy penetrator less so than a slug.
+  const stretch = Math.min(m.kind === 'slug' ? 2.1 : 1.45, 1 / Math.max(0.3, cosI));
+  const H = W * 0.030 * size * (m.kind === 'cookoff' ? 1.6 : g.size) * (0.9 + 0.2 * hash01(m.seed, 71)) / Math.sqrt(stretch);
+  if (m.kind === 'cookoff') return { kind: WOUND.exit, H, stretch, reach: 2.2, core: 1.7, k0: 0.80, k1: 1.02, shelf: 0.3, k3: 1.22 };
+  if (m.penetrated) {
+    return { kind: WOUND.breach, H: H * 1.1, stretch, reach: 3.0, core: 1.65, k0: gunOf(m) === 'siege' ? 0.42 : 0.56, k1: 0.98, shelf: 0.30 + 0.2 * worn, k3: 1.7 };
+  }
+  return { kind: WOUND.dent, H, stretch, reach: 3.0, core: Math.min(0.94, g.core + 0.38 * worn), k0: g.k0, k1: g.k1, shelf: g.shelf + 0.18 * worn, k3: g.k3 };
+}
+
+/** Where a round came out on the far side: a wider hole, bent outward all round. */
+export function exitLook(entry) {
+  return { kind: WOUND.exit, H: entry.H * 1.3, stretch: 1.15, reach: 2.2, core: 1.7, k0: 0.80, k1: 1.05, shelf: 0.15, k3: 1.35 };
+}
+
+/** A knocked-out mount: what is left of its ring, `size` across. */
+export function mountLook(size) {
+  return { kind: WOUND.breach, H: size * 0.34, stretch: 1, reach: 2.4, core: 1.65, k0: 0.6, k1: 1.0, shelf: 0.35, k3: 1.3 };
+}
+
+/**
+ * Bent plate and torn cables of a breach as triangles.
+ * @param {(p, n, far) => {p, n}|null} cast  nearest plating along -n from p
+ *   ([x, y, z] arrays): the crown stands on the drawn hull and has a gap
+ *   where the rim hangs over an edge
+ * @param {{teeth, rows, cables, bends}} detail  of the tier (plateDetail)
+ * @returns {{pos, nor, uv, code}} uv: along (0 root .. 1 tip), across
+ */
+export function tornPlate(center, frame, look, seed, detail, cast) {
+  const pos = [], nor = [], uv = [], code = [];
+  const { T, B, N } = frame, H = look.H, burst = look.kind === WOUND.exit;
+  const c0 = [center.x, center.y, center.z];
+  const r = (i, k) => hash01(seed, 7100 + i, k);
+  const tri = (a, b, c, ua, ub, uc, kind) => {
     const e = [0, 1, 2].map(k => b[k] - a[k]), f = [0, 1, 2].map(k => c[k] - a[k]);
-    let n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
+    const n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
     const l = Math.hypot(...n);
     if (l < 1e-14) return;
-    n = n.map(x => x / l);
-    for (const [p, q] of [[a, ua], [b, ub], [c, uc]]) { pos.push(...p); uv.push(...q); nor.push(...n); }
+    pos.push(...a, ...b, ...c); uv.push(...ua, ...ub, ...uc);
+    for (let i = 0; i < 3; i++) { nor.push(n[0] / l, n[1] / l, n[2] / l); code.push(PLATE_CODE + kind); }
   };
-  for (let i = 0; i < count; i++) {
-    const r = (k) => hash01(seed, 7100 + i, k);
-    if (r(0) < 0.16) continue;                       // a few were blown clean off
-    const a = (i + 0.75 * (r(1) - 0.5)) / count * Math.PI * 2;
-    const c = Math.cos(a), s = Math.sin(a);
-    const rim = H * (0.9 + 0.16 * r(2));
-    if (!surfaceUnder(decal, c * rim * look.stretch, s * rim, root)) continue;
-    // `at` steps along the true in-plane direction of the stretched rim
-    const w = H * Math.PI / count * (0.75 + 0.5 * r(3));
-    const lift = H * (0.3 + 0.55 * r(4)), lean = H * (0.12 + 0.3 * r(5)), curl = r(6);
-    const A = at(root, -0.01, -0.012, -1, w, c, s), Bp = at(root, -0.01, -0.012, 1, w, c, s);
-    const C = at(root, lean * 0.45, lift * 0.62, -1, w * 0.68, c, s), D = at(root, lean * 0.45, lift * 0.62, 1, w * 0.62, c, s);
-    const E = at(root, lean * (0.8 + 0.9 * curl), lift * (1.1 - 0.25 * curl), (r(7) - 0.5) * 1.4, w, c, s);
-    tri(A, Bp, D, [0, -1], [0, 1], [0.6, 1]);
-    tri(A, D, C, [0, -1], [0.6, 1], [0.6, -1]);
-    tri(C, D, E, [0.6, -1], [0.6, 1], [1, 0]);
+  // The crown: a sheet standing on the rim, its height different at every
+  // tooth. The shader tears the edge.
+  const M = detail.teeth, ring = [];
+  const high = burst ? [0.62, 0.75] : [0.16, 0.34], out = burst ? [0.35, 0.55] : [0.14, 0.24];
+  for (let i = 0; i < M; i++) {
+    const a = (i + 0.5 * (r(i, 0) - 0.5)) / M * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+    const away = [0, 1, 2].map(k => T[k] * c + B[k] * s);
+    const rim = [0, 1, 2].map(k => c0[k] + (T[k] * c * look.stretch + B[k] * s) * H * (0.96 + 0.1 * r(i, 1)));
+    const hit = cast(rim.map((x, k) => x + N[k] * 0.8 * H), N, 1.6 * H);
+    const drop = hit ? [0, 1, 2].reduce((d, k) => d + (hit.p[k] - rim[k]) * N[k], 0) : 0;
+    if (!hit || Math.abs(drop) > (burst ? 0.55 : 0.3) * H || r(i, 2) < 0.12) { ring.push(null); continue; }     // blown clean off, or no plate there
+    const up = H * (high[0] + high[1] * r(i, 3)), lean = H * (out[0] + out[1] * r(i, 4)), curl = 0.4 + 0.9 * r(i, 5);
+    ring.push(Array.from({ length: detail.rows + 1 }, (_, j) => {
+      const f = j / detail.rows;
+      const z = up * Math.sin(f * Math.PI * 0.5 * (1 + 0.45 * curl)), x = lean * f * (0.4 + (0.6 + curl) * f);
+      return hit.p.map((p, k) => p + N[k] * (z - 0.02 * H) + away[k] * x);
+    }));
   }
-  return { pos, uv, nor };
-}
-
-// A torn fitting: a short flare, nothing behind it to take again
-const NO_BURN = [0.3, 1.5, 0];
-
-/** One wound's vertices in the layout of WOUND_ATTRIBUTES. `burn`: DamageTimeline.burnFeed. */
-export function woundVertices(decal, frame, look, { t, sev, seed, burn = NO_BURN }, petals = null) {
-  const n = decal.pos.length / 3, m = petals ? petals.pos.length / 3 : 0;
-  const pos = new Float32Array((n + m) * 3), uv = new Float32Array((n + m) * 2);
-  const info = new Float32Array((n + m) * 4), tan = new Float32Array((n + m) * 4), nor = new Float32Array((n + m) * 4);
-  const drop = new Float32Array(n + m);   // (petals: 0)
-  const feed = new Float32Array((n + m) * 3);
-  drop.set(decal.drop);
-  pos.set(decal.pos); uv.set(decal.uv);
-  if (m) { pos.set(petals.pos, n * 3); uv.set(petals.uv, n * 2); }
-  for (let i = 0; i < n + m; i++) {
-    const petal = i >= n, o = i * 4;
-    info[o] = t; info[o + 1] = sev; info[o + 2] = seed; info[o + 3] = look.kind + (petal ? PETAL : 0);
-    tan[o + 3] = look.hole;
-    nor[o + 3] = look.stretch;
-    feed.set(burn, i * 3);
-    for (let k = 0; k < 3; k++) {
-      tan[o + k] = frame.T[k];
-      nor[o + k] = petal ? petals.nor[(i - n) * 3 + k] : frame.N[k];
+  for (let i = 0; i < M; i++) {
+    const p = ring[i], q = ring[(i + 1) % M];
+    if (!p || !q) continue;
+    for (let j = 0; j < detail.rows; j++) {
+      const v0 = j / detail.rows, v1 = (j + 1) / detail.rows;
+      tri(p[j], q[j], q[j + 1], [v0, i / M], [v0, (i + 1) / M], [v1, (i + 1) / M], 0);
+      tri(p[j], q[j + 1], p[j + 1], [v0, i / M], [v1, (i + 1) / M], [v1, i / M], 0);
     }
   }
-  return { pos, uv, drop, aCrater: info, aTan: tan, aNor: nor, aBurn: feed };
+  // Cables and pipe stubs pulled out through the hole. Nothing sags out here:
+  // they keep the shape they were left in.
+  for (let i = 0; i < detail.cables; i++) {
+    const h = (k) => hash01(seed, 7300 + i, k);
+    const a = h(0) * Math.PI * 2, stiff = h(1) < 0.4, len = H * (0.7 + 1.1 * h(2)), rad = H * (0.018 + 0.026 * h(3));
+    const side = [0, 1, 2].map(k => T[k] * Math.cos(a) + B[k] * Math.sin(a));
+    const turn = [0, 1, 2].map(k => T[k] * -Math.sin(a) + B[k] * Math.cos(a));
+    const base = c0.map((x, k) => x + (T[k] * Math.cos(a) * look.stretch + B[k] * Math.sin(a)) * H * 0.62 * h(4) - N[k] * 0.1 * H);
+    const bend = (h(5) - 0.5) * 2.2, over = stiff ? 0.25 : 1.1 + 0.7 * h(6);
+    const at = (f) => base.map((x, k) => x + len * (N[k] * Math.sin(f * over) / over
+      + side[k] * (1 - Math.cos(f * over)) / over + turn[k] * bend * f * f * 0.35 * (stiff ? 0.2 : 1)));
+    let last = null;
+    for (let j = 0; j <= detail.bends; j++) {
+      const f = j / detail.bends, p = at(f), q = at(f + 0.02);
+      const d = q.map((x, k) => x - p[k]), dl = Math.hypot(...d) || 1;
+      const e = [d[1] * turn[2] - d[2] * turn[1], d[2] * turn[0] - d[0] * turn[2], d[0] * turn[1] - d[1] * turn[0]].map(x => x / dl);
+      const cs = [0, 1, 2].map(s => p.map((x, k) => x + rad * (turn[k] * Math.cos(s * 2.0944) + e[k] * Math.sin(s * 2.0944))));
+      if (last) for (let s = 0; s < 3; s++) {
+        const n = (s + 1) % 3, u0 = (j - 1) / detail.bends;
+        tri(last[s], cs[n], last[n], [u0, h(7)], [f, h(7)], [u0, h(7)], 1);
+        tri(last[s], cs[s], cs[n], [u0, h(7)], [f, h(7)], [f, h(7)], 1);
+      }
+      last = cs;
+    }
+  }
+  return { pos, nor, uv, code };
 }
 
-/** Buffer attributes of a wound mesh: name in the slot, attribute name, item size. */
-export const WOUND_ATTRIBUTES = [['pos', 'position', 3], ['uv', 'uv', 2], ['drop', 'aDrop', 1], ['aCrater', 'aCrater', 4], ['aTan', 'aTan', 4], ['aNor', 'aNor', 4], ['aBurn', 'aBurn', 3]];
+/** Bent plate and cables per breach on a tier. */
+export const plateDetail = (preset) => [
+  { teeth: 9, rows: 1, cables: 1, bends: 3 }, { teeth: 14, rows: 2, cables: 3, bends: 5 }, { teeth: 20, rows: 3, cables: 5, bends: 7 }
+][preset?.hullDetail ?? 2];
 
-export function woundGeometry(capacity) {
+// ---------------------------------------------------------------------------
+// The skin of one ship
+// ---------------------------------------------------------------------------
+const ATTRIBUTES = [['position', 3, Float32Array], ['normal', 4, Int8Array], ['aWoundA', 4, Uint16Array], ['aWoundB', 4, Uint16Array]];
+
+function skinGeometry(capacity) {
   const g = new THREE.BufferGeometry();
-  for (const [, name, size] of WOUND_ATTRIBUTES) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(capacity * size), size));
+  for (const [name, size, Type] of ATTRIBUTES) {
+    g.setAttribute(name, new THREE.BufferAttribute(new Type(capacity * size), size, Type === Int8Array).setUsage(THREE.DynamicDrawUsage));
+  }
   g.setDrawRange(0, 0);
   return g;
 }
 
-/** Pack wounds (null entries skipped) into `g`, growing it when needed. Returns the vertex count. */
-export function packWounds(g, wounds) {
-  let total = 0;
-  for (const s of wounds) if (s) total += s.pos.length / 3;
-  let cap = g.attributes.position.count;
-  if (total > cap) {
-    while (cap < total) cap *= 2;
+/** A blank skin (shader warm-up). */
+export const blankSkin = () => skinGeometry(3);
+
+const NO_WOUND = { ids: [], near: [] };
+
+/**
+ * Table, cells and triangles of one ship's wounds. `show(n)` draws the first
+ * `n` wounds of the list it was built with, in time order: a pure function of
+ * `n`, whatever was shown before.
+ */
+export class WoundSkin {
+  /**
+   * @param {HullCells} cells
+   * @param {number} W       hull width (kit units)
+   * @param {number} count   wounds the ship will ever have
+   */
+  constructor(cells, W, count) {
+    this.cells = cells;
+    this.W = W;
+    this.rows = Math.max(1, Math.min(TABLE_ROWS, count));
+    this.table = new THREE.DataTexture(new Float32Array(this.rows * TEXELS * 4), TEXELS, this.rows, THREE.RGBAFormat, THREE.FloatType);
+    this.table.minFilter = this.table.magFilter = THREE.NearestFilter;
+    this.table.generateMipmaps = false;
+    this.geometry = skinGeometry(256);
+    this.vertices = 0;
+    this.first = new Map();   // cell -> its first vertex
+    this.on = new Map();      // cell -> [wound, how near] pairs, oldest first
+    this.wounds = [];         // resolved, by index
+    this.shown = 0;
+    this._spans = [];         // [first vertex, count] rewritten since the last upload
+    this._sent = 0;           // vertices whose place is on the GPU already
+  }
+
+  _room(n) {
+    const g = this.geometry;
+    let cap = g.attributes.position.count;
+    if (this.vertices + n <= cap) return;
+    while (cap < this.vertices + n) cap *= 2;
     // three keeps one GPU buffer per attribute object: release the small ones
     g.dispose();
-    for (const [, name, size] of WOUND_ATTRIBUTES) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(cap * size), size));
+    for (const [name, size, Type] of ATTRIBUTES) {
+      const a = new THREE.BufferAttribute(new Type(cap * size), size, Type === Int8Array).setUsage(THREE.DynamicDrawUsage);
+      a.array.set(g.attributes[name].array);
+      g.setAttribute(name, a);
+    }
   }
-  let v = 0;
-  for (const s of wounds) {
-    if (!s) continue;
-    for (const [key, name, size] of WOUND_ATTRIBUTES) g.attributes[name].array.set(s[key], v * size);
-    v += s.pos.length / 3;
+
+  /** Upload what changed: places once, wound lists in as few runs as is sensible. */
+  _upload() {
+    if (!this._spans.length) return;
+    const runs = [];
+    for (const [v, n] of this._spans.sort((a, b) => a[0] - b[0])) {
+      const last = runs[runs.length - 1];
+      if (last && v <= last[1] + 96) last[1] = Math.max(last[1], v + n); else runs.push([v, v + n]);
+    }
+    if (runs.length > 40) runs.splice(0, runs.length, [runs[0][0], runs[runs.length - 1][1]]);
+    this._spans = [];
+    for (const [name, size] of ATTRIBUTES) {
+      const a = this.geometry.attributes[name], lists = name.startsWith('aWound');
+      if (!lists && this._sent === this.vertices) continue;
+      for (const [v, end] of lists ? runs : [[this._sent, this.vertices]]) a.addUpdateRange(v * size, (end - v) * size);
+      a.needsUpdate = true;
+    }
+    this._sent = this.vertices;
   }
-  for (const [, name] of WOUND_ATTRIBUTES) g.attributes[name].needsUpdate = true;
-  g.setDrawRange(0, total);
-  return total;
+
+  _cell(id) {
+    let v = this.first.get(id);
+    if (v !== undefined) return v;
+    this._room(3);
+    v = this.vertices;
+    this.vertices += 3;
+    this.first.set(id, v);
+    const { pos, nor } = this.cells, A = this.geometry.attributes;
+    for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) {
+      const n = nor[id * 3 + k];
+      A.position.array[(v + i) * 3 + k] = pos[id * 9 + i * 3 + k];
+      A.normal.array[(v + i) * 4 + k] = Math.round(n * 127);
+    }
+    return v;
+  }
+
+  /**
+   * Hand over wound `i` of the list (once, in any order). Null: it left no mark.
+   * @param {{t, p, frame, look, sev, seed, burn, frost, patch, plate}} w
+   *   patch: set for a hit on a fitting outside the hull kit: gets a plate of its own where the hull has none
+   */
+  set(i, w) {
+    if (this.wounds[i]) return;
+    if (!w) { this.wounds[i] = NO_WOUND; return; }
+    const { look, frame } = w, reach = look.H * look.reach;
+    let touched = this.cells.touch(w.p, frame, reach, look.stretch);
+    if (!touched.ids.length && (w.patch !== undefined || !this.cells.parts.length)) {
+      const ids = this.cells.patch(w.p, frame, look.H * 1.5);
+      touched = { ids, near: ids.map(() => 0) };
+      w.free = true;
+    }
+    w.ids = touched.ids; w.near = touched.near.map(x => x / look.H);
+    if (w.plate?.pos.length) {
+      const n = w.plate.pos.length / 3, v = this.vertices;
+      this._room(n);
+      this.vertices += n;
+      const A = this.geometry.attributes;
+      A.position.array.set(w.plate.pos, v * 3);
+      for (let j = 0; j < n; j++) for (let k = 0; k < 3; k++) A.normal.array[(v + j) * 4 + k] = Math.round(w.plate.nor[j * 3 + k] * 127);
+      w.plateAt = v;
+    }
+    this.wounds[i] = w;
+  }
+
+  _row(i) {
+    const w = this.wounds[i];
+    if (w === NO_WOUND) return;
+    const { look, frame } = w, D = this.table.image.data, o = (i % this.rows) * TEXELS * 4;
+    const A = PLATING * this.W;
+    D.set([
+      w.p.x, w.p.y, w.p.z, look.H,
+      frame.T[0] / look.stretch, frame.T[1] / look.stretch, frame.T[2] / look.stretch, look.kind,
+      frame.N[0], frame.N[1], frame.N[2], look.k3,
+      w.t, w.sev, w.seed, w.frost || 0,
+      look.core * A, look.k0, look.k1, look.shelf * A,
+      ...(w.burn || [0, 1, 0]), w.free ? 1 : 0
+    ], o);
+    this.table.needsUpdate = true;
+  }
+
+  /** How much a wound matters to a cell: pits before their surroundings, the freshest always. */
+  _score(i, near) {
+    const { look } = this.wounds[i];
+    if (i >= this.shown - 2) return 100 + i;
+    const size = look.H / this.W;
+    if (look.kind === WOUND.scorch) return 1 - near + size;
+    return near < look.k3 ? 10 + (look.core + look.shelf) * (1 - near / look.k3) + 20 * size : Math.max(0, 1 - (near - look.k3) / (look.reach - look.k3)) + 5 * size;
+  }
+
+  _pick(id) {
+    const v = this._cell(id), list = this.on.get(id) || [];
+    const pick = list.map(([i, near]) => [i, this._score(i, near)]).sort((a, b) => b[1] - a[1] || b[0] - a[0]);
+    const A = this.geometry.attributes.aWoundA.array, B = this.geometry.attributes.aWoundB.array;
+    for (let j = 0; j < CELL_WOUNDS; j++) {
+      const code = pick[j] ? pick[j][0] % this.rows + 1 : 0, out = j < 4 ? A : B;
+      for (let k = 0; k < 3; k++) out[(v + k) * 4 + (j & 3)] = code;
+    }
+    this._spans.push([v, 3]);
+  }
+
+  _plate(i, on) {
+    const { plate, plateAt: v } = this.wounds[i];
+    if (v === undefined) return;
+    const A = this.geometry.attributes.aWoundA.array, n = plate.code.length;
+    for (let j = 0; j < n; j++) {
+      A[(v + j) * 4] = on ? i % this.rows + 1 : 0;
+      A[(v + j) * 4 + 1] = plate.code[j];
+      A[(v + j) * 4 + 2] = Math.round(plate.uv[j * 2] * UV_SCALE);
+      A[(v + j) * 4 + 3] = Math.round(plate.uv[j * 2 + 1] * UV_SCALE);
+    }
+    this._spans.push([v, n]);
+  }
+
+  /** Draw wounds 0..n-1 (all handed over before). */
+  show(n) {
+    if (n === this.shown) return;
+    const before = this.shown, dirty = new Set();
+    // Later wounds than the table has rows push out the oldest: then start over
+    const over = Math.max(n, before) > this.rows;
+    const keep = over ? 0 : Math.min(n, before), first = over ? Math.max(0, n - this.rows) : keep;
+    for (let i = over ? Math.max(0, before - this.rows) : keep; i < before; i++) {
+      this._plate(i, false);
+      for (const id of this.wounds[i].ids) dirty.add(id);
+    }
+    for (const id of dirty) {
+      const list = this.on.get(id);
+      while (list.length && (over || list[list.length - 1][0] >= keep)) list.pop();
+    }
+    this.shown = n;
+    for (let i = first; i < n; i++) {
+      this._row(i);
+      this._plate(i, true);
+      const { ids, near } = this.wounds[i];
+      for (let j = 0; j < ids.length; j++) {
+        if (!this.on.has(ids[j])) this.on.set(ids[j], []);
+        this.on.get(ids[j]).push([i, near[j]]);
+        dirty.add(ids[j]);
+      }
+    }
+    // the freshest always show (_score): those that were, and those that are now
+    for (const m of [before, n]) for (let i = Math.max(first && over ? first : 0, m - 2); i < Math.min(m, n); i++) for (const id of this.wounds[i].ids) dirty.add(id);
+    for (const id of dirty) this._pick(id);
+    this.geometry.setDrawRange(0, this.vertices);
+    this._upload();
+  }
+
+  dispose() {
+    this.geometry.dispose();
+    this.table.dispose();
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Material
 // ---------------------------------------------------------------------------
-const VERTEX = /* glsl */`
-  attribute vec4 aCrater;   // t0, severity, seed, kind (+8: a petal)
-  attribute vec4 aTan;      // decal T (travel direction), hole radius / decal radius
-  attribute vec4 aNor;      // decal N, or the petal's own normal; stretch along T
-  attribute float aDrop;    // depth below the struck plate, in decal radii
-  attribute vec3 aBurn;     // fire: level at the start, e-folding (s), level in a failing ship
+const VERTEX_PARS = /* glsl */`
+  uniform float uW;
+  ${HEAT_GLSL}
+  attribute vec4 aWoundA;    // table rows + 1 of the wounds that reach this cell,
+  attribute vec4 aWoundB;    // the ones that matter most first; bent plate: row, code, along, across
+  varying vec3 vAt;
+  varying vec3 vFace;
+  varying vec4 vWoundA;
+  #if WOUNDS > 4
+    varying vec4 vWoundB;
+  #endif
+`;
+const VERTEX_MAIN = /* glsl */`
+  vAt = position;
+  vFace = normal;
+  vWoundA = aWoundA;
+  #if WOUNDS > 4
+    vWoundB = aWoundB;
+  #endif
+`;
+
+const FRAGMENT_PARS = /* glsl */`
+  uniform sampler2D uTable;
+  uniform sampler2D uShard;
+  uniform vec2 uTexel;       // 1 / table size
+  uniform float uShardPx;
   uniform float uNow;
   uniform float uFail;
-  uniform vec3 uSun;
-  varying vec2 vUv;
-  varying vec4 vInfo;
-  varying vec3 vShape;      // hole, stretch, age
-  varying vec3 vEye;        // toward the camera and the sun, in the wound's frame
-  varying vec3 vSun;
-  varying float vDrop;
-  varying float vFlick;     // firelight. Hashed here: per pixel, the rounding of
-                            // an interpolated seed would flip the hash at random
-  varying vec2 vBurn;       // fire inside now, light from below in a failing ship
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
-  ${HEAT_GLSL}
-  void main() {
-    vUv = uv;
-    vDrop = aDrop;
-    vFlick = dmgFlicker(uNow, aCrater.z);
-    vInfo = aCrater;
-    vShape = vec3(aTan.w, aNor.w, uNow - aCrater.x);
-    // DamageTimeline.breachBurn, brighter: down here it is seen from close by
-    float again = uFail * uFail * aBurn.z;
-    vBurn = vec2(clamp(max(1.8 * aBurn.x * exp(-max(vShape.z, 0.0) / max(aBurn.y, 0.05)), 1.1 * again), 0.0, 1.0), again);
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    // (v * M is the transpose: view space back into the hull's own axes)
-    mat3 toView = mat3(modelViewMatrix);
-    vec3 eye = -mv.xyz * toView;
-    vec3 sun = (mat3(viewMatrix) * uSun) * toView;
-    vec3 b = cross(aNor.xyz, aTan.xyz);
-    vEye = vec3(dot(eye, aTan.xyz), dot(eye, b), dot(eye, aNor.xyz));
-    vSun = vec3(dot(sun, aTan.xyz), dot(sun, b), dot(sun, aNor.xyz));
-    gl_Position = projectionMatrix * mv;
-    if (vShape.z < 0.0) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
-    #include <logdepthbuf_vertex>
-  }`;
-
-const FRAGMENT = /* glsl */`
-  uniform sampler2D uNoise;
-  uniform sampler2D uShard;
-  uniform float uNow;
-  uniform float uParallax;
-  uniform float uLayers;
+  uniform float uW;
+  uniform vec3 uEyeL;        // camera and sun in the hull's own axes
+  uniform vec3 uSunL;
+  uniform mat3 uToView;
   uniform vec3 uSunColor;
-  uniform vec3 uAmbient;
-  varying vec2 vUv;
-  varying vec4 vInfo;
-  varying vec3 vShape;
-  varying vec3 vEye;
-  varying vec3 vSun;
-  varying float vDrop;
-  varying float vFlick;
-  varying vec2 vBurn;
-  #include <common>
-  #include <logdepthbuf_pars_fragment>
+  varying vec3 vAt;
+  varying vec3 vFace;
+  varying vec4 vWoundA;
+  #if WOUNDS > 4
+    varying vec4 vWoundB;
+  #endif
   ${HEAT_GLSL}
+  #define PLATE (${PLATING.toFixed(4)} * uW)
+  #define PLY (PLATE / ${PLIES.toFixed(1)})
 
-  // The cool sky light that fills the hulls' shadow side (Environment
-  // ENV_FILL), caught by torn metal: a cold wound keeps its outline.
-  vec3 coolLight(vec3 n, vec3 eye, vec3 sun) {
-    float graze = 1.0 - clamp(dot(n, eye), 0.0, 1.0);
-    return vec3(0.30, 0.42, 0.66) * (0.30 + 1.5 * graze * graze) * (0.65 - 0.35 * dot(n, sun));
+  vec4 wPos[WOUNDS];         // centre, rim radius (0: no wound here)
+  vec4 wTan[WOUNDS];         // along the travel (shortened by the stretch), kind
+  vec3 wBin[WOUNDS];
+  vec4 wNor[WOUNDS];         // plate normal, shelf radius
+  vec4 wLife[WOUNDS];        // age, severity, seed, frost
+  vec4 wCut[WOUNDS];         // core depth, from, to; shelf depth
+  float wNear[WOUNDS];       // distance from the wound in rim radii
+  float gDeep;
+  vec3 gU, gV;               // the facet's texture axes
+  float gLod;
+  vec4 gFlake, gSlab;
+
+  vec4 woundTexel(float row, float i) { return texture2DLodEXT(uTable, vec2((i + 0.5) * uTexel.x, (row - 0.5) * uTexel.y), 0.0); }
+
+  void loadWounds() {
+    gDeep = 0.0;
+    for (int i = 0; i < WOUNDS; i++) {
+      #if WOUNDS > 4
+        float row = floor((i < 4 ? vWoundA[i] : vWoundB[i - 4]) + 0.5);
+      #else
+        float row = floor(vWoundA[i] + 0.5);
+      #endif
+      wPos[i] = vec4(0.0);
+      wTan[i] = vec4(1.0, 0.0, 0.0, 0.0);
+      wBin[i] = vec3(0.0);
+      wNor[i] = wLife[i] = wCut[i] = vec4(0.0);
+      wNear[i] = 1e3;
+      if (row < 0.5) continue;
+      vec4 life = woundTexel(row, 3.0);
+      if (life.x > uNow) continue;                 // (resolved a moment ahead of its hit)
+      wLife[i] = vec4(uNow - life.x, life.yzw);
+      wPos[i] = woundTexel(row, 0.0);
+      wTan[i] = woundTexel(row, 1.0);
+      wNor[i] = woundTexel(row, 2.0);
+      wCut[i] = woundTexel(row, 4.0);
+      wBin[i] = cross(wNor[i].xyz, dmgDir(wTan[i].xyz));
+      gDeep = max(gDeep, wCut[i].x + wCut[i].w);
+    }
   }
 
-  // Lookups below sit in branches, where implicit derivatives are undefined
-  // (some GPUs then pick a random mip per pixel: a dot pattern). The level is
-  // taken from the footprint of one pixel on the decal instead.
-  float gPix;
-  vec4 shardAt(vec2 at, float scale) { return texture2DLodEXT(uShard, at, clamp(log2(max(gPix * scale, 1e-6)), 0.0, 8.0)); }
-  vec4 noiseAt(vec2 at, float scale) { return texture2DLodEXT(uNoise, at, clamp(log2(max(gPix * scale * 0.5, 1e-6)), 0.0, 7.0)); }
-
-  // Ragged radius of one torn layer toward direction d
-  float tornRim(vec2 d, float layer, float seed) {
-    vec4 cell = shardAt(d * 0.17 + vec2(seed * 0.071 + layer * 0.37, seed * 0.113 - layer * 0.21), 0.6);
-    return 0.70 + 0.44 * cell.g + 0.16 * (cell.a - 0.3);
+  // Distance from wound i in its rim radii. Off the struck plate the way down
+  // counts too; what stands up above it (a pipe, a rail) is spared.
+  float reachOf(int i, vec3 at) {
+    vec3 d = at - wPos[i].xyz;
+    float h = dot(d, wNor[i].xyz);
+    return (length(vec2(dot(d, wTan[i].xyz), dot(d, wBin[i]))) + (h > 0.0 ? 2.4 * h : -0.9 * h)) / wPos[i].w;
   }
 
-  void main() {
-    #include <logdepthbuf_fragment>
-    float seed = vInfo.z, sev = vInfo.y, kind = vInfo.w, age = vShape.z;
-    float heat = craterHeatF(age, sev);
-    vec3 eye = dmgDir(vEye), sun = dmgDir(vSun);
-    gPix = max(length(dFdx(vUv)), length(dFdy(vUv))) * 1024.0;   // texels of a 512 map per pixel, at two decal units
+  vec4 shardAt(vec2 uv, float scale) { return texture2DLodEXT(uShard, uv * scale, clamp(gLod + log2(max(scale, 1e-3)), 0.0, 7.0)); }
+  vec2 onFacet(vec3 at) { return vec2(dot(at, gU), dot(at, gV)); }
 
-    if (kind > 7.5) {
-      // Bent-out plate: scorched steel, bright where it tore, lit from
-      // below by whatever burns in the hole
-      vec4 grit = shardAt(vUv * vec2(0.09, 0.07) + seed * 0.13, 0.05);
-      float edge = max(abs(vUv.y), vUv.x);
-      if (edge > 0.93 + 0.4 * (grit.g - 0.5)) discard;
-      float side = eye.z >= 0.0 ? 1.0 : -1.0;
-      float lit = max(0.0, sun.z * side);
-      vec3 steel = mix(vec3(0.040, 0.041, 0.047), vec3(0.20, 0.19, 0.185), grit.b * grit.b);
-      steel = mix(steel, vec3(0.045, 0.062, 0.12), 0.45 * vUv.x);          // tempered blue at the tip
-      steel += vec3(0.26, 0.25, 0.24) * smoothstep(0.70, 0.92, edge) * grit.b;
-      vec3 col = steel * (uSunColor * lit + uAmbient * (0.9 + 0.5 * side * eye.z));
-      col += (0.05 + 0.22 * smoothstep(0.55, 0.95, edge)) * coolLight(vec3(0.0, 0.0, side), eye, sun);
-      float root = 1.0 - vUv.x;
-      float h = heat * (0.55 + 0.35 * root + 0.35 * smoothstep(0.5, 1.0, edge)) * (0.7 + 0.6 * grit.b);
-      float below = vBurn.y * vFlick * root * root;
-      col += heatRamp(h) * smoothstep(0.03, 0.15, h) + steel * vec3(9.0, 2.6, 0.5) * below;
-      gl_FragColor = vec4(col, 1.0);
-      return;
+  // How deep the armour is gone at a point of the facet: the wounds added up,
+  // broken off flake by flake and ply by ply
+  float carve(vec3 at) {
+    gFlake = shardAt(onFacet(at), 4.6 / uW);
+    // whole slabs break away with the flakes: no pit is round for long
+    gSlab = shardAt(onFacet(at) + 0.21, 1.7 / uW);
+    float rag = 0.46 * (gFlake.g - 0.5) + 0.62 * (gSlab.g - 0.5) + 0.16 * (gFlake.a - 0.32);
+    float sum = 0.0;
+    for (int i = 0; i < WOUNDS; i++) {
+      if (wPos[i].w <= 0.0) continue;
+      float k = reachOf(i, at);
+      if (k > 2.2) continue;
+      k += rag * min(1.0, 0.35 + k);
+      vec4 c = wCut[i];
+      float d = c.x * (1.0 - smoothstep(c.y, c.z, k)) + c.w * (1.0 - smoothstep(0.72 * wNor[i].w, wNor[i].w, k));
+      sum += d * d * d;
     }
+    if (sum < 1e-12) return 0.0;
+    float D = pow(max(sum, 0.0), 0.33333);
+    D += 1.2 * PLY * (gFlake.g - 0.5) * smoothstep(0.2 * PLY, 1.4 * PLY, D);
+    float l = max(D, 0.0) / PLY;
+    float f = fract(l);
+    return PLY * (floor(l) + 0.80 * smoothstep(0.42, 0.64, f) + 0.20 * f);
+  }
 
-    // Over an edge of the plate the mark runs on down the next face: the way
-    // down counts as distance from the wound
-    vec2 p = vUv * 2.0 - 1.0;
-    float drop = abs(vDrop);
-    p *= 1.0 + 0.9 * drop / max(length(p), 0.08);
-    float reach = length(p);
-    if (reach > 1.0) discard;
-    float stretch = max(vShape.y, 1.0);
-    float breach = step(0.5, kind) * step(kind, 1.5);
-    float scorch = step(1.5, kind) * step(kind, 2.5);
-    float gouge = step(2.5, kind);
-    float H = max(vShape.x, 0.0005);
-    vec2 squash = vec2(1.0 / stretch, 1.0);
-    vec2 q = p * squash;
-    float r0 = length(q);
-    vec2 d0 = r0 > 1e-4 ? q / r0 : vec2(1.0, 0.0);
-    vec4 n = noiseAt(vUv * 0.9 + vec2(seed * 0.137, seed * 0.291), 0.45);
-    vec4 grit = shardAt(vUv * 0.62 + vec2(seed * 0.071, -seed * 0.113), 0.31);
-    float R0 = H * tornRim(d0, 0.0, seed) * (1.0 - scorch);
-    float aa = clamp(fwidth(r0), 0.0012, 0.06);
-    float inside = 1.0 - smoothstep(R0 - aa, R0 + aa, r0);
-
-    // Fire inside: a breach burns while its compartment has air. Embers
-    // light the bottom a little longer, then the hole is dark.
-    float ember = breach * exp(-age / (5.0 + 5.0 * sev));
-    float burn = max(breach * vBurn.x * vFlick, 0.06 * ember);
-
-    vec3 sunLight = uSunColor * smoothstep(0.02, 0.12, sun.z);
-    vec3 outCol = vec3(0.0);
-    float outA = 0.0;
-
-    // ---- the plate round the hole -----------------------------------------
-    if (inside < 0.999) {
-      float k = r0 / max(R0, H * 0.7);                       // 1 at the rim
-      float flatLit = max(sun.z, 0.0);
-      // Soot, thrown out in streaks and further downstream of the round
-      vec4 ray = shardAt(d0 * 0.53 + vec2(seed * 0.17, r0 * 0.05), 0.53 / max(r0, 0.05));
-      vec4 fan = noiseAt(d0 * 0.21 + seed * 0.19, 0.21 / max(r0, 0.05));
-      vec2 drift = p - vec2(0.16 * min(stretch - 0.6, 1.0), 0.0);
-      float far = length(drift) + (0.5 - fan.g) * 0.85 + (0.42 - ray.a) * 0.38;
-      float soot = (1.0 - smoothstep(0.10, 0.80, far)) * (1.0 - smoothstep(0.8, 1.0, reach));
-      soot *= 0.50 + 0.55 * smoothstep(0.30, 0.62, ray.a) + 0.2 * (n.b - 0.5);
-      // Blast wash leaves blistered paint, no hole: flakes, not a disc
-      float flake = smoothstep(0.35, 0.65, grit.g * 0.6 + n.r * 0.6);
-      soot = mix(soot, soot * (0.35 + 0.75 * flake), scorch);
-      outA = clamp(soot * 0.74, 0.0, 0.8);
-      outCol = vec3(0.0140, 0.0150, 0.0180) * (flatLit * uSunColor + uAmbient) * outA;
-
-      // Paint blown off round the hole: bare plate with a chipped border
-      float bareR = 1.32 + 0.55 * ray.g + 0.35 * (grit.g - 0.5);
-      float bare = smoothstep(bareR + 0.04, bareR - 0.04, k) * (1.0 - scorch);
-      float chipped = bare * smoothstep(bareR - 0.16, bareR - 0.04, k);
-      vec3 plate = mix(vec3(0.050, 0.049, 0.050), vec3(0.17, 0.165, 0.16), grit.b * grit.b) + 0.16 * chipped;
-      outCol = mix(outCol, plate * (sunLight * flatLit + uAmbient * 1.5), bare * 0.9);
-      outA = mix(outA, 1.0, bare * 0.9);
-
-      // Temper colours where the steel was hot: straw, purple, then blue
-      float hue = k + (n.g - 0.5) * 0.9 + (grit.g - 0.5) * 0.25;
-      vec3 temper = mix(vec3(0.055, 0.085, 0.19), vec3(0.15, 0.055, 0.13), smoothstep(1.35, 1.85, hue));
-      temper = mix(temper, vec3(0.21, 0.150, 0.088), smoothstep(1.8, 2.3, hue));
-      float tempered = smoothstep(1.12, 1.4, k) * (1.0 - smoothstep(2.1, 3.0, hue)) * (1.0 - scorch)
-                     * (1.0 - 0.75 * soot) * clamp(1.0 - heat, 0.0, 1.0);
-      float ta = 0.4 * tempered;
-      outCol = mix(outCol, temper * (sunLight * flatLit + uAmbient * 1.2), ta);
-      outA = mix(outA, 1.0, ta);
-
-      // Spall scratches: bright metal cut radially by what flew out
-      vec2 cut = mix(d0 * 1.55, vec2(p.y * 5.0, p.x * 0.16), gouge);
-      vec4 sc = shardAt(cut + vec2(seed * 0.29, seed * 0.43), mix(1.55 / max(r0, 0.05), 5.0, gouge));
-      float reachS = 1.35 + 2.6 * ray.g * ray.g;
-      float scratch = smoothstep(0.60, 0.72, sc.a) * smoothstep(1.0, 1.15, k) * (1.0 - smoothstep(reachS * 0.55, reachS, k)) * (1.0 - scorch);
-      scratch *= 0.35 + 0.75 * grit.b;
-      vec3 bright = vec3(0.40, 0.385, 0.37) * (sunLight * flatLit + uAmbient * 1.4);
-      outCol = mix(outCol, bright, scratch * 0.85);
-      outA = mix(outA, 1.0, scratch * 0.85);
-
-      // Slag lip: melted plate pushed up round the rim, facets catch the sun
-      float width = 0.20 + 0.32 * ray.g;
-      float lip = smoothstep(0.96, 1.0, k) * (1.0 - smoothstep(1.0 + width * 0.6, 1.0 + width, k + 0.25 * (grit.a - 0.4))) * (1.0 - scorch);
-      float ridge = 1.0 - abs(k - 1.0 - width * 0.42) / max(width, 0.05);
-      vec3 ln = vec3(d0 * clamp((k - 1.0 - width * 0.42) * 5.0, -0.85, 0.85) + (grit.ga - 0.5) * 0.7, 0.62);
-      ln *= inversesqrt(max(dot(ln, ln), 1e-6));
-      vec3 lipCol = mix(vec3(0.05, 0.053, 0.066), vec3(0.20, 0.19, 0.185), grit.b * grit.b);
-      lipCol = lipCol * (uSunColor * max(dot(ln, sun), 0.0) + uAmbient * 1.3)
-             + (0.04 + 0.20 * grit.b * max(ridge, 0.0)) * coolLight(ln, eye, sun);
-      float la = clamp(lip * 1.4, 0.0, 1.0);
-      outCol = mix(outCol, lipCol, la);
-      outA = mix(outA, 1.0, la);
-
-      // Heat: white at the torn edge, breaking up into melt runs and drops
-      float run = smoothstep(0.42, 0.78, sc.a * 0.7 + n.r * 0.55);
-      float near = exp(-max(k - 1.0, 0.0) * (1.9 - 0.5 * min(heat, 1.0)));
-      float hot = heat * mix(near * (0.48 + 0.42 * run + 0.42 * max(ridge, 0.0) * la), (1.0 - smoothstep(0.05, 0.75, reach)) * (0.30 + 0.8 * flake), scorch);
-      hot += 0.55 * heat * scratch * near;
-      hot = max(hot, la * smoothstep(1.16, 1.0, k) * (0.25 + 0.5 * grit.b) * 0.62 * burn);   // fire licks the rim
-      vec3 glow = heatRamp(hot) * smoothstep(0.03, 0.16, hot);
-      outCol += glow * (1.0 - smoothstep(0.86, 1.0, reach));
+  // -- what is left inside --------------------------------------------------
+  float fireOf(float row, float age, float seed) {
+    vec4 b = woundTexel(row, 5.0);
+    float again = uFail * uFail * b.z;
+    // DamageTimeline.breachBurn, brighter: down here it is seen from close by
+    return clamp(max(1.8 * b.x * exp(-max(age, 0.0) / max(b.y, 0.05)), 1.1 * again), 0.0, 1.0) * dmgFlicker(uNow, seed);
+  }
+  // Into the ship from 'from' (inner face of the armour) along the eye ray:
+  // the hull is a grid of compartments, the spall cone has cleared a way
+  vec3 compartments(vec3 from, vec3 dir, int b, float burn) {
+    vec3 room = uW * vec3(0.105, 0.058, 0.082);
+    vec3 c = wPos[b].xyz, axis = -wNor[b].xyz;
+    float H = wPos[b].w, age = wLife[b].x, sev = wLife[b].y, seed = wLife[b].z;
+    vec3 way = vec3(dir.x < 0.0 ? min(dir.x, -1e-3) : max(dir.x, 1e-3), dir.y < 0.0 ? min(dir.y, -1e-3) : max(dir.y, 1e-3), dir.z < 0.0 ? min(dir.z, -1e-3) : max(dir.z, 1e-3));
+    vec3 ahead = step(vec3(0.0), way);
+    float cleared = H * (1.6 + 1.9 * min(sev, 1.4)), t = 0.0;
+    vec3 fireAt = c + axis * 0.75 * cleared;
+    float warm = craterHeatF(age, sev);
+    vec3 col = vec3(0.0);
+    for (int j = 0; j < ROOMS; j++) {
+      vec3 in0 = from + way * (t + 0.004 * uW);
+      vec3 tt = ((floor(in0 / room) + ahead) * room - from) / way;
+      bool ax = tt.x <= tt.y && tt.x <= tt.z, ay = !ax && tt.y <= tt.z;
+      t = ax ? tt.x : ay ? tt.y : tt.z;
+      vec3 at = from + way * t;
+      vec3 wn = ax ? vec3(1.0 - 2.0 * ahead.x, 0.0, 0.0) : ay ? vec3(0.0, 1.0 - 2.0 * ahead.y, 0.0) : vec3(0.0, 0.0, 1.0 - 2.0 * ahead.z);
+      vec2 uv = ax ? at.zy : ay ? at.zx : at.xy;
+      float deep = dot(at - c, axis), off = length(at - c - axis * deep);
+      vec4 s = shardAt(uv + 0.37 * seed, 5.0 / uW);
+      vec4 fine = shardAt(uv - 0.19 * seed, 19.0 / uW);
+      // 1 on the torn edge, less inside the cone
+      float edge = off / (0.92 * H + 0.30 * min(deep, cleared)) + 0.85 * (s.g - 0.5) + 0.4 * (s.a - 0.32) + 0.8 * max(0.0, deep - cleared) / H;
+      // frames and stringers outlast the plate between them
+      vec2 bay = abs(fract(uv / (0.0195 * uW)) - 0.5);
+      float rib = smoothstep(0.40, 0.43, max(bay.x, bay.y));
+      float solid = max(step(1.0, edge), rib * step(0.52 + 0.3 * s.r, edge));
+      if (solid < 0.5 && j < ROOMS - 1) continue;
+      float torn = 1.0 - smoothstep(0.0, 0.30, edge - 1.0 + 0.48 * rib);
+      vec3 base = mix(ay ? vec3(0.095, 0.094, 0.092) : vec3(0.070, 0.077, 0.088), vec3(0.17, 0.168, 0.165), rib);
+      base *= 0.45 + 1.1 * fine.b;
+      base = mix(base, s.g > 0.62 ? vec3(0.21, 0.085, 0.022) : vec3(0.12, 0.13, 0.10), 0.7 * step(0.86, fine.g) * (1.0 - rib));   // lagged pipes, lockers
+      base = mix(base, vec3(0.30, 0.29, 0.28) * (0.4 + fine.b), 0.8 * torn);
+      base *= 1.0 - 0.55 * smoothstep(1.7, 0.8, edge) * (1.0 - torn);                                          // soot along the cone
+      // Light: the sun through the hole, the fire, the ship's own lamps
+      float sunN = dot(uSunL, -axis);
+      vec3 up = at + uSunL * (deep / max(sunN, 0.12));
+      float shaft = sunN > 0.03 ? (1.0 - smoothstep(0.62, 0.95, reachOf(b, up))) * max(dot(wn, uSunL), 0.0) : 0.0;
+      vec3 toFire = fireAt - at;
+      float glow = burn * (0.10 + 1.5 / (1.0 + dot(toFire, toFire) / (1.7 * H * H))) * (0.55 + 0.45 * dot(wn, dmgDir(toFire)));
+      vec3 cell = floor((at + wn * 0.02 * uW) / room);
+      float lampId = dmgHash(dot(cell, vec3(3.7, 17.3, 7.9)) + 0.31);
+      float beat = dmgHash(floor(uNow * 11.0) + lampId * 91.0);
+      float power = exp(-age / (14.0 + 50.0 * dmgHash(lampId * 37.0)));
+      float lamp = step(0.42, lampId) * (lampId > 0.78 ? step(0.35, beat) : 1.0) * smoothstep(0.05, 0.3, power) * (0.35 + 0.65 * power);
+      vec3 lampC = lampId > 0.78 ? vec3(0.75, 0.95, 1.25) : lampId > 0.6 ? vec3(1.5, 0.24, 0.10) : vec3(1.35, 0.80, 0.36);
+      vec3 mid = (cell + 0.5) * room - at;
+      float lit = lamp * 0.85 / (1.0 + 9.0 * dot(mid, mid) / dot(room, room));
+      col = base * (uSunColor * shaft + vec3(3.6, 1.05, 0.17) * glow + lampC * lit + vec3(0.030, 0.037, 0.052));
+      float hot = warm * (0.25 + 0.75 * torn + 0.45 * smoothstep(0.5, 1.0, deep / cleared)) * (0.55 + 0.8 * s.a) + 0.30 * burn * torn;
+      hot += 0.5 * burn * smoothstep(0.55, 0.85, s.a) * smoothstep(0.3, 1.0, deep / cleared);
+      col += heatRamp(hot) * smoothstep(0.05, 0.2, hot);
+      break;
     }
+    return col * exp(-0.16 * t / H);
+  }
+`;
 
-    // ---- down the hole ----------------------------------------------------
-    if (inside > 0.001) {
-      vec2 slope = -eye.xy * squash / max(eye.z, 0.22) * uParallax;   // sideways per unit of depth
-      vec2 shaft = sun.xy * squash / max(sun.z, 0.18) * uParallax;    // and back up to the sun
-      float g = 0.45 + 1.1 * grit.b * grit.b;
-      float a2 = dot(slope, slope), ab = dot(q, slope), rr = r0 * r0;
-      vec3 col;
-      if (breach < 0.5) {
-        // Bowl through the armour: z = D (1 - r^2 / R^2) met by the eye ray
-        float D = H * mix(0.72, 0.5, gouge);
-        float w = D / max(R0 * R0, 1e-7);
-        float A = w * a2, B = 2.0 * w * ab + 1.0, C = w * rr - D;
-        float z = clamp(-2.0 * C / max(B + sqrt(max(B * B - 4.0 * A * C, 0.0)), 0.05), 0.0, D);
-        vec2 qi = q + slope * z;
-        float f = z / D;                                        // 0 rim .. 1 floor
-        vec4 slag = shardAt(qi * (0.13 / H) + seed * 0.21, 0.13 / H);
-        // The cut runs through layer after layer: a dark joint between them
-        float ply = fract(f * 3.6 + 0.35 * (slag.g - 0.5));
-        float joint = smoothstep(0.0, 0.10, ply) * (1.0 - smoothstep(0.86, 1.0, ply));
-        float wallF = 1.0 - smoothstep(0.72, 0.92, f);
-        joint = mix(1.0, joint, wallF);
-        vec3 bn = vec3(-2.0 * w * qi + (slag.ga - 0.5) * 0.8, 1.0);
-        bn *= inversesqrt(max(dot(bn, bn), 1e-6));
-        float lit = max(dot(bn, sun), 0.0) * (1.0 - smoothstep(R0 * 0.88, R0 * 1.04, length(qi + shaft * z)));
-        vec3 metal = mix(vec3(0.085, 0.082, 0.082), vec3(0.25, 0.24, 0.23), wallF * ply) * g * mix(0.25, 1.0, joint);
-        col = metal * (sunLight * lit + uAmbient * (1.25 - 0.7 * f) + coolLight(bn, eye, sun) * (0.9 - 0.5 * f));
-        // Cooling crust: plates go dark first, the cracks between them last
-        float crack = 1.0 - smoothstep(0.02, 0.20, slag.r);
-        float h = heat * (0.52 + 0.50 * f + 0.42 * crack * f + 0.30 * (slag.b - 0.5) - 0.22 * (1.0 - joint));
-        col += heatRamp(h) * smoothstep(0.03, 0.16, h);
+// Runs in place of <color_fragment>: everything the lighting needs
+const FRAGMENT_MAIN = /* glsl */`
+  float gRough = 0.9, gMetal = 0.1, gSun = 1.0, gAir = 1.0, gAlpha = 0.0;
+  vec3 gGlow = vec3(0.0), gNormal;
+  {
+    if (vWoundA.x < 0.5) discard;
+    vec3 face = dmgDir(vFace), eye = dmgDir(uEyeL - vAt);
+    float facing = dot(face, eye);
+    float pix = max(length(dFdx(vAt)), length(dFdy(vAt)));
+    gLod = log2(max(pix * uShardPx, 1e-6)) - 0.6;
+    vec3 an = abs(face);
+    bool side = an.x >= an.y && an.x >= an.z, deck = an.y >= an.z;
+    gU = side || deck ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    gV = deck && !side ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+
+    if (vWoundA.y > ${(PLATE_CODE - 1).toFixed(1)}) {
+      // Bent plate and cables
+      float row = floor(vWoundA.x + 0.5);
+      vec4 life = woundTexel(row, 3.0);
+      float age = uNow - life.x;
+      if (age < 0.0) discard;
+      if (facing < 0.0) face = -face;
+      vec2 uv = vWoundA.zw / ${UV_SCALE.toFixed(1)};
+      float heat = craterHeatF(age, life.y), fire = fireOf(row, age, life.z);
+      vec4 grit = shardAt(onFacet(vAt), 21.0 / uW);
+      gAlpha = 1.0;
+      gNormal = face;
+      if (vWoundA.y < ${(PLATE_CODE + 0.5).toFixed(1)}) {
+        // Torn along the rim: long teeth between cracks that run nearly to the root
+        float round = uv.y * ${TEETH_REPEAT.toFixed(1)};
+        vec4 tear = texture2DLodEXT(uShard, vec2(round + 0.05 * uv.x, 0.071 * life.z + 0.06 * uv.x), 1.0);
+        vec4 nick = texture2DLodEXT(uShard, vec2(round * 3.0, 0.131 * life.z + 0.10 * uv.x), 1.0);
+        float edge = uv.x - (0.08 + (0.45 + 0.85 * tear.g) * clamp(1.7 * tear.r - 0.02, 0.0, 1.0) + 0.20 * (nick.g - 0.5) + 0.12 * nick.a);
+        if (edge > 0.0) discard;
+        float lip = smoothstep(-0.10, -0.015, edge);
+        // blackened towards the hole, bare and scored further out
+        float scored = smoothstep(0.35, 0.75, shardAt(onFacet(vAt), 9.0 / uW).a);
+        diffuseColor.rgb = mix(vec3(0.030, 0.029, 0.030), vec3(0.150, 0.155, 0.168), clamp(1.5 * uv.x + 0.45 * scored - 0.25, 0.0, 1.0)) * (0.8 + 0.4 * grit.b) + 0.07 * lip;
+        gMetal = 0.55; gRough = 0.48 + 0.3 * grit.b;
+        gNormal = dmgDir(face + (tear.g - 0.5) * 0.35 * gU + (nick.g - 0.5) * 0.35 * gV + (scored - 0.4) * 0.12 * gV);
+        // thin edges lose their heat first, the root keeps it
+        float h = heat * (1.0 - 0.75 * min(uv.x, 1.0) - 0.22 * lip) * (0.65 + 0.7 * scored);
+        diffuseColor.rgb *= 1.0 - 0.8 * smoothstep(0.10, 0.45, h);
+        gGlow = heatRamp(h) * smoothstep(0.10, 0.32, h) + diffuseColor.rgb * vec3(5.0, 1.45, 0.25) * fire * (1.0 - uv.x) * (1.0 - uv.x);
       } else {
-        // Shaft: the outer plate's cut edge, two torn sheets, then the walls
-        float zEdge = 0.16 * H, z1 = 0.50 * H, z2 = 1.05 * H;
-        vec2 q0 = q + slope * zEdge, q1 = q + slope * z1, q2 = q + slope * z2;
-        float r1 = length(q1), r2 = length(q2);
-        float R1 = H * 0.90 * tornRim(r1 > 1e-4 ? q1 / r1 : d0, 3.0, seed);
-        float R2 = H * 0.80 * tornRim(r2 > 1e-4 ? q2 / r2 : d0, 7.0, seed);
-        float past0 = smoothstep(R0 - aa, R0 + aa, length(q0));
-        float on1 = smoothstep(R1 - aa, R1 + aa, r1) * (1.0 - past0);
-        float cut1 = smoothstep(R1 - aa, R1 + aa, length(q1 + slope * zEdge * (0.22 + 0.5 * grit.b))) * (1.0 - past0) * (1.0 - on1);
-        float left = (1.0 - past0) * (1.0 - on1) * (1.0 - cut1) * step(1.5, uLayers);
-        float on2 = smoothstep(R2 - aa, R2 + aa, r2) * left;
-        float cut2 = smoothstep(R2 - aa, R2 + aa, length(q2 + slope * zEdge * (0.22 + 0.5 * grit.b))) * left * (1.0 - on2 / max(left, 1e-4));
-        // Shaft wall: radius W0 met at depth zw, or the floor at zb
-        float W0 = 1.22 * H, zb = 3.1 * H;
-        float disc = max(ab * ab - a2 * (rr - W0 * W0), 0.0);
-        float zw = a2 > 1e-5 ? (sqrt(disc) - ab) / max(a2, 1e-5) : 1e3;
-        float z = min(zw, zb);
-        vec2 qw = q + slope * z;
-        float onWall = step(zw, zb);
-        float ang = atan(qw.y, qw.x + 1e-5);
-        float deepF = clamp(z / zb, 0.0, 1.0);
-        // Frames run down the wall, decks run round it; pipes on the floor
-        float ribs = smoothstep(0.30, 0.38, abs(fract(ang * 1.4324 + seed) - 0.5));
-        float deck = smoothstep(0.33, 0.40, abs(fract(z / H * 1.15 + 0.2) - 0.5));
-        vec2 fl = abs(fract(qw * (0.95 / H) + seed) - 0.5);
-        float pipes = max(smoothstep(0.30, 0.36, fl.x), smoothstep(0.38, 0.43, fl.y));
-        float strut = mix(pipes, max(ribs, deck), onWall);
-        // Firelight comes from the bottom of the shaft and falls off upward
-        vec3 fire = vec3(3.6, 1.05, 0.17) * burn;
-        float sunIn = 1.0 - smoothstep(R0 * 0.80, R0 * 1.02, length(qw + shaft * z));
-        vec3 inner = mix(vec3(0.030, 0.029, 0.030), vec3(0.19, 0.185, 0.18), strut) * g;
-        col = inner * (sunLight * sunIn * (0.35 + 0.65 * max(sun.z, 0.0)) + uAmbient * 0.6 * (1.0 - deepF)
-                       + fire * (0.18 + 2.2 * deepF * deepF));
-        // Flames between the frames, embers in what is left of the floor
-        vec4 lick = shardAt(mix(qw * (0.17 / H) + vec2(seed, uNow * 0.09), vec2(ang * 0.26 + seed, z / H * 0.13 + uNow * 0.17), onWall), 0.3 / H);
-        vec4 roll = noiseAt(qw * (0.42 / H) + vec2(seed * 0.3 - uNow * 0.05, -uNow * 0.13), 0.42 / H);
-        float flame = smoothstep(0.52, 0.80, lick.a * 0.55 + roll.r * 0.75 - 0.24 * (1.0 - deepF)) * (1.0 - 0.8 * strut) * deepF;
-        col += heatRamp(0.95 * flame) * burn * smoothstep(0.0, 0.3, flame) * 1.2;
-        float hi = heat * (0.42 + 0.5 * deepF) * (0.55 + 0.9 * roll.g) + 0.36 * ember * smoothstep(0.50, 0.72, roll.r) * deepF;
-        col += heatRamp(hi) * smoothstep(0.04, 0.16, hi) * (1.0 - 0.45 * strut);
-        // Sheets: dark plate with a sunlit, still hot cut edge
-        vec3 ls1 = sunLight * max(sun.z, 0.0) * (1.0 - smoothstep(R0 * 0.88, R0 * 1.02, length(q1 + shaft * z1)));
-        vec3 ls2 = sunLight * max(sun.z, 0.0) * (1.0 - smoothstep(R1 * 0.88, R1 * 1.02, length(q2 + shaft * z2)));
-        float hs = heat * (0.34 + 0.55 * n.g + 0.40 * (grit.b - 0.3)), he = heat * 1.12;
-        vec3 sheetC = vec3(0.12, 0.117, 0.117) * g;
-        vec3 edgeC = vec3(0.34, 0.32, 0.30) * g * (0.4 + 0.9 * n.r) * (sunLight * 0.55 * max(dot(vec3(-d0 * 0.95, 0.3), sun), 0.0) + uAmbient * 1.5 + coolLight(vec3(-d0 * 0.95, 0.3), eye, sun))
-                   + heatRamp(he) * smoothstep(0.03, 0.15, he);
-        col = mix(col, sheetC * (ls2 + uAmbient * 0.7 + fire * 0.10) + heatRamp(hs) * smoothstep(0.03, 0.15, hs), on2);
-        col = mix(col, edgeC + fire * 0.16 * (0.3 + n.g), cut2);
-        col = mix(col, sheetC * (ls1 + uAmbient) + heatRamp(hs * 0.92) * smoothstep(0.03, 0.15, hs), on1);
-        col = mix(col, edgeC + fire * 0.10 * (0.3 + n.g), cut1);
-        col = mix(col, edgeC + fire * 0.05, past0);
+        vec3 wire = uv.y < 0.3 ? vec3(0.26, 0.10, 0.025) : uv.y < 0.62 ? vec3(0.030, 0.031, 0.034) : vec3(0.21, 0.20, 0.19);
+        float end = smoothstep(0.72, 0.98, uv.x);
+        diffuseColor.rgb = mix(wire, vec3(0.38, 0.20, 0.10), end) * (0.5 + 0.8 * grit.b);
+        gMetal = uv.y < 0.62 ? 0.75 * end : 0.8; gRough = 0.55;
+        float h = heat * (0.25 + 0.6 * end);
+        diffuseColor.rgb *= 1.0 - 0.8 * smoothstep(0.10, 0.45, h);
+        gGlow = heatRamp(h) * smoothstep(0.10, 0.32, h) + diffuseColor.rgb * vec3(4.0, 1.2, 0.2) * fire * (1.0 - uv.x);
       }
-      outCol = mix(outCol, col, inside);
-      outA = mix(outA, 1.0, inside);
+    } else {
+      if (facing <= 0.0) discard;
+      loadWounds();
+      vec3 t1 = dmgDir(gU - face * dot(gU, face)), t2 = cross(face, t1);
+
+      // Down into the relief along the eye ray
+      vec3 at = vAt;
+      float D = carve(at), z = D;
+      bool open = D >= 0.97 * PLATE;
+      #if STEPS > 0
+        vec3 slope = -(eye - face * facing) / max(facing, 0.22);
+        if (D > 0.02 * PLY && pix < 0.02 * uW) {
+          float dz = min(1.06 * gDeep, PLATE) / float(STEPS), zp = 0.0, Dp = D;
+          open = true;
+          z = PLATE;
+          for (int j = 1; j <= STEPS; j++) {
+            float zj = dz * float(j), Dj = carve(vAt + slope * zj);
+            if (Dj <= zj) {
+              float a = Dp - zp;
+              z = zp + dz * clamp(a / max(a + zj - Dj, 1e-6), 0.0, 1.0);
+              open = false;
+              break;
+            }
+            zp = zj; Dp = Dj;
+          }
+          if (open && gDeep < PLATE) { open = false; z = gDeep; }
+          at = vAt + slope * z;
+          D = carve(at);
+        }
+      #endif
+      vec4 flake = gFlake, slab = gSlab;
+      float depth = clamp(z / PLATE, 0.0, 1.0);
+
+      // Which wounds lie how near, and the nearest one's direction
+      int by = 0, hole = 0;
+      float kBy = 1e3, kHole = 1e3;
+      for (int i = 0; i < WOUNDS; i++) {
+        if (wPos[i].w <= 0.0) continue;
+        float k = reachOf(i, at);
+        wNear[i] = k;
+        if (wTan[i].w < 1.5 || wTan[i].w > 2.5) {
+          if (k < kBy) { kBy = k; by = i; }
+          if (wCut[i].x > PLATE && k < kHole) { kHole = k; hole = i; }
+        }
+      }
+
+      if (open && kHole < 3.0) {
+        float hRow = hole < 4 ? vWoundA[hole] : 0.0;
+        #if WOUNDS > 4
+          if (hole >= 4) hRow = vWoundB[hole - 4];
+        #endif
+        float fire = fireOf(floor(hRow + 0.5), wLife[hole].x, wLife[hole].z);
+        vec3 from = at;
+        #if STEPS == 0
+          from = vAt - face * PLATE;
+        #else
+          from -= face * PLATE;
+        #endif
+        diffuseColor.rgb = vec3(0.0);
+        gGlow = compartments(from, -eye, hole, fire);
+        gNormal = face; gSun = 0.0; gAir = 0.0; gAlpha = 1.0;
+      } else {
+        // Slope of the relief: finer than a pixel it averages out
+        float e = max(0.8 * pix, 0.0009 * uW);
+        vec2 g = vec2(carve(at + t1 * e) - D, carve(at + t2 * e) - D) / e;
+        float steep = length(g);
+        g *= min(1.0, 2.6 / max(steep, 1e-4));
+        float wall = smoothstep(0.45, 1.5, steep);
+        vec4 grit = shardAt(onFacet(at), 23.0 / uW);
+        float pit = smoothstep(0.02, 0.35, z / PLY);
+
+        // Rays of soot and splash of the nearest wound
+        vec3 d3 = at - wPos[by].xyz;
+        vec2 d2 = vec2(dot(d3, dmgDir(wTan[by].xyz)), dot(d3, wBin[by]));
+        float r2 = max(length(d2), 1e-5);
+        d2 /= r2;
+        float seedBy = wLife[by].z;
+        vec4 ray = texture2DLodEXT(uShard, d2 * 0.47 + vec2(seedBy * 0.17, seedBy * 0.31), clamp(log2(max(pix * 0.47 * uShardPx / r2, 1e-6)), 0.0, 7.0));
+
+        float bare = 0.0, lip = 0.0, film = 1.0, heat = 0.0, rime = 0.0, blister = 0.0;
+        for (int i = 0; i < WOUNDS; i++) {
+          if (wPos[i].w <= 0.0) continue;
+          float k = wNear[i], age = wLife[i].x, sev = wLife[i].y, hot = craterHeatF(age, sev);
+          float blown = smoothstep(0.0, 0.12, age);
+          if (wTan[i].w > 1.5 && wTan[i].w < 2.5) {
+            // Blast wash leaves blistered paint, no hole: flakes, not a disc
+            float peel = smoothstep(0.35, 0.60, flake.g * 0.75 + 0.5 * grit.a);
+            film *= 1.0 - 0.75 * blown * peel * (1.0 - smoothstep(0.25, 1.0, k + 0.5 * (flake.a - 0.3)));
+            heat = max(heat, hot * (1.0 - smoothstep(0.05, 0.8, k)) * (0.30 + 0.8 * peel));
+            continue;
+          }
+          float k3 = wNor[i].w;
+          float kr = k + 0.46 * (flake.g - 0.5) + 0.62 * (slab.g - 0.5) + 0.22 * (grit.a - 0.32);
+          float chips = 1.0 - smoothstep(k3 + 0.12, k3 + 0.17, kr + (wTan[i].w > 3.5 ? 0.12 : 0.0));
+          bare = max(bare, blown * chips);
+          lip = max(lip, blown * chips * smoothstep(k3 + 0.02, k3 + 0.12, kr));
+          blister = max(blister, blown * (1.0 - smoothstep(k3 + 0.3, k3 + 0.75, kr)));
+          float streak = i == by ? 1.5 * (ray.a - 0.32) + 0.9 * (ray.g - 0.5) : 0.0;
+          film *= 1.0 - 0.94 * smoothstep(0.0, 1.2, age) * (1.0 - smoothstep(k3 + 0.05, k3 + 1.35, k - 0.9 * streak));
+          float fall = k < 1.0 ? 1.0 : exp(-2.3 * (k - 1.0));
+          heat = max(heat, hot * fall) + 0.3 * min(heat, hot * fall);
+          float cold = clamp(1.0 - 3.0 * hot, 0.0, 1.0);
+          rime = max(rime, wLife[i].w * cold * smoothstep(0.8, 4.0, age) * exp(-age / 55.0) * smoothstep(k3 * 0.75, k3 + 0.15, k) * (1.0 - smoothstep(k3 + 0.3, k3 + 1.0, k - 0.7 * streak)));
+        }
+        float soot = 1.0 - film;
+
+        // The laminate. Floors are broken plate, all much alike, darker the
+        // deeper; the steps between them show the plies on edge.
+        float layer = z / PLY, metalPly = 1.0 - mod(floor(layer + 0.06), 2.0);
+        vec3 ply = mix(mix(vec3(0.050, 0.047, 0.044), vec3(0.150, 0.142, 0.132), grit.b),
+          mix(vec3(0.140, 0.149, 0.166), vec3(0.205, 0.215, 0.236), grit.b), metalPly) * (0.62 + 0.76 * flake.g);
+        gMetal = 0.62 * metalPly;
+        gRough = mix(0.92, 0.40 + 0.34 * fract(flake.g * 5.3), metalPly);
+        float strata = smoothstep(0.30, 0.45, fract(3.0 * layer + 0.35 * (flake.g + grit.a))) * smoothstep(1.0, 0.85, fract(3.0 * layer + 0.35 * (flake.g + grit.a)));
+        vec3 edge = mix(vec3(0.045, 0.040, 0.036), vec3(0.40, 0.395, 0.39), strata) * (0.45 + 0.8 * grit.b);
+        ply = mix(ply, mix(edge, vec3(0.20, 0.195, 0.19), smoothstep(0.10, 0.45, pix / PLY)), 0.8 * wall);
+        // the floor of a pit is glazed with melt and burnt black in between
+        float burnt = pit * (1.0 - 0.6 * wall) * clamp(1.10 - 0.45 * kBy + 0.35 * depth, 0.0, 1.0);
+        ply *= 1.0 - 0.52 * burnt * (0.6 + 0.8 * flake.a);
+        ply *= mix(1.60, 0.28, smoothstep(0.10, 0.85, depth));
+        gRough = mix(gRough, 0.26, 0.6 * burnt * smoothstep(0.45, 0.75, flake.b));
+        // stripped skin round the pits: scoured plate with its paint gone
+        float scour = smoothstep(0.15, 0.75, ray.a) * (0.5 + 0.5 * ray.g);   // blasted outward from the hit
+        vec3 skin = mix(vec3(0.060, 0.062, 0.069), vec3(0.235, 0.240, 0.252), clamp(0.30 * flake.g + 0.25 * grit.b + 0.75 * (scour - 0.2), 0.0, 1.0));
+        vec3 metal = mix(skin, ply, pit);
+        gMetal = mix(0.45, gMetal, pit);
+        gRough = mix(0.58 + 0.25 * grit.g, gRough, pit);
+
+        // Frozen splash: threads and beads of armour that ran out over the plate
+        float k3 = wNor[by].w, beyond = max(kBy - k3, 0.0);
+        float thread = smoothstep(0.56, 0.64, ray.a - 0.16 * beyond) * (1.0 - smoothstep(0.35 + 1.3 * ray.g, 0.55 + 1.5 * ray.g, beyond)) * smoothstep(-0.25, 0.1, kBy - k3);
+        thread *= smoothstep(0.30, 0.55, grit.b + 0.25 * (1.0 - beyond));
+        float bead = smoothstep(0.40, 0.55, grit.r) * step(0.86 + 0.12 * smoothstep(0.0, 0.9, beyond), grit.g) * step(kBy, k3 + 0.9) * (1.0 - smoothstep(0.0010, 0.0026, pix / uW));
+        float splash = kBy < 900.0 ? clamp(max(thread, bead) * (1.0 - pit) * smoothstep(0.0, 0.2, wLife[by].x), 0.0, 1.0) : 0.0;
+
+        // Put together, from the paint up
+        vec3 burntC = mix(vec3(0.017, 0.0165, 0.017), vec3(0.055, 0.045, 0.036), clamp(blister * (0.6 - soot * 0.3) * grit.g, 0.0, 1.0));
+        float a = clamp(max(soot * 0.94, 0.62 * blister * step(0.45, flake.g + 0.3 * grit.r)), 0.0, 0.94);
+        vec3 c = burntC * a;
+        float over = max(bare, pit);
+        metal *= 1.0 - 0.60 * soot * (1.0 - pit) * (1.0 - 0.5 * grit.b);
+        c = mix(c, metal, over); a = mix(a, 1.0, over);
+        gMetal *= over; gRough = mix(0.93, gRough, over);
+        c += 0.17 * lip * (1.0 - pit) * grit.b;       // the coat's broken edge
+        c = mix(c, vec3(0.30, 0.30, 0.31) * (0.5 + 0.7 * grit.b), 0.9 * splash); a = mix(a, 1.0, 0.9 * splash);
+        gMetal = mix(gMetal, 0.85, splash); gRough = mix(gRough, 0.32, splash);
+        float ice = 0.38 * rime * smoothstep(0.25, 0.6, ray.a + 0.35 * ray.g) * smoothstep(0.42, 0.70, 0.6 * flake.a + 0.5 * grit.b + 0.25 * grit.a);
+        c = mix(c, vec3(0.62, 0.68, 0.74), 0.75 * ice); a = mix(a, 1.0, 0.75 * ice);
+        gMetal *= 1.0 - ice; gRough = mix(gRough, 0.8, ice);
+        if (woundTexel(floor(vWoundA.x + 0.5), 5.0).w > 0.5) a *= max(pit, bare);    // a free patch has no plate round it
+        diffuseColor.rgb = c / max(a, 1e-3);
+        gAlpha = a;
+
+        // The rim is pushed up a little: its far side faces away from the hole
+        float swell = (1.0 - smoothstep(0.10, 0.45, abs(kBy + 0.3 * (flake.g - 0.5) - k3 - 0.12))) * (1.0 - pit) * bare;
+        vec3 outward = dmgDir(d3 - face * dot(d3, face));
+        gNormal = face + t1 * g.x + t2 * g.y + outward * swell * 1.4 * clamp((kBy - k3 - 0.12) * 5.0, -0.8, 0.8)
+          // every flake broke off at its own angle
+          + over * (t1 * (0.9 * pit * (fract(flake.g * 7.31) - 0.5) + (0.14 + 0.30 * pit) * (fract(grit.g * 5.17) - 0.5))
+            + t2 * (0.9 * pit * (fract(flake.g * 13.7) - 0.5) + (0.14 + 0.30 * pit) * (fract(grit.g * 9.71) - 0.5)));
+        gNormal = dmgDir(gNormal);
+
+        // Shade: what stands between the floor and the sun, and how much sky it sees
+        gAir = 1.0 - 0.62 * depth * (1.0 - 0.35 * wall);
+        #if SHADE > 0
+          float sunUp = dot(uSunL, face);
+          if (z > 0.3 * PLY && sunUp > 0.02) {
+            vec3 climb = (uSunL - face * sunUp) / max(sunUp, 0.12);
+            float block = 0.0;
+            for (int j = 1; j <= SHADE; j++) {
+              float up = z * float(j) / float(SHADE + 1);
+              block = max(block, (z - up - carve(at + climb * up)) / PLY);
+            }
+            gSun = 1.0 - smoothstep(0.15, 0.7, block);
+          }
+        #else
+          gSun = 1.0 - 0.45 * depth;
+        #endif
+
+        // Cooling crust: plates go dark first, the cracks between them and the
+        // bottom of the pit last
+        float crack = 1.0 - smoothstep(0.02, 0.22, grit.r);
+        float hot = heat * (0.42 + 0.62 * depth + 0.40 * crack * (0.4 + 0.6 * pit) + 0.35 * (grit.b - 0.5) - 0.18 * (1.0 - metalPly) * wall);
+        hot *= mix(0.45 + 0.75 * max(splash, 0.6 * bare), 1.0, pit);
+        diffuseColor.rgb *= 1.0 - 0.90 * smoothstep(0.07, 0.36, hot);
+        gGlow = heatRamp(hot) * smoothstep(0.08, 0.30, hot) * max(over, max(splash, smoothstep(0.25, 0.6, heat)));
+        if (kHole < 2.0) {
+          float hRow = hole < 4 ? vWoundA[hole] : 0.0;
+          #if WOUNDS > 4
+            if (hole >= 4) hRow = vWoundB[hole - 4];
+          #endif
+          // firelight on the walls of the hole
+          gGlow += diffuseColor.rgb * vec3(5.0, 1.45, 0.24) * fireOf(floor(hRow + 0.5), wLife[hole].x, wLife[hole].z) * pit * depth * (1.0 - smoothstep(0.7, 1.7, kHole));
+        }
+      }
     }
-    if (outA + outCol.r < 0.004) discard;
-    gl_FragColor = vec4(outCol, outA) * (1.0 - smoothstep(0.35, 0.68, drop));
-  }`;
+    if (gAlpha < 0.004 && gGlow.r < 0.004) discard;
+  }
+`;
+
+const TIERS = [
+  { WOUNDS: 4, STEPS: 0, SHADE: 0, ROOMS: 2 },
+  { WOUNDS: 6, STEPS: 9, SHADE: 3, ROOMS: 3 },
+  { WOUNDS: 8, STEPS: 16, SHADE: 5, ROOMS: 4 }
+];
+
+/** Shader work of a quality tier (render/Quality.js `hullDetail`). */
+export const craterTier = (preset) => TIERS[preset?.hullDetail ?? 2];
+
+/** Follow a change of the graphics tier. The uniforms and the program cache stay. */
+export function setCraterTier(material, preset) {
+  const tier = craterTier(preset);
+  if (!material.defines || material.userData.tier === tier) return;
+  material.userData.tier = tier;
+  Object.assign(material.defines, tier);
+  material.needsUpdate = true;
+}
 
 /**
- * @param {Object} o  {now: shared battle-time uniform, sun: {dir, color} | undefined}
+ * @param {Object} o  {now: shared battle-time uniform, sun: {dir, color} | undefined, preset}
  */
-export function craterMaterial({ now, sun } = {}) {
+export function craterMaterial({ now, sun, preset } = {}) {
   // Radiance of a white plate square to the sun is intensity / pi (Environment.SUN_INTENSITY)
   const c = sun?.color || new THREE.Color(1, 0.93, 0.82);
-  return new THREE.ShaderMaterial({
-    extensions: { derivatives: true, shaderTextureLOD: true },
-    uniforms: {
-      uNow: now, uNoise: { value: getNoiseTexture() }, uShard: { value: shardTexture() },
-      uParallax: { value: 1 }, uLayers: { value: 2 }, uFail: { value: 0 },
-      uSun: { value: sun?.dir || new THREE.Vector3(0.62, 0.42, 0.28).normalize() },
-      uSunColor: { value: new THREE.Vector3(c.r, c.g, c.b).multiplyScalar(1.4) },
-      uAmbient: { value: new THREE.Vector3(0.125, 0.142, 0.18) }
-    },
-    vertexShader: VERTEX,
-    fragmentShader: FRAGMENT,
-    side: THREE.DoubleSide,
-    transparent: true, depthWrite: false, blending: THREE.CustomBlending,
+  const uniforms = {
+    uNow: now, uShard: { value: shardTexture() },
+    uTable: { value: null }, uTexel: { value: new THREE.Vector2(1 / TEXELS, 1) },
+    uShardPx: { value: shardTexture().image.width }, uFail: { value: 0 }, uW: { value: 1 },
+    uEyeL: { value: new THREE.Vector3(0, 0, 1) }, uSunL: { value: new THREE.Vector3(0, 1, 0) }, uToView: { value: new THREE.Matrix3() },
+    uSunColor: { value: new THREE.Vector3(c.r, c.g, c.b).multiplyScalar(1.4) }
+  };
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff, roughness: 1, metalness: 1, envMapIntensity: 1.15,      // (as the hull's, or the shaded side goes black)
+    side: THREE.DoubleSide, transparent: true, blending: THREE.CustomBlending,
     blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation
   });
+  mat.forceSinglePass = true;   // (it writes depth: bent plate hides what is behind it in any order)
+  mat.extensions = { derivatives: true, shaderTextureLOD: true };
+  mat.defines = { ...mat.defines, ...craterTier(preset) };
+  mat.userData = { uniforms, tier: craterTier(preset), sun: sun?.dir || new THREE.Vector3(0.62, 0.42, 0.28).normalize() };
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>\n${VERTEX_PARS}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERTEX_MAIN}`)
+      // Lifted off the plating along the eye ray: facets that meet at an edge
+      // stay joined (along their normals a line of paint shows between them)
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        float eyeDist = max(length(mvPosition.xyz), 1e-6);
+        float square = max(abs(dot(dmgDir(transformedNormal), mvPosition.xyz / eyeDist)), 0.2);
+        mvPosition.xyz *= 1.0 - ${LIFT.toFixed(4)} * uW * length(modelViewMatrix[0].xyz) / (square * eyeDist);
+        gl_Position = aWoundA.x < 0.5 ? vec4(0.0, 0.0, -2.0, 1.0) : projectionMatrix * mvPosition;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>\n${FRAGMENT_PARS}`)
+      .replace('#include <color_fragment>', FRAGMENT_MAIN)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = gMetal;')
+      .replace('#include <normal_fragment_maps>', 'normal = dmgDir(uToView * gNormal);')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = gGlow;')
+      .replace('#include <lights_fragment_begin>', hullLights)
+      .replace('#include <aomap_fragment>', `reflectedLight.directDiffuse *= gSun;
+        reflectedLight.directSpecular *= gSun;
+        reflectedLight.indirectDiffuse *= gAir;
+        reflectedLight.indirectSpecular *= gAir * gAir;`)
+      .replace('#include <opaque_fragment>', 'gl_FragColor = vec4((totalDiffuse + totalSpecular) * gAlpha + totalEmissiveRadiance, gAlpha);');
+  };
+  mat.customProgramCacheKey = () => 'armour-relief-v1';
+  return mat;
 }
 
-/** Inner sheets and parallax of a quality tier (render/Quality.js `hullDetail`). */
-export function craterTier(uniforms, preset) {
-  const d = preset?.hullDetail ?? 2;
-  uniforms.uParallax.value = d > 0 ? 1 : 0;
-  uniforms.uLayers.value = d > 0 ? 2 : 1;
+const _inv = new THREE.Matrix4(), _mv = new THREE.Matrix4();
+/** Camera and sun in the hull's axes, just before the skin is drawn. */
+export function aimCraters(renderer, scene, camera, geometry, material) {
+  const u = material.userData.uniforms;
+  if (!u) return;
+  _inv.copy(this.matrixWorld).invert();
+  u.uEyeL.value.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(_inv);
+  u.uSunL.value.copy(material.userData.sun).transformDirection(_inv);
+  u.uToView.value.getNormalMatrix(_mv.multiplyMatrices(camera.matrixWorldInverse, this.matrixWorld));
 }
-
-/** Bent-out plates per breach on a tier. */
-export const petalCount = (preset) => [4, 8, 11][preset?.hullDetail ?? 2];

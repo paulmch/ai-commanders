@@ -146,6 +146,8 @@ ai-commanders/
                             # GunLooks, BlastShell, sunShadow, HullPlates (painted
                             # plating maps), HullDressing (pipes, hatches), Nozzle,
                             # FireVolume, DamageLook (shared heat/shard look),
+                            # Craters + HullCells (the wound skin: all hits of a ship
+                            # merged into one eroded relief),
                             # Discharge (gun firing), LaunchFX, TorpedoModel,
                             # TorpedoBody (a damaged round as recorded: patches,
                             # attitude, breakup), TorpedoFaults (leaks, burn-through
@@ -490,6 +492,21 @@ hashed by the perf harness) is unchanged.
   and fills the bore, then torn gas bursts free behind the slug and flies on at constant
   speed, white to blue to violet. Never hoops, lightning or star glints on a gun: they
   read as a spell (`tests/projectiles.test.js`).
+- Hits on the plating are ONE skin per ship and one draw call (`render/Craters.js` `WoundSkin`,
+  `render/HullCells.js`, `tests/damage_look.test.js`), never a decal per hit: the hull kit's own
+  triangles are cut into small cells where something hit, every wound is a row in a small float
+  texture, every cell names the 8 wounds that matter most to it, and the fragment shader adds them
+  up to one depth. So craters run into each other and the plating is drawn once however often it
+  was hit. `show(n)` is a pure function of the number of wounds (seek-safe, incremental). Depths
+  are in armour thicknesses (`PLATING`, laminate of `PLIES`): only what the engine calls a
+  penetration goes deeper than 1 and opens a view into the decks behind; the shape follows the gun
+  (`woundLook`, from `shot_fired` `weapon_type`) and how worn the panel is (`armor_remaining_cm`
+  against the first trace frame); recordings without these fields fall back to energy and a clean
+  panel. Exit holes appear on the far side only for a round that went through (`goesThrough`).
+  Tiers (`craterTier`): low has no ray march, 4 wounds a cell and 2 rooms; the shape is the same.
+  The skin is lifted along the eye ray in the vertex shader, never by moving cells, so it has no
+  gaps at hull edges. Ejecta and spall of a hit fly in straight lines at constant speed (`drag` 0),
+  most of it as one thin funnel (`Particles.js` `aimFragment`).
 - `--trace` recordings carry optional per-ship frame fields: `acc`, `omega`,
   `alpha`, `turn` ("tv"|"rcs"), `evade`, `tgt`, and `plan` {t_cp, dt, path,
   sigma, fwd, mode, stale?} (predicted path to the next checkpoint; sigma is
@@ -557,7 +574,7 @@ hashed by the perf harness) is unchanged.
   clustering stability and scrub determinism.
 - Ownership: in-flight weapons live in render/Projectiles.js (WeaponTimeline
   decides what exists at time t); persistent hit aftermath and deaths in
-  DamageTimeline.js + render/DamageFX.js; hulls expose `userData.rcsMounts` /
+  DamageTimeline.js + render/DamageFX.js (which hands the wounds to render/Craters.js); hulls expose `userData.rcsMounts` /
   `pdMounts` for Rcs.js and the PD beams.
 
 ## Doc/Prompt Invariants

@@ -119,7 +119,6 @@ const REVIEWED = new Map(Object.entries({
   'render/Environment.js|pow|ci': 'fbm() clamps to 0..1',
   'render/Environment.js|pow|mu': 'sqrt(max(...)) / max(dot(...), 0.0)',
   'render/HullWear.js|pow|loss': 'lossOf() clamps to 0..1',
-  'render/Craters.js|sqrt|disc': 'disc = max(..., 0.0)',
   'render/Particles.js|pow|1.0 - f': 'f = clamp(age / aLife, 0.0, 1.0)',
   'render/PostFX.js|pow|abs(sin(ang * 3.0 + 0.35)) * w': 'w = r / 0.0028, r = length(...)',
   'render/PostFX.js|pow|abs(sin(ang * 3.0 + 0.35 + 0.5236)) * w * 1.4': 'w = r / 0.0028, r = length(...)',
