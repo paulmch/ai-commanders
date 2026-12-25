@@ -918,6 +918,16 @@ the draws, 42 battles per archetype, one standard error about 7 points):
   sank 94 ships in 42 battles and lost one, and still lost most games, because a fleet
   without guns gives up when its tubes are empty.
 
+At 300 points (`--budget 300 --seeds 2`, 20 battles per archetype, one standard error about 11
+points; six archetypes) the order is another one: escort 80%, torpedo 65%, battleline 60%,
+combined 45%, gunline 28%, flagship (4 dreadnoughts, 4 corvettes) 22%. So the dreadnoughts' 88%
+at 150 points is the make-up of that fleet, not a price that is too low. The torpedo fleet
+(2 torpedo cruisers, 6 corvettes) destroyed far more than it lost against every gun fleet
+except the dreadnoughts. That is not new: with the hulls and prices of 24 December the same
+fleet also scored 65%, with a tonnage margin of +0.80 (now +0.74). The dreadnought fleet is what
+changed: it lost to those torpedoes by 0.66 of the tonnage before the thicker armour, and now
+by 0.07, and wins all four battles instead of two.
+
 ## Cheap AI captains (src/llm/heuristic_captain.py)
 
 Ships whose config model is the sentinel `"heuristic"` get a rule-based
