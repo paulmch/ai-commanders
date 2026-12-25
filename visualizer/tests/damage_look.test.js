@@ -228,6 +228,18 @@ test('bent-out plate is rooted on the drawn plating and never hangs in space', (
   assert.ok(size(0) < 0.4 * size(1) && size(1) < size(2));
 });
 
+test('the wound shader looks into its lists only by loop counter: WebGL 1 compiles nothing else', () => {
+  const src = fs.readFileSync(new URL('../src/render/Craters.js', import.meta.url), 'utf8');
+  const lists = [...src.matchAll(/^\s+(?:float|vec[234]) (w[A-Z]\w*)\[WOUNDS\];/gm)].map(m => m[1]);
+  assert.ok(lists.length >= 7, lists.join());
+  const uses = [...src.matchAll(new RegExp(`\\b(${lists.join('|')}|vWound[AB])\\[([^\\]]+)\\]`, 'g'))].filter(m => m[2] !== 'WOUNDS');
+  assert.ok(uses.length > 20);
+  for (const m of uses) assert.ok(/^(i|i - 4)$/.test(m[2]), m[0]);
+  // and i is the counter of a loop there, never handed to a function
+  assert.ok(!/\w\((?:[^()]*, *)?int \w/.test(src));      // ("for (int i" has a space)
+  assert.ok(!/\b(texelFetch|textureLod|gl_InstanceID|gl_VertexID|flat varying)\b/.test(src));
+});
+
 test('low quality skips the ray march and reads fewer wounds and rooms', () => {
   const tiers = [0, 1, 2].map(d => craterTier({ hullDetail: d }));
   for (const k of Object.keys(tiers[0])) assert.ok(tiers[0][k] <= tiers[1][k] && tiers[1][k] <= tiers[2][k], k);

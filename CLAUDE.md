@@ -504,6 +504,7 @@ hashed by the perf harness) is unchanged.
   against the first trace frame); recordings without these fields fall back to energy and a clean
   panel. Exit holes appear on the far side only for a round that went through (`goesThrough`).
   Tiers (`craterTier`): low has no ray march, 4 wounds a cell and 2 rooms; the shape is the same.
+  The shader indexes its wound arrays by loop counter only (GLSL ES 1.00, pinned by a test).
   The skin is lifted along the eye ray in the vertex shader, never by moving cells, so it has no
   gaps at hull edges. Ejecta and spall of a hit fly in straight lines at constant speed (`drag` 0),
   most of it as one thin funnel (`Particles.js` `aimFragment`).

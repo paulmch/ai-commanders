@@ -479,7 +479,13 @@ const FRAGMENT_PARS = /* glsl */`
   vec4 wNor[WOUNDS];         // plate normal, shelf radius
   vec4 wLife[WOUNDS];        // age, severity, seed, frost
   vec4 wCut[WOUNDS];         // core depth, from, to; shelf depth
+  float wRow[WOUNDS];        // table row
   float wNear[WOUNDS];       // distance from the wound in rim radii
+  // The nearest wound and the nearest hole, taken out of the lists above:
+  // WebGL 1 cannot look into an array at a computed place
+  vec4 nPos, nTan, nNor, nLife, hPos, hTan, hNor, hLife;
+  vec3 nBin, hBin;
+  float hRow;
   float gDeep;
   vec3 gU, gV;               // the facet's texture axes
   float gLod;
@@ -495,6 +501,7 @@ const FRAGMENT_PARS = /* glsl */`
       #else
         float row = floor(vWoundA[i] + 0.5);
       #endif
+      wRow[i] = row;
       wPos[i] = vec4(0.0);
       wTan[i] = vec4(1.0, 0.0, 0.0, 0.0);
       wBin[i] = vec3(0.0);
@@ -513,12 +520,12 @@ const FRAGMENT_PARS = /* glsl */`
     }
   }
 
-  // Distance from wound i in its rim radii. Off the struck plate the way down
+  // Distance from a wound in its rim radii. Off the struck plate the way down
   // counts too; what stands up above it (a pipe, a rail) is spared.
-  float reachOf(int i, vec3 at) {
-    vec3 d = at - wPos[i].xyz;
-    float h = dot(d, wNor[i].xyz);
-    return (length(vec2(dot(d, wTan[i].xyz), dot(d, wBin[i]))) + (h > 0.0 ? 2.4 * h : -0.9 * h)) / wPos[i].w;
+  float reachOf(vec4 pos, vec4 tan, vec3 bin, vec4 nor, vec3 at) {
+    vec3 d = at - pos.xyz;
+    float h = dot(d, nor.xyz);
+    return (length(vec2(dot(d, tan.xyz), dot(d, bin))) + (h > 0.0 ? 2.4 * h : -0.9 * h)) / pos.w;
   }
 
   vec4 shardAt(vec2 uv, float scale) { return texture2DLodEXT(uShard, uv * scale, clamp(gLod + log2(max(scale, 1e-3)), 0.0, 7.0)); }
@@ -534,7 +541,7 @@ const FRAGMENT_PARS = /* glsl */`
     float sum = 0.0;
     for (int i = 0; i < WOUNDS; i++) {
       if (wPos[i].w <= 0.0) continue;
-      float k = reachOf(i, at);
+      float k = reachOf(wPos[i], wTan[i], wBin[i], wNor[i], at);
       if (k > 2.2) continue;
       k += rag * min(1.0, 0.35 + k);
       vec4 c = wCut[i];
@@ -558,10 +565,10 @@ const FRAGMENT_PARS = /* glsl */`
   }
   // Into the ship from 'from' (inner face of the armour) along the eye ray:
   // the hull is a grid of compartments, the spall cone has cleared a way
-  vec3 compartments(vec3 from, vec3 dir, int b, float burn) {
+  vec3 compartments(vec3 from, vec3 dir, float burn) {
     vec3 room = uW * vec3(0.105, 0.058, 0.082);
-    vec3 c = wPos[b].xyz, axis = -wNor[b].xyz;
-    float H = wPos[b].w, age = wLife[b].x, sev = wLife[b].y, seed = wLife[b].z;
+    vec3 c = hPos.xyz, axis = -hNor.xyz;
+    float H = hPos.w, age = hLife.x, sev = hLife.y, seed = hLife.z;
     vec3 way = vec3(dir.x < 0.0 ? min(dir.x, -1e-3) : max(dir.x, 1e-3), dir.y < 0.0 ? min(dir.y, -1e-3) : max(dir.y, 1e-3), dir.z < 0.0 ? min(dir.z, -1e-3) : max(dir.z, 1e-3));
     vec3 ahead = step(vec3(0.0), way);
     float cleared = H * (1.6 + 1.9 * min(sev, 1.4)), t = 0.0;
@@ -595,7 +602,7 @@ const FRAGMENT_PARS = /* glsl */`
       // Light: the sun through the hole, the fire, the ship's own lamps
       float sunN = dot(uSunL, -axis);
       vec3 up = at + uSunL * (deep / max(sunN, 0.12));
-      float shaft = sunN > 0.03 ? (1.0 - smoothstep(0.62, 0.95, reachOf(b, up))) * max(dot(wn, uSunL), 0.0) : 0.0;
+      float shaft = sunN > 0.03 ? (1.0 - smoothstep(0.62, 0.95, reachOf(hPos, hTan, hBin, hNor, up))) * max(dot(wn, uSunL), 0.0) : 0.0;
       vec3 toFire = fireAt - at;
       float glow = burn * (0.10 + 1.5 / (1.0 + dot(toFire, toFire) / (1.7 * H * H))) * (0.55 + 0.45 * dot(wn, dmgDir(toFire)));
       vec3 cell = floor((at + wn * 0.02 * uW) / room);
@@ -703,24 +710,24 @@ const FRAGMENT_MAIN = /* glsl */`
       float depth = clamp(z / PLATE, 0.0, 1.0);
 
       // Which wounds lie how near, and the nearest one's direction
-      int by = 0, hole = 0;
+      nPos = hPos = vec4(0.0, 0.0, 0.0, 1.0);
+      nTan = hTan = vec4(1.0, 0.0, 0.0, 0.0);
+      nNor = nLife = hNor = hLife = vec4(0.0);
+      nBin = hBin = vec3(0.0);
+      hRow = 0.0;
       float kBy = 1e3, kHole = 1e3;
       for (int i = 0; i < WOUNDS; i++) {
         if (wPos[i].w <= 0.0) continue;
-        float k = reachOf(i, at);
+        float k = reachOf(wPos[i], wTan[i], wBin[i], wNor[i], at);
         wNear[i] = k;
         if (wTan[i].w < 1.5 || wTan[i].w > 2.5) {
-          if (k < kBy) { kBy = k; by = i; }
-          if (wCut[i].x > PLATE && k < kHole) { kHole = k; hole = i; }
+          if (k < kBy) { kBy = k; nPos = wPos[i]; nTan = wTan[i]; nBin = wBin[i]; nNor = wNor[i]; nLife = wLife[i]; }
+          if (wCut[i].x > PLATE && k < kHole) { kHole = k; hPos = wPos[i]; hTan = wTan[i]; hBin = wBin[i]; hNor = wNor[i]; hLife = wLife[i]; hRow = wRow[i]; }
         }
       }
 
       if (open && kHole < 3.0) {
-        float hRow = hole < 4 ? vWoundA[hole] : 0.0;
-        #if WOUNDS > 4
-          if (hole >= 4) hRow = vWoundB[hole - 4];
-        #endif
-        float fire = fireOf(floor(hRow + 0.5), wLife[hole].x, wLife[hole].z);
+        float fire = fireOf(hRow, hLife.x, hLife.z);
         vec3 from = at;
         #if STEPS == 0
           from = vAt - face * PLATE;
@@ -728,7 +735,7 @@ const FRAGMENT_MAIN = /* glsl */`
           from -= face * PLATE;
         #endif
         diffuseColor.rgb = vec3(0.0);
-        gGlow = compartments(from, -eye, hole, fire);
+        gGlow = compartments(from, -eye, fire);
         gNormal = face; gSun = 0.0; gAir = 0.0; gAlpha = 1.0;
       } else {
         // Slope of the relief: finer than a pixel it averages out
@@ -741,11 +748,11 @@ const FRAGMENT_MAIN = /* glsl */`
         float pit = smoothstep(0.02, 0.35, z / PLY);
 
         // Rays of soot and splash of the nearest wound
-        vec3 d3 = at - wPos[by].xyz;
-        vec2 d2 = vec2(dot(d3, dmgDir(wTan[by].xyz)), dot(d3, wBin[by]));
+        vec3 d3 = at - nPos.xyz;
+        vec2 d2 = vec2(dot(d3, dmgDir(nTan.xyz)), dot(d3, nBin));
         float r2 = max(length(d2), 1e-5);
         d2 /= r2;
-        float seedBy = wLife[by].z;
+        float seedBy = nLife.z;
         vec4 ray = texture2DLodEXT(uShard, d2 * 0.47 + vec2(seedBy * 0.17, seedBy * 0.31), clamp(log2(max(pix * 0.47 * uShardPx / r2, 1e-6)), 0.0, 7.0));
 
         float bare = 0.0, lip = 0.0, film = 1.0, heat = 0.0, rime = 0.0, blister = 0.0;
@@ -766,7 +773,7 @@ const FRAGMENT_MAIN = /* glsl */`
           bare = max(bare, blown * chips);
           lip = max(lip, blown * chips * smoothstep(k3 + 0.02, k3 + 0.12, kr));
           blister = max(blister, blown * (1.0 - smoothstep(k3 + 0.3, k3 + 0.75, kr)));
-          float streak = i == by ? 1.5 * (ray.a - 0.32) + 0.9 * (ray.g - 0.5) : 0.0;
+          float streak = k == kBy ? 1.5 * (ray.a - 0.32) + 0.9 * (ray.g - 0.5) : 0.0;
           film *= 1.0 - 0.94 * smoothstep(0.0, 1.2, age) * (1.0 - smoothstep(k3 + 0.05, k3 + 1.35, k - 0.9 * streak));
           float fall = k < 1.0 ? 1.0 : exp(-2.3 * (k - 1.0));
           heat = max(heat, hot * fall) + 0.3 * min(heat, hot * fall);
@@ -798,11 +805,11 @@ const FRAGMENT_MAIN = /* glsl */`
         gRough = mix(0.58 + 0.25 * grit.g, gRough, pit);
 
         // Frozen splash: threads and beads of armour that ran out over the plate
-        float k3 = wNor[by].w, beyond = max(kBy - k3, 0.0);
+        float k3 = nNor.w, beyond = max(kBy - k3, 0.0);
         float thread = smoothstep(0.56, 0.64, ray.a - 0.16 * beyond) * (1.0 - smoothstep(0.35 + 1.3 * ray.g, 0.55 + 1.5 * ray.g, beyond)) * smoothstep(-0.25, 0.1, kBy - k3);
         thread *= smoothstep(0.30, 0.55, grit.b + 0.25 * (1.0 - beyond));
         float bead = smoothstep(0.40, 0.55, grit.r) * step(0.86 + 0.12 * smoothstep(0.0, 0.9, beyond), grit.g) * step(kBy, k3 + 0.9) * (1.0 - smoothstep(0.0010, 0.0026, pix / uW));
-        float splash = kBy < 900.0 ? clamp(max(thread, bead) * (1.0 - pit) * smoothstep(0.0, 0.2, wLife[by].x), 0.0, 1.0) : 0.0;
+        float splash = kBy < 900.0 ? clamp(max(thread, bead) * (1.0 - pit) * smoothstep(0.0, 0.2, nLife.x), 0.0, 1.0) : 0.0;
 
         // Put together, from the paint up
         vec3 burntC = mix(vec3(0.017, 0.0165, 0.017), vec3(0.055, 0.045, 0.036), clamp(blister * (0.6 - soot * 0.3) * grit.g, 0.0, 1.0));
@@ -856,12 +863,8 @@ const FRAGMENT_MAIN = /* glsl */`
         diffuseColor.rgb *= 1.0 - 0.90 * smoothstep(0.07, 0.36, hot);
         gGlow = heatRamp(hot) * smoothstep(0.08, 0.30, hot) * max(over, max(splash, smoothstep(0.25, 0.6, heat)));
         if (kHole < 2.0) {
-          float hRow = hole < 4 ? vWoundA[hole] : 0.0;
-          #if WOUNDS > 4
-            if (hole >= 4) hRow = vWoundB[hole - 4];
-          #endif
           // firelight on the walls of the hole
-          gGlow += diffuseColor.rgb * vec3(5.0, 1.45, 0.24) * fireOf(floor(hRow + 0.5), wLife[hole].x, wLife[hole].z) * pit * depth * (1.0 - smoothstep(0.7, 1.7, kHole));
+          gGlow += diffuseColor.rgb * vec3(5.0, 1.45, 0.24) * fireOf(hRow, hLife.x, hLife.z) * pit * depth * (1.0 - smoothstep(0.7, 1.7, kHole));
         }
       }
     }
@@ -935,7 +938,7 @@ export function craterMaterial({ now, sun, preset } = {}) {
         reflectedLight.indirectSpecular *= gAir * gAir;`)
       .replace('#include <opaque_fragment>', 'gl_FragColor = vec4((totalDiffuse + totalSpecular) * gAlpha + totalEmissiveRadiance, gAlpha);');
   };
-  mat.customProgramCacheKey = () => 'armour-relief-v1';
+  mat.customProgramCacheKey = () => 'armour-relief-v2';
   return mat;
 }
 
