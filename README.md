@@ -150,12 +150,9 @@ Each class has its own design with its real armament. Gun turrets and point-defe
 
 ### Plasma-driven guns
 
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/readme/siege-coiler.webp">
-  <img src="docs/images/readme/clip-guns.webp" width="100%" alt="Slow motion of three coilguns: blue light climbs the coils, the round leaves with a white-hot burst of plasma that opens up and fades through blue to violet, and the barrel cools from orange">
-</picture>
+![A siege dreadnought fires its bow gun: a white-hot burst of plasma opens in front of the muzzle, the coils of the barrel glow orange and the slug is already a blue streak ahead of it](docs/images/readme/siege-coiler.webp)
 
-*A spinal coiler, two heavy batteries and a siege coiler in slow motion. The coils push a pulse of plasma from breech to muzzle, and the plasma throws the slug. When the round is out, the gas bursts free behind it and thins out in the vacuum while the barrel is still glowing ([MP4](docs/images/readme/clip-guns.mp4)).*
+*A siege coiler has just fired through the bow of its dreadnought. The coils push a pulse of plasma from breech to muzzle, and the plasma throws the slug. When the round is out, the gas bursts free behind it and thins out in the vacuum while the barrel is still glowing. The same in slow motion with three different guns, filmed before the fixed guns moved to the centre line: [MP4](docs/images/readme/clip-guns.mp4), [WebP](docs/images/readme/clip-guns.webp).*
 
 Every shot also pushes the ship that fires it. The siege coiler slows its dreadnought by 45 cm/s a round, and a turret off to the side turns and rolls the hull. The fixed guns therefore sit on the ship's centre line, and the thrusters, with a short puff of the main drive when they are too weak, hold the ship steady ([numbers](docs/ships.md#recoil)).
 
