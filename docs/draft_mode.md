@@ -47,12 +47,15 @@ tactical manual before they spend a point:
   ratings are muzzle energy - mutual closure multiplies, mutual recession
   bleeds off); torpedoes accelerate and steer all the way in, so their
   closure scaling is one-sided in the attacker's favor.
-- **Torpedo flight profile**: 10 km/s at 12g, augmented proportional
+- **Torpedo flight profile**: 14 km/s of delta-v at 12g, augmented proportional
   navigation, never brakes; hoards delta-v outside its no-escape zone,
   then commits everything above a ~0.5 km/s reserve into closing speed.
-- **Counterplay**: kiting drains magazines and PD-farms seekers before the
-  NEZ; a fleet only kites as fast as its slowest hull - commit to one
-  doctrine, not half of each.
+- **Counterplay**: what a gun wall's point defence did to 40 rounds in seeded
+  battles (`draft_defence_fact`, from `src/llm/torpedo_facts.json`), and that a
+  fleet only kites as fast as its slowest hull - commit to one doctrine, not
+  half of each.
+- **With an orbital approach**: how the approach and the relay work
+  (`approach_draft_facts`).
 
 ## Torpedo retargeting and the datalink (pass 5)
 
@@ -141,9 +144,10 @@ at every budget. Two frontier admirals independently drafted 5x
 `cruiser_torpedo` at 150 points in the same match; the one that later deviated
 to a dreadnought line was swept 0-for-7 without killing a single ship.
 
-Pricing the magazine on delivered energy closes the gap to under 10x. 100
-points now buys a dreadnought plus a frigate, five destroyers, or **one**
-torpedo cruiser - saturation is still buyable, but you pay for every round.
+Pricing the magazine on delivered energy closed the gap to under 10x. At the
+prices of that day 100 points bought a dreadnought plus a frigate, five
+destroyers, or **one** torpedo cruiser - saturation was still buyable, but you
+paid for every round.
 
 ### Measured effect (offline A/B, heuristic captains, no LLM)
 

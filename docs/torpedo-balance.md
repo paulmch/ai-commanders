@@ -83,7 +83,8 @@ the 3 s it has. Turning the drive on (EVADE) can.
 An LLM admiral picks the ships of its second group in turn 1 of the orbital approach and may
 send it ahead at full burn (4.4 km/s more per turn for a torpedo cruiser, 8.8 for a corvette).
 The battle opens 75 s before the first pair passes. That number is the balance of the whole
-idea. Points killed, guns on, targets dodging, mean of 3 or 4 seeds:
+idea. Points killed, guns on, targets dodging, mean of 3 or 4 seeds (measured on 24 December, with
+the dreadnoughts and prices of that day; a dreadnought was 55 points and had thinner armour):
 
 | Strike group | Enemy | 75 s | 110 s | 150 s |
 |---|---|---:|---:|---:|
@@ -107,9 +108,12 @@ these numbers and not how to fly a strike.
 ## What is still open
 
 - Eight gun hulls that stay together blind nearly every round a rule-based torpedo
-  fleet launches from a standoff. In the 150-point tournament the escort and
-  gunline fleets win 94% and 81%, a fleet of corvettes 7%.
-- Commanders have not flown this yet. All numbers here are scripted or rule-based.
+  fleet launches from a standoff. In the 150-point tournament of 25 December
+  (`docs/draft_mode.md`) a torpedo fleet scores 33%, a fleet of corvettes 19%.
+- At 300 points it turns round: two torpedo cruisers with six corvettes score 65% and destroy
+  far more than they lose against every gun fleet except one with four dreadnoughts. It was the
+  same with the hulls and prices of 24 December.
+- All numbers here are scripted or rule-based, not flown by LLM commanders.
 - Report ship survival, relay presence and match wins separately. In the replay
   below a ship could survive and still earn no points.
 
@@ -121,7 +125,7 @@ defense activity, yet the game still recorded 29 impacts from 48 launches.
 Eleven of those impacts carried the game's *blinded* status.
 
 The follow-up experiment kept the recorded approach and split off six ships
-at T+270. Five Colossi cost 275 draft points together. Marlin cost 121. We
+at T+270. At the prices of that match five Colossi cost 275 draft points together, Marlin 121. We
 replayed the same Marlin orders against 11 movement choices, each with the
 same 24 seeds. All 264 runs matched the original launch times and targets.
 

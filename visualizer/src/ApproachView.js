@@ -18,6 +18,8 @@ import { ApproachPlot } from './ApproachPlot.js';
 
 const G_STANDARD = 9.81;
 
+// Only for old approach recordings that do not carry `ship_point_costs`: the prices of
+// that time. Today's come from the recording (src/llm/fleet_draft.py).
 export const SHIP_POINT_COSTS = {
   frigate: 7,
   destroyer: 18,

@@ -45,7 +45,7 @@ The script reads from `visualizer/public/recordings/`, which Git ignores. Copy t
 | `p5_sonnet5_vs_sonnet55_d.json` | `damage-bow` | [battle d](../../../data/recordings/p5_sonnet_battles_20261116/p5_sonnet5_vs_sonnet55_d/battle_claude_sonnet_5_vs_claude_sonnet_5_5_20261116_003206.json.gz), an LLM fleet battle of November 16, 2026 ([findings](../../pass-5-findings.md)) |
 | `p5_sonnet55_vs_sonnet5_c.json` | `damage-mounts`, `damage-cookoff` | [battle c](../../../data/recordings/p5_sonnet_battles_20261116/p5_sonnet55_vs_sonnet5_c/battle_claude_sonnet_5_5_vs_claude_sonnet_5_20261116_001820.json.gz) of the same day |
 | `p5_damage_demo.json`, `p5_plume_demo.json` | `blast-shell`, `fittings-hud`; `plume-wash` | Seeded battles; commands in [`pass-5-recording-additions.md`](../../pass-5-recording-additions.md) |
-| `p4c_vfix_showcase_s0.json`, `p4c_vfix_showcase_s7.json` | `hero`, `drives`; `torpedo-salvo` | Free draft battles on the pass-4 engine: `scripts/run_draft_battle.py --auto-draft --no-admirals --trace --seed 0 --budget 200 --time-limit 420 --doctrine legacy` (and `--seed 7`) |
+| `p4c_vfix_showcase_s0.json`, `p4c_vfix_showcase_s7.json` | `hero`, `drives`; `torpedo-salvo` | Free draft battles on the pass-4 engine (commit `19d5287`): `scripts/run_draft_battle.py --auto-draft --no-admirals --trace --seed 0 --budget 200 --time-limit 420` (and `--seed 7`) |
 | `sonnet5_vs_dsv41flash_150pt_20260926.json` | `fleet-battle`, both live screens | Live run of Claude Sonnet 5 against DeepSeek V4.1 Flash, September 26, 2026 |
 | `p4_new_flash_mirror_150pt.json` | `command-net` | DeepSeek V4.1 Flash mirror match on the pass-4 engine |
 | `det_orbital_approach.json.gz` | `relay-station` | Any `--approach` battle works |

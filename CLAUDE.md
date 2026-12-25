@@ -40,7 +40,7 @@ has not been tried against the real service. Tests use `src/llm/mock_anthropic.p
 ## Running Tests
 
 ```bash
-uv run pytest tests/ -v   # ~2400 tests, ~2-3 minutes
+uv run pytest tests/ -v   # ~4000 tests, ~9 minutes in one process
 ```
 
 CI (`.github/workflows/tests.yml`) runs the same suite on Python 3.10-3.12 with
@@ -586,7 +586,7 @@ hashed by the perf harness) is unchanged.
   other way round (`scripts/replay_relay_movement.py` `as_flown`). An LLM admiral names its second
   group in turn 1 (`flank_ships`); a pair 75 s from a pass opens the battle for every ship
   (`pair_makes_contact`; with 150 s one fast torpedo cruiser killed five unescorted
-  dreadnoughts, with 75 s about two: `docs/torpedo-balance.md`); its approach notes become its first standing battle plan
+  dreadnoughts of 24 December, with 75 s about two: `docs/torpedo-balance.md`); its approach notes become its first standing battle plan
   (`ApproachResult.plan_notes`). An approach turn without orders is asked again once; then the
   autopilot flies it (`HeuristicApproachAdmiral`, `relay_burn`: to a stop at the relay before the scoring
   window; a wing with torpedoes runs in on the last turn) and the turn log says why

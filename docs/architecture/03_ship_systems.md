@@ -1,5 +1,10 @@
 # Ship Systems Architecture
 
+> **Historical design document.** This is how the game was planned before it was built. Ships,
+> weapons, crew roles and turn structure work differently today: see the
+> [README](../../README.md), [ship specifications](../ships.md), [draft mode](../draft_mode.md)
+> and [torpedo balance](../torpedo-balance.md) for the current game.
+
 ## Ship Overview
 
 Both ships are identical at start, consisting of:

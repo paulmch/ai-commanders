@@ -35,7 +35,7 @@ const BURN_SPREAD = 0.12;    // fallback spread per unit of constant-burn displa
 /** Max main-drive acceleration per hull class (CLAUDE.md ship table). */
 export const HULL_ACCEL_G = {
   corvette: 3.0, frigate: 3.0, destroyer: 2.0, cruiser: 1.5, cruiser_torpedo: 1.5,
-  battlecruiser: 1.5, battleship: 1.0, dreadnought: 0.75, dreadnought_siege: 0.75
+  battlecruiser: 1.5, battleship: 1.0, dreadnought: 0.75, dreadnought_siege: 0.69
 };
 
 /** Event types whose timestamps mark decision checkpoints. */

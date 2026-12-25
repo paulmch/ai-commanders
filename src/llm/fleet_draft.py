@@ -848,10 +848,10 @@ DOCTRINE NOTES:
 WEAPON EFFECTS (calibrated from recorded battles):
 - ALL kinetic impacts scale with closing speed - gun GJ ratings are muzzle
   energy against a stationary target. Mutual closure multiplies them and
-  mutual recession bleeds them off (measured: the same guns landed 0.2 to
-  8.7 GJ per hit depending on encounter geometry). Coilgun rounds do NOT
-  accelerate after launch - no guidance, so at long range an evading
-  target simply is not where the slug arrives.
+  mutual recession bleeds them off: the same gun can land more than twice its
+  rating or a small part of it. Coilgun rounds do NOT accelerate after
+  launch - no guidance, so at long range an evading target simply is not
+  where the slug arrives.
 - Armor ablates at roughly 1.5 cm per GJ before anything penetrates.
   Noses carry 3-8x the armor of flanks and tails - kill ships by cracking
   a thin facing, then penetrating hits wreck modules (bridge, magazines,

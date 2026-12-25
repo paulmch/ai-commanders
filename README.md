@@ -29,7 +29,7 @@ Watch the battle in a 3D live viewer, then rewind it to follow an order from the
 
 - **[Opus vs. Sol · 300 points](https://paulmch.github.io/ai-commanders/?demo=opus-sol&sequence=1)** — compare the fleets picked by Claude Opus 5.5 and GPT-6.2 Sol, then select **Watch approach**. All three approach turns play at 30× before the 14 ships enter the 15-minute battle for Orbital Relay Alpha-7. You can also [jump straight to the battle](https://paulmch.github.io/ai-commanders/?demo=opus-sol).
 - **[Sonnet vs. Qwen · 300 points](https://paulmch.github.io/ai-commanders/?demo=sonnet-qwen&sequence=1)** — watch Claude Sonnet 5.5 and Qwen4 Max draft 13 ships between them and approach the same relay, or [start at first contact](https://paulmch.github.io/ai-commanders/?demo=sonnet-qwen).
-- [100-point mixed fleet battle](https://paulmch.github.io/ai-commanders/?demo=fleet) — follow a battleship, a destroyer, frigates, and corvettes through armor breaches, magazine cook-offs, and reactor blasts.
+- [Mixed fleet battle](https://paulmch.github.io/ai-commanders/?demo=fleet) — follow a battleship, a destroyer, frigates, and corvettes through armor breaches, magazine cook-offs, and reactor blasts.
 - [Torpedo strike](https://paulmch.github.io/ai-commanders/?demo=strike) — watch the launch sequence in a duel.
 - [Torpedo attack run](https://paulmch.github.io/ai-commanders/?demo=attack) — ride along as one torpedo cruiser charges three dreadnoughts and sends wave after wave through their lasers.
 - [Torpedoes vs. lasers](https://paulmch.github.io/ai-commanders/?demo=lasers) — watch point defense burn through twelve torpedoes: some leak, some tumble, some snap in two, some explode.
@@ -362,7 +362,7 @@ captains plan per fleet: against a fleet whose gun power sits on dreadnoughts th
 cut-corner pincer (fast hulls wide to 70 degrees off its facing at 150 km while the heavies
 hold; if the fleets close fast before the flankers are in place they close and pass instead),
 against a battleship line or a torpedo fleet they close nose-first and pass through it, and
-otherwise they hold a nose-on wall. On held-out seeds this default beat the plain wall
+otherwise they hold a nose-on wall. On held-out seeds (November 2026, with the ships of that time) this default beat the plain wall
 147-53 (40 draws), the previous default ("classic") 122-69 and the pass-4 captains 170-53. `--doctrine classic` and `--doctrine legacy` keep the earlier captains.
 
 ```bash

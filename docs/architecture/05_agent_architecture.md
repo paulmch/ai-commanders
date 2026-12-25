@@ -1,5 +1,10 @@
 # LLM Agent Architecture
 
+> **Historical design document.** This is how the game was planned before it was built. Ships,
+> weapons, crew roles and turn structure work differently today: see the
+> [README](../../README.md), [ship specifications](../ships.md), [draft mode](../draft_mode.md)
+> and [torpedo balance](../torpedo-balance.md) for the current game.
+
 ## Overview
 
 Each ship is crewed by 3 LLM agents working together:

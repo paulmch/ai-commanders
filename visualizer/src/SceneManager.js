@@ -82,7 +82,8 @@ const SCALE_STORAGE_KEY = 'aic.scaleMode';
 const REACTOR_FIREBALL_SHARE = 0.55;
 /**
  * Blast radius (km) per class for recordings without reactor_blast events:
- * the engine's 15 km x sqrt(dry mass / cruiser dry mass) (src/battle_damage.py).
+ * the engine's 15 km x sqrt(dry mass / cruiser dry mass) (src/battle_damage.py),
+ * with the hulls of that time (both dreadnoughts are heavier since: 23.1 and 24.2).
  */
 const NOMINAL_BLAST_KM = {
   corvette: 10.6, frigate: 10.6, destroyer: 13, cruiser: 15, cruiser_torpedo: 15, battlecruiser: 15,
