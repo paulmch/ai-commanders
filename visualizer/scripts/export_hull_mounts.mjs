@@ -82,7 +82,10 @@ export function buildOccluders(kit) {
   const ownerOf = new Map();
   kit.turretRigs.forEach((r, i) => { for (let j = r.base[0]; j < r.base[1]; j++) ownerOf.set(j, `gun${i}`); });
   kit.pdRigs.forEach((r, i) => { for (let j = r.base[0]; j < r.base[1]; j++) ownerOf.set(j, `pd${i}`); });
-  kit.parts.forEach((p, j) => { if (!p.seeded) occ.push(occluder(p.geom, ownerOf.get(j) || null)); });
+  // A spinal's barrel swings, it is no fixed structure to fire round. The
+  // siege coiler's is: 60 m of it, and the batteries keep clear.
+  const swings = (p) => p.spinal && kit.shipType !== 'dreadnought_siege';
+  kit.parts.forEach((p, j) => { if (!p.seeded && !swings(p)) occ.push(occluder(p.geom, ownerOf.get(j) || null)); });
   for (const d of kit.doors) for (const p of d.kit.parts) occ.push(occluder(p.geom));
   kit.turretRigs.forEach((r, i) => occ.push(occluder(housing(r, 'gun'), `gun${i}`)));
   kit.pdRigs.forEach((r, i) => occ.push(occluder(housing(r, 'pd'), `pd${i}`)));
@@ -179,6 +182,16 @@ export function sphereFraction(pred) {
 const r2 = (v) => Math.round(v * 100) / 100;
 const r4 = (v) => Math.round(v * 1e4) / 1e4;
 
+/**
+ * Where a spinal pushes the ship (the engine's recoil lever), as a fraction
+ * of the hull's length ahead of its centre: a point of the barrel, fixed per
+ * class. The simulation's number, not the drawn muzzle: the look of a gun
+ * must not change a battle.
+ */
+export const SPINAL_PUSH = {
+  destroyer: 0.56, cruiser: 0.56, battlecruiser: 0.61, battleship: 0.5, dreadnought: 0.64, dreadnought_siege: 0.8
+};
+
 /** Mounts of one hull class, in data/fleet_ships.json weapons order. */
 export function hullMounts(type, fleet, { seed = EXPORT_SEED, faction = 'alpha' } = {}) {
   const ship = fleet.ships[type];
@@ -242,7 +255,7 @@ export function hullMounts(type, fleet, { seed = EXPORT_SEED, faction = 'alpha' 
       // a hair ahead of the muzzle so the rail's own lip is behind the ray
       const pivot = kit.spinalMuzzle.clone().add(new THREE.Vector3(0, 0, kit.L * 0.005));
       res = mountMask(occ, pivot, null, (b) => b[0] < cone - 1e-9);
-      Object.assign(m, { kind: 'spinal', pos: viewerToBody(kit.spinalMuzzle, k).map(r2), axis: [1, 0, 0], gimbal_deg: fleet.weapon_types[w.type].pivot_range_deg });
+      Object.assign(m, { kind: 'spinal', pos: [r2(SPINAL_PUSH[type] * ship.hull.length_m), 0, 0], axis: [1, 0, 0], gimbal_deg: fleet.weapon_types[w.type].pivot_range_deg });
     } else {
       const rig = kit.turretRigs[gi];
       if (w.slot !== `weapon_${gi + (spinal ? 1 : 0)}`) throw new Error(`${type}: gun slot ${w.slot} out of order`);

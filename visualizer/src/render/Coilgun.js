@@ -18,8 +18,7 @@ const CORE = [0.025, 0.036, 0.056];
  * ball closes the opening at every angle. What lies behind it is never seen
  * and is left out.
  */
-export function coilgunGeometry(length, radius, { heavy = false, spinal = false, joint = 0 } = {}) {
-  const sides = spinal ? 10 : 16;
+export function coilgunGeometry(length, radius, { heavy = false, spinal = false, joint = 0, sides = spinal ? 10 : 16 } = {}) {
   const positions = [], normals = [], colors = [], uv = [], indices = [], coarse = [];
   const shaft = heavy ? 0.69 : 0.66;
   let z = -length, r = shaft * radius;
@@ -82,8 +81,9 @@ export function coilgunGeometry(length, radius, { heavy = false, spinal = false,
   if (!spinal) strip(-0.45, 0.52, CORE, 0, 0.012, 0.001);
   strip(-0.45, 0, CORE, 0, 0.001);
   if (joint) {
-    for (const a of [96, 70, 48].map(d => d * Math.PI / 180)) {
-      const at = (radius * Math.cos(a) - joint) / length, width = Math.sin(a);
+    const R = 1.3;   // the ball, in muzzle radii
+    for (const a of [96, 70, 48, 30].map(d => d * Math.PI / 180)) {
+      const at = (R * radius * Math.cos(a) - joint) / length, width = R * Math.sin(a);
       if (a > Math.PI / 2) { z = at * length; r = width * radius; } else strip(at, width, STEEL);
     }
   }

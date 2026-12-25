@@ -571,8 +571,9 @@ class ShipView {
       const pos = p.geom?.attributes?.position;
       if (!pos) continue;
       if (!p.geom.boundingBox) p.geom.computeBoundingBox();
-      // (the fixed gun swings: marks stay on the plating round it)
-      if (!p.spinal) this.parts.push(p);
+      // The fixed gun swings: marks stay on the plating round it
+      if (p.spinal) continue;
+      this.parts.push(p);
       this.bbox.union(p.geom.boundingBox);
     }
     if (!this.parts.length) {
@@ -754,6 +755,10 @@ class ShipView {
         mesh.renderOrder = 7;
         mesh.userData.damageFx = true;
         mesh.castShadow = false;
+        if (surface === this.group.userData.spinalGun) {
+          mesh.matrixAutoUpdate = false;
+          mesh.matrix = surface.matrix;   // swings with the barrel
+        }
         this.washGroup.add(mesh);
       }
       this.group.add(this.washGroup);

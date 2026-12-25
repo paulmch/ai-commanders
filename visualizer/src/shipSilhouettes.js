@@ -45,7 +45,7 @@ export const SHIP_SILHOUETTES = {
     lateral: "M92,33 L70,33 L70,32 L34,32 L34,48 L70,48 L70,47 L92,47 Z",
     tail: "M34,32.5 L22,32.5 L22,47.5 L34,47.5 Z",
     hardpoints: [
-      { x: 104, y: 40, w: 14, h: 2.6, kind: 'spinal' },    // spinal on the axis, through the bow
+      { x: 110, y: 40, w: 18, h: 2.6, kind: 'spinal' },    // spinal on the axis, ahead of the bow
       { x: 84, y: 31, size: 4.5, kind: 'battery' },        // dorsal battery
       { x: 51, y: 27, size: 3, kind: 'pd' },               // dorsal PD on a tall mast, aft hull
       { x: 47, y: 51, size: 3, kind: 'pd' },               // ventral PD, raised, off the keel line
@@ -60,7 +60,7 @@ export const SHIP_SILHOUETTES = {
     lateral: "M82,29.5 L38,29.5 L38,50.5 L82,50.5 Z",
     tail: "M38,31.5 L26,31.5 L26,29 L14,30 L14,50 L26,51 L26,48.5 L38,48.5 Z",
     hardpoints: [
-      { x: 104, y: 40, w: 14, h: 2.6, kind: 'spinal' },    // spinal on the axis, through the nose cap
+      { x: 110, y: 40, w: 18, h: 2.6, kind: 'spinal' },    // spinal on the axis, ahead of the nose cap
       { x: 75.5, y: 41.5, size: 4.5, kind: 'battery', far: true }, // starboard battery
       { x: 74, y: 40, size: 5, kind: 'battery' },          // port battery
       { x: 96, y: 29.5, size: 3, kind: 'pd' },             // dorsal PD on the bow, raised
@@ -95,7 +95,7 @@ export const SHIP_SILHOUETTES = {
     lateral: "M92,34 L62,34 L62,37.5 L50,37.5 L50,33 L30,33 L30,47 L50,47 L50,42.5 L62,42.5 L62,46 L92,46 Z",
     tail: "M30,34.5 L18,34.5 L18,45.5 L30,45.5 Z",
     hardpoints: [
-      { x: 109, y: 40, w: 14, h: 2.4, kind: 'spinal' },    // spinal on the axis, through the bow
+      { x: 111, y: 40, w: 17, h: 2.4, kind: 'spinal' },    // spinal on the axis, ahead of the bow
       { x: 85.5, y: 41.5, size: 4, kind: 'battery', far: true }, // starboard battery
       { x: 84, y: 40, size: 4.5, kind: 'battery' },        // port battery
       { x: 92, y: 31.5, size: 3, kind: 'pd' },             // dorsal PD on the bow, raised
@@ -111,7 +111,7 @@ export const SHIP_SILHOUETTES = {
     lateral: "M92,31 L84,31 L84,29.5 L67,29.5 L64,23 L54,23 L53,25.5 L41,29.5 L34,29.5 L34,31 L26,31 L26,49 L34,49 L34,50.5 L62,50.5 L64,54 L71,54 L73,50.5 L84,50.5 L84,49 L92,49 Z",
     tail: "M26,32 L14,32 L14,48 L26,48 Z",
     hardpoints: [
-      { x: 105, y: 40, w: 14, h: 2.6, kind: 'spinal' },    // spinal on the axis, through the bow
+      { x: 110.5, y: 40, w: 18, h: 2.6, kind: 'spinal' },  // spinal on the axis, ahead of the bow
       { x: 78, y: 27.5, size: 5.5, kind: 'heavy' },        // heavy dorsal fwd
       { x: 78, y: 54.5, size: 5.5, kind: 'heavy' },        // heavy ventral fwd
       { x: 59, y: 20.5, size: 5.5, kind: 'heavy' },        // raised heavy mid dorsal
@@ -131,7 +131,7 @@ export const SHIP_SILHOUETTES = {
     lateral: "M84,16 L30,16 L30,64 L84,64 Z",
     tail: "M30,22 L16,23 L16,57 L30,58 Z",
     hardpoints: [
-      { x: 109, y: 40, w: 12, h: 3.2, kind: 'spinal' },    // spinal on the axis, muzzle at the bow
+      { x: 111.5, y: 40, w: 17, h: 3.2, kind: 'spinal' },  // spinal on the axis, ahead of the bow
       { x: 90, y: 21, size: 6, kind: 'heavy' },            // heavy dorsal fwd
       { x: 88, y: 60.5, size: 6, kind: 'heavy' },          // heavy ventral fwd
       { x: 71.5, y: 29.5, size: 5.5, kind: 'heavy', far: true }, // heavy starboard

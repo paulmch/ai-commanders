@@ -32,9 +32,7 @@ export function fleetGeometry(parts, size, faction) {
     const face = Math.max(dim.x * dim.y, dim.y * dim.z, dim.z * dim.x);
     const minArea = mat === 'paint' || mat === 'accent' ? 0.01 : mat === 'barrel' ? 0.016 : 0.023;
     if (face < size.length * size.width * minArea) continue;
-    // At fleet scale the fixed guns are only a pixel across. Keep the
-    // projecting siege barrel in silhouette without its interior or coils.
-    if (spinal && dim.z < size.length * 0.2) continue;
+    // The fixed gun keeps its barrel in silhouette, without interior or coils.
     const a = spinal
       ? new THREE.BoxGeometry(dim.x * 0.68, dim.y * 0.68, dim.z).translate(...center.toArray()).toNonIndexed().attributes
       : geom.attributes;

@@ -385,9 +385,9 @@ export function shotClass(d) {
  * point (userData.spinalMuzzle); the entries match the kit's barrels.
  */
 export const SPINAL_MUZZLE = {
-  battlecruiser: [0, 0.61], battleship: [0, 0.5], dreadnought: [0, 0.64], dreadnought_siege: [0, 0.8]
+  battlecruiser: [0, 0.66], battleship: [0, 0.6], dreadnought: [0, 0.74], dreadnought_siege: [0, 0.8]
 };
-export const SPINAL_MUZZLE_DEFAULT = [0, 0.56];
+export const SPINAL_MUZZLE_DEFAULT = [0, 0.65];
 
 /**
  * Hull-local spinal muzzle into `out` (a THREE.Vector3): the hull kit's own

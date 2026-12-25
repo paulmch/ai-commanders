@@ -201,7 +201,7 @@ ai-commanders/
   `tests/test_gun_recoil.py`, table in `docs/ships.md`): every slug pushes its ship at the mount's
   place in `data/hull_mounts.json` (siege coiler 45 cm/s a shot). Kicks of a tick are noted in
   `_pending_recoil` and applied once, after all fire is resolved. Fixed guns lie on the hull axis
-  (kit `spinal(0, z, ...)`, pinned by `tests/hull_design.test.js`): keep them there, a keel mount
+  (kit `bowGun(z, muzzle, ...)`, pinned by `tests/hull_design.test.js`): keep them there, a keel mount
   pitches the ship with every shot. RCS works kicks off; what would take it more than
   `RECOIL_TRIM_RCS_S` (5 s) is stopped by a puff of the drive at token throttle, pitch / yaw and roll
   (`_recoil_trim`; shares its budget, obeys the drive interlock, not logged as `execution_state`).
@@ -590,6 +590,9 @@ hashed by the perf harness) is unchanged.
   (`pivot_range_deg`: 30 deg, siege 20): `spinalAim` / `poseSpinal` turn its barrel about the ball in
   the bow port, reading `tur` one frame ahead (a shot is stamped with the start of its tick, the aim
   with the end), and `Projectiles.localMuzzle` fires from that tip (`tests/spinal_gimbal.test.js`).
+  `HullKit.bowGun` builds the armoured housing, the socket and at least 5.5 muzzle radii of barrel;
+  the drawn length is free: the engine's recoil lever is `SPINAL_PUSH` in `export_hull_mounts.mjs`, and
+  a swinging barrel masks no other mount (the siege gun's does). Portraits: `assets/ships.webp`.
   Wounds never lie on the barrel, it moves.
 - Tactical layer (fleet range): `src/TacticalLayout.js` is the pure layout (no DOM/THREE):
   label density (`auto|minimal|full`, L key, `?labels=`, localStorage `aic.viewer.labels`),
