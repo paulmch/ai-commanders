@@ -31,7 +31,7 @@ export const demos = new Map([
     url: new URL('../../data/recordings/torpedo_attack_run_demo.json.gz', import.meta.url)
   }],
   ['fleet', {
-    name: 'Mixed fleet battle', ships: 8, duration: 207,
+    name: 'Mixed fleet battle', ships: 10, duration: 480,
     preview: new URL('../assets/replays/fleet.webp', import.meta.url),
     url: new URL('../../data/recordings/showcase_fleet_battle.json.gz', import.meta.url)
   }],
@@ -56,7 +56,7 @@ export const demos = new Map([
     url: new URL('../../data/recordings/p5_plume2_launch_showcase.json.gz', import.meta.url)
   }],
   ['burn', {
-    name: 'Terminal burn', ships: 2, duration: 168,
+    name: 'Terminal burn', ships: 2, duration: 153,
     preview: new URL('../assets/replays/burn.webp', import.meta.url),
     url: new URL('../../data/recordings/terminal_burn_demo.json.gz', import.meta.url),
     params: { burn: 'terminal' }

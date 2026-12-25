@@ -38,7 +38,7 @@ from viewer_snapshot import (  # noqa: E402
 
 HELPERS = (ROOT / "docs/images/readme/capture-helpers.js").read_text()
 CINE = "scale=cinematic"           # every hull about 60 times oversize
-FLEET = "showcase_fleet_battle.json.gz"
+FLEET = "showcase_fleet_battle_20261222.json.gz"     # the fleet demo until December 25, with OCS Sovereign
 DUEL = "showcase_gun_duel.json.gz"
 LAUNCH = "p5_plume2_launch_showcase.json.gz"
 BURN = "terminal_burn_demo.json.gz"
@@ -83,7 +83,7 @@ SHOTS = {
     "launch-cells": shot(LAUNCH, 30.35, dict(focus="alpha", off=[0.22, 0.3, 0.12], aim=[0.02, 0.22, 0.23], fov=40)),
     "launch-separation": shot(LAUNCH, 33.05, dict(torpedo="torp_alpha_0001", off=[1.7, 0.6, 0.9])),
     "launch-ignition": shot(LAUNCH, 35.12, dict(torpedo="torp_alpha_0001", off=[2.2, 0.8, -1.4], ahead=-0.4)),
-    "terminal-burn": shot(BURN, 57.28, query="burn=terminal", size=(1360, 768)),
+    "terminal-burn": shot(BURN, 20.28, query="burn=terminal", size=(1360, 768)),
     # --- damage
     "impact-physics-hull": shot(FLEET, 154, {**SOVEREIGN, "off": [-0.65, 0.18, 0.48], "aim": [0, 0, 0.32], "fov": 24}),
     "damage-hulk": shot(FLEET, 170.2, {**SOVEREIGN, "off": [-1.27, 0.45, -0.66], "aim": [0, 0, -0.045], "fov": 26}),
@@ -108,8 +108,8 @@ SHOTS = {
                             js="readmeCompartment('Command Bridge')"),
     "orbital-approach-view": shot("opus_vs_sol_relay.json.gz", 0, query="approach=1", **HUD, js="document.activeElement?.blur()"),
     # --- a phone
-    "phone-tracking": shot("?demo=fleet", 165.75, query="ship=beta_1&t=165.75", **PHONE),
-    "phone-detonation": shot("?demo=fleet", 171.9, query="ship=beta_1&t=165.75", **PHONE),
+    "phone-tracking": shot("?demo=fleet", 241.0, query="ship=alpha_3&t=241", **PHONE),
+    "phone-detonation": shot("?demo=fleet", 248.4, query="ship=alpha_3&t=241", **PHONE),
     "phone-inspector": shot("?demo=burn", 148.35, query="ship=alpha&t=148.35&inspect=1", **PHONE,
                             js="readmeCompartment('Forward Hull Section')"),
 }
@@ -158,7 +158,7 @@ CLIPS = {
     "clip-strike": clip(part(FLEET, 86.2, 89.4, [
         (86.2, {**SOVEREIGN, "off": [-0.9, 0.35, 1.0], "aim": [0, 0, 0.15], "fov": 40}),
         (89.4, {**SOVEREIGN, "off": [-1.2, 0.5, 0.9], "aim": [0, 0, 0.1], "fov": 40})], slow=2.0), loop=720),
-    "clip-phone": clip(part("?demo=fleet", 165.75, 173.75, {}, query="ship=beta_1&t=165.75"), **PHONE, crf=23),
+    "clip-phone": clip(part("?demo=fleet", 241.0, 249.0, {}, query="ship=alpha_3&t=241"), **PHONE, crf=23),
 }
 
 PLACE = """

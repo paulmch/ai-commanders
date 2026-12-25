@@ -21,13 +21,13 @@ SHOTS = {
     "sonnet-qwen": (681, "relay", -0.26, 0.25, 1.26, 36, 0),
     "sonnet-gemini": (428, "beta_2", -0.9, 0.22, 1.3, 40, 0),
     "opus-neon": (392, "beta_2", 0.7, 0.2, 1.25, 40, 0),
-    "attack": (91.3, "beta_1", -0.8, 0.2, 1.2, 40, 0),
-    "fleet": (146.1, "alpha_3", 0.57, 0.14, 1.05, 40, 0),
+    "attack": (115.6, "beta_2", -0.8, 0.2, 1.2, 40, 0),
+    "fleet": (249.2, "beta_1", 0.6, 0.15, 1.2, 40, 0),
     "strike": (120.5, "beta", 0.9, 0.25, 1.1, 40, 0),
     "lasers": (69.6, "torp_alpha_1_0003", 0.5, 0.3, 1.45, 40, 0),
     "duel": (12, "alpha", -0.54, 0.27, 1.28, 40, 0),
     "launch": (33.6, "alpha", 0.64, 0.24, 1.54, 40, 0),
-    "burn": (57.28, None, 0, 0, 0, 0, 0),  # use the viewer's burn camera
+    "burn": (20.28, None, 0, 0, 0, 0, 0),  # use the viewer's burn camera
 }
 
 STILL = """

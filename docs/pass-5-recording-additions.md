@@ -1366,9 +1366,9 @@ hand over to `fwd` at ignition.
 ### Demo recording
 
 `data/recordings/p5_launch_sequence_demo.json.gz` (also in the viewer's shared
-`visualizer/public/recordings/`): `uv run python scripts/generate_test_battle.py
-torpedo_strike` (traced; a torpedo cruiser against a corvette, VLS cells and
-rail rounds, a 3 s, 4 s and an 8 s timeout ignition in the first 20 s).
+`visualizer/public/recordings/`): `uv run python scripts/make_demo_recordings.py
+--only p5_launch_sequence_demo` (traced; a torpedo cruiser against a corvette, VLS
+cells and rail rounds, ignitions 2, 3 and 5 s after launch in the first 20 s).
 
 ### Rules the engine keeps around the sequence
 

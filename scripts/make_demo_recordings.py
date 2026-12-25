@@ -8,7 +8,7 @@ Regenerate the free demo recordings of the replay viewer (no LLM calls).
     uv run python scripts/make_demo_recordings.py                           # data/recordings
 
 Seeds are fixed and the wall clock and the temporary folder are kept out of the
-file, so the same checkout writes the same bytes every time. The two relay
+file, so the same checkout writes the same bytes every time. The relay
 battles in data/recordings/ were paid for: this script refuses to write them.
 
 After replacing a demo, its duration and ship count in
@@ -69,17 +69,21 @@ def ship(ship_type, name, x, y, z=0.0, model=HEURISTIC_MODEL):
 
 def fleet_showcase(seed, tmp):
     """
-    The HUD comms battle (generate_test_battle.py hud_comms --seed 4 --doctrine
-    tactical). Its auto-drafted fleets are written out here: draft prices follow
-    the engine, and another roster would break every shot of OCS Sovereign.
+    About 160 points a side at the prices of December 25, 2026: a siege
+    dreadnought with two cruisers and two frigates against a battle line, flown
+    by the tactical rule-based captains, with a scripted command net
+    (HudCommsRunner). The rosters are written out here because draft prices
+    follow the engine. Beta won with every one of seeds 1-21; this seed shows
+    losses on both sides, spread over the battle.
     """
-    alpha = [ship("corvette", "TIS Dart-1", -150, -24), ship("corvette", "TIS Dart-2", -160, -12),
-             ship("frigate", "TIS Ward-1", -150, 0, 6), ship("corvette", "TIS Dart-3", -160, 12),
-             ship("frigate", "TIS Ward-2", -150, 24)]
-    beta = [ship("battleship", "OCS Sovereign", 150, 12), ship("destroyer", "OCS Falchion", 160, 0),
-            ship("corvette", "OCS Dart", 150, -12, 6)]
-    return fleet(HudCommsRunner, "100-Point Fleet Showcase: 3D Armor & Impact Physics", alpha, beta, seed, tmp,
-                 distance_km=300.0, time_limit_s=390.0, max_checkpoints=12, doctrine="tactical")
+    alpha = [ship("battleship", "TIS Resolute", -150, -28, -6), ship("battlecruiser", "TIS Valiant", -158, -14),
+             ship("battlecruiser", "TIS Vanguard", -150, 0, 6), ship("destroyer", "TIS Falchion", -158, 14, -6),
+             ship("corvette", "TIS Dart", -150, 28)]
+    beta = [ship("dreadnought_siege", "OCS Colossus", 150, -28, -6), ship("cruiser", "OCS Saber", 158, -14),
+            ship("cruiser", "OCS Lancer", 150, 0, 6), ship("frigate", "OCS Ward-1", 158, 14, -6),
+            ship("frigate", "OCS Ward-2", 150, 28)]
+    return fleet(HudCommsRunner, "Fleet Showcase: Siege Dreadnought vs. Battle Line", alpha, beta, seed, tmp,
+                 distance_km=300.0, time_limit_s=480.0, max_checkpoints=16, doctrine="tactical")
 
 
 class ScriptedFleetRunner(LLMBattleRunner):
@@ -129,9 +133,9 @@ def attack_run(seed, tmp):
     lasers' whole range in about 12 s, so the 14 turrets blind two in three and
     the rest get through. The dreadnoughts' guns fire all the while.
 
-    The outcome hangs on a few rounds: of seeds 1-8 four end like the demo's,
-    in two the cruiser dies after it has killed some, in two no wave gets
-    through. Against two escorts it never kills more than one.
+    The outcome hangs on a few rounds, and the demo shows the cruiser's best
+    day: of seeds 1-16 only this one kills everybody, six more kill one to three
+    ships, and nine kill nobody (in two of those the cruiser dies).
     """
     range_km, aside_km = 1200.0, 90.0       # cruiser to the middle dreadnought at T+0, and its line past them
     run_kps, meet_kps = 6.5, 1.0
@@ -175,11 +179,11 @@ def attack_run(seed, tmp):
 DEMOS = {
     "p5_launch_sequence_demo": (42, lambda *a: duel(torpedo_strike, *a)),
     "p5_plume2_launch_showcase": (11, lambda *a: duel(launch_showcase, *a)),
-    "showcase_fleet_battle": (8, fleet_showcase),
+    "showcase_fleet_battle": (4, fleet_showcase),
     "showcase_gun_duel": (7, lambda *a: duel(gun_duel, *a)),
-    # the strike script again, without the predicted paths
-    "terminal_burn_demo": (42, lambda *a: duel(torpedo_strike, *a, max_checkpoints=12, record_predictions=False)),
-    "torpedo_attack_run_demo": (8, attack_run),
+    # the strike script again, without the predicted paths: both ships are hit hard, the cruiser survives
+    "terminal_burn_demo": (19, lambda *a: duel(torpedo_strike, *a, max_checkpoints=12, record_predictions=False)),
+    "torpedo_attack_run_demo": (13, attack_run),
     "torpedo_lasers_demo": (3, torpedo_lasers),
 }
 

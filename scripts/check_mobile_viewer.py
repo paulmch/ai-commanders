@@ -48,6 +48,8 @@ def archive(offline):
             thread.join()
 
 
+ARCHIVED = 11   # battles in visualizer/src/ReplayGallery.js
+
 # In the phone layout, the canvas, labels and touch coordinates all use
 # the space left after the header, status, controls and open drawer.
 CHECK_VIEW = """
@@ -85,7 +87,7 @@ id => {
 CHECK_VENT_MOTION = """
 () => {
   const s = visualizer.scene, r = s.renderer;
-  const source = s.damageFX.views.get('beta_2').vents;
+  const source = s.damageFX.views.get('beta_5').vents;
   const g = source.geometry.clone();
   const { position, aFlow } = g.attributes;
   // A streak from the middle of the family launches about halfway through
@@ -216,7 +218,7 @@ def return_to_archive(page, chromium):
         }""")
     page.locator("#loadNewBtn").tap()
     page.locator("#fileSelector").wait_for()
-    assert page.locator("#fileSelector nav a").count() == 9
+    assert page.locator("#fileSelector nav a").count() == ARCHIVED
     if chromium:
         session = page.context.new_cdp_session(page)
         try:
@@ -269,8 +271,8 @@ def check(page, base, out, chromium):
     page.goto(base)
     page.wait_for_function("""() => {
       const images = [...document.querySelectorAll('#fileSelector nav img')];
-      return images.length === 9 && images.every(img => img.naturalWidth > 0);
-    }""")
+      return images.length === %d && images.every(img => img.naturalWidth > 0);
+    }""" % ARCHIVED)
     assert page.evaluate("!window.visualizer && !document.querySelector('.url-input-group').offsetWidth")
     shot("archive")
     page.locator('a[href*="demo=duel"]').tap()
@@ -375,26 +377,24 @@ def check(page, base, out, chromium):
     return_to_archive(page, chromium)
     print("Drawers, rotation, scale, graphics and return to archive passed", flush=True)
 
-    page.goto(base + "?demo=fleet&director=0&ship=alpha_3&t=144")
-    pause(144)
+    page.goto(base + "?demo=fleet&director=0&ship=alpha_3&t=241")
+    pause(241)
     page.evaluate(CHECK_VIEW, "alpha_3")
-    pause(150)
+    pause(250)
     assert page.locator("#focusStatus").text_content() == "Destroyed"
     shot("detonation")
     tap("#focusCenter.rewind")
-    assert page.evaluate("visualizer.timeController.currentTime < 145")
+    assert page.evaluate("visualizer.timeController.currentTime < 244")
     page.evaluate(CHECK_VIEW, "alpha_3")
     assert page.locator("#focusStatus").text_content() != "Destroyed"
-    # This recording logs beta_1's destruction one tick before the first
+    # This recording logs alpha_3's destruction one tick before the first
     # destroyed frame. Both countdowns should follow the visible explosion.
-    pause(165.75)
-    page.evaluate("visualizer.selectShip('beta_1')")
-    draw()
-    page.evaluate(CHECK_VIEW, "beta_1")
+    pause(241)
+    page.evaluate(CHECK_VIEW, "alpha_3")
 
     def reactor_bay():
         return page.evaluate("""() => {
-          const v = visualizer.scene.damageFX.views.get('beta_1');
+          const v = visualizer.scene.damageFX.views.get('alpha_3');
           const mesh = v.reactorVents, u = v.wear.uniforms;
           if (!mesh?.visible) return null;
           const z = v.group.userData.reactorPos.z;
@@ -408,43 +408,43 @@ def check(page, base, out, chromium):
 
     mid = reactor_bay()
     assert mid and 0 < mid[1] < 0.15, mid
-    feed = page.locator('#killFeed [data-ship-id="beta_1"].dying .kill-status')
-    assert feed.text_content().endswith("IN 6s")
-    assert page.locator("#focusStatus").text_content().endswith("· 6s")
+    feed = page.locator('#killFeed [data-ship-id="alpha_3"].dying .kill-status')
+    assert feed.text_content().endswith("IN 7s")
+    assert page.locator("#focusStatus").text_content().endswith("· 7s")
     shot("critical")
-    pause(170.5)
+    pause(247.5)
     hot = reactor_bay()
     assert hot and all(b > a for a, b in zip(mid, hot)) and hot[1] <= 0.15, (mid, hot)
     assert feed.text_content().endswith("IN 1s")
     assert page.locator("#focusStatus").text_content().endswith("· 1s")
-    pause(171.1)
+    pause(248.1)
     assert page.locator("#focusStatus").text_content() == "Destroyed"
     assert reactor_bay() is None
     exposure = "visualizer.scene.postfx.compositeMat.uniforms.uReactorFlash.value.z"
     assert page.evaluate(exposure) > 0.7   # 0.1 s in, past the 50 ms peak (reactorFlash)
     shot("ignition")
-    pause(172.15)
+    pause(249.15)
     assert page.evaluate(exposure) == 0
     assert page.evaluate("""visualizer.scene.blasts.some(b =>
-      b.spawnTime === 171 && b.fans?.visible && b.fans.geometry.instanceCount > 0)""")
+      b.spawnTime === 248 && b.fans?.visible && b.fans.geometry.instanceCount > 0)""")
     shot("ejecta")
-    pause(165.75)
-    page.evaluate(CHECK_VIEW, "beta_1")
+    pause(241)
+    page.evaluate(CHECK_VIEW, "alpha_3")
     assert reactor_bay() == mid
-    pause(152)
+    pause(220)
     assert reactor_bay() is None
     print("Reactor heat, vent growth, flash, breakup, rewind and countdowns passed", flush=True)
 
-    # Falchion takes two similar bow strikes. The first opens the forward
-    # hull, while the second only releases the air left behind the seals.
-    pause(88.44)
-    page.evaluate("visualizer.selectShip('beta_2')")
+    # The frigate Ward-2 is hit on the bow again and again. The first breach
+    # opens the forward hull, a late one only releases what is left behind the seals.
+    pause(156.8)
+    page.evaluate("visualizer.selectShip('beta_5')")
     draw()
 
     def bow_flow():
-        page.evaluate(CHECK_VIEW, "beta_2")
+        page.evaluate(CHECK_VIEW, "beta_5")
         return page.evaluate("""() => {
-          const v = visualizer.scene.damageFX.views.get('beta_2');
+          const v = visualizer.scene.damageFX.views.get('beta_5');
           const mesh = v.vents;
           if (!mesh?.visible) return 0;
           const { aVent, aFlow } = mesh.geometry.attributes;
@@ -455,38 +455,39 @@ def check(page, base, out, chromium):
         }""")
 
     opening = bow_flow()
-    assert opening > 0.3
+    assert opening > 0.25
     page.evaluate(CHECK_VENT_MOTION)
     shot("release")
-    pause(90)
+    pause(158.5)
     assert 0 < bow_flow() < opening * 0.5
-    pause(94)
+    pause(163)
     assert bow_flow() == 0
-    pause(155.44)
+    pause(199.1)
     assert 0 < bow_flow() < opening * 0.1
     shot("depleted")
+    pause(202)
     # On a short screen the stack of three notices would cover the stern.
     # Keep the ship's own alert in view and the other events within a swipe.
     for w, h in [(320, 568), (568, 320)]:
         resize(w, h)
-        page.evaluate(CHECK_VIEW, "beta_2")
+        page.evaluate(CHECK_VIEW, "beta_5")
         assert page.locator("#killFeed").evaluate("""feed => {
           const first = feed.firstElementChild;
-          return first.dataset.shipId === 'beta_2' && feed.children.length === 3 &&
+          return first.dataset.shipId === 'beta_5' && feed.children.length === 3 &&
             feed.scrollWidth > feed.clientWidth && feed.offsetHeight <= first.offsetHeight &&
             first.getBoundingClientRect().left >= feed.getBoundingClientRect().left - 1;
-        }"""), "Damage alerts should share one row with Falchion first"
+        }"""), "Damage alerts should share one row with the newest first"
         shot(f"breach-{w}")
     resize(390, 844)
-    pause(88.44)
+    pause(156.8)
     assert bow_flow() == opening
-    pause(121.06)
-    page.evaluate(CHECK_VIEW, "beta_2")
+    pause(160.24)
+    page.evaluate(CHECK_VIEW, "beta_5")
     assert page.evaluate("""() => {
       const { rcs, currentTime } = visualizer.scene;
-      const jets = rcs.planners.get('beta_2').sampleJets(currentTime);
+      const jets = rcs.planners.get('beta_5').sampleJets(currentTime);
       return rcs.jets.visible && jets.slice(0, 5).filter(i => i > 0.1).length === 3;
-    }"""), "Expected three open valves on Falchion's first RCS pod"
+    }"""), "Expected three open valves on Ward-2's first RCS pod"
     shot("rcs")
     return_to_archive(page, chromium)
     print("RCS valves, decompression, isolation and replay scrubbing passed", flush=True)
@@ -495,7 +496,7 @@ def check(page, base, out, chromium):
     pause(148.35)
     tap("#focusDetails")
     page.locator("#inspectHull").tap()
-    assert page.locator(".compartment-count").text_content() == "5 lost · 2 damaged"
+    assert page.locator(".compartment-count").text_content() == "13 lost · 4 damaged"
     assert page.locator(".hull-list button").first.get_attribute("class") == "destroyed"
     page.locator("#shipCutawayCanvas").tap()
     assert page.evaluate("!!visualizer.shipCutaway3D.pinnedModule")
