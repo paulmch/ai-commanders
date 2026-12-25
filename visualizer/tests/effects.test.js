@@ -10,6 +10,8 @@ import {
 import { strikeSpallDir, DamageFX, breakHull } from '../src/render/DamageFX.js';
 import { shipStateAt, localBasis } from '../src/DamageTimeline.js';
 import { blastKinds, blastLook } from '../src/render/Explosion.js';
+import { CURTAIN_ANGLE, CURTAIN_SPREAD, SparkBurst, StreakBurst, aimFragment } from '../src/render/Particles.js';
+import { WOUND } from '../src/render/Craters.js';
 import {
   WeaponTimeline, DUD_REACH_KM, DUD_P, dudSkims, SPINAL_MUZZLE, spinalMuzzleInto
 } from '../src/render/WeaponTimeline.js';
@@ -527,6 +529,61 @@ test('vent batches shrink with distance and age, skip sealed slots and rebuild o
   assert.equal(draw(1.2).visible, false);
   pixels = 40;
   assert.deepEqual(draw(1.2), first);
+});
+
+test('the plating carries one wound per hit, and a hole on the far side only where a round came through', () => {
+  const hitAt = (t, o) => ({ timestamp: t, ship_id: 'beta_1', event_type: 'hit', data: { projectile_id: 'p' + t, hit_location: 'lateral',
+    kinetic_energy_gj: 6, penetrated: false, hit_local_pos: [1, 0.1 * t, 0], hit_local_dir: [-1, 0, 0], ...o } });
+  const events = [hitAt(2), hitAt(4, { penetrated: true, through_penetration: false }), hitAt(6, { penetrated: true, through_penetration: true }), hitAt(8)];
+  const { fx } = stubFx({ events }, new Map([['beta_1', boxShip(8, 2)], ['alpha_1', boxShip(8, 2)]]));
+  const view = fx.view('beta_1'), clean = fx.view('alpha_1');
+  const at = (t) => { view.resolveUpTo(t); return view.skin.wounds.slice(0, view.skin.shown); };
+  assert.equal(at(1).length, 0);
+  assert.deepEqual(at(5).map(w => w.look.kind), [WOUND.dent, WOUND.breach], 'stopped inside: no hole on the other side');
+  const all = at(20), exits = all.filter(w => w.look.kind === WOUND.exit);
+  assert.equal(all.length, 5);
+  assert.equal(exits.length, 1);
+  const entry = all[2];
+  assert.ok(entry.p.x > 0.99 && exits[0].p.x < -0.99, 'out through the opposite side');
+  assert.ok(exits[0].t > entry.t && exits[0].t < entry.t + 0.5 && exits[0].look.H > entry.look.H);
+  assert.ok(exits[0].frame.N[0] < -0.99, 'bent outward');
+  // back and forth: what is drawn follows the clock, and a wound never changes
+  const drawn = view.skin.geometry.drawRange.count, list = view.skin.geometry.attributes.aWoundA.array.slice();
+  assert.equal(at(3).length, 1);
+  at(20);
+  assert.equal(view.skin.geometry.drawRange.count, drawn);
+  assert.deepEqual(view.skin.geometry.attributes.aWoundA.array, list);
+  assert.equal(clean, null, 'the ship nobody hit has no skin at all');
+});
+
+test('what a hit throws up flies in straight lines at constant speed, most of it in one thin funnel', () => {
+  const N = new THREE.Vector3(0.3, 0.9, -0.2).normalize(), d = new THREE.Vector3();
+  let i = 0, sheet = 0;
+  for (let a = 0.05; a < 3.1; a += 0.13) for (let b = 0; b < 6.2; b += 0.37, i++) {
+    d.set(Math.sin(a) * Math.cos(b), Math.sin(a) * Math.sin(b), Math.cos(a));
+    const inSheet = aimFragment(d, N, 0.9, i, true);
+    near(d.length(), 1, 1e-6);
+    if (!inSheet) continue;
+    sheet++;
+    assert.ok(Math.abs(Math.acos(d.dot(N)) - CURTAIN_ANGLE) <= CURTAIN_SPREAD + 1e-6);
+  }
+  assert.ok(sheet > 0.6 * i && sheet < 0.7 * i);
+  assert.ok(CURTAIN_ANGLE + CURTAIN_SPREAD < Math.PI / 2, 'off the plate, never into it');
+  const K = blastKinds();
+  for (const k of ['impact', 'pierce', 'kineticStrike', 'breach']) assert.equal(K[k].curtain, true, k);
+  assert.ok(!K.reactor.curtain && !K.exitJet.curtain);
+  for (const Burst of [SparkBurst, StreakBurst]) {
+    const o = { count: 40, speed: [1, 2], life: [1, 2], size: 1, width: 1, trail: 0.1, dir: N, cone: 0.9, curtain: true, drag: 0 };
+    const roll = (s) => () => (s = (s * 16807) % 2147483647) / 2147483647;
+    const had = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => new Proxy({}, { get: (_, k) => k === 'createImageData' || k === 'getImageData' ? (w, h) => ({ data: new Uint8ClampedArray(4 * 256 * 256) }) : () => ({ addColorStop() {} }), set: () => true }) }) };
+    try {
+      const [a, b] = [new Burst({ ...o, rnd: roll(7) }), new Burst({ ...o, rnd: roll(7) })];
+      const vel = (x) => x.object.geometry.attributes.aVel.array;
+      assert.deepEqual(vel(a), vel(b), 'seeded');
+      assert.equal(a.material.uniforms.uDrag.value, 0, 'nothing slows it down');
+    } finally { globalThis.document = had; }
+  }
 });
 
 test('strike blasts sit on the drawn hull at the crater and ride with the struck ship', () => {

@@ -35,6 +35,32 @@ function randomDirection(rnd, out) {
   return out;
 }
 
+/** Half angle of an ejecta curtain about the blast's axis (radians) and how much it varies. */
+export const CURTAIN_ANGLE = 0.86, CURTAIN_SPREAD = 0.13;
+
+/**
+ * Turn a random direction `d` into the one the i-th fragment of a burst takes.
+ * With `curtain` two in three leave along a thin cone round `axis`: what a
+ * hypervelocity hit digs up flies off as one sheet that opens like a funnel.
+ * The rest crowd round the axis (`cone` 0..1). Draws no random numbers.
+ * @returns {boolean} whether it is part of the curtain
+ */
+export function aimFragment(d, axis, cone, i, curtain) {
+  if (curtain && i % 3) {
+    const along = d.dot(axis);
+    d.addScaledVector(axis, -along);
+    const l = d.length();
+    if (l > 1e-4) {
+      const a = CURTAIN_ANGLE + CURTAIN_SPREAD * along;
+      d.multiplyScalar(Math.sin(a) / l).addScaledVector(axis, Math.cos(a));
+      return true;
+    }
+  }
+  // every fourth one flies wide, or a tight cone looks like a broom
+  d.lerp(axis, cone * (i % 4 ? 1 : 0.72)).normalize();
+  return false;
+}
+
 /**
  * Point sparks: hot pinpoints that fly out, slow under drag and cool from
  * white through orange to dark red.
@@ -42,12 +68,16 @@ function randomDirection(rnd, out) {
  * @param {Object} o
  *   count, speed [min,max], life [min,max], size (world units at 1 unit
  *   distance scale), drag, spread (initial volume radius), dir (optional
- *   bias direction), cone (0..1 how tightly to follow dir), hot, cool colors
+ *   bias direction), cone (0..1 how tightly to follow dir), curtain (aimFragment),
+ *   hot, cool colors
  */
 /** Widest a streak is drawn, as a view angle (radians): see StreakBurst's vertex shader. */
 export const STREAK_MAX_RAD = 0.008;
 /** Largest spark sprite (px, before the device pixel ratio): a spark passing the lens is a glint, not a disc. */
 export const SPARK_MAX_PX = 40;
+
+/** Share of the speed range a fragment gets from its random number: a curtain stays together. */
+const fragmentSpeed = (r, power, sheet) => sheet ? 0.30 + 0.34 * r : Math.pow(r, power);
 
 export class SparkBurst {
   constructor(o) {
@@ -61,11 +91,10 @@ export class SparkBurst {
     const bias = o.dir ? o.dir.clone().normalize() : null;
     for (let i = 0; i < count; i++) {
       randomDirection(rnd, d);
-      // every fourth one flies wide, or a tight cone looks like a broom
-      if (bias) d.lerp(bias, (o.cone ?? 0.6) * (i % 4 ? 1 : 0.72)).normalize();
+      const sheet = !!bias && aimFragment(d, bias, o.cone ?? 0.6, i, o.curtain);
       const spread = (o.spread || 0) * Math.cbrt(rnd());
       pos[i * 3] = d.x * spread; pos[i * 3 + 1] = d.y * spread; pos[i * 3 + 2] = d.z * spread;
-      const s = o.speed[0] + (o.speed[1] - o.speed[0]) * Math.pow(rnd(), 1.5);
+      const s = o.speed[0] + (o.speed[1] - o.speed[0]) * fragmentSpeed(rnd(), 1.5, sheet);
       vel[i * 3] = d.x * s + (o.baseVel?.x || 0);
       vel[i * 3 + 1] = d.y * s + (o.baseVel?.y || 0);
       vel[i * 3 + 2] = d.z * s + (o.baseVel?.z || 0);
@@ -182,11 +211,10 @@ export class StreakBurst {
     const bias = o.dir ? o.dir.clone().normalize() : null;
     for (let i = 0; i < count; i++) {
       randomDirection(rnd, d);
-      // every fourth one flies wide, or a tight cone looks like a broom
-      if (bias) d.lerp(bias, (o.cone ?? 0.6) * (i % 4 ? 1 : 0.72)).normalize();
+      const sheet = !!bias && aimFragment(d, bias, o.cone ?? 0.6, i, o.curtain);
       const spread = (o.spread || 0) * Math.cbrt(rnd());
       pos[i * 3] = d.x * spread; pos[i * 3 + 1] = d.y * spread; pos[i * 3 + 2] = d.z * spread;
-      const s = o.speed[0] + (o.speed[1] - o.speed[0]) * Math.pow(rnd(), 1.3);
+      const s = o.speed[0] + (o.speed[1] - o.speed[0]) * fragmentSpeed(rnd(), 1.3, sheet);
       vel[i * 3] = d.x * s + (o.baseVel?.x || 0);
       vel[i * 3 + 1] = d.y * s + (o.baseVel?.y || 0);
       vel[i * 3 + 2] = d.z * s + (o.baseVel?.z || 0);
