@@ -12,7 +12,7 @@ Implements Newtonian mechanics for spacecraft:
 
 Based on Terra Invicta reference data:
 - Exhaust velocity: 10,256 km/s
-- Main thrust: 58.56 MN
+- Main thrust: 58.56 MN (six engines; the dreadnoughts have seven: 68.32 MN)
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ G_STANDARD = 9.81
 # Fleet propulsion constants (from fleet_ships.json)
 EXHAUST_VELOCITY_KPS = 10_256  # km/s
 EXHAUST_VELOCITY_MS = EXHAUST_VELOCITY_KPS * 1000  # m/s
-MAIN_THRUST_MN = 58.56  # Meganewtons
+MAIN_THRUST_MN = 58.56  # Meganewtons (six engines; a ship's own drive data wins)
 MAIN_THRUST_N = MAIN_THRUST_MN * 1e6  # Newtons
 
 # Thrust vectoring limits

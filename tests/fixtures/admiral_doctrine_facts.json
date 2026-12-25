@@ -1,6 +1,6 @@
 {
  "about": "Seeded heuristic battles behind the admiral doctrine GUN EXCHANGE / FACING / TORPEDO DEFENCE tables (src/llm/prompts.py), bound by tests/test_doctrine_accuracy.py::TestMeasuredExchangeDoctrine. Regenerate with the commands below and update the doctrine numbers when an engine change moves them.",
- "engine_commit": "1da7d28",
+ "engine_commit": "45f65cd",
  "commands": [
   "OMP_NUM_THREADS=1 uv run python scripts/admiral_doctrine_facts.py guns --seeds 1 2 3 4 5 6 7 8 --jobs 10 --out OUT",
   "OMP_NUM_THREADS=1 uv run python scripts/admiral_doctrine_facts.py torpedo --seeds 1 2 3 --distances 500 1000 --attackers torpedo_boats torpedo --jobs 12 --out OUT",
@@ -10,7 +10,7 @@
   "battles": 160,
   "rosters": [
    "gunline",
-   "bc_wall",
+   "bc_line",
    "combined",
    "flagship"
   ],
@@ -34,207 +34,207 @@
   "time_limit_s": 600,
   "bands": {
    "0-50": {
-    "shots": 9264.0,
-    "hits": 6516.0,
-    "pen": 1607.0,
-    "hull_gj": 1743.913,
-    "ke_gj": 12978.226
+    "shots": 9528.0,
+    "hits": 6659.0,
+    "pen": 584.0,
+    "hull_gj": 798.853,
+    "ke_gj": 12072.423
    },
    "50-100": {
-    "shots": 12400.0,
-    "hits": 7768.0,
-    "pen": 2028.0,
-    "hull_gj": 1891.178,
-    "ke_gj": 15066.409
+    "shots": 13474.0,
+    "hits": 8345.0,
+    "pen": 928.0,
+    "hull_gj": 1480.07,
+    "ke_gj": 16363.263
    },
    "100-150": {
-    "shots": 14211.0,
-    "hits": 7132.0,
-    "pen": 2018.0,
-    "hull_gj": 2236.604,
-    "ke_gj": 16462.917
+    "shots": 15673.0,
+    "hits": 7630.0,
+    "pen": 1010.0,
+    "hull_gj": 1730.872,
+    "ke_gj": 17678.438
    },
    "150-200": {
-    "shots": 13669.0,
-    "hits": 5838.0,
-    "pen": 2043.0,
-    "hull_gj": 2577.338,
-    "ke_gj": 15925.108
+    "shots": 12078.0,
+    "hits": 5024.0,
+    "pen": 677.0,
+    "hull_gj": 1100.844,
+    "ke_gj": 13274.225
    },
    "200-300": {
-    "shots": 16450.0,
-    "hits": 6032.0,
-    "pen": 1647.0,
-    "hull_gj": 1958.266,
-    "ke_gj": 18387.675
+    "shots": 13680.0,
+    "hits": 4542.0,
+    "pen": 410.0,
+    "hull_gj": 703.409,
+    "ke_gj": 13952.676
    },
    "300+": {
-    "shots": 8671.0,
-    "hits": 2190.0,
-    "pen": 297.0,
-    "hull_gj": 343.912,
-    "ke_gj": 8761.743
+    "shots": 4931.0,
+    "hits": 1135.0,
+    "pen": 19.0,
+    "hull_gj": 44.325,
+    "ke_gj": 4236.957
    }
   },
   "facing": {
-   "battlecruiser": {
-    "nose": {
-     "hits": 3947.0,
-     "pen": 748.0,
-     "hull_gj": 666.651,
-     "ke_gj": 10175.785
-    },
+   "frigate": {
     "lateral": {
-     "hits": 1585.0,
-     "pen": 535.0,
-     "hull_gj": 633.566,
-     "ke_gj": 3941.451
+     "hits": 5116.0,
+     "pen": 1311.0,
+     "hull_gj": 2369.475,
+     "ke_gj": 15402.416
+    },
+    "nose": {
+     "hits": 2807.0,
+     "pen": 526.0,
+     "hull_gj": 1236.436,
+     "ke_gj": 9753.983
     },
     "tail": {
-     "hits": 88.0,
-     "pen": 14.0,
-     "hull_gj": 18.565,
-     "ke_gj": 234.313
+     "hits": 391.0,
+     "pen": 113.0,
+     "hull_gj": 267.171,
+     "ke_gj": 1470.078
     }
    },
    "ALL": {
-    "nose": {
-     "hits": 20719.0,
-     "pen": 3663.0,
-     "hull_gj": 3950.7,
-     "ke_gj": 51907.115
-    },
     "lateral": {
-     "hits": 12726.0,
-     "pen": 5501.0,
-     "hull_gj": 5998.387,
-     "ke_gj": 29896.369
-    },
-    "tail": {
-     "hits": 2031.0,
-     "pen": 476.0,
-     "hull_gj": 802.123,
-     "ke_gj": 5778.594
-    }
-   },
-   "frigate": {
-    "nose": {
-     "hits": 3268.0,
-     "pen": 880.0,
-     "hull_gj": 1396.884,
-     "ke_gj": 11649.207
-    },
-    "lateral": {
-     "hits": 2619.0,
-     "pen": 1761.0,
-     "hull_gj": 2062.634,
-     "ke_gj": 7446.954
-    },
-    "tail": {
-     "hits": 600.0,
-     "pen": 288.0,
-     "hull_gj": 531.489,
-     "ke_gj": 2173.445
-    }
-   },
-   "destroyer": {
-    "nose": {
-     "hits": 4528.0,
-     "pen": 463.0,
-     "hull_gj": 434.314,
-     "ke_gj": 10695.983
-    },
-    "lateral": {
-     "hits": 2859.0,
-     "pen": 1068.0,
-     "hull_gj": 1345.644,
-     "ke_gj": 7315.579
-    },
-    "tail": {
-     "hits": 729.0,
-     "pen": 117.0,
-     "hull_gj": 185.759,
-     "ke_gj": 2149.604
-    }
-   },
-   "cruiser": {
-    "lateral": {
-     "hits": 1278.0,
-     "pen": 496.0,
-     "hull_gj": 391.311,
-     "ke_gj": 2360.033
+     "hits": 19917.0,
+     "pen": 2290.0,
+     "hull_gj": 3612.567,
+     "ke_gj": 43698.667
     },
     "nose": {
-     "hits": 1947.0,
-     "pen": 116.0,
-     "hull_gj": 73.051,
-     "ke_gj": 3176.875
+     "hits": 12338.0,
+     "pen": 1199.0,
+     "hull_gj": 1954.5,
+     "ke_gj": 30947.239
     },
     "tail": {
-     "hits": 226.0,
-     "pen": 42.0,
-     "hull_gj": 52.0,
-     "ke_gj": 519.009
+     "hits": 1080.0,
+     "pen": 139.0,
+     "hull_gj": 291.305,
+     "ke_gj": 2932.076
     }
    },
    "dreadnought": {
     "nose": {
-     "hits": 3373.0,
-     "pen": 478.0,
-     "hull_gj": 392.119,
-     "ke_gj": 7300.557
+     "hits": 2194.0,
+     "pen": 188.0,
+     "hull_gj": 192.841,
+     "ke_gj": 4299.143
     },
     "lateral": {
-     "hits": 3007.0,
-     "pen": 1394.0,
-     "hull_gj": 1401.149,
-     "ke_gj": 6428.035
+     "hits": 3553.0,
+     "pen": 48.0,
+     "hull_gj": 19.75,
+     "ke_gj": 6208.885
     },
     "tail": {
-     "hits": 223.0,
-     "pen": 11.0,
-     "hull_gj": 10.367,
-     "ke_gj": 405.82
+     "hits": 226.0,
+     "pen": 4.0,
+     "hull_gj": 0.872,
+     "ke_gj": 386.724
+    }
+   },
+   "battleship": {
+    "lateral": {
+     "hits": 2368.0,
+     "pen": 105.0,
+     "hull_gj": 97.338,
+     "ke_gj": 3955.679
+    },
+    "nose": {
+     "hits": 1530.0,
+     "pen": 49.0,
+     "hull_gj": 10.066,
+     "ke_gj": 3019.869
+    },
+    "tail": {
+     "hits": 96.0,
+     "pen": 4.0,
+     "hull_gj": 4.383,
+     "ke_gj": 189.19
+    }
+   },
+   "destroyer": {
+    "tail": {
+     "hits": 225.0,
+     "pen": 16.0,
+     "hull_gj": 18.295,
+     "ke_gj": 573.991
+    },
+    "lateral": {
+     "hits": 4182.0,
+     "pen": 573.0,
+     "hull_gj": 791.256,
+     "ke_gj": 8987.766
+    },
+    "nose": {
+     "hits": 2565.0,
+     "pen": 172.0,
+     "hull_gj": 180.961,
+     "ke_gj": 5893.817
     }
    },
    "corvette": {
     "lateral": {
-     "hits": 315.0,
-     "pen": 112.0,
-     "hull_gj": 91.194,
-     "ke_gj": 723.691
+     "hits": 370.0,
+     "pen": 8.0,
+     "hull_gj": 7.26,
+     "ke_gj": 771.087
+    },
+    "tail": {
+     "hits": 19.0,
+     "pen": 1.0,
+     "hull_gj": 0.266,
+     "ke_gj": 46.084
     },
     "nose": {
-     "hits": 7.0,
+     "hits": 46.0,
      "pen": 0.0,
      "hull_gj": 0.0,
-     "ke_gj": 13.114
-    },
-    "tail": {
-     "hits": 42.0,
-     "pen": 3.0,
-     "hull_gj": 3.661,
-     "ke_gj": 97.01
+     "ke_gj": 94.788
     }
    },
-   "battleship": {
-    "nose": {
-     "hits": 3649.0,
-     "pen": 978.0,
-     "hull_gj": 987.68,
-     "ke_gj": 8895.594
-    },
+   "battlecruiser": {
     "lateral": {
-     "hits": 1063.0,
-     "pen": 135.0,
-     "hull_gj": 72.889,
-     "ke_gj": 1680.626
+     "hits": 3006.0,
+     "pen": 208.0,
+     "hull_gj": 272.627,
+     "ke_gj": 6421.294
+    },
+    "nose": {
+     "hits": 2444.0,
+     "pen": 252.0,
+     "hull_gj": 332.061,
+     "ke_gj": 6563.128
     },
     "tail": {
-     "hits": 123.0,
+     "hits": 87.0,
      "pen": 1.0,
-     "hull_gj": 0.283,
-     "ke_gj": 199.394
+     "hull_gj": 0.318,
+     "ke_gj": 210.52
+    }
+   },
+   "cruiser": {
+    "lateral": {
+     "hits": 1322.0,
+     "pen": 37.0,
+     "hull_gj": 54.861,
+     "ke_gj": 1951.54
+    },
+    "tail": {
+     "hits": 36.0,
+     "pen": 0.0,
+     "hull_gj": 0.0,
+     "ke_gj": 55.489
+    },
+    "nose": {
+     "hits": 752.0,
+     "pen": 12.0,
+     "hull_gj": 2.136,
+     "ke_gj": 1322.512
     }
    }
   },
@@ -242,298 +242,304 @@
    "legacy": {
     "frigate": {
      "nose": {
-      "hits": 1565.0,
-      "pen": 553.0,
-      "hull_gj": 1069.672,
-      "ke_gj": 7414.465
+      "hits": 1602.0,
+      "pen": 332.0,
+      "hull_gj": 912.995,
+      "ke_gj": 6640.486
      },
      "lateral": {
-      "hits": 1144.0,
-      "pen": 846.0,
-      "hull_gj": 1284.348,
-      "ke_gj": 4401.441
+      "hits": 2412.0,
+      "pen": 631.0,
+      "hull_gj": 1384.81,
+      "ke_gj": 8982.699
      },
      "tail": {
-      "hits": 422.0,
-      "pen": 221.0,
-      "hull_gj": 461.221,
-      "ke_gj": 1809.424
+      "hits": 251.0,
+      "pen": 78.0,
+      "hull_gj": 208.959,
+      "ke_gj": 1137.654
      }
     },
     "ALL": {
      "nose": {
-      "hits": 7122.0,
-      "pen": 802.0,
-      "hull_gj": 1327.196,
-      "ke_gj": 19918.972
+      "hits": 4050.0,
+      "pen": 367.0,
+      "hull_gj": 944.508,
+      "ke_gj": 11744.85
      },
      "lateral": {
-      "hits": 6056.0,
-      "pen": 2320.0,
-      "hull_gj": 2934.576,
-      "ke_gj": 15617.434
+      "hits": 8724.0,
+      "pen": 818.0,
+      "hull_gj": 1729.838,
+      "ke_gj": 20704.586
      },
      "tail": {
-      "hits": 1489.0,
-      "pen": 346.0,
-      "hull_gj": 653.277,
-      "ke_gj": 4577.086
-     }
-    },
-    "destroyer": {
-     "tail": {
-      "hits": 690.0,
-      "pen": 117.0,
-      "hull_gj": 185.759,
-      "ke_gj": 2088.935
-     },
-     "lateral": {
-      "hits": 1800.0,
-      "pen": 803.0,
-      "hull_gj": 1128.56,
-      "ke_gj": 5429.914
-     },
-     "nose": {
-      "hits": 1545.0,
-      "pen": 98.0,
-      "hull_gj": 100.611,
-      "ke_gj": 3953.077
-     }
-    },
-    "battlecruiser": {
-     "lateral": {
-      "hits": 591.0,
-      "pen": 161.0,
-      "hull_gj": 233.667,
-      "ke_gj": 1674.215
-     },
-     "nose": {
-      "hits": 875.0,
-      "pen": 46.0,
-      "hull_gj": 57.022,
-      "ke_gj": 2352.875
-     },
-     "tail": {
-      "hits": 27.0,
-      "pen": 0.0,
-      "hull_gj": 0.0,
-      "ke_gj": 59.576
-     }
-    },
-    "cruiser": {
-     "lateral": {
-      "hits": 235.0,
-      "pen": 4.0,
-      "hull_gj": 0.121,
-      "ke_gj": 318.674
-     },
-     "nose": {
-      "hits": 730.0,
-      "pen": 5.0,
-      "hull_gj": 1.681,
-      "ke_gj": 978.686
-     },
-     "tail": {
-      "hits": 59.0,
-      "pen": 1.0,
-      "hull_gj": 0.266,
-      "ke_gj": 101.281
+      "hits": 697.0,
+      "pen": 96.0,
+      "hull_gj": 227.29,
+      "ke_gj": 2129.808
      }
     },
     "dreadnought": {
      "lateral": {
-      "hits": 1244.0,
-      "pen": 327.0,
-      "hull_gj": 173.779,
-      "ke_gj": 1998.462
-     },
-     "tail": {
-      "hits": 126.0,
-      "pen": 3.0,
-      "hull_gj": 2.086,
-      "ke_gj": 221.465
+      "hits": 1827.0,
+      "pen": 17.0,
+      "hull_gj": 3.404,
+      "ke_gj": 2779.023
      },
      "nose": {
-      "hits": 1396.0,
-      "pen": 84.0,
-      "hull_gj": 91.185,
-      "ke_gj": 3212.001
+      "hits": 773.0,
+      "pen": 11.0,
+      "hull_gj": 0.717,
+      "ke_gj": 1326.966
+     },
+     "tail": {
+      "hits": 147.0,
+      "pen": 2.0,
+      "hull_gj": 0.473,
+      "ke_gj": 257.639
      }
     },
     "corvette": {
      "lateral": {
-      "hits": 315.0,
-      "pen": 112.0,
-      "hull_gj": 91.194,
-      "ke_gj": 723.691
-     },
-     "nose": {
-      "hits": 7.0,
-      "pen": 0.0,
-      "hull_gj": 0.0,
-      "ke_gj": 13.114
+      "hits": 370.0,
+      "pen": 8.0,
+      "hull_gj": 7.26,
+      "ke_gj": 771.087
      },
      "tail": {
-      "hits": 42.0,
+      "hits": 19.0,
+      "pen": 1.0,
+      "hull_gj": 0.266,
+      "ke_gj": 46.084
+     },
+     "nose": {
+      "hits": 46.0,
+      "pen": 0.0,
+      "hull_gj": 0.0,
+      "ke_gj": 94.788
+     }
+    },
+    "battlecruiser": {
+     "lateral": {
+      "hits": 962.0,
+      "pen": 5.0,
+      "hull_gj": 3.372,
+      "ke_gj": 2075.191
+     },
+     "nose": {
+      "hits": 488.0,
+      "pen": 14.0,
+      "hull_gj": 26.316,
+      "ke_gj": 1520.218
+     },
+     "tail": {
+      "hits": 45.0,
+      "pen": 1.0,
+      "hull_gj": 0.318,
+      "ke_gj": 91.101
+     }
+    },
+    "destroyer": {
+     "lateral": {
+      "hits": 1445.0,
+      "pen": 148.0,
+      "hull_gj": 329.054,
+      "ke_gj": 3766.952
+     },
+     "nose": {
+      "hits": 398.0,
+      "pen": 5.0,
+      "hull_gj": 3.817,
+      "ke_gj": 784.197
+     },
+     "tail": {
+      "hits": 144.0,
+      "pen": 13.0,
+      "hull_gj": 16.966,
+      "ke_gj": 426.126
+     }
+    },
+    "cruiser": {
+     "lateral": {
+      "hits": 634.0,
       "pen": 3.0,
-      "hull_gj": 3.661,
-      "ke_gj": 97.01
+      "hull_gj": 0.725,
+      "ke_gj": 841.854
+     },
+     "tail": {
+      "hits": 23.0,
+      "pen": 0.0,
+      "hull_gj": 0.0,
+      "ke_gj": 45.146
+     },
+     "nose": {
+      "hits": 381.0,
+      "pen": 3.0,
+      "hull_gj": 0.363,
+      "ke_gj": 723.004
      }
     },
     "battleship": {
-     "nose": {
-      "hits": 1004.0,
-      "pen": 16.0,
-      "hull_gj": 7.025,
-      "ke_gj": 1994.754
-     },
      "lateral": {
-      "hits": 727.0,
-      "pen": 67.0,
-      "hull_gj": 22.908,
-      "ke_gj": 1071.037
+      "hits": 1074.0,
+      "pen": 6.0,
+      "hull_gj": 1.213,
+      "ke_gj": 1487.78
+     },
+     "nose": {
+      "hits": 362.0,
+      "pen": 2.0,
+      "hull_gj": 0.3,
+      "ke_gj": 655.191
      },
      "tail": {
-      "hits": 123.0,
+      "hits": 68.0,
       "pen": 1.0,
-      "hull_gj": 0.283,
-      "ke_gj": 199.394
+      "hull_gj": 0.308,
+      "ke_gj": 126.058
      }
     }
    },
    "tactical": {
-    "battlecruiser": {
-     "nose": {
-      "hits": 3072.0,
-      "pen": 702.0,
-      "hull_gj": 609.629,
-      "ke_gj": 7822.91
-     },
+    "frigate": {
      "lateral": {
-      "hits": 994.0,
-      "pen": 374.0,
-      "hull_gj": 399.9,
-      "ke_gj": 2267.236
+      "hits": 2704.0,
+      "pen": 680.0,
+      "hull_gj": 984.665,
+      "ke_gj": 6419.718
+     },
+     "nose": {
+      "hits": 1205.0,
+      "pen": 194.0,
+      "hull_gj": 323.441,
+      "ke_gj": 3113.497
      },
      "tail": {
-      "hits": 61.0,
-      "pen": 14.0,
-      "hull_gj": 18.565,
-      "ke_gj": 174.737
+      "hits": 140.0,
+      "pen": 35.0,
+      "hull_gj": 58.212,
+      "ke_gj": 332.424
      }
     },
     "ALL": {
-     "nose": {
-      "hits": 13597.0,
-      "pen": 2861.0,
-      "hull_gj": 2623.504,
-      "ke_gj": 31988.144
-     },
      "lateral": {
-      "hits": 6670.0,
-      "pen": 3181.0,
-      "hull_gj": 3063.811,
-      "ke_gj": 14278.935
+      "hits": 11193.0,
+      "pen": 1472.0,
+      "hull_gj": 1882.729,
+      "ke_gj": 22994.081
+     },
+     "nose": {
+      "hits": 8288.0,
+      "pen": 832.0,
+      "hull_gj": 1009.992,
+      "ke_gj": 19202.389
      },
      "tail": {
-      "hits": 542.0,
-      "pen": 130.0,
-      "hull_gj": 148.846,
-      "ke_gj": 1201.508
-     }
-    },
-    "frigate": {
-     "nose": {
-      "hits": 1703.0,
-      "pen": 327.0,
-      "hull_gj": 327.212,
-      "ke_gj": 4234.741
-     },
-     "lateral": {
-      "hits": 1475.0,
-      "pen": 915.0,
-      "hull_gj": 778.286,
-      "ke_gj": 3045.513
-     },
-     "tail": {
-      "hits": 178.0,
-      "pen": 67.0,
-      "hull_gj": 70.267,
-      "ke_gj": 364.021
-     }
-    },
-    "destroyer": {
-     "nose": {
-      "hits": 2983.0,
-      "pen": 365.0,
-      "hull_gj": 333.704,
-      "ke_gj": 6742.906
-     },
-     "lateral": {
-      "hits": 1059.0,
-      "pen": 265.0,
-      "hull_gj": 217.084,
-      "ke_gj": 1885.665
-     },
-     "tail": {
-      "hits": 39.0,
-      "pen": 0.0,
-      "hull_gj": 0.0,
-      "ke_gj": 60.668
+      "hits": 383.0,
+      "pen": 43.0,
+      "hull_gj": 64.015,
+      "ke_gj": 802.268
      }
     },
     "dreadnought": {
      "nose": {
-      "hits": 1977.0,
-      "pen": 394.0,
-      "hull_gj": 300.935,
-      "ke_gj": 4088.556
+      "hits": 1421.0,
+      "pen": 177.0,
+      "hull_gj": 192.124,
+      "ke_gj": 2972.177
      },
      "lateral": {
-      "hits": 1763.0,
-      "pen": 1067.0,
-      "hull_gj": 1227.37,
-      "ke_gj": 4429.573
+      "hits": 1726.0,
+      "pen": 31.0,
+      "hull_gj": 16.345,
+      "ke_gj": 3429.862
      },
      "tail": {
-      "hits": 97.0,
-      "pen": 8.0,
-      "hull_gj": 8.281,
-      "ke_gj": 184.354
+      "hits": 79.0,
+      "pen": 2.0,
+      "hull_gj": 0.399,
+      "ke_gj": 129.085
+     }
+    },
+    "battleship": {
+     "lateral": {
+      "hits": 1294.0,
+      "pen": 99.0,
+      "hull_gj": 96.125,
+      "ke_gj": 2467.899
+     },
+     "nose": {
+      "hits": 1168.0,
+      "pen": 47.0,
+      "hull_gj": 9.766,
+      "ke_gj": 2364.678
+     },
+     "tail": {
+      "hits": 28.0,
+      "pen": 3.0,
+      "hull_gj": 4.075,
+      "ke_gj": 63.132
+     }
+    },
+    "destroyer": {
+     "tail": {
+      "hits": 81.0,
+      "pen": 3.0,
+      "hull_gj": 1.329,
+      "ke_gj": 147.865
+     },
+     "lateral": {
+      "hits": 2737.0,
+      "pen": 425.0,
+      "hull_gj": 462.202,
+      "ke_gj": 5220.813
+     },
+     "nose": {
+      "hits": 2167.0,
+      "pen": 167.0,
+      "hull_gj": 177.143,
+      "ke_gj": 5109.62
+     }
+    },
+    "battlecruiser": {
+     "nose": {
+      "hits": 1956.0,
+      "pen": 238.0,
+      "hull_gj": 305.745,
+      "ke_gj": 5042.91
+     },
+     "lateral": {
+      "hits": 2044.0,
+      "pen": 203.0,
+      "hull_gj": 269.256,
+      "ke_gj": 4346.103
+     },
+     "tail": {
+      "hits": 42.0,
+      "pen": 0.0,
+      "hull_gj": 0.0,
+      "ke_gj": 119.419
      }
     },
     "cruiser": {
      "nose": {
-      "hits": 1217.0,
-      "pen": 111.0,
-      "hull_gj": 71.37,
-      "ke_gj": 2198.19
+      "hits": 371.0,
+      "pen": 9.0,
+      "hull_gj": 1.774,
+      "ke_gj": 599.508
      },
      "lateral": {
-      "hits": 1043.0,
-      "pen": 492.0,
-      "hull_gj": 391.189,
-      "ke_gj": 2041.359
+      "hits": 688.0,
+      "pen": 34.0,
+      "hull_gj": 54.136,
+      "ke_gj": 1109.686
      },
      "tail": {
-      "hits": 167.0,
-      "pen": 41.0,
-      "hull_gj": 51.733,
-      "ke_gj": 417.728
-     }
-    },
-    "battleship": {
-     "nose": {
-      "hits": 2645.0,
-      "pen": 962.0,
-      "hull_gj": 980.655,
-      "ke_gj": 6900.84
-     },
-     "lateral": {
-      "hits": 336.0,
-      "pen": 68.0,
-      "hull_gj": 49.981,
-      "ke_gj": 609.589
+      "hits": 13.0,
+      "pen": 0.0,
+      "hull_gj": 0.0,
+      "ke_gj": 10.343
      }
     }
    }
@@ -713,62 +719,62 @@
   }
  },
  "reruns": {
-  "gunline-bc_wall_tactical_s1": {
+  "gunline-bc_line_tactical_s1": {
    "winner": "alpha",
    "bands": {
     "300+": {
-     "shots": 24,
-     "hits": 5,
+     "shots": 16,
+     "hits": 6,
      "pen": 0,
      "hull_gj": 0.0,
-     "ke_gj": 25.37558642336423
+     "ke_gj": 30.462069906428756
     },
     "200-300": {
-     "shots": 152,
-     "hits": 64,
-     "pen": 14,
-     "hull_gj": 14.69968040123954,
-     "ke_gj": 175.87740334194527
+     "shots": 94,
+     "hits": 32,
+     "pen": 2,
+     "hull_gj": 1.1293883407493792,
+     "ke_gj": 88.17442068263178
     },
     "150-200": {
-     "shots": 121,
+     "shots": 85,
      "hits": 44,
-     "pen": 11,
-     "hull_gj": 15.34477522666848,
-     "ke_gj": 94.94028106850539
+     "pen": 12,
+     "hull_gj": 23.831696608264693,
+     "ke_gj": 99.3537273235049
     },
     "100-150": {
-     "shots": 134,
-     "hits": 67,
-     "pen": 19,
-     "hull_gj": 25.980442923367942,
-     "ke_gj": 156.8393592147366
+     "shots": 71,
+     "hits": 44,
+     "pen": 16,
+     "hull_gj": 32.11301658283196,
+     "ke_gj": 126.0991612766429
     },
     "50-100": {
-     "shots": 105,
-     "hits": 70,
-     "pen": 22,
-     "hull_gj": 24.833316462850796,
-     "ke_gj": 147.99438212894464
+     "shots": 65,
+     "hits": 45,
+     "pen": 11,
+     "hull_gj": 10.735609848998749,
+     "ke_gj": 114.2933444714156
     },
     "25-50": {
-     "shots": 48,
-     "hits": 38,
-     "pen": 4,
-     "hull_gj": 2.2873965151616122,
-     "ke_gj": 66.99351746402415
+     "shots": 36,
+     "hits": 31,
+     "pen": 3,
+     "hull_gj": 2.5937142747744026,
+     "ke_gj": 64.70823680477105
     },
     "0-25": {
-     "shots": 36,
-     "hits": 30,
+     "shots": 29,
+     "hits": 20,
      "pen": 1,
-     "hull_gj": 0.0976328506673565,
-     "ke_gj": 55.789913329798345
+     "hull_gj": 0.21142935343375793,
+     "ke_gj": 49.96847504191564
     }
    },
    "dead": {
-    "beta_3": 392.0,
-    "alpha_4": 522.0
+    "alpha_4": 471.0,
+    "beta_3": 504.0
    }
   },
   "wall_static_torpedo_boats_d500_s1": {

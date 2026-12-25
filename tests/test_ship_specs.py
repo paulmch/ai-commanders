@@ -31,7 +31,7 @@ EXPECTED_ACCELERATION_G = {
     "battlecruiser": 1.5,
     "battleship": 1.0,
     "dreadnought": 0.75,
-    "dreadnought_siege": 0.676,
+    "dreadnought_siege": 0.686,
 }
 
 # Ship class -> expected 90 degree turn time with thrust vectoring (seconds)
@@ -43,7 +43,7 @@ EXPECTED_TV_TURN_90_S = {
     "battlecruiser": 28.2,
     "battleship": 36.9,
     "dreadnought": 49.9,
-    "dreadnought_siege": 52.6,
+    "dreadnought_siege": 52.2,
 }
 
 # Ship class -> expected 90 degree turn time with RCS only (seconds)
@@ -54,8 +54,8 @@ EXPECTED_RCS_TURN_90_S = {
     "cruiser": 206.3,
     "battlecruiser": 206.3,
     "battleship": 288.7,
-    "dreadnought": 458.4,
-    "dreadnought_siege": 484.0,
+    "dreadnought": 495.3,
+    "dreadnought_siege": 517.7,
 }
 
 

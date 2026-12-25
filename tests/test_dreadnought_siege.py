@@ -6,9 +6,12 @@ spinal_coiler_mk3 with the heavy_siege_coiler_mk3 for devastating alpha strikes.
 
 Key tradeoffs:
 - +800 tons weapon mass, +35.4 tons ammo
-- Acceleration drops from 0.75g to 0.676g (10% reduction)
+- Acceleration drops from 0.75g to 0.686g (9% reduction)
 - Rotation time increases by ~5% due to higher mass
-- Alpha strike: 21.75 GJ (siege) vs 4.29 GJ (standard) = +407%
+- 16.08 GJ per siege shot vs 4.29 GJ, 1.5 shots per minute vs 4.2
+
+Both dreadnoughts carry seven engines (68.32 MN), 350/80/50 cm of armor and
+300 km/s of delta-v instead of the fleet's 500.
 """
 
 import pytest
@@ -132,14 +135,14 @@ class TestMassCalculations:
         assert abs(mb["total_wet"] - mb["total_dry"] - mb["propellant"]) < 1
 
     def test_mass_ratio_for_delta_v(self, siege_dread, fleet_data):
-        """Verify mass ratio gives 500 km/s delta-v."""
+        """Verify mass ratio gives 300 km/s delta-v."""
         import math
         v_e = fleet_data["constants"]["exhaust_velocity_kps"]
         wet = siege_dread["mass_breakdown"]["total_wet"]
         dry = siege_dread["mass_breakdown"]["total_dry"]
         mass_ratio = wet / dry
         delta_v = v_e * math.log(mass_ratio)
-        assert 495 <= delta_v <= 505  # Within 1%
+        assert delta_v == pytest.approx(300, rel=0.01)
 
 
 # =============================================================================
@@ -155,15 +158,16 @@ class TestPerformance:
 
     def test_acceleration_value(self, siege_dread):
         """Verify calculated acceleration matches spec."""
-        thrust_n = 58.56e6  # 58.56 MN
+        thrust_n = siege_dread["propulsion"]["drive"]["thrust_mn"] * 1e6
+        assert thrust_n == pytest.approx(7 * 9.76e6)  # seven engines
         mass_kg = siege_dread["mass_breakdown"]["total_wet"] * 1000
         accel_ms2 = thrust_n / mass_kg
         accel_g = accel_ms2 / 9.81
         assert abs(accel_g - siege_dread["performance"]["combat_acceleration_g"]) < 0.01
 
     def test_delta_v_preserved(self, siege_dread, standard_dread):
-        """Verify delta-v is still 500 km/s."""
-        assert siege_dread["performance"]["delta_v_kps"] == standard_dread["performance"]["delta_v_kps"]
+        """Both variants trade delta-v for armor alike: 300 km/s."""
+        assert siege_dread["performance"]["delta_v_kps"] == standard_dread["performance"]["delta_v_kps"] == 300
 
 
 # =============================================================================
@@ -231,7 +235,7 @@ class TestCombatCapability:
         siege = fleet_data["weapon_types"]["heavy_siege_coiler_mk3"]
         spinal = fleet_data["weapon_types"]["spinal_coiler_mk3"]
 
-        # Siege: 21.75 GJ per 60s cycle
+        # Siege: 32.16 GJ per 80s cycle
         siege_cycle = (siege["salvo_size"] - 1) * siege["intra_salvo_cooldown_s"] + siege["cooldown_s"]
         siege_dps = (siege["kinetic_energy_gj"] * siege["salvo_size"]) / siege_cycle
 
@@ -244,6 +248,36 @@ class TestCombatCapability:
     def test_armor_unchanged(self, siege_dread, standard_dread):
         """Verify armor is identical between variants."""
         assert siege_dread["armor"] == standard_dread["armor"]
+
+    def test_armor_is_the_thickest_of_the_fleet(self, fleet_data, standard_dread):
+        """A dreadnought is slow: it turns 90 degrees in 50 s and takes hits on the side."""
+        def cm(hull, face):
+            return fleet_data["ships"][hull]["armor"]["sections"][face]["thickness_cm"]
+        assert (cm("dreadnought", "nose"), cm("dreadnought", "lateral")) == (350.0, 80.0)
+        for face in ("nose", "lateral"):
+            others = [cm(h, face) for h in fleet_data["ships"] if not h.startswith("dreadnought")]
+            assert cm("dreadnought", face) > 1.3 * max(others), face
+
+
+class TestSevenEngines:
+    """The seventh engine and what it needs (both variants)."""
+
+    @pytest.mark.parametrize("hull", ["dreadnought", "dreadnought_siege"])
+    def test_power_for_seven_engines(self, fleet_data, hull):
+        """Six engines take the whole main reactor; the seventh has its own."""
+        propulsion = fleet_data["ships"][hull]["propulsion"]
+        six = fleet_data["ships"]["battleship"]["propulsion"]
+        per_mn = six["reactor"]["output_gw"] / six["drive"]["thrust_mn"]
+        have = propulsion["reactor"]["output_gw"] + propulsion["auxiliary_reactor"]["output_gw"]
+        assert have >= 0.9999 * per_mn * propulsion["drive"]["thrust_mn"]
+        tons = propulsion["reactor"]["mass_tons"] + propulsion["auxiliary_reactor"]["mass_tons"]
+        assert tons == fleet_data["ships"][hull]["mass_breakdown"]["reactor"]
+
+    @pytest.mark.parametrize("hull", ["dreadnought", "dreadnought_siege"])
+    def test_radiators_and_sink_grow_with_the_drive(self, fleet_data, hull):
+        big, six = (fleet_data["ships"][h]["thermal"] for h in (hull, "battleship"))
+        assert big["radiator"]["mass_tons"] / six["radiator"]["mass_tons"] == pytest.approx(7 / 6)
+        assert big["heatsink"]["capacity_gj"] / six["heatsink"]["capacity_gj"] == pytest.approx(7 / 6, rel=0.01)
 
 
 if __name__ == "__main__":

@@ -481,7 +481,7 @@ def _projectile_weapon_label(proj_flight: Any) -> str:
     the admiral can be told "Heavy Siege Coiler Mk3" rather than the hardcoded
     "Coilgun" this used to report for every projectile regardless of origin.
     This is prompt surface - an LLM reads it to decide whether an inbound is
-    worth maneuvering away from - so a 7.25 GJ spinal round must not be
+    worth maneuvering away from - so a 16 GJ siege round must not be
     reported as a 0.72 GJ turret round.
 
     Falls back to the projectile's own weapon_type string, then to a generic
@@ -2055,7 +2055,7 @@ Be authentic to how you would command a fleet as {model_name}."""
 
             # Use the weapon's real display name from fleet data. The previous
             # substring guessing collapsed distinct weapons onto wrong labels:
-            # "heavy_siege_coiler_mk3" (a 7.25 GJ triple-nose spinal mount) has
+            # "heavy_siege_coiler_mk3" (a 16 GJ triple-nose spinal mount) has
             # no "spinal" in its key, so it fell through to "Heavy Coilgun",
             # and "light_coilgun_mk3" (0.125 GJ) was reported as plain
             # "Coilgun" alongside the 0.72 GJ turret of the same name.

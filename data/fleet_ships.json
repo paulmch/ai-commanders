@@ -4,8 +4,9 @@
     "game_source": "Terra Invicta",
     "target_delta_v_kps": 500,
     "armor_type": "Adamantane",
-    "drive_system": "Protium Converter Torch x6 + ICF VII (Exotic)",
-    "armor_upgrade_note": "Upgraded from Titanium to Adamantane - 2.68x thicker at same mass"
+    "drive_system": "Protium Converter Torch x6 + ICF VII (Exotic); dreadnoughts x7 with an auxiliary reactor",
+    "armor_upgrade_note": "Upgraded from Titanium to Adamantane - 2.68x thicker at same mass",
+    "dreadnought_note": "Dreadnoughts trade delta-v (300 km/s) for armor; every other hull keeps the 500 km/s target."
   },
   "constants": {
     "g": 9.81,
@@ -73,19 +74,20 @@
       "mass_tons": 1000,
       "ammo_mass_kg": 750,
       "magazine": 100,
-      "muzzle_velocity_kps": 4.7,
+      "muzzle_velocity_kps": 7.0,
       "warhead_mass_kg": 656.25,
-      "kinetic_energy_gj": 7.25,
+      "kinetic_energy_gj": 16.08,
       "flat_chipping": 0.25,
-      "cooldown_s": 24,
-      "salvo_size": 3,
-      "intra_salvo_cooldown_s": 18,
+      "crater_area_m2": 0.14,
+      "cooldown_s": 50,
+      "salvo_size": 2,
+      "intra_salvo_cooldown_s": 30,
       "range_km": 900,
       "mount": "triple_nose",
       "hardpoints_required": 3,
       "pivot_range_deg": 20,
       "is_turreted": false,
-      "notes": "Capital ship siege weapon. Fires 3-shot salvos of 656kg slugs. 21.75 GJ per salvo. Slower projectiles (4.7 km/s) give targets more evasion time but hits are devastating. Only fits Battleship/Dreadnought class (3 nose hardpoints)."
+      "notes": "Capital ship siege weapon. Fires 2-shot salvos of 656kg slugs: long, heavy darts that dig a narrow crater (crater_area_m2) through thick armor. 16.08 GJ per shot, 1.5 shots per minute, 6.9 GJ of waste heat each. Only fits Battleship/Dreadnought class (3 nose hardpoints)."
     },
     "heavy_coilgun_mk3": {
       "name": "Heavy Coilgun Battery Mk3",
@@ -1916,28 +1918,28 @@
       "role": "Mobile Fortress",
       "performance": {
         "combat_acceleration_g": 0.75,
-        "combat_acceleration_ms2": 7.36,
-        "delta_v_kps": 500.0,
-        "max_wet_mass_tons": 7959.0,
-        "max_dry_mass_tons": 7581.0
+        "combat_acceleration_ms2": 7.35,
+        "delta_v_kps": 300.0,
+        "max_wet_mass_tons": 9291.8,
+        "max_dry_mass_tons": 9023.9
       },
       "mass_breakdown": {
         "hull": 2400,
         "weapons": 1160,
         "ammunition": 562.0,
-        "thermal_systems": 158,
+        "thermal_systems": 181,
         "crew_and_misc": 260,
-        "reactor": 613,
-        "armor": 2428.0,
-        "propellant": 379.0,
-        "total_dry": 7581.0,
-        "total_wet": 7959.0,
+        "reactor": 715,
+        "armor": 3745.9,
+        "propellant": 267.9,
+        "total_dry": 9023.9,
+        "total_wet": 9291.8,
         "attitude_control": 25
       },
       "propulsion": {
         "drive": {
-          "name": "Protium Converter Torch x6",
-          "thrust_mn": 58.56,
+          "name": "Protium Converter Torch x7",
+          "thrust_mn": 68.32,
           "exhaust_velocity_kps": 10256,
           "efficiency": 0.98,
           "required_reactor": "Inertial_Confinement_Fusion",
@@ -1949,6 +1951,14 @@
           "mass_tons": 613,
           "efficiency": 0.999,
           "requires_exotics": true
+        },
+        "auxiliary_reactor": {
+          "name": "Inertial Confinement Fusion Reactor VII (auxiliary, scaled)",
+          "output_gw": 51080,
+          "mass_tons": 102,
+          "efficiency": 0.999,
+          "requires_exotics": true,
+          "notes": "Feeds the seventh engine: six engines take the whole output of the main reactor, seven need 357,495 GW. Same tons per GW as the main reactor."
         }
       },
       "modules": {
@@ -2059,8 +2069,8 @@
               "x": 0.68,
               "side": "port"
             },
-            "mass_tons": 19.5,
-            "capacity_gj": 80,
+            "mass_tons": 22.75,
+            "capacity_gj": 93,
             "notes": "Port aft bank"
           },
           {
@@ -2069,8 +2079,8 @@
               "x": 0.68,
               "side": "starboard"
             },
-            "mass_tons": 19.5,
-            "capacity_gj": 80,
+            "mass_tons": 22.75,
+            "capacity_gj": 93,
             "notes": "Starboard aft bank"
           },
           {
@@ -2079,8 +2089,8 @@
               "x": 0.78,
               "side": "dorsal"
             },
-            "mass_tons": 19.5,
-            "capacity_gj": 80,
+            "mass_tons": 22.75,
+            "capacity_gj": 93,
             "notes": "Dorsal auxiliary bank"
           },
           {
@@ -2089,8 +2099,8 @@
               "x": 0.78,
               "side": "ventral"
             },
-            "mass_tons": 19.5,
-            "capacity_gj": 80,
+            "mass_tons": 22.75,
+            "capacity_gj": 94,
             "notes": "Ventral auxiliary bank"
           }
         ]
@@ -2228,12 +2238,12 @@
       "thermal": {
         "heatsink": {
           "name": "Lithium Heat Sink",
-          "mass_tons": 78,
-          "capacity_gj": 320
+          "mass_tons": 91,
+          "capacity_gj": 373
         },
         "radiator": {
           "name": "Lithium Spray Radiator",
-          "mass_tons": 60,
+          "mass_tons": 70,
           "dissipation_kw_per_kg": 13
         },
         "battery": {
@@ -2242,7 +2252,7 @@
           "capacity_gj": 160,
           "recharge_rate_gj_s": 0.075
         },
-        "refit_note": "Mass-neutral thermal refit of the 138 t LithiumHeatSink + radiator budget: 60 t LithiumSpray (13 kW/kg = 780 MW extended, sized to the drive's full-burn waste heat) + 78 t of heat sink at the TI Lithium ratio (525 GJ / 128 t) = 320 GJ."
+        "refit_note": "Sized for seven engines: 70 t LithiumSpray (13 kW/kg = 910 MW extended, the drive's full-burn waste heat) + 91 t of heat sink at the TI Lithium ratio (525 GJ / 128 t) = 373 GJ."
       },
       "armor": {
         "type": "Adamantane",
@@ -2253,13 +2263,13 @@
           "kinetics_resist": 0.5,
           "heat_of_vaporization_mj_kg": 59.534
         },
-        "total_mass_tons": 2428.0,
+        "total_mass_tons": 3745.9,
         "total_surface_m2": 1794.0,
         "distribution": {
           "mass_percent": {
-            "nose": 50.0,
-            "lateral": 40.0,
-            "tail": 10.0
+            "nose": 45.2,
+            "lateral": 48.3,
+            "tail": 6.5
           },
           "area_percent": {
             "nose": 15.0,
@@ -2269,15 +2279,15 @@
         },
         "sections": {
           "nose": {
-            "thickness_cm": 250.8,
-            "protection_percent": 81.7,
-            "hits_to_deplete": 114.0,
+            "thickness_cm": 350.0,
+            "protection_percent": 87.7,
+            "hits_to_deplete": 159.0,
             "area_m2": 269.0
           },
           "lateral": {
-            "thickness_cm": 42.9,
-            "protection_percent": 24.1,
-            "hits_to_deplete": 21.0,
+            "thickness_cm": 80.0,
+            "protection_percent": 38.1,
+            "hits_to_deplete": 39.0,
             "area_m2": 1256.0
           },
           "tail": {
@@ -2290,7 +2300,7 @@
       },
       "attitude_control": {
         "moment_of_inertia": {
-          "pitch_yaw_kg_m2": 50158281250,
+          "pitch_yaw_kg_m2": 58557697917,
           "notes": "Elongated cylinder model, wet mass"
         },
         "thrust_vectoring": {
@@ -2298,9 +2308,9 @@
           "combat_deflection_deg": 1.0,
           "max_deflection_deg": 3.0,
           "lever_arm_m": 123.8,
-          "lateral_force_mn": 1.022,
-          "torque_mn_m": 126.47,
-          "angular_accel_deg_s2": 0.144,
+          "lateral_force_mn": 1.192,
+          "torque_mn_m": 147.61,
+          "angular_accel_deg_s2": 0.1444,
           "time_to_rotate_45_deg_s": 35.3,
           "time_to_rotate_90_deg_s": 49.9,
           "time_to_rotate_180_deg_s": 70.6,
@@ -2309,8 +2319,8 @@
           "delta_v_cost": {
             "rotate_90_deg_kps": 0.367,
             "rotate_180_deg_kps": 0.519,
-            "propellant_90_deg_kg": 285.0,
-            "propellant_180_deg_kg": 403.1
+            "propellant_90_deg_kg": 332.4,
+            "propellant_180_deg_kg": 470.3
           }
         },
         "rcs": {
@@ -2318,11 +2328,11 @@
           "module_name": "VectorThrusters (as RCS)",
           "mass_tons": 20,
           "torque_nm": 1500000,
-          "angular_accel_deg_s2": 0.0017,
-          "time_to_rotate_45_deg_s": 324.1,
-          "time_to_rotate_90_deg_s": 458.4,
-          "time_to_rotate_180_deg_s": 648.2,
-          "max_angular_velocity_deg_s": 0.39
+          "angular_accel_deg_s2": 0.00147,
+          "time_to_rotate_45_deg_s": 350.2,
+          "time_to_rotate_90_deg_s": 495.3,
+          "time_to_rotate_180_deg_s": 700.4,
+          "max_angular_velocity_deg_s": 0.36
         }
       }
     },
@@ -2341,29 +2351,29 @@
       },
       "role": "Siege Platform",
       "performance": {
-        "combat_acceleration_g": 0.676,
-        "combat_acceleration_ms2": 6.63,
-        "delta_v_kps": 500.0,
-        "max_wet_mass_tons": 8837.0,
-        "max_dry_mass_tons": 8416.0
+        "combat_acceleration_g": 0.686,
+        "combat_acceleration_ms2": 6.73,
+        "delta_v_kps": 300.0,
+        "max_wet_mass_tons": 10151.5,
+        "max_dry_mass_tons": 9858.9
       },
       "mass_breakdown": {
         "hull": 2400,
         "weapons": 1960,
         "ammunition": 597.0,
-        "thermal_systems": 158,
+        "thermal_systems": 181,
         "crew_and_misc": 260,
-        "reactor": 613,
-        "armor": 2428.0,
-        "propellant": 421.0,
-        "total_dry": 8416.0,
-        "total_wet": 8837.0,
+        "reactor": 715,
+        "armor": 3745.9,
+        "propellant": 292.6,
+        "total_dry": 9858.9,
+        "total_wet": 10151.5,
         "attitude_control": 25
       },
       "propulsion": {
         "drive": {
-          "name": "Protium Converter Torch x6",
-          "thrust_mn": 58.56,
+          "name": "Protium Converter Torch x7",
+          "thrust_mn": 68.32,
           "exhaust_velocity_kps": 10256,
           "efficiency": 0.98,
           "required_reactor": "Inertial_Confinement_Fusion",
@@ -2375,6 +2385,14 @@
           "mass_tons": 613,
           "efficiency": 0.999,
           "requires_exotics": true
+        },
+        "auxiliary_reactor": {
+          "name": "Inertial Confinement Fusion Reactor VII (auxiliary, scaled)",
+          "output_gw": 51080,
+          "mass_tons": 102,
+          "efficiency": 0.999,
+          "requires_exotics": true,
+          "notes": "Feeds the seventh engine: six engines take the whole output of the main reactor, seven need 357,495 GW. Same tons per GW as the main reactor."
         }
       },
       "modules": {
@@ -2485,8 +2503,8 @@
               "x": 0.68,
               "side": "port"
             },
-            "mass_tons": 19.5,
-            "capacity_gj": 80,
+            "mass_tons": 22.75,
+            "capacity_gj": 93,
             "notes": "Port aft bank"
           },
           {
@@ -2495,8 +2513,8 @@
               "x": 0.68,
               "side": "starboard"
             },
-            "mass_tons": 19.5,
-            "capacity_gj": 80,
+            "mass_tons": 22.75,
+            "capacity_gj": 93,
             "notes": "Starboard aft bank"
           },
           {
@@ -2505,8 +2523,8 @@
               "x": 0.78,
               "side": "dorsal"
             },
-            "mass_tons": 19.5,
-            "capacity_gj": 80,
+            "mass_tons": 22.75,
+            "capacity_gj": 93,
             "notes": "Dorsal auxiliary bank"
           },
           {
@@ -2515,8 +2533,8 @@
               "x": 0.78,
               "side": "ventral"
             },
-            "mass_tons": 19.5,
-            "capacity_gj": 80,
+            "mass_tons": 22.75,
+            "capacity_gj": 94,
             "notes": "Ventral auxiliary bank"
           }
         ]
@@ -2531,7 +2549,7 @@
             "side": "centerline"
           },
           "facing": "forward",
-          "notes": "Triple nose mount, 20 degree gimbal. 3-shot salvos of 656kg slugs at 4.7 km/s. 21.75 GJ per salvo."
+          "notes": "Triple nose mount, 20 degree gimbal. 2-shot salvos of 656kg darts at 7.0 km/s. 16.08 GJ per shot."
         },
         {
           "type": "heavy_coilgun_mk3",
@@ -2654,12 +2672,12 @@
       "thermal": {
         "heatsink": {
           "name": "Lithium Heat Sink",
-          "mass_tons": 78,
-          "capacity_gj": 320
+          "mass_tons": 91,
+          "capacity_gj": 373
         },
         "radiator": {
           "name": "Lithium Spray Radiator",
-          "mass_tons": 60,
+          "mass_tons": 70,
           "dissipation_kw_per_kg": 13
         },
         "battery": {
@@ -2668,7 +2686,7 @@
           "capacity_gj": 160,
           "recharge_rate_gj_s": 0.075
         },
-        "refit_note": "Mass-neutral thermal refit of the 138 t LithiumHeatSink + radiator budget: 60 t LithiumSpray (13 kW/kg = 780 MW extended, sized to the drive's full-burn waste heat) + 78 t of heat sink at the TI Lithium ratio (525 GJ / 128 t) = 320 GJ."
+        "refit_note": "Sized for seven engines: 70 t LithiumSpray (13 kW/kg = 910 MW extended, the drive's full-burn waste heat) + 91 t of heat sink at the TI Lithium ratio (525 GJ / 128 t) = 373 GJ."
       },
       "armor": {
         "type": "Adamantane",
@@ -2679,13 +2697,13 @@
           "kinetics_resist": 0.5,
           "heat_of_vaporization_mj_kg": 59.534
         },
-        "total_mass_tons": 2428.0,
+        "total_mass_tons": 3745.9,
         "total_surface_m2": 1794.0,
         "distribution": {
           "mass_percent": {
-            "nose": 50.0,
-            "lateral": 40.0,
-            "tail": 10.0
+            "nose": 45.2,
+            "lateral": 48.3,
+            "tail": 6.5
           },
           "area_percent": {
             "nose": 15.0,
@@ -2695,15 +2713,15 @@
         },
         "sections": {
           "nose": {
-            "thickness_cm": 250.8,
-            "protection_percent": 81.7,
-            "hits_to_deplete": 114.0,
+            "thickness_cm": 350.0,
+            "protection_percent": 87.7,
+            "hits_to_deplete": 159.0,
             "area_m2": 269.0
           },
           "lateral": {
-            "thickness_cm": 42.9,
-            "protection_percent": 24.1,
-            "hits_to_deplete": 21.0,
+            "thickness_cm": 80.0,
+            "protection_percent": 38.1,
+            "hits_to_deplete": 39.0,
             "area_m2": 1256.0
           },
           "tail": {
@@ -2716,7 +2734,7 @@
       },
       "attitude_control": {
         "moment_of_inertia": {
-          "pitch_yaw_kg_m2": 55694583333,
+          "pitch_yaw_kg_m2": 63975598958,
           "notes": "Elongated cylinder model, wet mass (heavier due to siege weapon)"
         },
         "thrust_vectoring": {
@@ -2724,19 +2742,19 @@
           "combat_deflection_deg": 1.0,
           "max_deflection_deg": 3.0,
           "lever_arm_m": 123.8,
-          "lateral_force_mn": 1.022,
-          "torque_mn_m": 126.47,
-          "angular_accel_deg_s2": 0.13,
-          "time_to_rotate_45_deg_s": 37.2,
-          "time_to_rotate_90_deg_s": 52.6,
-          "time_to_rotate_180_deg_s": 74.4,
-          "max_angular_velocity_deg_s": 3.42,
+          "lateral_force_mn": 1.192,
+          "torque_mn_m": 147.61,
+          "angular_accel_deg_s2": 0.1322,
+          "time_to_rotate_45_deg_s": 36.9,
+          "time_to_rotate_90_deg_s": 52.2,
+          "time_to_rotate_180_deg_s": 73.8,
+          "max_angular_velocity_deg_s": 3.45,
           "forward_thrust_efficiency": 0.99985,
           "delta_v_cost": {
-            "rotate_90_deg_kps": 0.387,
-            "rotate_180_deg_kps": 0.547,
-            "propellant_90_deg_kg": 333.0,
-            "propellant_180_deg_kg": 471.0
+            "rotate_90_deg_kps": 0.351,
+            "rotate_180_deg_kps": 0.497,
+            "propellant_90_deg_kg": 347.7,
+            "propellant_180_deg_kg": 491.6
           }
         },
         "rcs": {
@@ -2744,14 +2762,14 @@
           "module_name": "VectorThrusters (as RCS)",
           "mass_tons": 20,
           "torque_nm": 1500000,
-          "angular_accel_deg_s2": 0.00154,
-          "time_to_rotate_45_deg_s": 342.0,
-          "time_to_rotate_90_deg_s": 484.0,
-          "time_to_rotate_180_deg_s": 684.0,
-          "max_angular_velocity_deg_s": 0.37
+          "angular_accel_deg_s2": 0.00134,
+          "time_to_rotate_45_deg_s": 366.0,
+          "time_to_rotate_90_deg_s": 517.7,
+          "time_to_rotate_180_deg_s": 732.1,
+          "max_angular_velocity_deg_s": 0.35
         }
       },
-      "design_notes": "Siege variant replaces standard spinal coiler with heavy siege coiler. Trades 10% acceleration for +407% alpha strike damage (21.75 GJ salvo vs 4.29 GJ single shot). Slower projectiles (4.7 km/s vs 9.9 km/s) give targets more evasion time but impacts are devastating. Best used for breaking defensive positions and punishing slow capital ships."
+      "design_notes": "Siege variant: the heavy siege coiler replaces the spinal coiler. It pays with acceleration (0.686g against 0.75g) and rate of fire (1.5 shots per minute against 4.2) for a 16.08 GJ dart that takes about three times the armor off per hit. Slower than the spinal slug (7.0 km/s vs 9.9 km/s), so a dodging target beyond ~150 km gets clear; best against slow or steady capital ships."
     },
     "cruiser_torpedo": {
       "hull": {

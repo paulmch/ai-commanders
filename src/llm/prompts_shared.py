@@ -272,7 +272,7 @@ def get_ship_turn_time_90deg(ship_type: str) -> float:
         "battleship": 36.9,
         "dreadnought": 49.9,
         # Lower thrust-to-mass than the line dreadnought: turns slower.
-        "dreadnought_siege": 52.3,
+        "dreadnought_siege": 52.2,
     }
     key = (ship_type or "").lower()
     # Variants share their base hull's turn (cruiser_torpedo is a cruiser
@@ -1194,7 +1194,8 @@ MANEUVERS:
   escorts are for). Massed turrets blind rounds EARLY, which gives your evasion time to
   make them miss.
 
-DELTA-V NOTE: You have ~500 km/s delta-V. Full throttle for 20 minutes uses <50 km/s.
+DELTA-V NOTE: You start with 500 km/s of delta-V (a dreadnought with 300). Full throttle for
+20 minutes uses <50 km/s.
 Fuel is ABUNDANT - "conserving delta-V" is almost never correct.
 
 THROTTLE NOTE: All maneuvers accept throttle 0.0-1.0.{throttle_admiral}
@@ -1717,14 +1718,14 @@ def format_current_config(
 GUN_EXCHANGE_BATTLES = 160
 GUN_EXCHANGE_BUDGET = 150
 GUN_EXCHANGE_BANDS = (
-    ("0-50", 70, 0.27, 16),
-    ("50-100", 63, 0.24, 18),
-    ("100-150", 50, 0.31, 21),
-    ("150-200", 43, 0.44, 24),
-    ("200-300", 37, 0.33, 18),
-    ("300+", 25, 0.16, 3),
+    ("0-50", 70, 0.12, 14),
+    ("50-100", 62, 0.18, 25),
+    ("100-150", 49, 0.23, 30),
+    ("150-200", 42, 0.22, 19),
+    ("200-300", 33, 0.15, 12),
+    ("300+", 23, 0.04, 1),
 )
-GUN_EXCHANGE_INSIDE_150_PCT = 55
+GUN_EXCHANGE_INSIDE_150_PCT = 68
 
 
 def measured_hit_rate(range_km: float) -> Tuple[str, int]:

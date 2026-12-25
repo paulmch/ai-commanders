@@ -103,7 +103,8 @@ HEAT_LOAD_SMOOTHING_S = 30.0
 # RULE at game scale (TI-literal is ~306 GW for the ICF VII + Protium torch,
 # which a 525 GJ sink holds for 1.7 s). With the 60 t LithiumSpray refit the
 # drive therefore makes 780 MW at full burn, i.e. DRIVE_HEAT_FRACTION =
-# 780 MW / 306.4 GW ~ 0.25% of the TI-literal figure. Linear in throttle.
+# 780 MW / 306.4 GW ~ 0.25% of the TI-literal figure (the dreadnoughts' seven
+# engines and 70 t of radiators: 910 MW). Linear in throttle.
 DRIVE_HEAT_TO_RADIATOR_RATIO = 1.0
 
 
@@ -624,6 +625,7 @@ class HeatSource:
 # from data/fleet_ships.json are roughly:
 #   reactor : 306,430 GW at 0.999 efficiency  -> ~306 GW of waste heat
 #   drive   : 58.56 MN at ve = 10,256 km/s    -> ~300 TW jet power
+#             (dreadnoughts: seven engines, 68.32 MN, ~350 TW)
 # A heat sink would saturate in about a second at the physical reactor figure,
 # so the drive's heat is instead tied to ONE rule borrowed from Terra Invicta:
 # radiators are sized to reject full-burn waste heat. Drive heat at full

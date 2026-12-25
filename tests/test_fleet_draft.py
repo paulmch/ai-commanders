@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from src.combat import Weapon
 from src.llm.battle_runner import BattleConfig, LLMBattleRunner, load_fleet_data
 from src.llm.captain import LLMCaptainConfig
 from src.llm.client import ToolCall
@@ -18,7 +19,6 @@ from src.llm.fleet_config import AdmiralConfig, BattleFleetConfig
 from src.llm.fleet_draft import (
     FORMATION_MAX_OFFSET_KM,
     SHIP_POINT_COSTS,
-    _mount_throughput_gj_per_s,
     ship_point_cost,
     torpedo_round_energy_gj,
     apply_formation,
@@ -30,6 +30,7 @@ from src.llm.fleet_draft import (
     validate_selection,
     world_positions_km,
 )
+from src.llm.ship_value import shots_per_minute
 from src.llm.heuristic_captain import HEURISTIC_MODEL, HeuristicCaptain
 from src.llm.prompts import CaptainPersonality
 
@@ -111,7 +112,8 @@ def test_points_per_delivered_energy_is_within_one_order(fleet_data):
                 total += torpedo_round_energy_gj(fleet_data) / fleet_data[
                     "weapon_types"]["torpedo_launcher"]["cooldown_s"]
             elif wtype and wtype != "pd_laser":
-                total += _mount_throughput_gj_per_s(wtype, fleet_data)
+                gun = Weapon.from_json(wtype, fleet_data["weapon_types"][wtype])
+                total += gun.kinetic_energy_gj * shots_per_minute(gun) / 60.0
         return total
 
     torp = SHIP_POINT_COSTS["cruiser_torpedo"] / throughput("cruiser_torpedo")
@@ -152,7 +154,7 @@ def test_valid_selection():
 
 def test_selection_over_budget_rejected():
     flat, _, error = validate_selection(
-        [{"ship_type": "dreadnought", "count": 2}], budget=100, max_ships=8)
+        [{"ship_type": "dreadnought", "count": 3}], budget=100, max_ships=8)
     assert flat is None and "budget" in error.lower()
 
 

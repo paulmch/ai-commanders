@@ -270,7 +270,17 @@ class Recorder:
 
 TEN = [{"ship_type": "frigate", "count": 10}]
 OVER = [{"ship_type": "battleship", "count": 2}, {"ship_type": "battlecruiser", "count": 2},
-        {"ship_type": "destroyer", "count": 2}]   # 86 + 50 + 36 = 172
+        {"ship_type": "destroyer", "count": 2}]
+COST = fd.SHIP_POINT_COSTS
+OVER_POINTS = sum(line["count"] * COST[line["ship_type"]] for line in OVER)
+
+
+def trimmed_over(budget=150):
+    """(kept, dropped) of OVER: the cheapest hulls go first, one by one, until the rest fits."""
+    kept, dropped = sorted((t["ship_type"] for t in OVER for _ in range(t["count"])), key=COST.get), []
+    while sum(COST[t] for t in kept) > budget:
+        dropped.append(kept.pop(0))
+    return sorted(kept), dropped
 
 
 class TestDraft:
@@ -286,8 +296,8 @@ class TestDraft:
 
     def test_error_echoes_the_rejected_fleet(self):
         _, _, error = fd.validate_selection(OVER, 150, 8)
-        assert "172 points but you only have 150 (22 over)" in error
-        assert "2x battleship (2x43=86)" in error and "= 172 points, 6 hulls" in error
+        assert f"{OVER_POINTS} points but you only have 150 ({OVER_POINTS - 150} over)" in error
+        assert "2x battleship (2x43=86)" in error and f"= {OVER_POINTS} points, 6 hulls" in error
         _, _, error = fd.validate_selection(TEN, 150, 8)
         assert "10 ships, the cap is 8 (2 too many)" in error and "1x" not in error
 
@@ -302,7 +312,7 @@ class TestDraft:
         assert assistant["tool_calls"][0]["function"]["name"] == "select_fleet"
         assert json.loads(assistant["tool_calls"][0]["function"]["arguments"])["ships"] == OVER
         assert result["role"] == "tool" and result["tool_call_id"] == assistant["tool_calls"][0]["id"]
-        assert "REJECTED: Over budget" in result["content"] and "= 172 points" in result["content"]
+        assert "REJECTED: Over budget" in result["content"] and f"= {OVER_POINTS} points" in result["content"]
         assert not any("previous attempt rejected" in str(m.get("content")) for m in second)
 
     def test_the_exchange_translates_for_the_anthropic_api(self):
@@ -321,16 +331,16 @@ class TestDraft:
                                      verbose=False, allow_auto_fallback=False)
         kept = [s.ship_type for s in draft.ships]
         assert sum(fd.SHIP_POINT_COSTS[t] for t in kept) <= 150 and len(kept) <= 8
-        # the cheapest hulls went first: 172 -> drop one destroyer (18) -> 154 -> another -> 136
-        assert sorted(kept) == ["battlecruiser", "battlecruiser", "battleship", "battleship"]
-        assert draft.trimmed["dropped"] == ["destroyer", "destroyer"]
+        fits, dropped = trimmed_over()
+        assert dropped[:2] == ["destroyer", "destroyer"] and sorted(kept) == fits
+        assert draft.trimmed["dropped"] == dropped
         assert rec.events[0][0] == "draft_auto_trimmed"
-        assert rec.events[0][1]["dropped"] == ["destroyer", "destroyer"]
+        assert rec.events[0][1]["dropped"] == dropped
         assert fd.draft_summary_dict(draft)["auto_trimmed"]["kept"] == draft.trimmed["kept"]
 
     def test_hull_cap_trim_and_switches(self):
         kept, spent, dropped = fd.trim_selection(TEN, 150, 8)
-        assert kept == ["frigate"] * 8 and dropped == ["frigate"] * 2 and spent == 56
+        assert kept == ["frigate"] * 8 and dropped == ["frigate"] * 2 and spent == 8 * COST["frigate"]
         with pytest.raises(RuntimeError):
             fd.run_admiral_draft(DraftClient([TEN, TEN, TEN]), "m", "A", "alpha", FLEET, budget=150,
                                  max_ships=8, verbose=False, allow_auto_fallback=False, allow_trim=False)
@@ -797,7 +807,7 @@ class TestThroughTheAnthropicClient:
         def respond(body):
             if any(t["name"] == "select_fleet" for t in body.get("tools") or []):
                 return _tool_use_response(model, "select_fleet",
-                                          {"budget_check": "86+50+36=172", "ships": OVER}, next(serial))
+                                          {"budget_check": "sum", "ships": OVER}, next(serial))
             return None
         recorder = BattleRecorder()
         recorder._is_recording = True
@@ -813,11 +823,11 @@ class TestThroughTheAnthropicClient:
         assert second[-2]["content"][1]["input"]["ships"] == OVER
         result = second[-1]["content"][0]
         assert result["type"] == "tool_result" and result["tool_use_id"] == "toolu_1"
-        assert "= 172 points, 6 hulls" in result["content"]
-        assert sorted(s.ship_type for s in draft.ships) == ["battlecruiser", "battlecruiser",
-                                                           "battleship", "battleship"]
+        assert f"= {OVER_POINTS} points, 6 hulls" in result["content"]
+        fits, dropped = trimmed_over()
+        assert sorted(s.ship_type for s in draft.ships) == fits
         trims = [e for e in recorder.events if e.event_type == "draft_auto_trimmed"]
-        assert len(trims) == 1 and trims[0].data["dropped"] == ["destroyer", "destroyer"]
+        assert len(trims) == 1 and trims[0].data["dropped"] == dropped
 
     def test_order_follow_up_is_a_valid_tool_exchange(self, model):
         record, serial = [], iter(range(1, 100))
@@ -897,7 +907,7 @@ class TestDraftThroughOpenRouter:
         roles = [m["role"] for m in third]
         assert roles[-4:] == ["assistant", "tool", "assistant", "tool"]
         assert "10 ships, the cap is 8 (2 too many)" in third[-3]["content"]
-        assert "172 points but you only have 150 (22 over)" in third[-1]["content"]
+        assert f"{OVER_POINTS} points but you only have 150 ({OVER_POINTS - 150} over)" in third[-1]["content"]
         assert client.budget.reported_usd > 0      # every call reserved and settled
 
     def test_ten_hulls_three_times_is_trimmed_to_the_cap(self):

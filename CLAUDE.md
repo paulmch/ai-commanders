@@ -98,6 +98,7 @@ ai-commanders/
 │   ├── pointdefense.py     # Continuous-dwell PD lasers, per-turret capacitors
 │   ├── projectile.py / firecontrol.py / targeting.py / maneuvers.py
 │   ├── damage.py / modules.py / geometry.py / thermal.py / power.py
+│   ├── shots_to_kill.py    # hits to kill per gun, hull and facing (docs/ships.md, prices)
 │   ├── battle_damage.py    # damage consequences: surface fittings (mounts, PD,
 │   │                       # tubes, drive), reactor blast, magazine cook-off
 │   ├── drive_plume.py      # drive plume wash: heat/armour/fittings for ships in a
@@ -136,6 +137,8 @@ ai-commanders/
 │   │                       # re-record (--record) only on a commit that changes behaviour, with
 │   │                       # the Python minor version the golden is compared under (3.11 and
 │   │                       # 3.12 give different low bits: use --golden PATH for another one)
+│   ├── calibrate_ship_values.py    # every gun class against every other: the measured
+│   │                       # correction of the draft prices (data/ship_value_calibration.json)
 │   └── calculate_shots_to_kill.py  # Regenerates docs/ships.md combat tables
 ├── docs/ships.md           # Ship specs + simulated shots-to-kill tables
 └── visualizer/             # Three.js 3D battle replay viewer; src/render/ holds
@@ -162,9 +165,9 @@ ai-commanders/
 ## Key Constants
 
 - Exhaust velocity: 10,256 km/s
-- Main thrust: 58.56 MN (Protium Converter Torch x6)
+- Main thrust: 58.56 MN (Protium Converter Torch x6; both dreadnoughts x7, 68.32 MN)
 - Combat thrust vectoring: 1° deflection
-- Target delta-v: 500 km/s
+- Target delta-v: 500 km/s (both dreadnoughts 300, given up for armour: nose 350 / sides 80 cm)
 - Trident torpedo: 250 kg penetrator, 14 km/s delta-v, 12g; guidance holds a
   ~12 km/s closure floor and dumps remaining delta-v in the terminal burn (~22 GJ
   launched from rest, ~40 from 800+ km out while closing at 5 km/s)
@@ -189,10 +192,13 @@ ai-commanders/
   slower is a bump, an exploding round throws fragments at its neighbours. Tubes of one ship
   fire, and its rounds light up, >= `TUBE_STAGGER_S` (1 s) apart
 - Coilguns fire Terra Invicta salvos: batteries 5 shots 10 s apart then 20 s
-  cooldown (5 per 60 s), spinals 5 per 72 s, siege coiler 3-shot salvo
+  cooldown (5 per 60 s), spinals 5 per 72 s, siege coiler
+  2 shots 30 s apart then 50 s (ours, not TI's: 7 km/s, 16.08 GJ, and a dart with a narrow
+  crater, `crater_area_m2` 0.14 instead of the 0.30 m2 its mass gives; `Weapon.impact_area_m2`)
 - Heat (TI-derived): Mk3 guns 0.7 efficient (coil 0.31 / heavy 0.52 / spinal
-  1.84 / siege 3.11 GJ per shot), PD 30 MW while dwelling; every hull has 60 t
-  radiators (780 MW extended) + a 320 GJ sink, and full-throttle drive heat
+  1.84 / siege 6.89 GJ per shot), PD 30 MW while dwelling; every hull has 60 t
+  radiators (780 MW extended) + a 320 GJ sink (both dreadnoughts 70 t, 910 MW, 373 GJ),
+  and full-throttle drive heat
   equals radiator rejection. Ladder: guns hold at 90%, radiators forced out at
   100%, reactor meltdown at `REACTOR_MELTDOWN_HEAT_FRACTION` (150%, src/thermal.py)
 - Damage consequences (`src/battle_damage.py`, `tests/test_battle_damage.py`,
@@ -208,7 +214,7 @@ ai-commanders/
   battle RNG that decides hits
 - Drive plume wash (`src/drive_plume.py`, `tests/test_drive_plume.py`, recorded as
   `plume_wash` per `docs/pass-5-recording-additions.md`): a burning torch (300 TW
-  jet, the same on every hull) washes any ship within 7.5° of dead astern out to
+  jet, a dreadnought's seven engines 350) washes any ship within 7.5° of dead astern out to
   100 km - on axis at full burn 40 GJ/s at 5 km, 16 at 10 km, 4.7 at 20 km, 0.8
   at 50 km (Gaussian 3° core, scaled by the throttle actually produced); above
   4 GJ/s it also burns armour and fittings off the washed facing. Heat stops at
@@ -377,7 +383,8 @@ endpoints for viewer development.
 | Torpedo Cruiser | 1.5g | 28.2s | 206.3s |
 | Battlecruiser | 1.5g | 28.2s | 206.3s |
 | Battleship | 1.0g | 36.9s | 288.7s |
-| Dreadnought | 0.75g | 49.9s | 458.4s |
+| Dreadnought | 0.75g | 49.9s | 495.3s |
+| Siege Dreadnought | 0.69g | 52.2s | 517.7s |
 
 The corvette (1 launcher) and torpedo cruiser (4 launchers, 12 rounds each) are the
 torpedo-armed hulls; all others fight with coilguns.
@@ -632,10 +639,18 @@ hashed by the perf harness) is unchanged.
 - After any armor or damage-model change, regenerate the combat tables in
   `docs/ships.md` with `uv run python scripts/calculate_shots_to_kill.py`.
 - Draft point costs are DERIVED from `data/fleet_ships.json`, not hand-typed
-  (`ship_point_cost` in `src/llm/fleet_draft.py`): armour tonnage + PD turrets +
-  gun energy throughput + torpedo magazine depth x per-round yield. Change a
-  hull's armour or magazine and its price moves on its own; the cost table in
-  `docs/draft_mode.md` then needs regenerating. Never re-add a hard-coded
+  (`ship_point_cost` in `src/llm/fleet_draft.py`). A gun hull pays for what it is worth in
+  a fight, sqrt(how hard it hits x how long it lives) relative to a battleship
+  (`src/llm/ship_value.py`, `fight_value`: P(hit) x shots per minute / hits to kill, over
+  facings and ranges, `src/shots_to_kill.py`), times one measured correction per class
+  (`data/ship_value_calibration.json`, written by `scripts/calibrate_ship_values.py`: every
+  gun class against every other), plus a point per PD turret. A torpedo hull pays for
+  armour tonnage, PD and magazine depth x per-round yield. Change a hull or a gun and
+  prices move on their own; the cost tables in `docs/draft_mode.md` and `README.md` then
+  need the new numbers, and `tests/test_ship_value.py` says when the battles must be fought
+  again (a fight value > 15 % away from the measured ship). New prices also mean new
+  auto-drafted fleets: re-run `scripts/admiral_doctrine_facts.py guns` (admiral doctrine
+  tables) and re-record the perf golden. Never re-add a hard-coded
   `SHIP_POINT_COSTS` literal - torpedo armament was nearly free that way.
   After a change to torpedo guidance, point defence, the heuristic captains or
   the time-limit scoring, re-run `scripts/draft_tournament.py` (cached by

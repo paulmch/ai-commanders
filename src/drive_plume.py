@@ -2,8 +2,9 @@
 Drive plume wash (pass 5): a burning torch is a hazard to whatever sits
 astern of it.
 
-Every hull flies on the same torch: 58.56 MN at 10,256 km/s exhaust velocity,
-i.e. 0.5 x F x v_e = 300 TW of jet power at full throttle. The engine used to
+The hulls fly on the same torch: six engines, 58.56 MN at 10,256 km/s exhaust
+velocity, i.e. 0.5 x F x v_e = 300 TW of jet power at full throttle (the two
+dreadnoughts carry a seventh engine: 68.32 MN, 350 TW). The engine used to
 ignore the jet completely; ships flew in each other's exhaust for free. This
 module makes the plume a real thing:
 
@@ -77,7 +78,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
 # Jet power of the reference torch at full throttle: 0.5 x 58.56 MN x
 # 10,256 km/s = 300.3 TW. Every hull in data/fleet_ships.json mounts this
-# drive, so today all torches are equal; a different drive scales linearly.
+# drive except the dreadnoughts, whose seventh engine makes their wash 7/6 as
+# strong: the wash scales linearly with the thrust.
 PLUME_REFERENCE_JET_POWER_W = 0.5 * 58.56e6 * 10_256e3
 
 # Cone: Gaussian in the angle off the exhaust axis, exp(-(angle/core)^2),
@@ -143,7 +145,7 @@ PLUME_CREW_IMPAIRED_CYCLE_FACTOR = 1.5
 PLUME_CREW_INCAPACITATED_SV = 8.0
 
 # Extended radiators stand in the jet. A wash above what the radiators could
-# reject themselves (PLUME_RADIATOR_WASH_MIN_GJ_PER_S, the 780 MW array) tears
+# reject themselves (PLUME_RADIATOR_WASH_MIN_GJ_PER_S, the standard 780 MW array) tears
 # into every EXTENDED panel - battle_damage's reactor-blast mechanism,
 # thermal.apply_radiator_damage - with PLUME_RADIATOR_DAMAGE_GJ_PER_GJ of
 # damage per GJ of wash above that rate (a panel has ~5 GJ of health: gone in

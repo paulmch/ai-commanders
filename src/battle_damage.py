@@ -344,7 +344,7 @@ def resolve_surface_hit(
 # REACTOR_BLAST_REFERENCE_MASS_TONS dry mass (a cruiser), scaling with the
 # square root of dry mass (corvette/frigate 1895 t -> 10.6 km, destroyer ->
 # 13.0 km, cruiser 3790 t -> 15 km, battleship -> 18.4 km, dreadnought ->
-# 21.2 km). Ships in a formation sit 5-20 km apart, so a death catches a
+# 23.1 km, siege dreadnought -> 24.2 km). Ships in a formation sit 5-20 km apart, so a death catches a
 # close neighbour but never a whole fleet.
 REACTOR_BLAST_RADIUS_KM = 15.0
 REACTOR_BLAST_REFERENCE_MASS_TONS = 3790.0

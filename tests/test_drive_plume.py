@@ -90,10 +90,11 @@ def test_reference_jet_power_is_the_documented_300_tw():
 
 
 def test_every_hull_mounts_the_reference_torch():
-    # The plume scales with actual thrust; today all hulls share one drive.
+    # The plume scales with actual thrust; the dreadnoughts have a seventh engine.
     for hull in FLEET["ships"]:
         ks = create_ship_from_fleet_data("x", hull, "alpha", FLEET).kinematic_state
-        assert dp.jet_power_w(ks.thrust_n, ks.exhaust_velocity_ms, 1.0) == pytest.approx(FULL), hull
+        engines = 7 if hull.startswith("dreadnought") else 6
+        assert dp.jet_power_w(ks.thrust_n, ks.exhaust_velocity_ms, 1.0) == pytest.approx(FULL * engines / 6), hull
 
 
 def test_heat_rate_on_axis_follows_the_clamped_inverse_square():

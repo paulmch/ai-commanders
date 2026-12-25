@@ -44,7 +44,7 @@ EXPECTED_MASS = {  # (total_dry, total_wet, combat g)
     "cruiser": (3790.0, 3980.0, 1.5),
     "battlecruiser": (3790.0, 3980.0, 1.5),
     "battleship": (5685.0, 5969.0, 1.0),
-    "dreadnought": (7581.0, 7959.0, 0.75),
+    "dreadnought": (9023.9, 9291.8, 0.75),
     "cruiser_torpedo": (3790.0, 3980.0, 1.5),
 }
 
@@ -77,7 +77,7 @@ class TestPerShotHeat:
         ("coilgun_mk3", 0.72 * (1 / 0.7 - 1)),            # 0.31 GJ
         ("heavy_coilgun_mk3", 1.22 * (1 / 0.7 - 1)),      # 0.52 GJ
         ("spinal_coiler_mk3", 4.29 * (1 / 0.7 - 1)),      # 1.84 GJ
-        ("heavy_siege_coiler_mk3", 7.25 * (1 / 0.7 - 1)),  # 3.11 GJ
+        ("heavy_siege_coiler_mk3", 16.08 * (1 / 0.7 - 1)),  # 6.89 GJ
     ])
     def test_ti_mk3_efficiency(self, fleet, weapon, expected_gj):
         """Shot energy = KE / 0.7, waste heat = shot energy x 0.3."""
@@ -116,32 +116,38 @@ class TestPerShotHeat:
 # Thermal refit (decision 5)
 # =============================================================================
 
+def _seven_engines(hull):
+    return hull.startswith("dreadnought")
+
+
 class TestThermalRefit:
     @pytest.mark.parametrize("hull", HULLS)
     def test_sink_radiator_and_drive_numbers(self, fleet, hull):
         th = ThermalSystem.from_ship_data(fleet["ships"][hull])
-        assert th.heatsink.capacity_gj == 320.0
-        assert th.radiators.nominal_dissipation_kw == pytest.approx(780_000.0)
+        sink_gj, reject_kw = (373.0, 910_000.0) if _seven_engines(hull) else (320.0, 780_000.0)
+        assert th.heatsink.capacity_gj == sink_gj
+        assert th.radiators.nominal_dissipation_kw == pytest.approx(reject_kw)
         # Drive heat at full throttle = extended radiator rejection
-        assert th.drive_heat_full_kw == pytest.approx(780_000.0)
+        assert th.drive_heat_full_kw == pytest.approx(reject_kw)
         th.set_drive_throttle(0.5)
-        assert th.get_total_heat_generation_kw() == pytest.approx(390_000.0 + 1_000.0)
+        assert th.get_total_heat_generation_kw() == pytest.approx(reject_kw / 2 + 1_000.0)
 
     @pytest.mark.parametrize("hull", HULLS)
-    def test_refit_is_mass_neutral(self, fleet, hull):
+    def test_refit_masses(self, fleet, hull):
         spec = fleet["ships"][hull]
         thermal = spec["thermal"]
-        # 138 t of sink + radiator before (128 + 10) and after (78 + 60)
-        assert thermal["heatsink"]["mass_tons"] + thermal["radiator"]["mass_tons"] == 138
-        assert thermal["heatsink"]["mass_tons"] == 78
-        assert thermal["radiator"]["mass_tons"] == 60
+        # 138 t of sink + radiator before (128 + 10) and after (78 + 60); the
+        # dreadnoughts got 7/6 of it with their seventh engine (91 + 70)
+        sink_t, radiator_t, sink_gj = (91, 70, 373) if _seven_engines(hull) else (78, 60, 320)
+        assert thermal["heatsink"]["mass_tons"] == sink_t
+        assert thermal["radiator"]["mass_tons"] == radiator_t
         assert (thermal["heatsink"]["mass_tons"] + thermal["radiator"]["mass_tons"]
                 + thermal["battery"]["mass_tons"]) == spec["mass_breakdown"]["thermal_systems"]
         # Lithium ratio kept (TI LithiumHeatSink: 525 GJ / 128 t)
-        assert thermal["heatsink"]["capacity_gj"] / 78 == pytest.approx(525 / 128, rel=0.01)
+        assert thermal["heatsink"]["capacity_gj"] / sink_t == pytest.approx(525 / 128, rel=0.01)
         banks = spec["modules"]["heatsinks"]
-        assert sum(b["mass_tons"] for b in banks) == pytest.approx(78)
-        assert sum(b["capacity_gj"] for b in banks) == 320
+        assert sum(b["mass_tons"] for b in banks) == pytest.approx(sink_t)
+        assert sum(b["capacity_gj"] for b in banks) == sink_gj
         if hull in EXPECTED_MASS:
             dry, wet, g = EXPECTED_MASS[hull]
             mb = spec["mass_breakdown"]

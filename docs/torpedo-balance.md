@@ -11,11 +11,14 @@ A torpedo cruiser no longer wins by cruising. It has to attack.
 against five unescorted dreadnoughts that hold their nose on it with their guns
 cold. Dreadnoughts killed, mean of 8 seeds, dreadnoughts coasting / dodging:
 
-| Approach | Closing speed at launch | 13 December | Now |
-|---|---:|---:|---:|
-| Cruise, fire from 2000 km | 3.7 km/s | 4.0 / 4.0 | **0.4 / 0.2** |
-| Cruise, fire from 1200 km | 3.7 km/s | 5.0 / 5.0 | **0.4 / 0.4** |
-| Attack run, fire from 1200 km | 7.0 km/s | 5.0 / 3.0 | **2.4 / 2.4** |
+| Approach | Closing speed at launch | 13 December | 23 December | Now |
+|---|---:|---:|---:|---:|
+| Cruise, fire from 2000 km | 3.7 km/s | 4.0 / 4.0 | 0.4 / 0.2 | **0.4 / 0.0** |
+| Cruise, fire from 1200 km | 3.7 km/s | 5.0 / 5.0 | 0.4 / 0.4 | **0.0 / 0.1** |
+| Attack run, fire from 1200 km | 7.0 km/s | 5.0 / 3.0 | 2.4 / 2.4 | **2.5 / 2.4** |
+
+The last column has the thicker dreadnoughts of 25 December (nose 350 cm, sides 80 cm):
+they shrug off a salvo fired while cruising, and an attack run still kills two or three.
 
 The round is as fast as it was: 14 km/s of delta-v, impacts at about 17 km/s when
 cruising and 19 km/s on an attack run. Lasers do more to it instead, because it is

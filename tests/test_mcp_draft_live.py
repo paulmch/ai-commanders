@@ -58,13 +58,13 @@ class TestDraftManager:
         result, error = manager.select(
             "alpha",
             [{"ship_type": "destroyer", "count": 2},
-             {"ship_type": "cruiser", "count": 1}],
+             {"ship_type": "battlecruiser", "count": 1}],
             rationale="gunline",
         )
         assert error is None
-        assert result["points_spent"] == 2 * SHIP_POINT_COSTS["destroyer"] + SHIP_POINT_COSTS["cruiser"]
+        assert result["points_spent"] == 2 * SHIP_POINT_COSTS["destroyer"] + SHIP_POINT_COSTS["battlecruiser"]
         names = [s["ship_name"] for s in result["your_ships"]]
-        assert names == ["TIS Falchion-1", "TIS Falchion-2", "TIS Bastion"]
+        assert names == ["TIS Falchion-1", "TIS Falchion-2", "TIS Lancer"]
         # Default line-abreast slots are already assigned
         offsets = [s["offset_km"] for s in result["your_ships"]]
         assert offsets[0]["y"] != offsets[1]["y"]
@@ -80,7 +80,8 @@ class TestDraftManager:
 
     def test_selection_replaces_previous(self):
         manager = make_manager()
-        manager.select("alpha", [{"ship_type": "destroyer", "count": 4}])
+        first, error = manager.select("alpha", [{"ship_type": "destroyer", "count": 2}])
+        assert error is None and len(first["your_ships"]) == 2
         result, error = manager.select("alpha", [{"ship_type": "frigate", "count": 1}])
         assert error is None
         assert result["points_spent"] == SHIP_POINT_COSTS["frigate"]
@@ -122,10 +123,10 @@ class TestDraftManager:
         assert manager.all_committed()
 
     def test_state_dict_and_live_summary(self):
-        manager = make_manager(budget=60, max_ships=4)
+        manager = make_manager(budget=80, max_ships=4)
         state = manager.state_dict("alpha")
         assert state["phase"] == "draft"
-        assert state["budget"] == 60
+        assert state["budget"] == 80
         assert state["max_ships"] == 4
         assert "SHIP CATALOG" in state["catalog"]
         assert state["ship_costs"]["destroyer"] == SHIP_POINT_COSTS["destroyer"]
@@ -157,7 +158,7 @@ class TestDraftEndpoints:
     def test_full_draft_flow_over_http(self):
         async def scenario():
             server = MCPHttpServer()
-            server.set_draft_manager(make_manager(budget=60))
+            server.set_draft_manager(make_manager(budget=100))
             client = await make_test_client(server)
             try:
                 # Ready before selecting is rejected with a pointer to select_fleet
@@ -169,10 +170,10 @@ class TestDraftEndpoints:
                 assert resp.status == 200
                 assert resp.headers["Access-Control-Allow-Origin"] == "*"
                 state = await resp.json()
-                assert state["points_remaining"] == 60
+                assert state["points_remaining"] == 100
 
                 resp = await client.post("/draft/alpha/select", json={
-                    "ships": [{"ship_type": "battleship", "count": 2}],
+                    "ships": [{"ship_type": "battleship", "count": 3}],
                 })
                 assert resp.status == 409
                 assert "Over budget" in (await resp.json())["error"]
@@ -362,7 +363,7 @@ class TestDraftPhaseEndToEnd:
             cfg = BattleFleetConfig.from_dict({
                 "battle_name": "Draft E2E",
                 "initial_distance_km": 400.0,
-                "draft": {"budget": 60, "max_ships": 4},
+                "draft": {"budget": 80, "max_ships": 4},
                 "alpha_fleet": {"mcp": {"enabled": True}},
                 "beta_fleet": {},
             })

@@ -6,7 +6,8 @@ import { PLUME_RAY_GLSL } from './PlumeProfile.js';
 
 /**
  * Fusion torch exhaust in vacuum: 300 TW carried by under six kilograms of
- * plasma a second (58.56 MN at 10,256 km/s). White in the bell, blue-white
+ * plasma a second (58.56 MN at 10,256 km/s; a dreadnought's seven engines a
+ * sixth more). White in the bell, blue-white
  * down the lance, electric blue and then violet where it thins out. Never
  * smoke, never orange (a failing drive excepted).
  *

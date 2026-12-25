@@ -12,7 +12,8 @@ from src.firecontrol import WeaponsCommand, WeaponsOrder, calculate_hit_probabil
 from src.llm.battle_recorder import BattleRecorder
 from src.llm.battle_runner import BattleConfig, LLMBattleRunner
 from src.llm.captain import LLMCaptain, LLMCaptainConfig
-from src.llm.fleet_draft import _mount_throughput_gj_per_s, ship_point_cost
+from src.llm.fleet_draft import ship_point_cost
+from src.llm.ship_value import shots_per_minute
 from src.llm.prompts import (
     SHIP_CAPABILITIES_DESTROYER,
     format_battlefield_overview,
@@ -30,7 +31,7 @@ TI_TIMING = {
     "heavy_coilgun_mk3": (5, 10, 20),
     "light_coilgun_mk3": (5, 10, 20),
     "spinal_coiler_mk3": (5, 12, 24),
-    "heavy_siege_coiler_mk3": (3, 18, 24),
+    "heavy_siege_coiler_mk3": (2, 30, 50),     # ours: TI has (3, 18, 24)
 }
 
 
@@ -99,8 +100,7 @@ def test_cadence_magazine_energy_and_throughput(fleet, weapon_type):
     assert sum(c[1] for c in heat_calls) == pytest.approx(
         2 * n * capacitor.capacity_mj / 1000 * (1 - capacitor.efficiency))
     # Pricing must equal observed sustained output for EVERY gun, including siege.
-    measured = len(shots) * spec["kinetic_energy_gj"] / (2 * cycle)
-    assert _mount_throughput_gj_per_s(weapon_type, fleet) == pytest.approx(measured)
+    assert shots_per_minute(ws.weapon) == pytest.approx(60.0 * len(shots) / (2 * cycle))
     assert [e.data["salvo_index"] for e in shots] == list(range(n)) * 2
     assert all(e.data["salvo_size"] == n for e in shots)
     assert [e.data["barrel"] for e in shots] == (

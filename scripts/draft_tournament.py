@@ -130,26 +130,19 @@ def draft_roster(name: str, budget: int, costs: Dict[str, int], max_ships: int) 
     finally:
         calib.ARCHETYPES = saved_recipes
     pool = recipe.get("upgrade") or []
-    spent = sum(costs[h] for h in picked)
-    while len(picked) >= max_ships and pool:
-        i = min(range(len(picked)), key=lambda k: (costs[picked[k]], k))
-        cheapest = costs[picked[i]]
-        ups = [h for h in pool if cheapest < costs[h] <= budget - spent + cheapest]
-        if not ups:
-            break
-        best = max(ups, key=lambda h: (costs[h], -pool.index(h)))
-        spent += costs[best] - cheapest
-        picked[i] = best
+    if len(picked) >= max_ships:
+        fd.upgrade_roster(picked, pool, budget, costs)
     return picked
 
 
 def source_id(root: Path) -> str:
     """Identity of the battle engine: content hash of src/ and the ship data,
-    without fleet_draft.py (prices are never read by a battle). Unlike a git
-    HEAD it survives commits that do not touch the engine."""
+    without fleet_draft.py and ship_value.py (what a battle reads of the prices
+    is in its key). Unlike a git HEAD it survives commits that do not touch the
+    engine."""
     h = hashlib.sha1()
     files = sorted(p for p in (root / "src").rglob("*.py")
-                   if p.name != "fleet_draft.py")
+                   if p.name not in ("fleet_draft.py", "ship_value.py"))
     files.append(root / "data" / "fleet_ships.json")
     for p in files:
         h.update(str(p.relative_to(root)).encode())
@@ -276,7 +269,13 @@ def run_battle(task: Dict[str, Any]) -> Dict[str, Any]:
             events={k: round(v, 2) for k, v in ev.items()}, firsts=firsts,
             min_shot_km=min_shot_km, deaths=deaths,
             launches_by_hull=dict(launches_by_hull),
-            alpha_lost=lost["alpha"], beta_lost=lost["beta"], error=None)
+            alpha_lost=lost["alpha"], beta_lost=lost["beta"],
+            # hull integrity (0..1) of every ship at the end, 0 for a lost one
+            hull_left={f: [0.0 if s.is_destroyed or getattr(s, "is_dying", False)
+                           or getattr(s, "is_surrendered", False)
+                           else round(s.hull_integrity / 100.0, 3) for s in fleet.values()]
+                       for f, fleet in (("alpha", runner.alpha_ships), ("beta", runner.beta_ships))},
+            error=None)
     except BaseException as exc:  # recorded, never fatal to the sweep
         out.update(winner=None, error=f"{type(exc).__name__}: {exc}",
                    traceback=traceback.format_exc()[-2000:])

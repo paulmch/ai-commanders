@@ -354,11 +354,16 @@ def test_capped_auto_draft_upgrades_instead_of_leaving_points_unspent(seed, budg
                    or dearest - SHIP_POINT_COSTS[t] > left for t in types), (types, left)
 
 
-def test_uncapped_auto_draft_is_unchanged():
-    from src.llm.fleet_draft import auto_draft
-    # Budget 100 never reaches the cap: rosters stay exactly as before.
-    assert [s.ship_type for s in auto_draft("alpha", 100, 8, seed=2).ships] == [
-        "destroyer", "destroyer", "cruiser", "frigate", "destroyer", "frigate"]
+def test_uncapped_auto_draft_is_not_upgraded():
+    from src.llm.fleet_draft import AUTO_DRAFT_DOCTRINES, SHIP_POINT_COSTS, auto_draft
+    # Budget 100 never reaches the cap: the doctrine's hulls in turn while they fit.
+    left, expected = 100, []
+    for hull in AUTO_DRAFT_DOCTRINES["gunline"] * 4:
+        if SHIP_POINT_COSTS[hull] <= left:
+            expected.append(hull)
+            left -= SHIP_POINT_COSTS[hull]
+    drafted = [s.ship_type for s in auto_draft("alpha", 100, 8, doctrine="gunline").ships]
+    assert len(expected) < 8 and drafted == expected
 
 
 def test_left_battle_torpedo_does_not_enter_captain_shot_history(fleet):

@@ -281,7 +281,7 @@ def test_blast_radius_scales_with_hull_mass():
         < radii["battleship"] < radii["dreadnought"]
     assert radii["corvette"] == pytest.approx(10.6, abs=0.1)
     assert radii["cruiser"] == pytest.approx(15.0, abs=0.1)
-    assert radii["dreadnought"] == pytest.approx(21.2, abs=0.1)
+    assert radii["dreadnought"] == pytest.approx(23.1, abs=0.1)
 
 
 def test_blast_intensity_falls_to_zero_at_the_edge():

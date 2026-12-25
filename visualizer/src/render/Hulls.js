@@ -110,9 +110,11 @@ export function engineBellLayout(width, { count, positions }) {
       pitch = Math.min(pitch, Math.hypot(a.x - b.x, a.y - b.y));
     }
   }
-  const nominal = width * (count <= 2 ? 0.16 : count <= 4 ? 0.125 : 0.09);
+  // [bell, plume] radius per hull width; the dreadnought's seven sit closer than its beam asks for
+  const [bell, plume] = count <= 2 ? [0.16, 0.2] : count <= 4 ? [0.125, 0.155] : count === 7 ? [0.11, 0.134] : [0.09, 0.11];
+  const nominal = width * bell;
   const bellR = Math.min(nominal, pitch * 0.44 / (1 + BELL_LIP));
-  const plumeR = width * (count <= 2 ? 0.2 : count <= 4 ? 0.155 : 0.11) * (bellR / nominal);
+  const plumeR = width * plume * (bellR / nominal);
   return { pitch, bellR, plumeR };
 }
 
@@ -125,8 +127,9 @@ export const MAST_H = 0.8;
 /** Nav lamp glow size. */
 export const LAMP_S = 0.075;
 /**
- * Radiator panel area (scene units^2) carried by every hull: fleet_ships
- * gives all classes the same 60 t LithiumSpray array, 780 MW at 1500 K,
+ * Radiator panel area (scene units^2) drawn on every hull: fleet_ships
+ * gives the classes the same 60 t LithiumSpray array (the dreadnoughts a
+ * sixth more, not drawn), 780 MW at 1500 K,
  * which needs ~1500 m^2 of two-sided panel - ~6.4 u^2 at the ~65x scale
  * the viewer draws hulls at. Split across the class's wings.
  */

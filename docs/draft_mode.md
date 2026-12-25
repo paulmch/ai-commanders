@@ -79,40 +79,44 @@ steering envelope still turns enemy overkill back into waste.
 
 ## Point costs (src/llm/fleet_draft.py)
 
-Costs are **computed from `data/fleet_ships.json`**, not hand-typed - change a
-hull's armour or magazine and its price follows. A hull pays for:
+Costs are **computed from `data/fleet_ships.json`**, not hand-typed: change a
+hull's armour, guns or magazine and its price follows.
 
-| Term | Rate | What it buys |
-|------|------|--------------|
-| armour | 1 pt / 55 t | how hard it is to kill |
-| PD turret | 1 pt each | active defence |
-| gun mounts | 8 pts per GJ/s | sustained energy throughput |
-| torpedo rounds | 0.055 pts per stowed GJ (0.99 per round) | **magazine depth x per-round yield** |
+**A gun hull** pays for what it is worth in a fight:
 
-Gun throughput is `salvo_size * kinetic_energy_gj / (cooldown_s +
-(salvo_size - 1) * intra_salvo_cooldown_s)`. TI Mk3 timing gives batteries
-5 shots per 60s, spinals 5 per 72s, and siege coilers 3 per 60s, retaining
-our per-shot damage. The Cost column below includes this timing update.
+```
+price = 40 x value x correction + 1 per PD turret
+value = sqrt(how hard it hits x how long it lives), a battleship = 1
+```
 
-| Hull | Cost | 2026-12-05 | 2026-11-15 r2 | 2026-11-15 r1 | 2026-09-27 | 2026-08-13 | Original | Notes |
-| ------ | -----: | -----: | -----: | -----: | -----: | -----: | ----: | ------- |
-| frigate | 7 | 7 | 7 | 7 | 7 | 7 | 8 | thin-skinned escort gunboat |
-| destroyer | 18 | 18 | 18 | 18 | 18 | 18 | 16 | workhorse gun platform |
-| corvette | 20 | 27 | 24 | 27 | 18 | 17 | 10 | 3g torpedo boat, 8 rounds (144 GJ) |
-| battlecruiser | 25 | 25 | 25 | 25 | 25 | 24 | 22 | cruiser guns, lighter armor |
-| cruiser | 29 | 29 | 29 | 29 | 29 | 28 | 26 | heavy combatant |
-| battleship | 43 | 43 | 43 | 43 | 43 | 42 | 40 | line of battle |
-| dreadnought | 55 | 55 | 55 | 55 | 55 | 53 | 55 | mobile fortress |
-| dreadnought_siege | 56 | 56 | 56 | 56 | 56 | 54 | 58 | 7.25 GJ siege spinal |
-| cruiser_torpedo | 78 | 121 | 100 | 119 | 65 | 58 | 30 | 4 launchers, 48 rounds (864 GJ) |
+- *how hard it hits*: battleships it would kill per minute with every gun it
+  carries (rate of fire x chance to hit / hits to kill);
+- *how long it lives*: minutes it would last under a battleship's guns.
 
-The Cost column reflects the [2026-12-23 change to torpedoes and point defence](#2026-12-23-a-torpedo-made-of-something-0105---0055)
-(`TORPEDO_POINTS_PER_GJ = 0.055` on a round worth 18 GJ; `corvette` 20 pts / 2.50 per
-round, `cruiser_torpedo` 78 pts / 1.63 per round). The 2026-12-05 column was
-0.105. The same points are also what a hull is worth in a time-limit verdict
-(`ship_class_value` in `src/llm/battle_runner.py`). Earlier measurements are in
-[2026-11-15: pass-5 tournament](#2026-11-15-pass-5-tournament-0040---0102)
-and [round 2](#2026-11-15-round-2-mechanics-then-0102---0080) below.
+Both come from the engine's own damage model and hit chances, averaged over nose
+and side and over 100-300 km (`src/llm/ship_value.py`). The square root is
+Lanchester's square law: a fleet of n equal ships fights like n² x offence x
+durability, so one ship is worth the root of the product. The *correction* is
+measured (see [2026-12-25](#2026-12-25-gun-ships-pay-for-what-they-do-in-a-fight)).
+
+**A torpedo hull** has no guns to weigh and pays for armour (1 pt / 55 t), PD
+turrets (1 pt each) and its magazine: 0.055 pts per stowed GJ, 0.99 per round.
+
+| Hull | Cost | 2026-12-23 | 2026-12-05 | 2026-11-15 r2 | 2026-11-15 r1 | 2026-09-27 | 2026-08-13 | Original | Notes |
+| ------ | -----: | -----: | -----: | -----: | -----: | -----: | -----: | ----: | ------- |
+| frigate | 13 | 7 | 7 | 7 | 7 | 7 | 7 | 8 | thin-skinned escort gunboat |
+| corvette | 20 | 20 | 27 | 24 | 27 | 18 | 17 | 10 | 3g torpedo boat, 8 rounds (144 GJ) |
+| destroyer | 31 | 18 | 18 | 18 | 18 | 18 | 18 | 16 | workhorse gun platform |
+| battlecruiser | 35 | 25 | 25 | 25 | 25 | 25 | 24 | 22 | cruiser guns, lighter armor |
+| cruiser | 41 | 29 | 29 | 29 | 29 | 29 | 28 | 26 | heavy combatant |
+| battleship | 43 | 43 | 43 | 43 | 43 | 43 | 42 | 40 | line of battle, the yardstick |
+| dreadnought | 52 | 55 | 55 | 55 | 55 | 55 | 53 | 55 | mobile fortress |
+| dreadnought_siege | 53 | 56 | 56 | 56 | 56 | 56 | 54 | 58 | 16.08 GJ siege spinal |
+| cruiser_torpedo | 78 | 78 | 121 | 100 | 119 | 65 | 58 | 30 | 4 launchers, 48 rounds (864 GJ) |
+
+The same points are also what a hull is worth in a time-limit verdict
+(`ship_class_value` in `src/llm/battle_runner.py`) and in the relay score.
+`tests/test_salvo_timing.py` pins the Cost column to the code.
 
 ### Why torpedoes got expensive (2026-08-13 rebalance)
 
@@ -856,6 +860,63 @@ One standard error is about 7 points:
 - **Escort and gunline lead**, with 94% and 81%.
 - **At 200 points the torpedo fleet scores 43%** (81% before) and the escort fleet leads with 89%;
   one seed, 14 games each. The default budget is 150.
+
+### 2026-12-25: gun ships pay for what they do in a fight
+
+Until now a gun hull paid 1 point per 55 t of armour and 8 per GJ/s of gun energy.
+Neither says who wins. The same day both dreadnoughts got thicker armour (nose 350 cm,
+sides 80 cm) and a seventh engine, and the siege dreadnought a new gun; by tonnage they
+would have cost 79 and 80 points and fought like 50-point ships, while an 18-point
+destroyer fought like a 30-point one.
+
+`scripts/calibrate_ship_values.py` fought every gun class against every other: 588 seeded
+battles, fleets of one class each, head counts on either side of an even fight, both side
+assignments, rule-based captains. The fit uses only how much hull each fleet has left, never
+a price. The correction is what the formula misses:
+
+| hull | formula alone | battles | correction |
+|---|---:|---:|---:|
+| frigate | 14 | 13 | 0.88 |
+| destroyer | 31 | 31 | 0.98 |
+| cruiser | 34 | 41 | 1.21 |
+| battlecruiser | 32 | 35 | 1.10 |
+| battleship | 43 | 43 | 1.00 |
+| dreadnought | 50 | 52 | 1.05 |
+| dreadnought_siege | 51 | 53 | 1.05 |
+
+One standard error is 7-10 %. At equal points and fresh seeds (126 of these battles, at the
+prices of the first 462: battlecruiser 37, dreadnought 53, siege 55) no class ends more than
+0.09 of a fleet's hull ahead or behind on average. Single match-ups are lopsided, which is what
+makes a mix worth buying: destroyers beat cruisers and battlecruisers, dreadnoughts crush
+destroyers, cruisers and battleships beat dreadnoughts.
+
+What it does not cover: LLM captains, who take far more hits on the side than the rule-based
+ones; mixed fleets (the tournament below); and torpedo hulls, whose prices are unchanged.
+
+Mixed fleets, `scripts/draft_tournament.py --budget 150 --seeds 3` (field score = wins + half
+the draws, 42 battles per archetype, one standard error about 7 points):
+
+| archetype | 2026-12-23 | **now** | fleet now |
+|---|---:|---:|---|
+| flagship | 39% | **88%** | 2 dreadnoughts, 2 frigates, corvette |
+| escort | 94% | **75%** | 2 battleships, 4 frigates |
+| combined | 57% | **69%** | 2 battleships, destroyer, corvette, frigate |
+| battleline | 36% | **52%** | 3 battleships, frigate |
+| gunline | 81% | **37%** | 3 destroyers, cruiser, frigate |
+| torpedo | 33% | **33%** | torpedo cruiser, 2 corvettes, 2 frigates |
+| screen | 52% | **26%** | torpedo cruiser, 5 frigates |
+| swarm | 7% | **19%** | 7 corvettes |
+
+- **Cheap hulls no longer win by number.** The eight-hull destroyer and escort fleets led with
+  81% and 94%; 150 points now buy five or six hulls.
+- **Dreadnought fleets lead**, but narrowly in each fight: against the four other gun fleets
+  they destroy between 6% less and 15% more of the enemy's tonnage than they lose of their
+  own. A heavy ship ends a fight damaged where two light ones end it with one lost, and the
+  verdict counts losses.
+- **Torpedoes stand where they stood** (33%), at unchanged prices. Gun fleets of the same
+  points have fewer hulls and so fewer PD turrets, which corvettes notice most: seven of them
+  sank 94 ships in 42 battles and lost one, and still lost most games, because a fleet
+  without guns gives up when its tubes are empty.
 
 ## Cheap AI captains (src/llm/heuristic_captain.py)
 

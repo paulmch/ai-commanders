@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .call_policy import call_meta, reask_overrides
 from .client import LLMCallError
+from .ship_value import corrected_fight_value
 from .torpedo_doctrine import (
     LINK_FACT, PROFILE_FACT, closing_table_text, draft_defence_fact)
 
@@ -43,11 +44,19 @@ except ImportError:  # pragma: no cover - script-style import path
 # ---------------------------------------------------------------------------
 
 # Costs are COMPUTED from data/fleet_ships.json, not hand-typed, so a hull
-# that gets more armour or a fatter magazine gets more expensive on its own.
+# that gets more armour, better guns or a fatter magazine gets more expensive
+# on its own.
 #
-# A hull pays for three things:
-#   platform  - armour tonnage (what it takes to kill it) plus PD turrets
-#   guns      - sustained energy throughput of its gun mounts (GJ/s)
+# A gun hull pays for what it is worth in a fight: how hard it hits x how long
+# it lives (src/llm/ship_value.py), times one measured correction per class
+# (every class against every other, scripts/calibrate_ship_values.py), plus
+# a point per PD turret. Until 2026-12-25 it paid per ton of armour
+# (55 t = 1 pt) and per GJ/s of gun energy (8 pts), which had little to do with
+# winning: a siege dreadnought cost 56 and fought like a 40-point ship, a
+# destroyer cost 18 and fought like a 30-point one.
+#
+# A torpedo hull has no guns to weigh, so it still pays for
+#   platform  - armour tonnage plus PD turrets
 #   torpedoes - the magazine's DELIVERED ENERGY: rounds x per-round yield
 #
 # That last term is the 2026-08-13 rebalance. Torpedo armament used to be
@@ -65,9 +74,12 @@ except ImportError:  # pragma: no cover - script-style import path
 # that deviated was swept 0-for-7).
 #
 # So the magazine is now priced on what it actually delivers.
-ARMOR_TONS_PER_POINT = 55.0
+# Points of a gun hull that fights exactly like a battleship, which with its
+# three PD turrets costs 43, as it did under the old rule: the yardstick.
+FIGHT_POINTS = 40.0
 PD_POINTS_PER_TURRET = 1.0
-GUN_POINTS_PER_GJ_PER_S = 8.0
+# Platform of a hull without guns.
+ARMOR_TONS_PER_POINT = 55.0
 # Points per GJ of stowed torpedo warhead energy, i.e. per round x yield.
 #
 # History of the dial: 0.032 (2026-08-13), 0.040 (2026-09-26, re-checked
@@ -156,24 +168,14 @@ def torpedo_round_energy_gj(fleet_data: Dict[str, Any]) -> float:
     return kinetic_gj + spec.get("warhead_yield_gj", 0.0)
 
 
-def _mount_throughput_gj_per_s(weapon_type: str, fleet_data: Dict[str, Any]) -> float:
-    """Sustained energy output of one gun mount, in GJ/s."""
-    spec = fleet_data.get("weapon_types", {}).get(weapon_type, {})
-    salvo = spec.get("salvo_size", 1)
-    cooldown = spec.get("cooldown_s", 0) + (salvo - 1) * spec.get(
-        "intra_salvo_cooldown_s", 0)
-    if cooldown <= 0:
-        return 0.0
-    return spec.get("kinetic_energy_gj", 0.0) * salvo / cooldown
-
-
 def ship_point_cost(ship_type: str, fleet_data: Dict[str, Any]) -> int:
     """Draft cost of one hull, derived from its own stats."""
     spec = fleet_data.get("ships", {}).get(ship_type)
     if not spec:
         return 0
-    armor_tons = spec.get("mass_breakdown", {}).get("armor", 0.0)
-    points = armor_tons / ARMOR_TONS_PER_POINT
+    points = FIGHT_POINTS * corrected_fight_value(ship_type, fleet_data)
+    if not points:
+        points = spec.get("mass_breakdown", {}).get("armor", 0.0) / ARMOR_TONS_PER_POINT
 
     round_gj = torpedo_round_energy_gj(fleet_data)
     for weapon in spec.get("weapons", []):
@@ -184,9 +186,6 @@ def ship_point_cost(ship_type: str, fleet_data: Dict[str, Any]) -> int:
             rounds = weapon.get("magazine", fleet_data.get("weapon_types", {})
                                 .get("torpedo_launcher", {}).get("magazine", 16))
             points += rounds * round_gj * TORPEDO_POINTS_PER_GJ
-        elif wtype:
-            points += (_mount_throughput_gj_per_s(wtype, fleet_data)
-                       * GUN_POINTS_PER_GJ_PER_S)
     return max(1, round(points))
 
 
@@ -294,7 +293,9 @@ def build_catalog_text(fleet_data: Dict[str, Any]) -> str:
     lines = [
         "SHIP CATALOG (cost in points | one line per hull class):",
         "",
-        "PRICING: a hull costs armour tonnage + PD turrets + weapon energy. "
+        "PRICING: a gun hull costs what it is worth against other gun hulls (how hard it "
+        "hits x how long it lives, checked in battles of class against class); a torpedo "
+        "hull costs its armour tonnage, PD turrets and magazine. "
         f"Torpedoes are priced per round on delivered yield ({round_gj:.0f} GJ "
         f"each at the {MIN_CLOSING_SPEED_KPS:g} km/s closure floor, vs 4.3 GJ for a spinal coiler "
         "slug), so magazine depth is the single biggest line item on a "
@@ -345,6 +346,7 @@ def select_fleet_tool(budget: Optional[int] = None, max_ships: Optional[int] = N
     count: Dict[str, Any] = {"type": "integer", "minimum": 1}
     if max_ships is not None:
         count["maximum"] = int(max_ships)
+    bb, dd = SHIP_POINT_COSTS.get("battleship", 40), SHIP_POINT_COSTS.get("destroyer", 30)
     hull: Dict[str, Any] = {"type": "string"}
     if SHIP_POINT_COSTS:
         hull["enum"] = list(SHIP_POINT_COSTS)
@@ -365,8 +367,8 @@ def select_fleet_tool(budget: Optional[int] = None, max_ships: Optional[int] = N
                         "description": (
                             "Write this FIRST: every hull line with count x price, the "
                             "point total and the hull count against the limits, e.g. "
-                            "'2 battleship 2x43=86 + 3 destroyer 3x18=54 = 140 of "
-                            f"{budget if budget is not None else 150} points; 5 of "
+                            f"'2 battleship 2x{bb}={2 * bb} + 1 destroyer 1x{dd}={dd} = {2 * bb + dd} of "
+                            f"{budget if budget is not None else 150} points; 3 of "
                             f"{max_ships if max_ships is not None else 8} hulls'"),
                     },
                     "ships": {
@@ -704,6 +706,27 @@ AUTO_DRAFT_DOCTRINES: Dict[str, List[str]] = {
 }
 
 
+def upgrade_roster(picked: List[str], pool: List[str], budget: int,
+                   costs: Optional[Dict[str, int]] = None) -> int:
+    """
+    Spend what a full roster has left, in place: swap the cheapest hull that a
+    dearer hull of `pool` can replace for the dearest one the leftover points
+    allow, until no swap fits. Returns the points spent.
+    """
+    costs = SHIP_POINT_COSTS if costs is None else costs
+    spent = sum(costs[h] for h in picked)
+    while True:
+        for i in sorted(range(len(picked)), key=lambda k: (costs[picked[k]], k)):
+            price = costs[picked[i]]
+            dearer = [h for h in pool if price < costs[h] <= budget - spent + price]
+            if dearer:
+                picked[i] = max(dearer, key=lambda h: (costs[h], -pool.index(h)))
+                spent += costs[picked[i]] - price
+                break
+        else:
+            return spent
+
+
 def auto_draft(
     faction: str,
     budget: int = DEFAULT_POINT_BUDGET,
@@ -762,20 +785,9 @@ def auto_draft(
         spent += SHIP_POINT_COSTS[filler]
 
     # The hull cap can bind long before the budget does (the gunline fielded
-    # the same 144-point fleet at budgets 150 to 300). Then upgrade: swap the
-    # cheapest hull for the dearest doctrine hull the remaining points allow,
-    # until no swap fits.
+    # the same 144-point fleet at budgets 150 to 300). Then upgrade.
     if len(picked) >= max_ships:
-        while True:
-            i = min(range(len(picked)), key=lambda k: (SHIP_POINT_COSTS[picked[k]], k))
-            cheapest = SHIP_POINT_COSTS[picked[i]]
-            upgrades = [s for s in preference
-                        if cheapest < SHIP_POINT_COSTS[s] <= budget - spent + cheapest]
-            if not upgrades:
-                break
-            best = max(upgrades, key=lambda s: (SHIP_POINT_COSTS[s], -preference.index(s)))
-            spent += SHIP_POINT_COSTS[best] - cheapest
-            picked[i] = best
+        spent = upgrade_roster(picked, preference, budget)
 
     draft = FleetDraft(
         faction=faction, budget=budget,

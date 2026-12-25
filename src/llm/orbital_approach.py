@@ -937,12 +937,12 @@ def approach_rules(cfg: ApproachConfig) -> str:
         "the speed of the ship that fires them, which is what carries them through point defence. The faster "
         "the pass, the shorter the time to shoot, and a close one takes the enemy past your ships sooner than "
         "a heavy hull can follow with its nose: a dreadnought turns 90 degrees in 50 s, and the sides of "
-        "every hull carry a sixth of the armour of its nose. A ship that arrives fast cannot stop at the relay: "
+        "every hull carry a sixth to a quarter of the armour of its nose. A ship that arrives fast cannot stop at the relay: "
         "`stop` in the brief says how long each group brakes to come to rest, and how far from the relay. "
         "Braking left for the battle is flown under fire, with the tail to an enemy ahead.\n"
         "- Side: a burn across the line of approach opens another angle on the enemy; the distance has to be "
         "flown back to score.\n"
-        "- Heat: the sink holds 320 GJ, a full burn makes 780 MW, as much as extended radiators reject "
+        "- Heat: the sink holds 320 GJ, a full burn makes 780 MW (a dreadnought: 373 GJ, 910 MW), as much as extended radiators reject "
         "(partial: half of it); radiators take 30 s to travel and are exposed while they are out."
     )
 

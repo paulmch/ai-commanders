@@ -20,7 +20,8 @@ from src.llm.battle_runner import BattleConfig, LLMBattleRunner, load_fleet_data
 from src.llm.captain import LLMCaptainConfig
 from src.llm.client import LLMCallError
 from src.llm.fleet_config import BattleFleetConfig
-from src.llm.fleet_draft import DraftedShip, FleetDraft, draft_to_fleet_definition, run_admiral_draft
+from src.llm.fleet_draft import (
+    DraftedShip, FleetDraft, SHIP_POINT_COSTS, draft_to_fleet_definition, run_admiral_draft)
 from src.llm.heuristic_captain import HEURISTIC_MODEL
 from src.llm.orbital_approach import (
     ApproachConfig,
@@ -173,7 +174,7 @@ class TestOrbitalApproachPhase:
         tracker.update(11, 3, ships)
         tracker.update(12, 1, ships)
         assert tracker.scoring_elapsed_s == 2.5
-        assert tracker.alpha_point_seconds == 29 * 2.5
+        assert tracker.alpha_point_seconds == SHIP_POINT_COSTS["cruiser"] * 2.5
         assert tracker.beta_point_seconds == 0
         assert "SCORING CLOSED" in tracker.format_tactical_status(10, ships)
 
@@ -442,12 +443,12 @@ class TestOrbitalApproachPhase:
                 gain = (1.0 + 5.0 / gun["muzzle_velocity_kps"]) ** 2
                 assert 2.0 <= gain <= 4.5, name
         assert RADIATOR_TRANSITION_TIME_S == 30.0 and RADIATOR_PARTIAL_EXTENSION == 0.5
-        assert "a dreadnought turns 90 degrees in 50 s" in text and "a sixth of the armour of its nose" in text
+        assert "a dreadnought turns 90 degrees in 50 s" in text and "a sixth to a quarter of the armour of its nose" in text
         sim = CombatSimulation(seed=1)
         for hull in fleet_data["ships"]:
             ship = create_ship_from_fleet_data(hull, hull, "alpha", fleet_data)
             side, nose = (ship.armor.sections[at].thickness_cm for at in (HitLocation.LATERAL, HitLocation.NOSE))
-            assert nose / side == pytest.approx(6.0, abs=0.3), hull
+            assert nose / side == pytest.approx(4.4 if hull.startswith("dreadnought") else 6.0, abs=0.3), hull
             if hull.startswith("dreadnought"):
                 assert sim._estimate_turn_time(ship, math.pi / 2, engines_on=True) == pytest.approx(50.0, abs=3.0)
         short = approach_rules(ApproachConfig(tactical_window_s=240.0))
@@ -458,10 +459,10 @@ class TestOrbitalApproachPhase:
         def ship(kps, km=0.0):
             return SimpleNamespace(faction="alpha", ship_type="cruiser", position=Vector3D(km * 1e3, 0, 0),
                                    velocity=Vector3D(0, kps * 1e3, 0))
-        moving = OrbitalObjective(velocity_kps=(0.0, 2.0, 0.0))
-        for objective, kps, scores in ((OrbitalObjective(), 0.99, 29), (OrbitalObjective(), 1.01, 0),
-                                       (moving, 2.9, 29), (moving, 0.5, 0),
-                                       (OrbitalObjective(hold_speed_kps=None), 5.0, 29)):
+        moving, price = OrbitalObjective(velocity_kps=(0.0, 2.0, 0.0)), SHIP_POINT_COSTS["cruiser"]
+        for objective, kps, scores in ((OrbitalObjective(), 0.99, price), (OrbitalObjective(), 1.01, 0),
+                                       (moving, 2.9, price), (moving, 0.5, 0),
+                                       (OrbitalObjective(hold_speed_kps=None), 5.0, price)):
             relay = ObjectiveTracker(objective, 1000.0)
             assert relay.presence(0.0, [ship(kps)]) == (scores, 0)
             assert relay.presence(0.0, [ship(kps, km=251.0)]) == (0, 0)
@@ -692,7 +693,7 @@ class TestOrbitalApproachPhase:
         assert rec["sim_trace"][0]["relay_pt_s"] == [0, 0]
         assert rec["sim_trace"][-1]["relay_pt_s"] == pytest.approx(
             [score["alpha_point_seconds"], score["beta_point_seconds"]], abs=0.05)
-        assert rec["provenance"]["approach_phase"]["ship_point_costs"]["cruiser"] == 29
+        assert rec["provenance"]["approach_phase"]["ship_point_costs"]["cruiser"] == SHIP_POINT_COSTS["cruiser"]
         tracks = rec["provenance"]["approach_phase"].get("group_tracks", {})
         assert "alpha:main" in tracks and len(tracks["alpha:main"]) >= 3
         assert tracks["alpha:main"][0]["t"] == 0.0

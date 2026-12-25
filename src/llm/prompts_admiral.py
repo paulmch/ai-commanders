@@ -47,6 +47,8 @@ except ImportError:
 # Everything before it is reused verbatim across checkpoints of the same battle,
 # so it can serve as a cacheable prefix; everything after it changes every call.
 ADMIRAL_STATE_MARKER = "=== FLEET SITUATION ==="
+# A ship's remaining delta-v is named in its line below this share of its full tank.
+LOW_DELTA_V_FRACTION = 0.6
 
 # Stable across the battle -> cacheable prefix. Must precede the live snapshot.
 ADMIRAL_DOCTRINE_CORE = """
@@ -284,8 +286,8 @@ FACING (armor nose/side/tail per class in FORCES; hull damage needs a breach):
   spinal hits to kill a fresh hull on ONE facing (engine damage model, muzzle energy),
   nose / flank / tail: {fx_kill}.
   seeded battles (all guns pooled), nose vs flank, hits that penetrated / hull GJ per hit:
-  {fx_battle}; the battleship row changed sign between the two
-  heuristic doctrines and is not quoted.
+  {fx_battle}. For the heavier classes nose and flank did not differ
+  reliably in these battles.
   Facing is two-sided: a ship that turns to burn shows its flank or tail to every gun
   that bears on it; an enemy that turns toward one of your groups shows the others his.
 CROSSFIRE: two groups {cf_deg:.0f} deg apart as seen from an enemy {cf_range_km:.0f} km away = each
@@ -320,22 +322,22 @@ GUNNERY:
 """
 
 # Spinal Coiler Mk3 hits to kill a fresh hull on one facing
-# (scripts/calculate_shots_to_kill.simulate_shots_to_kill; docs/ships.md).
+# (src/shots_to_kill.py; docs/ships.md).
 FACING_SPINAL_HITS_TO_KILL = (
     ("battlecruiser", 36, 13, 9),
     ("destroyer", 32, 10, 8),
     ("frigate", 18, 10, 5),
     ("battleship", 49, 18, 12),
+    ("dreadnought", 60, 23, 13),
 )
 # Seeded battles, all guns pooled: (class, nose pen %, nose hull GJ/hit, flank pen %,
 # flank hull GJ/hit). Only classes whose nose-vs-flank order held under BOTH
-# heuristic doctrines separately: the battleship's swung from nose 2% (legacy)
-# to 35% (tactical) penetration, above its flank's 18%, and is left out.
+# heuristic doctrines separately. Left out: battlecruiser and cruiser (the order
+# turned round), battleship (equal under legacy), dreadnought (less got through its
+# 80 cm sides, whose belt sections share the hits, than through its one nose cap).
 FACING_MEASURED = (
-    ("battlecruiser", 19, 0.17, 34, 0.40),
-    ("destroyer", 10, 0.10, 37, 0.47),
-    ("frigate", 27, 0.43, 67, 0.79),
-    ("dreadnought", 14, 0.12, 46, 0.47),
+    ("destroyer", 7, 0.07, 14, 0.19),
+    ("frigate", 19, 0.44, 26, 0.46),
 )
 # The pass example in RANGE CONTROL and the CROSSFIRE example geometry.
 MERGE_EXAMPLE_KPS = 5.0
@@ -620,7 +622,11 @@ def _resources_line(flags: Dict[str, bool], fleet_data: Dict[str, Any],
             wtype = w.get("type", "")
             if not wtype.startswith(("pd_", "torpedo")):
                 gun_mags.append(int(w.get("magazine", wtypes.get(wtype, {}).get("magazine", 0)) or 0))
-    parts = ["RESOURCES: ~500 km/s delta-v per hull - maneuver freely, fuel is not the limit"]
+    budgets = [float((fleet_data or {}).get("ships", {}).get(s, {}).get("performance", {}).get("delta_v_kps", 500))
+               for s in own_classes] or [500.0]
+    low, high = min(budgets), max(budgets)
+    dv = f"{high:.0f}" if low == high else f"{low:.0f}-{high:.0f}"
+    parts = [f"RESOURCES: {dv} km/s delta-v per hull - maneuver freely, fuel is not the limit"]
     if gun_mags:
         parts.append(f"gun magazines {min(gun_mags)}+ rounds per mount (deep)")
     if flags.get("own_tubes"):
@@ -1605,7 +1611,7 @@ def _format_fleet(snapshot: Any, phase: str) -> str:
             bits.append(f"LOST {', '.join(r.weapons_destroyed)}")
         bits.extend(getattr(r, "fittings_damaged", None) or [])
         bits.extend(getattr(r, "plume_wash", None) or [])
-        if r.delta_v_remaining < 300:
+        if r.delta_v_remaining < LOW_DELTA_V_FRACTION * (getattr(r, "max_delta_v", None) or 500):
             bits.append(f"dv {r.delta_v_remaining:.0f} km/s")
         doing = r.current_maneuver
         if r.current_target:

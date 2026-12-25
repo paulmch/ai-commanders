@@ -462,8 +462,8 @@ class TestTsiolkovskyEquation:
     @pytest.mark.parametrize("ship_type", [
         "corvette", "frigate", "destroyer", "cruiser", "battlecruiser", "battleship", "dreadnought"
     ])
-    def test_all_ships_delta_v_approximately_500_kps(self, fleet_data, ship_type):
-        """Test that all ship types achieve approximately 500 km/s delta-v."""
+    def test_all_ships_reach_their_delta_v(self, fleet_data, ship_type):
+        """500 km/s for every hull but the dreadnoughts, which gave 200 of it for armor."""
         ship = fleet_data["ships"][ship_type]
         perf = ship["performance"]
         constants = fleet_data["constants"]
@@ -475,8 +475,9 @@ class TestTsiolkovskyEquation:
         dv_ms = tsiolkovsky_delta_v(exhaust_v_ms, wet_mass_kg, dry_mass_kg)
         dv_kps = dv_ms / 1000
 
-        # All ships should have delta-v close to 500 km/s (target design goal)
-        assert 495 < dv_kps < 505, \
+        target = 300 if ship_type == "dreadnought" else fleet_data["metadata"]["target_delta_v_kps"]
+        assert perf["delta_v_kps"] == target
+        assert dv_kps == pytest.approx(target, rel=0.01), \
             f"{ship_type} delta-v {dv_kps:.1f} km/s outside expected range"
 
 

@@ -771,8 +771,11 @@ class _RunnerRecordingMixin:
             accuracy = ship.hits_scored / ship.shots_fired
             points += accuracy * 20
 
-        # Delta-v remaining bonus (up to 30 points, assuming 500 km/s budget)
-        remaining_dv_pct = min(1.0, ship.remaining_delta_v_kps / 500.0)
+        # Delta-v remaining bonus (up to 30 points for a full tank of this class)
+        budget_kps = ((getattr(self, "fleet_data", None) or {}).get("ships", {})
+                      .get(getattr(ship, "ship_type", None), {})
+                      .get("performance", {}).get("delta_v_kps") or 500.0)
+        remaining_dv_pct = min(1.0, ship.remaining_delta_v_kps / budget_kps)
         points += remaining_dv_pct * 30
 
         return points

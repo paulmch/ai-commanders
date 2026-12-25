@@ -56,13 +56,13 @@
    "destroyer": 7,
    "cruiser": 9,
    "battleship": 9,
-   "dreadnought": 9
+   "dreadnought": 10
   },
   "1200|5": {
    "destroyer": 4,
    "cruiser": 5,
    "battleship": 5,
-   "dreadnought": 5
+   "dreadnought": 6
   }
  },
  "sizing_max": 16,
@@ -71,23 +71,23 @@
   "enemies": 5,
   "cruise_2000": {
    "fire_km": 2000,
-   "killed": 2,
+   "killed": 0,
    "launched": 384,
    "blinded": 384,
    "closing_kps": 3.7
   },
   "cruise_1200": {
    "fire_km": 1200,
-   "killed": 3,
+   "killed": 1,
    "launched": 384,
-   "blinded": 380,
+   "blinded": 384,
    "closing_kps": 3.7
   },
   "run_1200": {
    "fire_km": 1200,
    "killed": 19,
    "launched": 384,
-   "blinded": 322,
+   "blinded": 320,
    "closing_kps": 7.0
   }
  },

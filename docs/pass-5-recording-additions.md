@@ -391,8 +391,8 @@ committed; regenerate with the command under "Demo recording" below).
 
 Magnitudes are named constants in `src/drive_plume.py`; the numbers quoted
 here are the values at the time of writing. On the exhaust axis of a torch at
-full throttle (all hulls mount the same 58.56 MN / 300 TW drive; every column
-is proportional to the throttle actually produced):
+full throttle (the reference drive, 58.56 MN / 300 TW; the dreadnoughts' seven
+engines give 7/6 of it; every column is proportional to the thrust actually produced):
 
 | distance astern | heat into the victim | armour loss on the washed facing | crew dose, unshielded | behind a destroyer's bow (151 cm) | behind a destroyer's flank (26 cm) |
 |---|---|---|---|---|---|

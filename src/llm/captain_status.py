@@ -427,7 +427,7 @@ class _CaptainStatusMixin:
         The previous implementation classified by the projectile's WORLD-frame
         speed (>8 km/s = "Spinal"). Projectiles inherit shooter velocity, so that
         threshold mislabels every round fired from a moving ship and permanently
-        mislabelled the 4.7 km/s siege coiler round (the heaviest in the game) as
+        mislabelled the slow siege coiler round (the heaviest in the game) as
         a light turret round. Muzzle velocity and mass are frame-independent and
         are recorded on the projectile at launch.
         """

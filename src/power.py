@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 # HeavySiegeCoilerMk3) all have efficiency 0.7 (0.5 is TI's Mk1 value). A shot
 # draws shot energy = KE / efficiency from its capacitor and the difference,
 # KE x (1/efficiency - 1), is waste heat: coilgun 0.31 GJ, heavy 0.52 GJ,
-# spinal 1.84 GJ, siege 3.11 GJ per shot. Capacitor sizing and waste heat are
+# spinal 1.84 GJ, siege 6.89 GJ per shot. Capacitor sizing and waste heat are
 # both derived from this constant (WeaponCapacitor.from_weapon_data), so the
 # per-shot energy budget stays closed; there is no separate per-shot adder.
 KINETIC_WEAPON_EFFICIENCY = 0.70  # TI Mk3 magnetic guns

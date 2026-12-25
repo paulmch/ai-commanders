@@ -568,8 +568,9 @@ export class SceneManager {
       cruiser_torpedo: { count: 4, positions: [{ x: -W * 0.18, y: W * 0.18 }, { x: W * 0.18, y: W * 0.18 }, { x: -W * 0.18, y: -W * 0.18 }, { x: W * 0.18, y: -W * 0.18 }], plumeLength: 8 },
       battlecruiser: { count: 4, positions: [{ x: -W * 0.33, y: 0 }, { x: -W * 0.11, y: 0 }, { x: W * 0.11, y: 0 }, { x: W * 0.33, y: 0 }], plumeLength: 10 },
       battleship: { count: 6, positions: [{ x: -W * 0.28, y: W * 0.13 }, { x: 0, y: W * 0.13 }, { x: W * 0.28, y: W * 0.13 }, { x: -W * 0.28, y: -W * 0.13 }, { x: 0, y: -W * 0.13 }, { x: W * 0.28, y: -W * 0.13 }], plumeLength: 10 },
-      dreadnought: { count: 8, positions: ring(8, W * 0.3, Math.PI / 8), plumeLength: 12 },
-      dreadnought_siege: { count: 8, positions: ring(8, W * 0.3, Math.PI / 8), plumeLength: 12 }
+      // six engines in a ring round the seventh (fleet_ships.json: "Torch x7")
+      dreadnought: { count: 7, positions: [{ x: 0, y: 0 }, ...ring(6, W * 0.27)], plumeLength: 12 },
+      dreadnought_siege: { count: 7, positions: [{ x: 0, y: 0 }, ...ring(6, W * 0.27)], plumeLength: 12 }
     };
     const cfg = configs[shipType] || configs.destroyer;
     return { ...cfg, ...engineBellLayout(W, cfg) };

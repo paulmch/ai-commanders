@@ -133,6 +133,17 @@ class RadiatorHitResult:
         )
 
 
+def crater_area_for_mass(mass_kg: float) -> float:
+    """
+    Crater area (square meters) of a hypervelocity slug of the given mass.
+
+    The crater is larger than the slug and spreads its energy, so ablation per
+    hit falls with this area: ~0.11 m2 for a light 40 kg-class round up to the
+    0.3 m2 cap at 200 kg.
+    """
+    return min(0.3, max(0.1, 0.1 + (mass_kg / 100) * 0.1))
+
+
 @dataclass
 class Weapon:
     """
@@ -145,6 +156,8 @@ class Weapon:
         cooldown_s: Time after the last shot of a salvo, in seconds.
         salvo_size: Number of individually gated shots per salvo.
         intra_salvo_cooldown_s: Time between shots within a salvo.
+        crater_area_m2: Area of the crater one hit digs in square meters; 0 =
+            derived from the projectile mass (`crater_area_for_mass`).
         range_km: Maximum effective range in kilometers.
         flat_chipping: Armor ablation factor (0.0 to 1.0).
         mass_tons: Weapon system mass in metric tons.
@@ -174,6 +187,7 @@ class Weapon:
     facing: str = "forward"
     salvo_size: int = 1
     intra_salvo_cooldown_s: float = 0.0
+    crater_area_m2: float = 0.0
 
     @classmethod
     def from_json(cls, weapon_type: str, data: dict) -> Weapon:
@@ -215,7 +229,20 @@ class Weapon:
             facing=data.get("facing", "forward"),
             salvo_size=data.get("salvo_size", 1),
             intra_salvo_cooldown_s=data.get("intra_salvo_cooldown_s", 0.0),
+            crater_area_m2=data.get("crater_area_m2", 0.0),
         )
+
+    def impact_area_m2(self, projectile_mass_kg: Optional[float] = None) -> float:
+        """
+        Area one hit of this gun spreads its energy over (square meters).
+
+        A slug's shape decides it where the data gives a crater (a long siege
+        dart digs a narrow one); otherwise it follows the projectile's mass.
+        """
+        if self.crater_area_m2 > 0:
+            return self.crater_area_m2
+        return crater_area_for_mass(
+            self.warhead_mass_kg if projectile_mass_kg is None else projectile_mass_kg)
 
     def is_in_range(self, distance_km: float) -> bool:
         """

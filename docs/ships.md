@@ -35,7 +35,7 @@ This document details all ship classes in AI Commanders, including their module 
 | Battlecruiser | 1,200 | 175 | 1.5 | 70 | 5 | Fast Capital |
 | Battleship | 1,600 | 200 | 1.0 | 80 | 8 | Line of Battle |
 | Dreadnought | 2,400 | 275 | 0.75 | 120 | 11 | Mobile Fortress |
-| Siege Dreadnought | 2,400 | 275 | 0.676 | 120 | 11 | Siege Variant |
+| Siege Dreadnought | 2,400 | 275 | 0.686 | 120 | 11 | Siege Variant |
 
 ### Rotation Times (90°)
 
@@ -47,7 +47,8 @@ This document details all ship classes in AI Commanders, including their module 
 | Cruiser | 28.2s | 206.3s |
 | Battlecruiser | 28.2s | 206.3s |
 | Battleship | 36.9s | 288.7s |
-| Dreadnought | 49.9s | 458.4s |
+| Dreadnought | 49.9s | 495.3s |
+| Siege Dreadnought | 52.2s | 517.7s |
 
 ---
 
@@ -60,7 +61,7 @@ All ships use Adamantane armor. Weapons deal damage through kinetic energy ablat
 | Weapon | Mass (kg) | Velocity (km/s) | Energy (GJ) | Flat Chip | Range (km) | Salvo / cooldown |
 |--------|-----------|-----------------|-------------|-----------|------------|----------|
 | Spinal Coiler Mk3 | 88 | 9.9 | 4.29 | 0.35 | 900 | 5 shots, 12s apart; then 24s (72s cycle) |
-| Heavy Siege Coiler Mk3 | 656 | 4.7 | 7.25 | 0.25 | 900 | 3 shots, 18s apart; then 24s (60s cycle) |
+| Heavy Siege Coiler Mk3 | 656 | 7.0 | 16.08 | 0.25 | 900 | 2 shots, 30s apart; then 50s (80s cycle) |
 | Heavy Coilgun Battery Mk3 | 50 | 7.0 | 1.22 | 0.35 | 600 | 5 shots, 10s apart; then 20s (60s cycle) |
 | Coilgun Battery Mk3 | 40 | 6.0 | 0.72 | 0.35 | 500 | 5 shots, 10s apart; then 20s (60s cycle) |
 | Light Coilgun Battery Mk3 | 10 | 5.0 | 0.125 | 0.35 | 400 | 5 shots, 10s apart; then 20s (60s cycle) |
@@ -68,8 +69,11 @@ All ships use Adamantane armor. Weapons deal damage through kinetic energy ablat
 Each shot launches one slug and spends one round and one capacitor charge.
 Fire control checks the probability gate and arc for every shot. A blocked salvo
 keeps its next shot until firing is possible, then continues at the normal spacing;
-it never accumulates a burst of overdue shots. Timing matches the TI Mk3 templates;
-damage, velocity, mass, range, chipping and loadouts are unchanged.
+it never accumulates a burst of overdue shots. Timing, damage, velocity and mass match the
+TI Mk3 templates, except for the siege coiler, which is ours: TI's fires the same slug at
+4.7 km/s (7.25 GJ, 3 shots a minute). Ours is slower to load and hotter (6.9 GJ of waste
+heat a shot), and its long dart digs a narrow crater (0.14 m² instead of the 0.30 m² its
+mass would give), so one hit takes three to four times the armor of a spinal slug.
 
 ### Torpedoes
 
@@ -152,19 +156,22 @@ Ships allocate armor mass as:
 Ablation per hit is calculated as:
 1. Kinetic damage = 50% of kinetic energy
 2. Effective damage = kinetic damage × (1 - kinetics_resist) = 25% of KE
-3. Ablation (cm) = effective_damage × 93.3 cm/GJ
+3. Depth = effective damage / (density × crater area × heat of vaporization). The crater
+   of a gun round grows with the slug's mass, 0.1 m² + 0.1 m² per 100 kg up to 0.3 m²,
+   unless the gun's data names it (`crater_area_m2`: the siege coiler's dart, 0.14 m²)
+4. Plus a little that depends on the armor left, not on the energy (flat chipping)
 
-**Ablation per weapon against Adamantane:**
+**Head-on ablation per hit against 350 cm of Adamantane:**
 
-| Weapon | Kinetic Energy | Effective Ablation |
-|--------|---------------|-------------------|
-| Spinal Coiler Mk3 | 4.29 GJ | ~100 cm |
-| Heavy Siege Coiler Mk3 | 7.25 GJ | ~169 cm |
-| Heavy Coilgun Battery Mk3 | 1.22 GJ | ~28 cm |
-| Coilgun Battery Mk3 | 0.72 GJ | ~17 cm |
-| Light Coilgun Battery Mk3 | 0.125 GJ | ~3 cm |
+| Weapon | Kinetic Energy | Crater | Ablation |
+|--------|---------------|--------|----------|
+| Spinal Coiler Mk3 | 4.29 GJ | 0.19 m² | 8.4 cm |
+| Heavy Siege Coiler Mk3 | 16.08 GJ | 0.14 m² | 29.0 cm |
+| Heavy Coilgun Battery Mk3 | 1.22 GJ | 0.15 m² | 5.0 cm |
+| Coilgun Battery Mk3 | 0.72 GJ | 0.14 m² | 4.3 cm |
+| Light Coilgun Battery Mk3 | 0.125 GJ | 0.11 m² | 3.3 cm |
 
-Torpedoes are excluded from this simplified table: the engine gives their kinetic
+Torpedoes are not in this table: the engine gives their kinetic
 penetrator a focused 0.1 m² impact area and different chipping behavior, so use the
 simulated shots-to-kill tables below instead.
 
@@ -422,17 +429,19 @@ Layer 10 (Tail): Main Engine Assembly
 ### Dreadnought
 
 **Specifications:**
-- Hull Mass: 2,400 tons | Total Wet Mass: 7,959 tons
+- Hull Mass: 2,400 tons | Total Wet Mass: 9,292 tons
 - Length: 275m | Crew: 120
-- Combat Acceleration: 0.75g
+- Combat Acceleration: 0.75g, from seven engines (68.32 MN; every other hull has six, 58.56 MN)
+- Delta-v: 300 km/s (every other hull 500), given up for armor
+- Heat sink 373 GJ, radiators 910 MW (every other hull 320 GJ, 780 MW)
 - Structural Integrity: 48
 
 **Armor Sections:**
 
 | Section | Thickness | Protection | Area |
 |---------|-----------|------------|------|
-| Nose | 250.8 cm | 81.7% | 269 m² |
-| Lateral | 42.9 cm | 24.1% | 1,256 m² |
+| Nose | 350.0 cm | 87.7% | 269 m² |
+| Lateral | 80.0 cm | 38.1% | 1,256 m² |
 | Tail | 50.1 cm | 27.3% | 269 m² |
 
 **Weapons:**
@@ -464,10 +473,10 @@ Layer 11 (Tail): Main Engine Assembly, Maneuvering Thrusters
 
 ### Siege Dreadnought
 
-The `dreadnought_siege` variant uses the Dreadnought's 275m hull, armor profile,
-crew of 120 and 12-layer internal layout. It replaces the spinal coiler with a
-Heavy Siege Coiler Mk3 (7.25 GJ, 4.7 km/s, 24s reload). Its total wet mass is
-8,837 tons and combat acceleration is 0.676g. The remaining gun batteries and
+The `dreadnought_siege` variant uses the Dreadnought's 275m hull, armor profile, seven
+engines, crew of 120 and 12-layer internal layout. It replaces the spinal coiler with a
+Heavy Siege Coiler Mk3 (16.08 GJ, 7.0 km/s, 1.5 shots per minute). Its total wet mass is
+10,152 tons and combat acceleration is 0.686g. The remaining gun batteries and
 four PD turrets match the Dreadnought; its defensive combat-table rows apply here too.
 
 ---
@@ -491,7 +500,7 @@ Ships are destroyed when:
 | Weapon | Nose | Lateral | Tail |
 |--------|------|---------|------|
 | Spinal Coiler Mk3 | 38 | 11 | 10 |
-| Heavy Siege Coiler Mk3 | 36 | 9 | 9 |
+| Heavy Siege Coiler Mk3 | 9 | 3 | 3 |
 | Heavy Coilgun Battery Mk3 | 90 | 32 | 28 |
 | Coilgun Battery Mk3 | 128 | 51 | 43 |
 | Light Coilgun Battery Mk3 | 358 | 230 | 169 |
@@ -504,7 +513,7 @@ Ships are destroyed when:
 | Weapon | Nose | Lateral | Tail |
 |--------|------|---------|------|
 | Spinal Coiler Mk3 | 18 | 10 | 5 |
-| Heavy Siege Coiler Mk3 | 16 | 7 | 4 |
+| Heavy Siege Coiler Mk3 | 4 | 3 | 2 |
 | Heavy Coilgun Battery Mk3 | 49 | 31 | 15 |
 | Coilgun Battery Mk3 | 76 | 51 | 24 |
 | Light Coilgun Battery Mk3 | 297 | 273 | 113 |
@@ -517,7 +526,7 @@ Ships are destroyed when:
 | Weapon | Nose | Lateral | Tail |
 |--------|------|---------|------|
 | Spinal Coiler Mk3 | 32 | 10 | 8 |
-| Heavy Siege Coiler Mk3 | 29 | 8 | 7 |
+| Heavy Siege Coiler Mk3 | 8 | 3 | 3 |
 | Heavy Coilgun Battery Mk3 | 81 | 32 | 23 |
 | Coilgun Battery Mk3 | 120 | 51 | 36 |
 | Light Coilgun Battery Mk3 | 402 | 251 | 151 |
@@ -530,7 +539,7 @@ Ships are destroyed when:
 | Weapon | Nose | Lateral | Tail |
 |--------|------|---------|------|
 | Spinal Coiler Mk3 | 44 | 15 | 11 |
-| Heavy Siege Coiler Mk3 | 42 | 12 | 10 |
+| Heavy Siege Coiler Mk3 | 11 | 4 | 3 |
 | Heavy Coilgun Battery Mk3 | 106 | 45 | 31 |
 | Coilgun Battery Mk3 | 151 | 72 | 48 |
 | Light Coilgun Battery Mk3 | 451 | 337 | 184 |
@@ -543,7 +552,7 @@ Ships are destroyed when:
 | Weapon | Nose | Lateral | Tail |
 |--------|------|---------|------|
 | Spinal Coiler Mk3 | 45 | 16 | 11 |
-| Heavy Siege Coiler Mk3 | 42 | 12 | 10 |
+| Heavy Siege Coiler Mk3 | 11 | 4 | 3 |
 | Heavy Coilgun Battery Mk3 | 110 | 47 | 31 |
 | Coilgun Battery Mk3 | 157 | 75 | 48 |
 | Light Coilgun Battery Mk3 | 488 | 355 | 184 |
@@ -556,7 +565,7 @@ Ships are destroyed when:
 | Weapon | Nose | Lateral | Tail |
 |--------|------|---------|------|
 | Spinal Coiler Mk3 | 36 | 13 | 9 |
-| Heavy Siege Coiler Mk3 | 33 | 10 | 8 |
+| Heavy Siege Coiler Mk3 | 9 | 4 | 3 |
 | Heavy Coilgun Battery Mk3 | 89 | 40 | 26 |
 | Coilgun Battery Mk3 | 130 | 65 | 40 |
 | Light Coilgun Battery Mk3 | 420 | 318 | 164 |
@@ -569,7 +578,7 @@ Ships are destroyed when:
 | Weapon | Nose | Lateral | Tail |
 |--------|------|---------|------|
 | Spinal Coiler Mk3 | 49 | 18 | 12 |
-| Heavy Siege Coiler Mk3 | 46 | 13 | 11 |
+| Heavy Siege Coiler Mk3 | 12 | 4 | 3 |
 | Heavy Coilgun Battery Mk3 | 118 | 53 | 33 |
 | Coilgun Battery Mk3 | 168 | 85 | 51 |
 | Light Coilgun Battery Mk3 | >500 | 404 | 192 |
@@ -577,31 +586,31 @@ Ships are destroyed when:
 | Torpedo @ 14.0 km/s | 6 | 3 | 2 |
 | Torpedo @ 26.0 km/s | 2 | 1 | 1 |
 
-#### vs Dreadnought (Armor: 251/43/50 cm)
+#### vs Dreadnought (Armor: 350/80/50 cm)
 
 | Weapon | Nose | Lateral | Tail |
 |--------|------|---------|------|
-| Spinal Coiler Mk3 | 48 | 16 | 13 |
-| Heavy Siege Coiler Mk3 | 45 | 13 | 11 |
-| Heavy Coilgun Battery Mk3 | 117 | 50 | 34 |
-| Coilgun Battery Mk3 | 168 | 80 | 53 |
-| Light Coilgun Battery Mk3 | >500 | 383 | 210 |
-| Torpedo @ 9.0 km/s | 14 | 6 | 4 |
-| Torpedo @ 14.0 km/s | 6 | 3 | 2 |
-| Torpedo @ 26.0 km/s | 2 | 1 | 1 |
+| Spinal Coiler Mk3 | 60 | 23 | 13 |
+| Heavy Siege Coiler Mk3 | 15 | 5 | 3 |
+| Heavy Coilgun Battery Mk3 | 139 | 65 | 34 |
+| Coilgun Battery Mk3 | 194 | 102 | 53 |
+| Light Coilgun Battery Mk3 | >500 | 430 | 210 |
+| Torpedo @ 9.0 km/s | 18 | 7 | 4 |
+| Torpedo @ 14.0 km/s | 8 | 3 | 2 |
+| Torpedo @ 26.0 km/s | 3 | 1 | 1 |
 
-#### vs Siege Dreadnought (Armor: 251/43/50 cm)
+#### vs Siege Dreadnought (Armor: 350/80/50 cm)
 
 | Weapon | Nose | Lateral | Tail |
 |--------|------|---------|------|
-| Spinal Coiler Mk3 | 48 | 16 | 13 |
-| Heavy Siege Coiler Mk3 | 45 | 13 | 11 |
-| Heavy Coilgun Battery Mk3 | 117 | 50 | 34 |
-| Coilgun Battery Mk3 | 168 | 80 | 53 |
-| Light Coilgun Battery Mk3 | >500 | 383 | 210 |
-| Torpedo @ 9.0 km/s | 14 | 6 | 4 |
-| Torpedo @ 14.0 km/s | 6 | 3 | 2 |
-| Torpedo @ 26.0 km/s | 2 | 1 | 1 |
+| Spinal Coiler Mk3 | 60 | 23 | 13 |
+| Heavy Siege Coiler Mk3 | 15 | 5 | 3 |
+| Heavy Coilgun Battery Mk3 | 139 | 65 | 34 |
+| Coilgun Battery Mk3 | 194 | 102 | 53 |
+| Light Coilgun Battery Mk3 | >500 | 430 | 210 |
+| Torpedo @ 9.0 km/s | 18 | 7 | 4 |
+| Torpedo @ 14.0 km/s | 8 | 3 | 2 |
+| Torpedo @ 26.0 km/s | 3 | 1 | 1 |
 
 ### Summary: Shots to Kill by Ship Class
 
@@ -616,8 +625,8 @@ Using Spinal Coiler Mk3 (4.29 GJ per shot):
 | Torpedo Cruiser | 241/41/48 | 45 | 16 | 11 |
 | Battlecruiser | 177/30/35 | 36 | 13 | 9 |
 | Battleship | 262/45/52 | 49 | 18 | 12 |
-| Dreadnought | 251/43/50 | 48 | 16 | 13 |
-| Siege Dreadnought | 251/43/50 | 48 | 16 | 13 |
+| Dreadnought | 350/80/50 | 60 | 23 | 13 |
+| Siege Dreadnought | 350/80/50 | 60 | 23 | 13 |
 
 **Torpedoes vs guns:** impact energy scales with the SQUARE of impact speed. Trident
 guidance holds closure at a floor of ~12 km/s, so a round launched from rest lands
@@ -657,7 +666,7 @@ Torpedo boats live or die by the geometry of the run.
 - **Frigates** are extremely fragile - any weapon penetrates in 1-5 hits
 - **Lateral armor** is thin on all ships - broadside attacks are devastating
 - **Corvettes** have heavy nose armor but paper-thin sides
-- **Dreadnoughts** are surprisingly vulnerable from the side (43 cm)
+- **Dreadnoughts** carry the thickest sides (80 cm), still less than a quarter of their nose (350 cm), and turn slowest
 
 ---
 

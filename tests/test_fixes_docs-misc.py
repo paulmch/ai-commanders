@@ -72,7 +72,7 @@ class TestShotsToKillImpactArea:
 
     def test_script_no_longer_uses_the_10cm_slug_area(self, stk):
         """Guard against the 0.01 m2 constant coming back."""
-        source = (REPO_ROOT / "scripts" / "calculate_shots_to_kill.py").read_text()
+        source = (REPO_ROOT / "src" / "shots_to_kill.py").read_text()
         assert "impact_area_m2=0.01" not in source
         assert "impact_area_m2=impact_area_m2" in source
 

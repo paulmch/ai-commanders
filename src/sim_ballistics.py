@@ -31,7 +31,7 @@ try:
         normalize_torpedo_profile, TORPEDO_PROFILE_RESERVE, profile_cruise_floor_kps,
     )
     from .combat import (
-        CombatResolver, Weapon, ShipArmor, HitResult, HitLocation,
+        CombatResolver, Weapon, ShipArmor, HitResult, HitLocation, crater_area_for_mass,
         create_weapon_from_fleet_data, create_ship_armor_from_fleet_data
     )
     from .geometry import (
@@ -79,7 +79,7 @@ except ImportError:
         normalize_torpedo_profile, TORPEDO_PROFILE_RESERVE, profile_cruise_floor_kps,
     )
     from combat import (
-        CombatResolver, Weapon, ShipArmor, HitResult, HitLocation,
+        CombatResolver, Weapon, ShipArmor, HitResult, HitLocation, crater_area_for_mass,
         create_weapon_from_fleet_data, create_ship_armor_from_fleet_data
     )
     from geometry import (
@@ -1111,12 +1111,14 @@ class _SimBallisticsMixin:
                 if impact_angle_from_normal < 70.0 or armor_section.is_penetrated():
                     critical_through_chip = armor_section.roll_critical_through_chipping(self.rng)
 
-                # Calculate impact area based on projectile mass
-                # High-velocity impacts create larger craters than the projectile size
-                # Impact crater spreads energy over larger area, reducing ablation per hit
-                # ~30cm diameter for light coilgun (10kg), ~50cm for spinal (88kg)
-                impact_area_m2 = 0.1 + (remaining_mass / 100) * 0.1  # 0.1-0.2 m²
-                impact_area_m2 = min(0.3, max(0.1, impact_area_m2))  # Clamp to 0.1-0.3 m²
+                # High-velocity impacts create larger craters than the projectile size.
+                # The crater spreads the energy over a larger area, reducing ablation
+                # per hit: from the slug's mass (0.1-0.3 m²), unless the gun's data
+                # names the crater its slugs dig (Weapon.crater_area_m2).
+                if proj_flight.weapon is not None:
+                    impact_area_m2 = proj_flight.weapon.impact_area_m2(remaining_mass)
+                else:
+                    impact_area_m2 = crater_area_for_mass(remaining_mass)
 
                 # Account for impact angle against the ACTUAL struck surface normal:
                 # An oblique hypervelocity impact couples normal energy (cos θ)

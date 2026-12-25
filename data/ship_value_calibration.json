@@ -1,0 +1,50 @@
+{
+  "description": "Measured correction of the gun hulls' fight value (src/llm/ship_value.py). Written by scripts/calibrate_ship_values.py; do not edit by hand.",
+  "reference": "battleship",
+  "battles": 588,
+  "slope": 0.68,
+  "hulls": {
+    "frigate": {
+      "formula": 0.3,
+      "correction": 0.88,
+      "sigma": 0.08,
+      "battles": 138
+    },
+    "destroyer": {
+      "formula": 0.728,
+      "correction": 0.98,
+      "sigma": 0.1,
+      "battles": 174
+    },
+    "cruiser": {
+      "formula": 0.81,
+      "correction": 1.21,
+      "sigma": 0.07,
+      "battles": 174
+    },
+    "battlecruiser": {
+      "formula": 0.754,
+      "correction": 1.1,
+      "sigma": 0.07,
+      "battles": 174
+    },
+    "battleship": {
+      "formula": 1.0,
+      "correction": 1.0,
+      "sigma": 0.0,
+      "battles": 168
+    },
+    "dreadnought": {
+      "formula": 1.149,
+      "correction": 1.05,
+      "sigma": 0.1,
+      "battles": 174
+    },
+    "dreadnought_siege": {
+      "formula": 1.17,
+      "correction": 1.05,
+      "sigma": 0.07,
+      "battles": 174
+    }
+  }
+}

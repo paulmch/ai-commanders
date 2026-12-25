@@ -5,7 +5,7 @@ Seeded facts behind the admiral doctrine's gun and torpedo numbers.
 Two grids of heuristic-captain battles on the current engine, no LLM calls:
 
 ``guns``: gun fleets at 150 points, every unordered pair of four rosters
-(gunline, bc_wall, combined, flagship), both heuristic doctrines (legacy,
+(gunline, bc_line, combined, flagship), both heuristic doctrines (legacy,
 tactical), seeds. From each recording:
   - per range band at firing (shot_fired.distance_km; a hit is matched to its
     shot by shooter, slot, target and firing time = hit time - flight time):
@@ -54,10 +54,12 @@ sys.path.insert(0, str(ROOT))
 
 BANDS_KM = (0, 25, 50, 100, 150, 200, 300, 10_000)
 FACINGS = ("nose", "lateral", "tail")
-GUN_ROSTERS = ("gunline", "bc_wall", "combined", "flagship")
+GUN_ROSTERS = ("gunline", "bc_line", "combined", "flagship")
 CUSTOM_ROSTERS = {
-    # What Sonnet 5.5 bought in three of four pass-5 battles (150 points).
+    # What Sonnet 5.5 bought in three of four pass-5 battles (150 points then).
     "bc_wall": ["battlecruiser"] * 4 + ["destroyer"] * 2 + ["frigate"] * 2,
+    # The same idea at 150 points of the prices since 2026-12-25.
+    "bc_line": ["battlecruiser"] * 3 + ["destroyer"] + ["frigate"],
     # Sonnet 5's torpedo fleet in battle b2 (141 points).
     "torpedo_boats": ["corvette"] * 5 + ["frigate"] * 3,
 }
@@ -445,17 +447,21 @@ def _summarize_torpedo_cell(rows, summary, prefix):
 
 FIXTURE_BANDS = {"0-50": ["0-25", "25-50"], "50-100": ["50-100"], "100-150": ["100-150"],
                  "150-200": ["150-200"], "200-300": ["200-300"], "300+": ["300+"]}
-FIXTURE_RERUNS = (("gunline-bc_wall_tactical_s1", "guns"),
+FIXTURE_RERUNS = (("gunline-bc_line_tactical_s1", "guns"),
                   ("wall_static_torpedo_boats_d500_s1", "torpedo"),
                   ("wall_open_torpedo_boats_d500_s1", "torpedo"))
 
 
 def build_fixture(out: Path, path: Path) -> None:
     """tests/fixtures/admiral_doctrine_facts.json from both grids' caches
-    (run `guns` and `torpedo` first, with the commands recorded in it)."""
+    (run `guns` and `torpedo` first, with the commands recorded in it). Without
+    a torpedo grid in `out` the fixture keeps the torpedo half it has."""
     import subprocess
     guns = json.loads((out / "guns_summary.json").read_text())
-    torp = json.loads((out / "torpedo_summary.json").read_text())["modes"]
+    old = None
+    if not (out / "torpedo_summary.json").exists():
+        old = json.loads(path.read_text())
+    torp = {} if old else json.loads((out / "torpedo_summary.json").read_text())["modes"]
     both = guns["by_doctrine"]["both"]
     bands = {}
     for name, parts in FIXTURE_BANDS.items():
@@ -476,6 +482,9 @@ def build_fixture(out: Path, path: Path) -> None:
             "wall_total", "boats_lost", "boats_total", "wall_wins", "median_first_loss_s", "impact_loc")
     reruns = {}
     for tag, grid in FIXTURE_RERUNS:
+        if grid == "torpedo" and old:
+            reruns[tag] = old["reruns"][tag]
+            continue
         r = json.loads((out / grid / f"{tag}.json").read_text())
         entry = {"winner": r["winner"], "bands": r["bands"], "dead": r["dead"]}
         if grid == "torpedo":
@@ -505,6 +514,8 @@ def build_fixture(out: Path, path: Path) -> None:
                     "seeds": [1, 2, 3], "cells": {k: {kk: v[kk] for kk in keep} for k, v in torp.items()}},
         "reruns": reruns,
     }
+    if old:
+        fixture["torpedo"] = old["torpedo"]
     path.write_text(json.dumps(fixture, indent=1))
     print(f"fixture written: {path}")
 
