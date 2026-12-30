@@ -523,6 +523,20 @@ export class WoundSkin {
 // ---------------------------------------------------------------------------
 // Material
 // ---------------------------------------------------------------------------
+/**
+ * One copy of a piece of shader for each wound a cell knows. Written out, not
+ * looped over an array: Chrome and Edge on Windows hand every shader to
+ * Direct3D, which cannot index what the vertex stage passes on and unrolls
+ * every loop over an array. This skin took it 90 seconds that way, with the
+ * page frozen, and then the browser took the 3D view away
+ * (scripts/check_windows_viewer.py).
+ */
+const eachWound = (body) => Array.from({ length: CELL_WOUNDS }, (_, i) =>
+  i < 4 ? body(i) : `\n#if WOUNDS > ${i}\n${body(i)}\n#endif\n`).join('\n');
+/** Wound i as the vertex stage passes it on: its code, and its place in its tile. */
+const codeOf = (i) => `vWound${i < 4 ? 'A' : 'B'}.${'xyzw'[i % 4]}`;
+const hitOf = (i) => `vHit${i >> 1}.${i % 2 ? 'zw' : 'xy'}`;
+
 const VERTEX_PARS = /* glsl */`
   uniform float uW;
   ${HEAT_GLSL}
@@ -538,20 +552,27 @@ const VERTEX_PARS = /* glsl */`
   varying vec3 vAt;
   varying vec3 vFace;
   varying vec4 vWoundA;
-  varying vec4 vHit[WOUNDS / 2];
+  varying vec4 vHit0;
+  varying vec4 vHit1;
+  #if WOUNDS > 4
+    varying vec4 vHit2;
+  #endif
+  #if WOUNDS > 6
+    varying vec4 vHit3;
+  #endif
 `;
 const VERTEX_MAIN = /* glsl */`
   vAt = position;
   vFace = normal;
   vWoundA = aWoundA;
-  vHit[0] = aHitA * ${HIT_RANGE.toFixed(1)};
-  vHit[1] = aHitB * ${HIT_RANGE.toFixed(1)};
+  vHit0 = aHitA * ${HIT_RANGE.toFixed(1)};
+  vHit1 = aHitB * ${HIT_RANGE.toFixed(1)};
   #if WOUNDS > 4
     vWoundB = aWoundB;
-    vHit[2] = aHitC * ${HIT_RANGE.toFixed(1)};
+    vHit2 = aHitC * ${HIT_RANGE.toFixed(1)};
   #endif
   #if WOUNDS > 6
-    vHit[3] = aHitD * ${HIT_RANGE.toFixed(1)};
+    vHit3 = aHitD * ${HIT_RANGE.toFixed(1)};
   #endif
 `;
 
@@ -576,20 +597,26 @@ const FRAGMENT_PARS = /* glsl */`
   #if WOUNDS > 4
     varying vec4 vWoundB;
   #endif
-  varying vec4 vHit[WOUNDS / 2];
+  varying vec4 vHit0;
+  varying vec4 vHit1;
+  #if WOUNDS > 4
+    varying vec4 vHit2;
+  #endif
+  #if WOUNDS > 6
+    varying vec4 vHit3;
+  #endif
   ${HEAT_GLSL}
   ${STAMP_GLSL}
   #define PLATE (${PLATING.toFixed(4)} * uW)
   #define PLY (PLATE / ${PLIES.toFixed(1)})
 
-  float wRow[WOUNDS];            // table row; 0: this wound leaves the pixel alone
-  vec2 wTile[WOUNDS];            // middle of its tile in the library
-  vec4 wAt[WOUNDS];              // place in the tile, level of detail, greatest depth
-  vec4 wPix[WOUNDS];             // tile coordinates per pixel, right and up
-  vec3 wAcross[WOUNDS];          // and per unit along the hull's axes (inside pits only)
-  vec3 wDown[WOUNDS];
-  // The hole nearest to the pixel, taken out of the lists above: WebGL 1
-  // cannot look into an array at a computed place
+  // Of every wound: its table row (0: it leaves the pixel alone), the middle of
+  // its tile in the library, its place in the tile with the level of detail and
+  // greatest depth, tile coordinates per pixel right and up, and per unit along
+  // the hull's axes (inside pits only); what lookAt read of it, its table entry
+  // with the age for the time of the hit (negative: nothing of it here)
+  ${eachWound(i => `float wRow${i}; vec2 wTile${i}; vec4 wAt${i}, wPix${i}, wRead${i}, wLife${i}; vec3 wAcross${i}, wDown${i};`)}
+  // The hole nearest to the pixel
   vec4 hPos, hTan, hBin, hNor, hLife;
   float hRow;
   vec3 gU, gV;                   // the facet's texture axes
@@ -597,79 +624,98 @@ const FRAGMENT_PARS = /* glsl */`
   // What all wounds together leave of the plate at one point
   float gDepth, gCoat, gFilm, gHeat, gGlaze, gSplash, gTone, gRime, gAge;
   vec2 gSlope;                   // of the depth, per pixel right and up
+  bool gMoved;                   // went down into a pit, away from the pixel's own place
 
   vec4 woundTexel(float row, float i) { return texture2DLodEXT(uTable, vec2((i + 0.5) * uTexel.x, (row - 0.5) * uTexel.y), 0.0); }
   vec4 shardAt(vec2 uv, float scale) { return texture2DLodEXT(uShard, uv * scale, clamp(gLod + log2(max(scale, 1e-3)), 0.0, 7.0)); }
   vec2 onFacet(vec3 at) { return vec2(dot(at, gU), dot(at, gV)); }
   float cubeRoot(float x) { return pow(max(x, 0.0), 0.33333); }
 
+  void findWound(float code, vec2 q, out float row, out vec2 tile, out vec4 at, out vec4 px) {
+    code = floor(code + 0.5);
+    float n = floor(code / ${TILE_CODE.toFixed(1)});
+    row = code - ${TILE_CODE.toFixed(1)} * n;
+    tile = stampTile(n);
+    px = vec4(dFdx(q), dFdy(q));
+    at = vec4(q, clamp(0.5 * log2(max(max(dot(px.xy, px.xy), dot(px.zw, px.zw)), 1e-12)) + uStampLod, 0.0, 4.0), 0.0);
+  }
   void findWounds() {
-    for (int i = 0; i < WOUNDS; i++) {
-      #if WOUNDS > 4
-        float code = floor((i < 4 ? vWoundA[i] : vWoundB[i - 4]) + 0.5);
-      #else
-        float code = floor(vWoundA[i] + 0.5);
-      #endif
-      vec4 pair = vHit[i / 2];
-      vec2 q = i == 2 * (i / 2) ? pair.xy : pair.zw;
-      vec4 px = vec4(dFdx(q), dFdy(q));
-      float tile = floor(code / ${TILE_CODE.toFixed(1)});
-      wRow[i] = code - ${TILE_CODE.toFixed(1)} * tile;
-      wTile[i] = stampTile(tile);
-      wPix[i] = px;
-      wAt[i] = vec4(q, clamp(0.5 * log2(max(max(dot(px.xy, px.xy), dot(px.zw, px.zw)), 1e-12)) + uStampLod, 0.0, 4.0), 0.0);
-      wAcross[i] = wDown[i] = vec3(0.0);
-    }
+    ${eachWound(i => `findWound(${codeOf(i)}, ${hitOf(i)}, wRow${i}, wTile${i}, wAt${i}, wPix${i}); wAcross${i} = wDown${i} = vec3(0.0);`)}
   }
 
-  // All wounds at a point 'off' away from the pixel's own place on the plate
+  // First look at the pixel's own place: is there anything, and how deep?
+  float mSum, mLift, mDeepest, mBest;
+  vec2 mSlope, mRise;
+  void lookAt(float row, vec2 tile, inout vec4 where, out vec4 read, out vec4 life) {
+    read = vec4(0.5, 0.5, 0.2, 0.0);
+    life = vec4(-1.0, 0.0, 0.0, 0.0);
+    if (row > 0.5 && max(abs(where.x), abs(where.y)) < 1.0) {
+      read = texture2DLodEXT(uRelief, stampAt(tile, where.xy), where.z);
+      if (read.a >= 0.012 || abs(read.b - 0.2) >= 0.006) {
+        life = woundTexel(row, 0.0);
+        life.x = uNow - life.x;
+        if (life.x >= 0.0) {                          // (resolved a moment ahead of its hit)
+          where.w = life.z;
+          float d = max(stampDepth(read.b), 0.0) * life.z;
+          mSum += d * d * d;
+          gCoat = max(gCoat, read.a);
+        }
+      }
+    }
+  }
+  void lookAtWounds() {
+    mSum = gCoat = 0.0;
+    ${eachWound(i => `lookAt(wRow${i}, wTile${i}, wAt${i}, wRead${i}, wLife${i});`)}
+    gDepth = cubeRoot(mSum);
+  }
+
+  // All wounds together at a point 'off' away from there on the plate. Once in
+  // the whole shader: this is the long part
+  void addWound(vec3 off, float row, vec2 tile, vec4 px, vec4 where, vec4 s, vec4 life, vec3 across, vec3 down) {
+    if (life.x >= 0.0) {
+      vec2 q = where.xy + vec2(dot(off, across), dot(off, down)), at = stampAt(tile, q);
+      if (gMoved) s = max(abs(q.x), abs(q.y)) < 1.0 ? texture2DLodEXT(uRelief, at, where.z) : vec4(0.5, 0.5, 0.2, 0.0);
+      if (s.a >= 0.012 || abs(s.b - 0.2) >= 0.006) {
+        float d = stampDepth(s.b) * life.z;
+        vec2 g = stampSlope(s.rg) * life.z;
+        g = vec2(dot(g, px.xy), dot(g, px.zw));
+        if (d > 0.0) { mSum += d * d * d; mSlope += d * d * g; } else if (d < mLift) { mLift = d; mRise = g; }
+        gFilm *= 1.0 - 0.95 * min(2.0 * s.a, 1.0) * smoothstep(0.0, 1.2, life.x);
+        float hot = craterHeatF(life.x, life.y);
+        if (s.a > mBest || hot > 0.03) {
+          vec4 m = texture2DLodEXT(uSurface, at, where.z);
+          gHeat = max(gHeat, hot * m.r) + 0.3 * min(gHeat, hot * m.r);
+          if (s.a > mBest) { mBest = s.a; gGlaze = m.g; gSplash = m.b; gTone = m.a; gAge = life.x; }
+        }
+        // air that froze on the plate round a breach once it was cold
+        if (life.w > 0.0) gRime = max(gRime, life.w * clamp(1.0 - 3.0 * hot, 0.0, 1.0) * smoothstep(0.8, 4.0, life.x) * exp(-life.x / 55.0) * smoothstep(0.16, 0.34, s.a) * (1.0 - smoothstep(0.50, 0.62, s.a)));
+        gCoat = max(gCoat, s.a);
+        if (life.z > PLATE && d > mDeepest) { mDeepest = d; hRow = row; }
+      }
+    }
+  }
   void gather(vec3 off) {
-    float sum = 0.0, lift = 0.0, deepest = PLATE * 0.02, best = 0.0;
-    vec2 slope = vec2(0.0), rise = vec2(0.0);
+    mSum = mLift = mBest = 0.0; mDeepest = PLATE * 0.02;
+    mSlope = mRise = vec2(0.0);
     gCoat = gHeat = gGlaze = gSplash = gRime = 0.0;
     gFilm = 1.0; gTone = 0.5; gAge = 1e3;
-    for (int i = 0; i < WOUNDS; i++) {
-      vec2 q = wAt[i].xy + vec2(dot(off, wAcross[i]), dot(off, wDown[i]));
-      if (wRow[i] < 0.5 || max(abs(q.x), abs(q.y)) >= 1.0) continue;
-      vec2 at = stampAt(wTile[i], q);
-      vec4 s = texture2DLodEXT(uRelief, at, wAt[i].z);
-      if (s.a < 0.012 && abs(s.b - 0.2) < 0.006) continue;
-      vec4 life = woundTexel(wRow[i], 0.0);
-      float age = uNow - life.x;
-      if (age < 0.0) continue;                      // (resolved a moment ahead of its hit)
-      wAt[i].w = life.z;
-      float d = stampDepth(s.b) * life.z;
-      vec2 g = stampSlope(s.rg) * life.z;
-      g = vec2(dot(g, wPix[i].xy), dot(g, wPix[i].zw));
-      if (d > 0.0) { sum += d * d * d; slope += d * d * g; } else if (d < lift) { lift = d; rise = g; }
-      gFilm *= 1.0 - 0.95 * min(2.0 * s.a, 1.0) * smoothstep(0.0, 1.2, age);
-      float hot = craterHeatF(age, life.y);
-      if (s.a > best || hot > 0.03) {
-        vec4 m = texture2DLodEXT(uSurface, at, wAt[i].z);
-        gHeat = max(gHeat, hot * m.r) + 0.3 * min(gHeat, hot * m.r);
-        if (s.a > best) { best = s.a; gGlaze = m.g; gSplash = m.b; gTone = m.a; gAge = age; }
-      }
-      // air that froze on the plate round a breach once it was cold
-      if (life.w > 0.0) gRime = max(gRime, life.w * clamp(1.0 - 3.0 * hot, 0.0, 1.0) * smoothstep(0.8, 4.0, age) * exp(-age / 55.0) * smoothstep(0.16, 0.34, s.a) * (1.0 - smoothstep(0.50, 0.62, s.a)));
-      gCoat = max(gCoat, s.a);
-      if (life.z > PLATE && d > deepest) { deepest = d; hRow = wRow[i]; }
-    }
-    gDepth = cubeRoot(sum);
-    gSlope = sum > 0.0 ? slope / max(gDepth * gDepth, 1e-12) : vec2(0.0);
+    ${eachWound(i => `addWound(off, wRow${i}, wTile${i}, wPix${i}, wAt${i}, wRead${i}, wLife${i}, wAcross${i}, wDown${i});`)}
+    gDepth = cubeRoot(mSum);
+    gSlope = mSum > 0.0 ? mSlope / max(gDepth * gDepth, 1e-12) : vec2(0.0);
     // a raised lip only stands where no other wound has dug it away
     float stands = 1.0 - smoothstep(0.0, 0.5 * PLY, gDepth);
-    gDepth += lift * stands;
-    gSlope += rise * stands;
+    gDepth += mLift * stands;
+    gSlope += mRise * stands;
+  }
+  // Depth of one wound there, cubed
+  float cubeAt(vec2 q, vec2 tile, vec4 where) {
+    float d = 0.0;
+    if (where.w > 0.0 && max(abs(q.x), abs(q.y)) < 1.0) d = max(stampDepth(texture2DLodEXT(uRelief, stampAt(tile, q), where.z).b), 0.0) * where.w;
+    return d * d * d;
   }
   float depthAt(vec3 off) {
     float sum = 0.0;
-    for (int i = 0; i < WOUNDS; i++) {
-      if (wAt[i].w <= 0.0) continue;
-      vec2 q = wAt[i].xy + vec2(dot(off, wAcross[i]), dot(off, wDown[i]));
-      if (max(abs(q.x), abs(q.y)) >= 1.0) continue;
-      float d = max(stampDepth(texture2DLodEXT(uRelief, stampAt(wTile[i], q), wAt[i].z).b), 0.0) * wAt[i].w;
-      sum += d * d * d;
-    }
+    ${eachWound(i => `sum += cubeAt(wAt${i}.xy + vec2(dot(off, wAcross${i}), dot(off, wDown${i})), wTile${i}, wAt${i});`)}
     return cubeRoot(sum);
   }
 
@@ -798,22 +844,18 @@ const FRAGMENT_MAIN = /* glsl */`
       if (facing <= 0.0) discard;
       findWounds();
       hRow = 0.0;
-      gather(vec3(0.0));
+      lookAtWounds();
       if (gCoat < 0.012) discard;
-      vec3 at = vAt;
+      vec3 at = vAt, off = vec3(0.0);
+      float deep = 0.0, floorAt = 1e3 * PLATE;
+      gMoved = false;
       bool open = gDepth >= 0.97 * PLATE;
 
       // Inside a pit: down into the relief along the eye ray, and what stands
       // between the point reached and the sun
       if (gDepth > 0.10 * PLATE && pix < 0.02 * uW) {
-        float deep = 0.0;
-        for (int i = 0; i < WOUNDS; i++) {
-          if (wAt[i].w <= 0.0) continue;
-          wAcross[i] = woundTexel(wRow[i], 1.0).xyz;
-          wDown[i] = woundTexel(wRow[i], 2.0).xyz;
-          deep = max(deep, wAt[i].w);
-        }
-        vec3 slope = -(eye - face * facing) / max(facing, 0.22), off = vec3(0.0);
+        ${eachWound(i => `if (wAt${i}.w > 0.0) { wAcross${i} = woundTexel(wRow${i}, 1.0).xyz; wDown${i} = woundTexel(wRow${i}, 2.0).xyz; deep = max(deep, wAt${i}.w); }`)}
+        vec3 slope = -(eye - face * facing) / max(facing, 0.22);
         #if STEPS > 0
           float dz = min(1.06 * deep, PLATE) / float(STEPS), zp = 0.0, Dp = gDepth, z = PLATE;
           open = true;
@@ -830,9 +872,13 @@ const FRAGMENT_MAIN = /* glsl */`
           if (open && deep < PLATE) { open = false; z = deep; }
           off = slope * z;
           at += off;
-          gather(off);
-          if (!open) gDepth = min(gDepth, z + 0.15 * PLY);
+          gMoved = true;
+          if (!open) floorAt = z + 0.15 * PLY;
         #endif
+      }
+      gather(off);
+      gDepth = min(gDepth, floorAt);
+      if (deep > 0.0) {
         float sunUp = dot(uSunL, face), z0 = min(gDepth, PLATE);
         vec3 climb = (uSunL - face * sunUp) / max(sunUp, 0.12);
         if (!open && sunUp > 0.02 && z0 > 0.3 * PLY) {
@@ -1003,7 +1049,7 @@ export function craterMaterial({ now, sun, preset } = {}) {
         reflectedLight.indirectSpecular *= gGloss;`)
       .replace('#include <opaque_fragment>', 'gl_FragColor = vec4((totalDiffuse + totalSpecular) * gAlpha + totalEmissiveRadiance, gAlpha) * opacity;');
   };
-  mat.customProgramCacheKey = () => 'armour-relief-v7';
+  mat.customProgramCacheKey = () => 'armour-relief-v8';
   return mat;
 }
 

@@ -39,7 +39,7 @@ import { disposeCraterStamps } from './render/CraterStamps.js';
 import { disposeHullDetail } from './render/HullPlates.js';
 import { RcsSystem } from './render/Rcs.js';
 import { Projectiles } from './render/Projectiles.js';
-import { HeatFX } from './render/Heat.js';
+import { HeatFX, radiatorLook } from './render/Heat.js';
 import { hullQuat, validUp } from './HullFrame.js';
 import {
   shipScale, freeScale, framingLength, normalizeScaleMode, nextScaleMode, trueLengthM, DEFAULT_SCALE_MODE, FREE_TRUE_K
@@ -144,7 +144,7 @@ export class SceneManager {
     this.gfx = getGraphicsSettings(this.renderer);
     // close-up hull finish follows the quality tier (render/Hulls.js)
     setHullDetail(this.gfx.preset.hullDetail);
-    this.gfx.onChange((_, preset) => setHullDetail(preset.hullDetail));
+    this.gfx.onChange((_, preset) => { setHullDetail(preset.hullDetail); this.shadersStale = true; });
     this.renderer.setSize(width, height, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
@@ -441,8 +441,9 @@ export class SceneManager {
   }
 
   /**
-   * Compile every effect shader once at load, off-screen, so the first
-   * detonation in a battle doesn't stall on shader compilation.
+   * Have every effect shader compiled at load, off-screen, so the first
+   * detonation in a battle doesn't stall on shader compilation. This only
+   * queues them; compileShaders() waits.
    */
   warmUp() {
     const far = new THREE.Vector3(0, -40000, 0);
@@ -459,17 +460,7 @@ export class SceneManager {
     this.scene.add(ribbon.mesh);
     const heatProbe = this.heat.warmUpProbe(far);
     this.scene.add(heatProbe);
-    // Compile the variants that are actually drawn: the scene renders into
-    // PostFX's HDR target (linear output, no tone mapping), and compiling
-    // for the canvas built programs nothing ever used.
-    const prevTarget = this.renderer.getRenderTarget();
-    this.renderer.setRenderTarget(this.postfx.sceneRT || null);
-    this.renderer.compile(this.scene, this.camera);
-    this.renderer.setRenderTarget(prevTarget);
-    // compile() only queues the work (parallel shader compile): the driver
-    // finishes it at the program's first query. Query them now, at load,
-    // instead of at the first kill.
-    for (const program of this.renderer.info.programs || []) program.getUniforms?.();
+    this._queueShaders();
     // Keep the warm-up copies, hidden, for the scene's lifetime: three
     // deletes a program with the last material using it, so disposing them
     // here threw the compiled programs away and the first kill of a battle
@@ -484,6 +475,47 @@ export class SceneManager {
     ribbon.mesh.visible = false;
     heatProbe.visible = false;
     this._warm = { blast, crater, torch, ribbon, heatProbe };
+  }
+
+  /** Start compiling whatever in the scene is not compiled yet. */
+  _queueShaders() {
+    // The variants that are actually drawn: the scene renders into PostFX's
+    // HDR target (linear output, no tone mapping), and compiling for the
+    // canvas built programs nothing ever used.
+    const prevTarget = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.postfx.sceneRT || null);
+    this.renderer.compile(this.scene, this.camera);
+    this.renderer.setRenderTarget(prevTarget);
+  }
+
+  /**
+   * Wait for every shader of the scene without holding up the page. A browser
+   * compiles them side by side in the background, but any question about an
+   * unfinished one (its uniforms, a first draw) blocks the page until it is
+   * done: on Windows, where Direct3D compiles, that adds up to many seconds.
+   * @param {(done: number, total: number) => void} [onProgress]
+   * @returns {Promise<boolean>} false when the scene was closed meanwhile
+   */
+  async compileShaders(onProgress) {
+    this.shadersStale = false;
+    this.damageFX.prepareStamps();
+    this._queueShaders();
+    const programs = [...(this.renderer.info.programs || [])], context = this.renderer.getContext();
+    for (let left = programs; ;) {
+      // (without KHR_parallel_shader_compile every one says ready, and blocks)
+      const start = performance.now();
+      left = left.filter(p => {
+        if (performance.now() - start > 25 || !p.isReady()) return true;
+        p.getUniforms();
+        return false;
+      });
+      onProgress?.(programs.length - left.length, programs.length);
+      if (!left.length || context.isContextLost()) break;
+      await new Promise(resolve => setTimeout(resolve, 30));
+      if (this.disposed) return false;
+    }
+    this.damageFX.bakeStamps();
+    return true;
   }
 
   /** Release the warm-up copies (SceneManager.dispose). */
@@ -523,6 +555,7 @@ export class SceneManager {
     buildHull(shipType, group, size, mats, engineConfig, seed);
     batchRigidParts(group);   // one draw per material (render/RigidBatch.js)
     gatherBarrels(group);
+    group.userData.radiatorMaterials?.forEach(m => radiatorLook(m));   // (now: compileShaders comes next)
 
     // Fusion torches, one per bell; one budgeted stern bounce light per ship
     const torches = [];

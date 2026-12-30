@@ -571,6 +571,7 @@ To check the mobile viewer after a Pages build, run these commands from the repo
 ```bash
 uv run playwright install chromium
 uv run python scripts/check_mobile_viewer.py --out /tmp/phone
+python scripts/check_windows_viewer.py       # opens in Chrome on Windows (Direct3D) without hanging; from WSL too
 ```
 
 Add `--offline` to check the single file with network requests blocked, or `--webgl1` to test without WebGL 2, HDR or depth textures. For a second rendering engine, install Playwright's WebKit and add `--browser webkit`. Chromium also checks two-finger gestures, graphics recovery and whether the browser can release a battle after closing it.

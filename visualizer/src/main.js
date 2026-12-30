@@ -487,7 +487,7 @@ class BattleVisualizer {
     this.setLoadingProgress(40);
 
     // Initialize scene
-    this.setLoadingStatus('Creating tactical display...');
+    this.setLoadingStatus('Creating tactical display…');
     this.disposeScene();   // no-op after a reset; guards any other reload path
     this.scene = new SceneManager(this.elements.canvas);
     this.scene.controls.addEventListener('change', this.wakeDisplay);
@@ -497,7 +497,7 @@ class BattleVisualizer {
     this.tracks.othersPathOnly = this.contacts.mode !== 'full';
     this.scene.loader = this.loader;   // hull rigs read targets, shots, launches, PD dwell
     this.syncScaleButton();
-    this.setLoadingProgress(60);
+    this.setLoadingProgress(50);
 
     // Initialize time controller. The extra seconds are an epilogue: a ship
     // destroyed near the end still gets its full destruction sequence
@@ -512,7 +512,7 @@ class BattleVisualizer {
     this.timeController.onTimeChange((time, duration) => {
       this.updateTimeDisplay(time, duration);
     });
-    this.setLoadingProgress(80);
+    this.setLoadingProgress(55);
 
     // Initialize camera controller
     this.cameraController = new CameraController(
@@ -538,7 +538,11 @@ class BattleVisualizer {
     this.cameraController.setDirectorRecording({ events: this.loader.events, deathInfo: this.scene.deathInfo,
       simTrace: this.loader.simTrace, live: !!liveRunning });
     this.cameraController.setDirector(directorOn);
-    this.setLoadingProgress(100);
+
+    // Shaders: seconds of work on some machines, so say so and keep the page alive
+    const scene = this.scene;
+    await scene.compileShaders((done, total) => this.showCompiling(done, total));
+    if (session !== this.live || scene !== this.scene) return;
 
     // Update UI
     this.updateBattleInfo();
@@ -624,7 +628,7 @@ class BattleVisualizer {
       ? frameMeter(document.getElementById('frameMeter')) : null;
 
     const animate = (timestamp) => {
-      if (this.graphicsLost) {
+      if (this.graphicsLost || this.recompiling) {
         lastTimestamp = undefined;
         meter?.reset();
         this.animationId = requestAnimationFrame(animate);
@@ -804,6 +808,11 @@ class BattleVisualizer {
       // Render, with the blast shake on the camera for this draw only
       // (battle time, Director.shakeAt): nothing that places the camera
       // between frames ever sees the offset
+      if (this.scene.shadersStale && this.isInitialized) {
+        this.recompileShaders();
+        this.animationId = requestAnimationFrame(animate);
+        return;
+      }
       const shaking = this.isInitialized && this.currentState;
       if (shaking) this.cameraController.applyShake(this.currentState.ships, this.timeController.currentTime);
       this.scene.render();
@@ -2480,6 +2489,27 @@ class BattleVisualizer {
 
     // Update display to show actual current time (in case of invalid input or clamping)
     this.elements.timeInput.value = this.formatTime(this.timeController.currentTime);
+  }
+
+  /** Another graphics tier brings other shaders: the picture stands still until they are compiled, the page does not. */
+  async recompileShaders() {
+    const { scene } = this, start = performance.now();
+    this.recompiling = true;
+    try {
+      await scene.compileShaders((done, total) => {
+        if (scene !== this.scene || done === total || performance.now() - start < 400) return;
+        this.elements.loading.classList.remove('hidden');
+        this.showCompiling(done, total);
+      });
+    } finally {
+      this.recompiling = false;
+      if (scene === this.scene) this.hideLoading();
+    }
+  }
+
+  showCompiling(done, total) {
+    this.setLoadingStatus(`Compiling shaders… ${done} of ${total}`);
+    this.setLoadingProgress(60 + 40 * done / total);
   }
 
   // Loading helpers

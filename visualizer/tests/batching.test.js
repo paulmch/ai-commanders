@@ -79,11 +79,11 @@ test('all turret barrels of a ship are one draw, each with its own charge and on
   root.add(spinal);
   assert.equal(new Set(barrels.map(b => b.material)).size, 1);
   assert.notEqual(spinal.material, barrels[0].material, 'the spinal gun keeps its own (it slides in the shader)');
-  const triangles = barrels.map(b => b.geometry.userData.fullCount);
+  const level = i => barrels.map(b => b.geometry.userData.levels[i].count);
   const batch = batchRigidParts(root);
   gatherBarrels(root);
   assert.equal(batch.meshes.length, 1);
-  const { geometry } = batch.meshes[0], full = triangles.reduce((a, b) => a + b);
+  const { geometry } = batch.meshes[0], full = level(0).reduce((a, b) => a + b);
   assert.deepEqual(root.userData.barrelModels, [geometry]);
   const partsDrawn = () => {
     const { start, count } = geometry.drawRange, seen = new Map();
@@ -95,9 +95,12 @@ test('all turret barrels of a ship are one draw, each with its own charge and on
   };
   barrelDetail(geometry, 1000);
   assert.equal(geometry.drawRange.count, full);
-  assert.deepEqual(partsDrawn(), triangles, 'near: every barrel in full, once');
+  assert.deepEqual(partsDrawn(), level(0), 'near: every barrel in full, once');
+  barrelDetail(geometry, 60);
+  assert.deepEqual(partsDrawn(), level(1), 'further off: half the sides');
   barrelDetail(geometry, 1);
-  assert.deepEqual(partsDrawn(), triangles.map(n => n / 2), 'far: every barrel at half the sides');
+  assert.deepEqual(partsDrawn(), level(2), 'far: a quarter');
+  assert.deepEqual(level(2), level(0).map(n => n / 4));
   // one barrel fires: only its own number moves
   const { skeleton, parts } = batch;
   coilCharge(-0.1, 0.8, barrels[2].userData.coils.drive);

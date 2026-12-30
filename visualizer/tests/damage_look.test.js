@@ -9,6 +9,7 @@ import {
   plateDetail, setCraterTier, tornPlate, woundLook
 } from '../src/render/Craters.js';
 import { HullCells } from '../src/render/HullCells.js';
+import { SceneManager } from '../src/SceneManager.js';
 import { DamageFX } from '../src/render/DamageFX.js';
 import { getHullTextures } from '../src/render/HullPlates.js';
 import { HullWear, SCARS, newScars, scarsAt } from '../src/render/HullWear.js';
@@ -239,16 +240,54 @@ test('bent-out plate is rooted on the drawn plating and never hangs in space', (
   assert.ok(size(0) < 0.4 * size(1) && size(1) < size(2));
 });
 
-test('the wound shader looks into its lists only by loop counter: WebGL 1 compiles nothing else', () => {
-  const src = fs.readFileSync(new URL('../src/render/Craters.js', import.meta.url), 'utf8');
-  const lists = [...src.matchAll(/^\s+(?:float|vec[234]) (w[A-Z]\w*)\[WOUNDS\];/gm)].map(m => m[1]);
-  assert.ok(lists.length >= 6, lists.join());
-  const uses = [...src.matchAll(new RegExp(`\\b(${lists.join('|')}|vWound[AB]|vHit)\\[([^\\]]+)\\]`, 'g'))].filter(m => !m[2].startsWith('WOUNDS'));
-  assert.ok(uses.length > 20);
-  for (const m of uses) assert.ok(/^(i|i - 4|i \/ 2|\d)$/.test(m[2]), m[0]);
-  // and i is the counter of a loop there, never handed to a function
-  assert.ok(!/\w\((?:[^()]*, *)?int \w/.test(src));      // ("for (int i" has a space)
-  assert.ok(!/\b(texelFetch|textureLod|gl_InstanceID|gl_VertexID|flat varying)\b/.test(src));
+test('the wound shader has no lists at all: Direct3D (Chrome on Windows) hangs on them', () => {
+  const mat = craterMaterial({ now: { value: 0 }, preset: { hullDetail: 2 } });
+  const sh = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+  mat.onBeforeCompile(sh);
+  for (const src of [sh.vertexShader, sh.fragmentShader]) {
+    // `matrix[0]` of three's own is a column, not a list
+    assert.deepEqual([...src.matchAll(/^\s*(?:varying |uniform |attribute )?(?:float|vec[234]) (\w+)\s*\[/gm)].map(m => m[1]), []);
+    assert.ok(!/\b(?:w[A-Z]\w*|vWound[AB]|vHit\d?)\[/.test(src));
+    assert.ok(!/\b(texelFetch|textureLod|gl_InstanceID|gl_VertexID|flat varying)\b/.test(src), 'WebGL 1 has none of these');
+  }
+  // every wound is written out, and only on the tiers that know so many
+  const all = sh.fragmentShader, calls = [...all.matchAll(/^\s*addWound\(off, wRow(\d)/gm)].map(m => +m[1]);
+  assert.deepEqual(calls, Array.from({ length: CELL_WOUNDS }, (_, i) => i), 'the long sum is in there once');
+  for (let i = 4; i < CELL_WOUNDS; i++) assert.match(all, new RegExp(`#if WOUNDS > ${i}\\naddWound\\(off, wRow${i},`));
+  for (let i = 0; i < CELL_WOUNDS; i++) assert.match(all, new RegExp(`findWound\\(vWound${i < 4 ? 'A' : 'B'}\\.${'xyzw'[i % 4]}, vHit${i >> 1}\\.${i % 2 ? 'zw' : 'xy'}, wRow${i},`));
+});
+
+test('no shader hands a list from the vertex to the fragment stage, and the crater bake works a point out once', () => {
+  const dir = new URL('../src/render/', import.meta.url);
+  for (const f of fs.readdirSync(dir)) {
+    assert.ok(!/varying\s+\w+\s+\w+\s*\[/.test(fs.readFileSync(new URL(f, dir), 'utf8')), `${f}: Direct3D cannot index it`);
+  }
+  const bake = fs.readFileSync(new URL('CraterStamps.js', dir), 'utf8');
+  assert.equal([...bake.matchAll(/(?<!float )\bdig\(/g)].length, 1, 'each call is a full copy of the crater code');
+});
+
+test('the battle opens once its shaders are compiled, without a blocking question before', async () => {
+  const asked = [], program = (id, polls) => ({ id, isReady: () => polls-- <= 0, getUniforms() { assert.ok(polls < 0, 'asked too early'); asked.push(id); } });
+  const steps = [], programs = [program(1, 0), program(2, 3), program(3, 1)];
+  const sm = Object.assign(Object.create(SceneManager.prototype), {
+    _queueShaders: () => steps.push('queue'), shadersStale: true,
+    renderer: { info: { programs }, getContext: () => ({ isContextLost: () => false }) },
+    damageFX: { prepareStamps: () => steps.push('prepare'), bakeStamps: () => steps.push('bake') }
+  });
+  const seen = [];
+  assert.equal(await sm.compileShaders((done, total) => seen.push(`${done}/${total}`)), true);
+  assert.deepEqual(steps, ['prepare', 'queue', 'bake']);
+  assert.deepEqual(asked, [1, 3, 2]);
+  assert.deepEqual([seen[0], seen.at(-1)], ['1/3', '3/3']);
+  assert.equal(sm.shadersStale, false);
+  // closed meanwhile: nothing more is touched
+  programs.push(program(4, 1e9));
+  sm.disposed = true;
+  assert.equal(await sm.compileShaders(), false);
+  assert.equal(steps.filter(s => s === 'bake').length, 1);
+  // and the page asks for it while the loading screen is up, and on another tier
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.ok(main.indexOf('await scene.compileShaders(') < main.indexOf('this.isInitialized = true;') && main.includes('this.recompileShaders();'));
 });
 
 test('low quality spends fewer steps, wounds and rooms on the same craters', () => {

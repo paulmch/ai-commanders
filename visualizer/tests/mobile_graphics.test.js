@@ -72,6 +72,12 @@ test('every fleet model keeps the kit silhouette with a fraction of its geometry
     assert.equal(g.attributes.normal.count, g.attributes.position.count, type);
     assert.equal(g.attributes.color.count, g.attributes.position.count, type);
     assert.ok(g.attributes.position.array.every(Number.isFinite), type);
+    // the bow gun stays a round tube, not a square beam
+    if (kit.spinalMuzzle) {
+      const p = g.attributes.position, around = new Set();
+      for (let i = 0; i < p.count; i++) if (p.getZ(i) > kit.spinalMuzzle.z - 0.01 * size.length && Math.hypot(p.getX(i), p.getY(i)) > 1e-6) around.add(Math.round(Math.atan2(p.getY(i), p.getX(i)) * 8 / Math.PI) & 15);
+      assert.equal(around.size, 8, `${type}: ${around.size} corners`);
+    }
   }
 });
 

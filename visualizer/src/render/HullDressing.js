@@ -317,7 +317,8 @@ export function dressHull(kit) {
   const streams = [kit.rnd, kit.tintRnd];
   let galleries = 0, seen = first, seenFine = kit.fineKit.parts.length, spent = 0, last = null;
   const tris = (list, from = 0) => { let t = 0; for (let i = from; i < list.length; i++) t += list[i].geom.attributes.position.count / 3; return t; };
-  const budget = tris(kit.parts) * (kit.detail === 0 ? LOW_SHARE : SHARE);
+  // (how round the bow gun is drawn has no say in how much stands on the hull)
+  const budget = tris(kit.parts.filter(p => !p.spinal)) * (kit.detail === 0 ? LOW_SHARE : SHARE);
   for (const r of regions) {
     // stop between mirrored pairs, never between a facet and its twin
     if (spent > budget && Math.abs(area(r) - last) > EPS) break;

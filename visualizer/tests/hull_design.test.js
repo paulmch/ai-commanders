@@ -10,7 +10,8 @@ import { SceneManager } from '../src/SceneManager.js';
 import { SPINAL_MUZZLE, SPINAL_MUZZLE_DEFAULT } from '../src/render/WeaponTimeline.js';
 import { Projectiles } from '../src/render/Projectiles.js';
 import { NOZZLE_AFT } from '../src/render/PlumeProfile.js';
-import { barrelDetail } from '../src/render/Coilgun.js';
+import { barrelDetail, coilgunGeometry, BARREL_SIDES } from '../src/render/Coilgun.js';
+import { gunDistance } from '../src/render/FleetHull.js';
 import { magazineRoundState, updateMagazine, assignLaunches, hatchHinge, HATCH_OPEN, brownOut } from '../src/render/HullRigs.js';
 import { flankDetails, floodLevel, FLOOD_OPACITY, CODE_GLOW, LIVERY_FLOOD, GLASS_GLOW } from '../src/render/HullMarkings.js';
 import { HeatFX } from '../src/render/Heat.js';
@@ -181,10 +182,10 @@ test('turret rigs keep the muzzle geometry Projectiles.localMuzzle assumes', () 
         assert.ok(Math.abs(box.max.z - 1.4 * s) < 0.02 * s, `${type} ${r.kind}: barrel tip ${box.max.z / s} s`);
         assert.equal(b.children.length, 1, 'all induction bands share the barrel draw');
         const geom = b.children[0].geometry, tip = new THREE.Vector3(0, 0, 1.4 * s);
-        const fullCount = geom.drawRange.count;
-        for (const px of [1, 1000]) {
+        const { levels } = geom.userData;
+        for (const [px, level] of [[1, levels.at(-1)], [1000, levels[0]]]) {
           barrelDetail(geom, px);
-          assert.equal(geom.drawRange.count, px === 1 ? fullCount / 2 : fullCount);
+          assert.deepEqual(geom.drawRange, { start: level.start, count: level.count });
           checkBore(b.children, tip, b.userData.coils.radius, type + ' ' + r.kind);
         }
       }
@@ -204,6 +205,56 @@ test('the point-defense lens sits inside its bezel, behind the beam origin', () 
   assert.ok(lip < 0.72 && lip > 0.7);
   assert.ok(lens > 0.68 && lens < lip - 0.02);
   assert.ok(front(0.045) < lens - 0.005, 'convex glass curves back toward the rim');
+});
+
+test('gun barrels are round: no flat side shows at any size on screen', () => {
+  for (const [kind, tiers] of Object.entries(BARREL_SIDES)) for (const [tier, sides] of tiers.entries()) {
+    const spinal = kind === 'spinal', geom = coilgunGeometry(6, 0.5, { spinal, joint: spinal ? 4 : 0, sides });
+    const pos = geom.attributes.position, index = geom.index.array;
+    // the muzzle brake's radius along the outline, seen from ahead
+    const widest = (start, count) => {
+      let lo = Infinity;
+      for (let i = start; i < start + count; i += 3) {
+        for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) {
+          const [p, q] = [index[i + a], index[i + b]].map(v => new THREE.Vector3().fromBufferAttribute(pos, v));
+          if (Math.min(p.z, q.z) < -0.7 || Math.hypot(p.x, p.y) < 0.4999 || Math.hypot(q.x, q.y) < 0.4999) continue;
+          const mid = p.add(q).multiplyScalar(0.5);
+          lo = Math.min(lo, Math.hypot(mid.x, mid.y));
+        }
+      }
+      return lo;
+    };
+    // up to a muzzle 120 pixels wide on a phone, 300 on a big screen
+    // (turrets: half of that)
+    const biggest = [60, 150][tier] / (spinal ? 1 : 2);
+    let last = Infinity;
+    for (let px = biggest; px > 0.5; px *= 0.7) {
+      barrelDetail(geom, px / 0.5);
+      const { start, count } = geom.drawRange;
+      const dent = (1 - widest(start, count) / 0.5) * px;
+      assert.ok(dent < 0.6, `${kind}: a flat side ${dent.toFixed(2)} px deep on a muzzle of ${px.toFixed(0)} px radius`);
+      assert.ok(count <= last, 'never more triangles further off');
+      last = count;
+    }
+    assert.equal(last, geom.userData.levels.at(-1).count);
+  }
+});
+
+test('the detail of a gun follows the distance to the gun, not to its ship', () => {
+  const camera = new THREE.PerspectiveCamera(), at = (x, y, z) => { camera.position.set(x, y, z); camera.updateMatrixWorld(true); };
+  const k = 0.02, ship = new THREE.Group(), Z = new THREE.Vector3(0, 0, 1), side = new THREE.Vector3(0.5, 0, Math.sqrt(0.75));
+  const gun = new THREE.Object3D(), mount = new THREE.Object3D();
+  mount.position.set(0, 3, 0);
+  ship.userData = { spinalGun: gun, spinalJoint: new THREE.Vector3(0, 0, 10), spinalMuzzle: new THREE.Vector3(0, 0, 14), gunTurrets: [{ mount, s: 1 }] };
+  ship.scale.setScalar(k);
+  ship.position.set(500, -40, 90);
+  ship.quaternion.setFromUnitVectors(Z, new THREE.Vector3(1, 2, -2).normalize());
+  const from = v => { const p = v.multiplyScalar(k).applyQuaternion(ship.quaternion).add(ship.position); at(p.x, p.y, p.z); return gunDistance(ship, camera); };
+  assert.ok(Math.abs(from(new THREE.Vector3(1, 0, 14)).bow - 1) < 1e-6, 'beside the muzzle');
+  assert.ok(Math.abs(from(new THREE.Vector3(0, 0, 24)).bow - 10) < 1e-6, 'ahead of it');
+  assert.ok(Math.abs(from(new THREE.Vector3(0, 13, 0)).turrets - 8.5) < 1e-6);
+  gun.quaternion.setFromUnitVectors(Z, side);     // swung: the muzzle moves with it
+  assert.ok(from(side.clone().multiplyScalar(4).add(ship.userData.spinalJoint)).bow < 2e-3);
 });
 
 test('spinal muzzles sit on real barrels where Projectiles fires them from', () => {
@@ -706,8 +757,16 @@ test('hull triangle budget: at most 1.5x the pass-5 kit on the full build, no mo
     const at = (detail) => assembleHull(type, sizeOf(type), cfg, 1234, 'alpha', { detail });
     const full = at(2), low = at(0);
     assert.ok(tris(full) <= was * 1.5, `${type}: ${tris(full)} triangles, was ${was}`);
-    // phones pay nothing for the new look, and get no close-up layer
-    assert.ok(tris(low) <= was, `${type}: low build ${tris(low)} triangles, was ${was}`);
+    // phones pay nothing for the new look, and get no close-up layer. (The
+    // bow gun is counted apart, and 64 for its socket: the pass-5 kit drew
+    // both with eight sides.)
+    const gun = low.parts.find(p => p.spinal);
+    const rest = tris(low) - (gun ? gun.geom.attributes.position.count / 3 - 376 : 0);
+    assert.ok(rest <= was + (gun ? 64 : 0), `${type}: low build ${rest} triangles, was ${was}`);
+    if (gun) {
+      const { levels } = gun.barrel.userData;
+      assert.ok(levels[0].count / 3 < 6000 && levels.at(-1).count / 3 < 1300, `${type}: bow gun ${levels.map(l => l.count / 3)}`);
+    }
     assert.equal(low.fineKit.parts.length, 0, `${type}: rails and bolts on the low build`);
   }
 });

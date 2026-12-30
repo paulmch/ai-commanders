@@ -13,6 +13,7 @@ import { HEAT_GLSL, damageClock, disposeDamageTextures, shardTexture } from './D
 import {
   aimCraters, alongAngle, bindCraterStamps, blankSkin, craterMaterial, decalFrame, exitLook, mountLook, plateDetail, setCraterTier, tornPlate, woundLook, WOUND, WoundSkin
 } from './Craters.js';
+import { prepareCraterStamps } from './CraterStamps.js';
 import { HullCells } from './HullCells.js';
 import { tooSmall } from './FleetHull.js';
 import {
@@ -1632,7 +1633,7 @@ export class DamageFX {
     const far = new THREE.Vector3(0, -40000, 0);
     const warm = new THREE.Group();
     warm.position.copy(far);
-    bindCraterStamps(this.craterMat, this.sm.renderer, this.sm.gfx?.preset);   // makes the crater library while the battle loads
+    this.prepareStamps();
     warm.add(new THREE.Mesh(blankSkin(), this.craterMat));
     const vg = ventGeometry(1);
     warm.add(new THREE.InstancedMesh(vg, this.ventMat, 1));
@@ -1652,6 +1653,12 @@ export class DamageFX {
     warm.traverse(o => { o.frustumCulled = false; });
     this.scene.add(warm);
     this._warm = warm;
+  }
+
+  /** The crater library, made while the battle loads: queue its shaders, and bake it once they are compiled (SceneManager.compileShaders). */
+  prepareStamps() { prepareCraterStamps(this.sm.renderer, this.sm.gfx?.preset); }
+  bakeStamps() {
+    bindCraterStamps(this.craterMat, this.sm.renderer, this.sm.gfx?.preset);
   }
 
   /**

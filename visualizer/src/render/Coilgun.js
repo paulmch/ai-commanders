@@ -7,6 +7,16 @@ const STEEL = [0.105, 0.137, 0.18];
 const JACKET = [0.032, 0.042, 0.058];
 const COPPER = [0.20, 0.092, 0.035];
 const CORE = [0.025, 0.036, 0.056];
+const LINE = [0.23, 0.265, 0.31];
+
+/**
+ * Sides of a barrel, near to far. All levels share one ring of vertices (each
+ * takes every nth), and barrelDetail draws the coarsest that still looks round.
+ */
+const STEPS = [1, 2, 4];
+export const BARREL_SIDES = { turret: [24, 32], spinal: [48, 64] };   // [phones, all others]
+/** How far a flat side may cut inside the true circle, in pixels. */
+const FACET_PX = 0.45;
 
 /**
  * One continuous metal profile around +Z, from the breech to the crown,
@@ -16,39 +26,66 @@ const CORE = [0.025, 0.036, 0.056];
  * strip. Plain metal (0) uses the second channel for cavity exposure.
  * `joint`: how far behind the muzzle a fixed gun turns in its bow, where a
  * ball closes the opening at every angle. What lies behind it is never seen
- * and is left out.
+ * and is left out. A fixed gun is big on screen, so it has what a turret
+ * barrel only hints at: windings between flanges, coolant and power lines
+ * along the tube from coil to coil, a turned lip.
  */
-export function coilgunGeometry(length, radius, { heavy = false, spinal = false, joint = 0, sides = spinal ? 10 : 16 } = {}) {
-  const positions = [], normals = [], colors = [], uv = [], indices = [], coarse = [];
+export function coilgunGeometry(length, radius, { heavy = false, spinal = false, joint = 0, sides = BARREL_SIDES[spinal ? 'spinal' : 'turret'][1] } = {}) {
+  const positions = [], normals = [], colors = [], uv = [], levels = STEPS.map(() => []);
   const shaft = heavy ? 0.69 : 0.66;
   let z = -length, r = shaft * radius;
-  // Each strip has its own normals for a crisp change in finish at a cut.
-  function strip(end, width, tint, band = 0, exposure = 1, endExposure = exposure) {
+  // Each strip has its own normals for a crisp change in finish at a cut;
+  // `bend` gives those of a curved profile, [radial, axial] at either end.
+  function strip(end, width, tint, band = 0, exposure = 1, endExposure = exposure, bend = null) {
     const z1 = end * length, r1 = width * radius;
     if (joint && z1 <= -joint) { z = z1; r = r1; return; }
     const dz = z1 - z, dr = r1 - r, inv = 1 / Math.hypot(dr, dz);
+    const [n0, m0, n1, m1] = bend ?? [dz * inv, -dr * inv, dz * inv, -dr * inv];
     const start = positions.length / 3;
     for (let i = 0; i < sides; i++) {
       const a = (i + 0.5) * 2 * Math.PI / sides;
       const x = Math.cos(a), y = Math.sin(a);
       positions.push(x * r, y * r, z, x * r1, y * r1, z1);
-      const nx = x * dz * inv, ny = y * dz * inv, nz = -dr * inv;
-      normals.push(nx, ny, nz, nx, ny, nz);
+      normals.push(x * n0, y * n0, m0, x * n1, y * n1, m1);
       colors.push(...tint, ...tint);
       uv.push(band, exposure, band, endExposure);
     }
-    // Both resolutions index the same positions, normals and coil data.
-    // The small turret view connects alternate vertices around each ring.
-    for (let step = 1; step <= (spinal ? 1 : 2); step++) {
-      const list = step === 1 ? indices : coarse;
+    STEPS.forEach((step, level) => {
       for (let i = 0; i < sides; i += step) {
         const j = start + i * 2, k = start + ((i + step) % sides) * 2;
-        list.push(j, k, j + 1);
-        if (r1 > 0) list.push(k, k + 1, j + 1);
+        levels[level].push(j, k, j + 1);
+        if (r1 > 0) levels[level].push(k, k + 1, j + 1);
       }
-    }
+    });
     z = z1;
     r = r1;
+  }
+  /** A rounded outer edge from here to (end, width), in `n` strips. */
+  function lip(end, width, tint, n) {
+    const z0 = z, r0 = r, dz = end * length - z0, dr = r0 - width * radius;
+    const normal = t => { const a = Math.cos(t) * dz, b = Math.sin(t) * dr, l = Math.hypot(a, b); return [a / l, b / l]; };
+    for (let i = 0; i < n; i++) {
+      const t = i / n * Math.PI / 2, u = (i + 1) / n * Math.PI / 2;
+      strip((z0 + dz * Math.sin(u)) / length, (r0 - dr * (1 - Math.cos(u))) / radius, tint, 0, 1, 1, [...normal(t), ...normal(u)]);
+    }
+  }
+  /** Lines laid along the tube: too thin to be seen at the coarsest level. */
+  function lines(from, to, at, thick, count, tint) {
+    const N = 8;
+    for (let c = 0; c < count; c++) {
+      const a = (c + 0.5) * 2 * Math.PI / count, start = positions.length / 3;
+      for (let i = 0; i < N; i++) {
+        const b = i * 2 * Math.PI / N, nx = Math.cos(b), ny = Math.sin(b);
+        const x = (Math.cos(a) * at + nx * thick) * radius, y = (Math.sin(a) * at + ny * thick) * radius;
+        positions.push(x, y, from, x, y, to);
+        normals.push(nx, ny, 0, nx, ny, 0);
+        colors.push(...tint, ...tint);
+        uv.push(0, 1, 0, 1);
+        const j = start + i * 2, k = start + ((i + 1) % N) * 2;
+        levels[0].push(j, k, j + 1, k, k + 1, j + 1);
+        levels[1].push(j, k, j + 1, k, k + 1, j + 1);
+      }
+    }
   }
   if (!spinal) {
     // The recoil piston slides back under the mantlet with its barrel.
@@ -65,15 +102,30 @@ export function coilgunGeometry(length, radius, { heavy = false, spinal = false,
     const center = centers[i];
     const half = spinal ? 0.041 : heavy ? 0.023 : 0.019;
     strip(center - half * 1.6, shaft, JACKET, -2, 0, 1);
-    strip(center - half, collar, STEEL);
-    strip(center + half, collar, COPPER, i + 1, 0, 1);
+    if (spinal) {
+      // (flush: a step this small only throws a ragged shadow)
+      const rim = half * 0.8;
+      strip(center - half * 1.06, collar - 0.02, STEEL);
+      strip(center - half, collar, EDGE);
+      strip(center - rim, collar, STEEL);
+      strip(center + rim, collar, COPPER, i + 1, 0, 1);
+      strip(center + half, collar, STEEL);
+      strip(center + half * 1.06, collar - 0.02, EDGE);
+    } else {
+      strip(center - half, collar, STEEL);
+      strip(center + half, collar, COPPER, i + 1, 0, 1);
+    }
     strip(center + half * 1.6, shaft, STEEL);
   }
   const crown = spinal ? 0.23 : 0.15;
   strip(-crown, shaft, JACKET);
-  strip(-crown * 0.81, 1, STEEL);
+  if (spinal) {
+    strip(-crown * 0.84, 0.97, STEEL);
+    strip(-crown * 0.81, 1, EDGE);
+  } else strip(-crown * 0.81, 1, STEEL);
   strip(-crown * 0.12, 1, JACKET, -1, 0, 1);
-  strip(0, 0.91, EDGE);
+  if (spinal) lip(0, 0.88, EDGE, 4);
+  else strip(0, 0.91, EDGE);
   strip(0, 0.68, STEEL, -3, 0, 1);
   strip(-crown * 0.1, 0.56, EDGE, 0, 0.94, 0.22);
   strip(-crown * 0.52, 0.56, CORE, 0, 0.14, 0.015);
@@ -81,16 +133,28 @@ export function coilgunGeometry(length, radius, { heavy = false, spinal = false,
   if (!spinal) strip(-0.45, 0.52, CORE, 0, 0.012, 0.001);
   strip(-0.45, 0, CORE, 0, 0.001);
   if (joint) {
-    const R = 1.3;   // the ball, in muzzle radii
-    for (const a of [96, 70, 48, 30].map(d => d * Math.PI / 180)) {
-      const at = (R * radius * Math.cos(a) - joint) / length, width = R * Math.sin(a);
-      if (a > Math.PI / 2) { z = at * length; r = width * radius; } else strip(at, width, STEEL);
+    const R = 1.3, first = 96, last = 30, n = 7;   // the ball, in muzzle radii
+    for (let i = 0; i <= n; i++) {
+      const at = k => (first + (last - first) * k / n) * Math.PI / 180;
+      const a = at(i), b = at(i - 1);
+      const end = (R * radius * Math.cos(a) - joint) / length, width = R * Math.sin(a);
+      if (i === 0) { z = end * length; r = width * radius; continue; }
+      if (end * length <= -joint) { z = end * length; r = width * radius; continue; }
+      strip(end, width, STEEL, 0, 1, 1, [Math.sin(b), Math.cos(b), Math.sin(a), Math.cos(a)]);
     }
+    // from the ball through the coils to the muzzle brake, ending a little inside each
+    const stops = [1.2 * radius - joint, ...centers.flatMap(c => [(c - 0.052) * length, (c + 0.052) * length]), -crown * 0.9 * length];
+    for (let i = 0; i < stops.length; i += 2) lines(stops[i], stops[i + 1], heavy ? 0.755 : 0.7, heavy ? 0.06 : 0.045, 6, LINE);
   }
   const geometry = new THREE.BufferGeometry();
-  geometry.setIndex(indices.concat(coarse));
-  geometry.setDrawRange(0, indices.length);
-  geometry.userData.fullCount = indices.length;
+  geometry.setIndex(levels.flat());
+  let start = 0;
+  geometry.userData.levels = levels.map((list, i) => {
+    const level = { sides: sides / STEPS[i], start, count: list.length };
+    start += list.length;
+    return level;
+  });
+  geometry.setDrawRange(0, levels[0].length);
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
@@ -99,11 +163,23 @@ export function coilgunGeometry(length, radius, { heavy = false, spinal = false,
   return geometry;
 }
 
-/** Below a twelve-pixel muzzle, switch indices without replacing buffers. */
+/** One level of a barrel as plain triangles, for debris. */
+export function barrelTriangles(geometry, level) {
+  const { start, count } = geometry.userData.levels[level], g = geometry.clone();
+  g.setIndex(new THREE.BufferAttribute(geometry.index.array.slice(start, start + count), 1));
+  g.setDrawRange(0, Infinity);
+  const plain = g.toNonIndexed();
+  plain.userData = { coils: geometry.userData.coils };
+  return plain;
+}
+
+/** Draw the fewest sides that still look round, without replacing buffers. */
 export function barrelDetail(geometry, pixelsPerUnit) {
-  const { coils, fullCount } = geometry.userData;
-  const small = coils.radius * pixelsPerUnit < 6;
-  geometry.setDrawRange(small ? fullCount : 0, small ? geometry.index.count - fullCount : fullCount);
+  const { coils, levels } = geometry.userData;
+  const px = coils.radius * pixelsPerUnit;
+  let i = levels.length - 1;
+  while (i > 0 && px * (1 - Math.cos(Math.PI / levels[i].sides)) > FACET_PX) i--;
+  geometry.setDrawRange(levels[i].start, levels[i].count);
 }
 
 /**
@@ -133,9 +209,9 @@ const unpackCharge = /* glsl */`
 const shared = new WeakMap();
 
 /**
- * After RigidBatch has merged a ship's barrels: put the full index of every
- * barrel first and the coarse one behind, so barrelDetail can switch all of
- * them at once by draw range.
+ * After RigidBatch has merged a ship's barrels: sort the index by level, all
+ * barrels of the finest first, so barrelDetail can switch all of them at once
+ * by draw range.
  */
 export function gatherBarrels(ship) {
   const batch = ship.userData.rigidBatch;
@@ -143,20 +219,22 @@ export function gatherBarrels(ship) {
   for (const mesh of batch.meshes) {
     if (!mesh.material.userData.barrels) continue;
     const { geometry } = mesh, all = geometry.index.array;
-    const sorted = new all.constructor(all.length);
-    let full = 0, at = 0, radius = 0;
+    const sorted = new all.constructor(all.length), levels = [];
     const parts = batch.parts.filter(p => p.material === mesh.material).map(p => p.geometry);
-    for (const g of parts) { full += g.userData.fullCount; radius = Math.max(radius, g.userData.coils.radius); }
-    let near = 0, far = full;
-    for (const g of parts) {
-      const n = g.userData.fullCount, m = g.index.count - n;
-      sorted.set(all.subarray(at, at + n), near);
-      sorted.set(all.subarray(at + n, at + n + m), far);
-      near += n; far += m; at += n + m;
+    let to = 0;
+    for (let i = 0; i < STEPS.length; i++) {
+      const start = to;
+      let at = 0;
+      for (const g of parts) {
+        const { start: from, count } = g.userData.levels[i];
+        sorted.set(all.subarray(at + from, at + from + count), to);
+        to += count; at += g.index.count;
+      }
+      levels.push({ sides: parts[0].userData.levels[i].sides, start, count: to - start });
     }
     geometry.setIndex(new THREE.BufferAttribute(sorted, 1));
-    geometry.userData = { coils: { radius }, fullCount: full };
-    geometry.setDrawRange(0, full);
+    geometry.userData = { coils: { radius: Math.max(...parts.map(g => g.userData.coils.radius)) }, levels };
+    geometry.setDrawRange(0, levels[0].count);
     ship.userData.barrelModels = [geometry];
   }
 }

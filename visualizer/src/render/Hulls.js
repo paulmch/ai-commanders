@@ -9,7 +9,7 @@ import { getHullTextures, getHullDetailTexture, DETAIL_REPEAT } from './HullPlat
 import { buildHullLights } from './HullLights.js';
 import { buildMarkings, buildFloodlights, flankDetails, hullCode, LIVERY_FLOOD, GLASS_GLOW } from './HullMarkings.js';
 import { TWIN_BARREL_X, TURRET_MUZZLE_Z } from './WeaponTimeline.js';
-import { coilgunGeometry, coilgunMesh } from './Coilgun.js';
+import { BARREL_SIDES, barrelTriangles, coilgunGeometry, coilgunMesh } from './Coilgun.js';
 import { BELL_THROAT_AFT, BELL_LENGTH, BELL_BORE } from './PlumeProfile.js';
 export { updateHullDetails } from './HullRigs.js';
 
@@ -1755,15 +1755,17 @@ export class HullKit {
     // All three coils stand clear of the ball. Only the capital ships
     // carry the full-diameter coil packs.
     const barrel = coilgunGeometry((reach - 1.5) * r / 0.87, r, {
-      heavy: collars, spinal: true, joint: reach * r, sides: this.detail > 0 ? 10 : 8
-    });
-    const geom = barrel.toNonIndexed().translate(0, 0, muzzle);
-    geom.userData.coils = barrel.userData.coils;
+      heavy: collars, spinal: true, joint: reach * r, sides: BARREL_SIDES.spinal[this.detail > 0 ? 1 : 0]
+    }).translate(0, 0, muzzle);
+    // The part is for debris and picking; `barrel` is what a whole ship draws.
+    const geom = barrelTriangles(barrel, 2);
     geom.computeBoundingBox();
-    this.parts.push({ geom, mat: 'barrel', center: geom.boundingBox.getCenter(new THREE.Vector3()), spinal: true });
+    this.parts.push({ geom, mat: 'barrel', center: geom.boundingBox.getCenter(new THREE.Vector3()), spinal: true, barrel });
 
-    // Socket: its rim closes round the ball a little ahead of the joint
-    this.drum('trim', r * 1.72, r * 0.5, joint + r * 0.1, { rTop: r * 1.42 });
+    // Socket: its rim closes round the ball a little ahead of the joint. The
+    // armour is faceted like the hull, what the gun turns in is round.
+    const sides = this.detail > 0 ? 48 : 24;
+    this.drum('trim', r * 1.72, r * 0.5, joint + r * 0.1, { rTop: r * 1.42, sides });
     const { rnd, tintRnd } = this;   // (nor may the rest shift them)
     this.rnd = this.tintRnd = () => 0.5;
     this.drum('hull', r * 2.05, r * 5, z - r * 2.15, { open: true });
@@ -1779,7 +1781,7 @@ export class HullKit {
     const byMat = new Map();
     for (const p of this.parts) {
       if (p.spinal) {
-        const mesh = coilgunMesh(p.geom, shadeHull);
+        const mesh = coilgunMesh(p.barrel, shadeHull);
         group.userData.spinalCoils = mesh.userData.coils;
         group.userData.spinalGun = mesh;
         group.add(mesh);
@@ -1846,7 +1848,7 @@ export class HullKit {
     // Twin barrels, each its own group so the one that fired recoils
     // (HullRigs) and the round leaves its muzzle (Projectiles)
     if (!this.barrelModels.has(s)) {
-      const barrel = coilgunGeometry(s * 1.245, s * (heavy ? 0.105 : 0.094), { heavy });
+      const barrel = coilgunGeometry(s * 1.245, s * (heavy ? 0.105 : 0.094), { heavy, sides: BARREL_SIDES.turret[this.detail > 0 ? 1 : 0] });
       this.barrelModels.set(s, barrel.translate(0, 0, s * TURRET_MUZZLE_Z));
     }
     const barrel = this.barrelModels.get(s);
@@ -1908,7 +1910,7 @@ export class HullKit {
   _cradle(pk, s, heavy) {
     const S = (...v) => v.map(x => x * s);
     const r = heavy ? 0.17 : 0.15;
-    const sides = this.detail ? 12 : 8;
+    const sides = this.detail ? 24 : 12;
     pk.drum('dark', s * r, s * 0.6, 0, { sides, rot: [0, Math.PI / 2, 0] });
     for (const x of TWIN_BARREL_X) {
       pk.box('trim', ...S(0.235, r * 1.75, 0.26, x, 0, 0.17), { bevel: 0.6 });

@@ -17,6 +17,7 @@ const FINISH = {
 };
 const dim = new THREE.Vector3();
 const eye = new THREE.Vector3();
+const turn = new THREE.Quaternion();
 
 export function fleetGeometry(parts, size, faction) {
   const pos = [], normal = [], color = [];
@@ -34,7 +35,7 @@ export function fleetGeometry(parts, size, faction) {
     if (face < size.length * size.width * minArea) continue;
     // The fixed gun keeps its barrel in silhouette, without interior or coils.
     const a = spinal
-      ? new THREE.BoxGeometry(dim.x * 0.68, dim.y * 0.68, dim.z).translate(...center.toArray()).toNonIndexed().attributes
+      ? new THREE.CylinderGeometry(dim.x * 0.36, dim.x * 0.36, dim.z, 8).rotateX(Math.PI / 2).translate(...center.toArray()).toNonIndexed().attributes
       : geom.attributes;
     tint.set(finish[mat]);
     const c = spinal ? null : geom.attributes.color;
@@ -108,6 +109,26 @@ export function tooSmall(ship, camera, height, threshold) {
   return depth * threshold > ship.userData.drawn.length * height / (2 * Math.tan(camera.fov * Math.PI / 360));
 }
 
+const near = { turrets: 0, bow: 0 };
+/**
+ * From the eye to the closest turret barrel and to the bow gun, in kit units.
+ * The hull's own distance will not do: a gun can fill the picture while the
+ * middle of its ship is a hull's length away.
+ */
+export function gunDistance(ship, camera) {
+  const { gunTurrets, spinalGun, spinalJoint, spinalMuzzle } = ship.userData;
+  eye.setFromMatrixPosition(camera.matrixWorld).sub(ship.position).applyQuaternion(turn.copy(ship.quaternion).invert()).divide(ship.scale);
+  near.turrets = near.bow = Infinity;
+  // (1.5 s: as far as a barrel reaches from its mount, whichever way it points)
+  for (const { mount, s } of gunTurrets ?? []) near.turrets = Math.min(near.turrets, Math.max(0.2 * s, eye.distanceTo(mount.position) - 1.5 * s));
+  if (spinalGun) {
+    dim.set(0, 0, 1).applyQuaternion(spinalGun.quaternion);
+    const along = THREE.MathUtils.clamp(eye.sub(spinalJoint).dot(dim), 0, spinalMuzzle.z - spinalJoint.z);
+    near.bow = Math.max(1e-3, eye.addScaledVector(dim, -along).length());
+  }
+  return near;
+}
+
 export class FleetHulls {
   constructor(scene) {
     this.scene = scene;
@@ -140,7 +161,9 @@ export class FleetHulls {
       if (!tooSmall(ship, camera, height, threshold)) {
         if (ud.barrelModels) {
           const pixelsPerUnit = focal * ship.scale.x / Math.max(camera.near, depth);
-          for (const barrel of ud.barrelModels) barrelDetail(barrel, pixelsPerUnit);
+          const near = gunDistance(ship, camera);
+          for (const barrel of ud.barrelModels) barrelDetail(barrel, focal / near.turrets);
+          if (ud.spinalGun) barrelDetail(ud.spinalGun.geometry, focal / near.bow);
           // rails and bolts: only where one of them covers a pixel
           if (ud.fineDetail) ud.fineDetail.visible = pixelsPerUnit > 110 && hullDetailLevel() > 0;
         }

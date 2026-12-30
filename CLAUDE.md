@@ -483,6 +483,16 @@ hashed by the perf harness) is unchanged.
   exports a dispose function that `SceneManager.disposeResources()` calls; a texture reached
   only through `onBeforeCompile` uniforms is not found by `disposeTree`. The phone check
   (`scripts/check_mobile_viewer.py`, needs `npm run build:pages`) fails on a leaked battle.
+- Chrome and Edge on Windows compile every shader with Direct3D, which copies out every function call
+  and every loop over an array: the wound skin once took it 90 s with the page frozen, then failed,
+  and nothing on Linux, macOS or a phone showed it. So: no arrays between or inside the stages (write
+  a piece out per item, `eachWound` in Craters.js), a long function is called once per shader, and a
+  bake that needs neighbours takes them from a texture in a second pass (`SLOPE` in CraterStamps.js).
+  After touching a big shader run `scripts/check_windows_viewer.py` (from WSL or Windows, needs
+  `npm run build:pages`). `SceneManager.compileShaders` waits for all programs without blocking
+  ("Compiling shaders… 12 of 66" on the loading screen, also after a change of tier): a material a
+  battle may need must be in the scene by then, and nobody may ask a program anything earlier
+  (`tests/damage_look.test.js`).
 - Look: ships are fusion torches in VACUUM: magnetic nozzles and one smooth, straight, very
   long lance that only fades behind the lip (`Torch.js` + `DriveJet.js`, drawn as far as the
   engine's wash burns, 100 km). Never shock diamonds, pressure rings, billowing or hanging
@@ -536,7 +546,8 @@ hashed by the perf harness) is unchanged.
   Sections of a broken hull take their wounds along (`WoundSkin.section`, `DamageFX.sectionWounds`).
   Low tiers draw the wear overlay (a second full hull) for a failing reactor only (`HullWear.lite`):
   craters bring their own soot and bare metal.
-  The shader indexes its wound arrays by loop counter only (GLSL ES 1.00, pinned by a test).
+  Every wound of a cell is written out in the shader by name, without arrays (Direct3D, below); a
+  first look (`lookAt`) finds out whether there is anything, the long sum (`addWound`) is there once.
   Its work per frame (`ShipView.updateSkin`) must stay near zero when no new hit lands: hulls out of
   the picture or drawn as their merged stand-in wait, and wounds are cut ahead of their hit, one a
   frame (`DamageFX._prepare`). `plateDetail` / `craterTier` return one shared object per tier because
@@ -629,6 +640,10 @@ hashed by the perf harness) is unchanged.
   the drawn length is free: the engine's recoil lever is `SPINAL_PUSH` in `export_hull_mounts.mjs`, and
   a swinging barrel masks no other mount (the siege gun's does). Portraits: `assets/ships.webp`.
   Wounds never lie on the barrel, it moves.
+- Gun barrels are round at any size (`render/Coilgun.js`, `tests/hull_design.test.js`): one ring of
+  vertices, three levels of sides in one index, `barrelDetail` draws the coarsest whose flats cut
+  less than half a pixel, by the distance to the gun itself (`FleetHull.gunDistance`), not to its
+  ship. A step smaller than a shadow texel on a barrel throws a ragged shadow: keep rims flush.
 - Tactical layer (fleet range): `src/TacticalLayout.js` is the pure layout (no DOM/THREE):
   label density (`auto|minimal|full`, L key, `?labels=`, localStorage `aic.viewer.labels`),
   single-linkage same-side clustering in screen px (`CLUSTER_PX`, group chips), chip placement

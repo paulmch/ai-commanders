@@ -47,11 +47,13 @@ const VERTEX = /* glsl */`
   void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }
 `;
 
+// One program for each KIND of tile, 0 pits and holes, 1 gouge, 2 scorch: they
+// have little in common, and three small ones compile side by side.
+const KINDS = 3;
 const FRAGMENT = /* glsl */`
   precision highp float;
   varying vec2 vUv;
   uniform float uSurface;    // which of the two maps
-  uniform float uStep;       // one texel in tile units
 
   // (no sine: phones disagree about the low bits of a large one)
   float hash1(vec2 p) {
@@ -144,7 +146,8 @@ const FRAGMENT = /* glsl */`
     gTone = fbm(uv * 9.0 + s);
     float fade = 1.0 - smoothstep(0.80, 0.97, max(abs(uv.x), abs(uv.y)));
 
-    if (tile > 14.5) {
+    #if KIND == 2
+    {
       // Blast wash: the paint blisters and flakes, the plate stays whole
       float r = length(uv) + 0.55 * (fbm(uv * 3.1 + s) - 0.5);
       vec3 flake = broken(uv, 13.0, 0.62, 0.85, s);
@@ -152,7 +155,8 @@ const FRAGMENT = /* glsl */`
       gHot = (1.0 - smoothstep(0.05, 0.8, r)) * (0.35 + 0.65 * step(0.0, flake.x));
       return 0.0;
     }
-    if (tile > 13.5) {
+    #elif KIND == 1
+    {
       // A furrow ploughed along the travel: in shallow, out steep, lips curled up on both sides
       vec2 p = uv * ${REACH.gouge.toFixed(1)}, q = p * vec2(${GOUGE_STRETCH.toFixed(1)}, 1.0);
       float along = p.x, w = 0.62 + 0.30 * smoothstep(-1.4, 0.7, along) + 0.22 * (noise(vec2(q.x * 0.8, s)) - 0.5);
@@ -178,6 +182,7 @@ const FRAGMENT = /* glsl */`
       gSplash = smoothstep(0.72, 0.84, noise(vec2(q.x * 0.7, p.y * 12.0) + s + 9.0)) * smoothstep(0.7, 1.3, along) * (1.0 - smoothstep(1.6, 2.4, along)) * (1.0 - smoothstep(0.5, 1.1, abs(p.y)));
       return mix(0.0, d - lift * (1.0 - groove), fade);
     }
+    #else
 
     bool through = tile > 7.5, out_ = tile > 11.5, shaft = tile > 5.5 && tile < 7.5, deep = tile > 3.5 && tile < 5.5;
     float reach = out_ ? ${REACH.exit.toFixed(1)} : ${REACH.dent.toFixed(1)}, k3 = out_ ? 1.35 : 1.58;
@@ -258,29 +263,62 @@ const FRAGMENT = /* glsl */`
     gHot = inside * (0.50 + 0.18 * core + 0.42 * seam * (0.4 + 0.6 * core) - 0.26 * plates.y) + 0.42 * exp(-2.6 * max(q - 0.85, 0.0)) * (1.0 - inside) + 0.22 * gSplash + 0.25 * split * smoothstep(1.8, 1.0, r);
     gGlaze = clamp(core * 1.6, 0.0, 1.0) * smoothstep(0.30, 0.56, gTone + 0.3 * ribs);
     return d * fade;
+    #endif
   }
 
   void main() {
     vec2 g = vUv * ${TILES.toFixed(1)}, cell = floor(g), uv = (g - cell) * 2.0 - 1.0;
-    float tile = cell.x + ${TILES.toFixed(1)} * cell.y, coat, spare;
+    float tile = cell.x + ${TILES.toFixed(1)} * cell.y, coat = 0.0;
+    if (abs((tile > 14.5 ? 2.0 : tile > 13.5 ? 1.0 : 0.0) - float(KIND)) > 0.5) discard;
     float d = dig(tile, uv, coat);
-    if (uSurface > 0.5) {
-      gl_FragColor = clamp(vec4(gHot, gGlaze, gSplash, gTone), 0.0, 1.0);
-      return;
+    if (uSurface > 0.5) gl_FragColor = clamp(vec4(gHot, gGlaze, gSplash, gTone), 0.0, 1.0);
+    else {
+      // the depth in two bytes: its slope is taken from it in a pass of its own
+      float deep = clamp((d + 0.25) / 1.25, 0.0, 1.0) * 255.0, high = floor(deep);
+      gl_FragColor = vec4(high / 255.0, deep - high, clamp(coat, 0.0, 1.0), 1.0);
     }
-    vec2 slope = vec2(dig(tile, uv + vec2(uStep, 0.0), spare) - dig(tile, uv - vec2(uStep, 0.0), spare),
-      dig(tile, uv + vec2(0.0, uStep), spare) - dig(tile, uv - vec2(0.0, uStep), spare)) / (2.0 * uStep);
-    slope /= 3.0;
-    // (inverse of stampSlope: 127.5 / 255 + half a step is a level surface)
-    vec2 e = 1.02 * slope / (1.0 + abs(slope));
-    gl_FragColor = vec4(clamp(e * 0.5 + 0.50196, 0.0, 1.0), clamp((d + 0.25) / 1.25, 0.0, 1.0), clamp(coat, 0.0, 1.0));
   }
 `;
 
-let _stamps = null;
+/**
+ * The slopes, from the depths next door. Not by working out the craters at four
+ * more places in the same shader: Direct3D (every browser on Windows) writes
+ * out each call in full and took 36 seconds to compile that.
+ */
+const SLOPE = /* glsl */`
+  precision highp float;
+  varying vec2 vUv;
+  uniform sampler2D tDepth;
+  uniform float uTexel;      // of the whole map
+  uniform float uStep;       // one texel in tile units
+  float depthAt(vec2 at) { vec4 t = texture2D(tDepth, at); return (t.r + t.g / 255.0) * 1.25 - 0.25; }
+  void main() {
+    vec4 here = texture2D(tDepth, vUv);
+    vec2 slope = vec2(depthAt(vUv + vec2(uTexel, 0.0)) - depthAt(vUv - vec2(uTexel, 0.0)),
+      depthAt(vUv + vec2(0.0, uTexel)) - depthAt(vUv - vec2(0.0, uTexel))) / (2.0 * uStep);
+    slope /= 3.0;
+    // (inverse of stampSlope: 127.5 / 255 + half a step is a level surface)
+    vec2 e = 1.02 * slope / (1.0 + abs(slope));
+    gl_FragColor = vec4(clamp(e * 0.5 + 0.50196, 0.0, 1.0), here.r + here.g / 255.0, here.b);
+  }
+`;
+
+let _stamps = null, _bake = null;
 
 /** Pixels of one tile on a tier: the close-up finish of a desktop needs more. */
 export const stampPixels = (preset) => (preset?.hullDetail ?? 2) > 1 ? 512 : 256;
+
+const pixelsFor = (renderer, preset) => Math.min(stampPixels(preset), Math.floor((renderer.capabilities?.maxTextureSize || 4096) / TILES));
+const usable = (made, renderer, px) => made && made.renderer === renderer && made.px >= px;
+
+/** Have the shaders of the bake compiled in the background; craterStamps() then finds them ready. */
+export function prepareCraterStamps(renderer, preset) {
+  if (!renderer?.setRenderTarget) return;
+  const px = pixelsFor(renderer, preset);
+  if (usable(_stamps, renderer, px) || usable(_bake, renderer, px)) return;
+  _bake?.dispose();
+  _bake = stampBake(renderer, px);
+}
 
 /**
  * The two maps, made on first use and again after the graphics context was
@@ -289,43 +327,70 @@ export const stampPixels = (preset) => (preset?.hullDetail ?? 2) > 1 ? 512 : 256
  */
 export function craterStamps(renderer, preset) {
   if (!renderer?.setRenderTarget) return _stamps;
-  const px = Math.min(stampPixels(preset), Math.floor((renderer.capabilities?.maxTextureSize || 4096) / TILES));
-  if (_stamps && _stamps.renderer === renderer && _stamps.px >= px) return _stamps;
+  const px = pixelsFor(renderer, preset);
+  if (usable(_stamps, renderer, px)) return _stamps;
+  prepareCraterStamps(renderer, preset);
+  const bake = _bake;
+  _bake = null;
   disposeCraterStamps();
+  const targets = bake.run();
+  bake.dispose();
+  return _stamps = { renderer, px: bake.px, targets, relief: targets[0].texture, surface: targets[1].texture };
+}
+
+function stampBake(renderer, px) {
   const size = px * TILES;
-  const target = () => {
+  const target = (raw) => {
+    const filter = raw ? THREE.NearestFilter : THREE.LinearFilter;
     const t = new THREE.WebGLRenderTarget(size, size, {
-      depthBuffer: false, stencilBuffer: false, generateMipmaps: true,
-      minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 1
+      depthBuffer: false, stencilBuffer: false, generateMipmaps: !raw,
+      minFilter: raw ? filter : THREE.LinearMipmapLinearFilter, magFilter: filter, anisotropy: 1
     });
     t.texture.name = 'crater stamps';
     return t;
   };
-  const material = new THREE.ShaderMaterial({
-    vertexShader: VERTEX, fragmentShader: FRAGMENT, depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false,
-    uniforms: { uSurface: { value: 0 }, uStep: { value: 2 / px } }
+  const pass = (fragmentShader, uniforms, defines = {}) => new THREE.ShaderMaterial({
+    vertexShader: VERTEX, fragmentShader, uniforms, defines, depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false
   });
+  const depth = target(true);
+  const uSurface = { value: 0 }, digs = Array.from({ length: KINDS }, (_, KIND) => pass(FRAGMENT, { uSurface }, { KIND }));
+  const slope = pass(SLOPE, { tDepth: { value: depth.texture }, uTexel: { value: 1 / size }, uStep: { value: 2 / px } });
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
-  const mesh = new THREE.Mesh(geometry, material), camera = new THREE.Camera(), scene = new THREE.Scene();
+  const mesh = new THREE.Mesh(geometry, slope), camera = new THREE.Camera(), scene = new THREE.Scene();
   mesh.frustumCulled = false;
   scene.add(mesh);
-  const targets = [target(), target()], before = renderer.getRenderTarget(), auto = renderer.autoClear;
-  renderer.autoClear = false;
-  targets.forEach((t, i) => {
-    material.uniforms.uSurface.value = i;
-    renderer.setRenderTarget(t);
-    renderer.render(scene, camera);
+  const inTarget = (work) => {
+    const before = renderer.getRenderTarget(), auto = renderer.autoClear;
+    renderer.autoClear = false;
+    work();
+    renderer.setRenderTarget(before);
+    renderer.autoClear = auto;
+  };
+  inTarget(() => {
+    renderer.setRenderTarget(depth);   // (a program for the screen is another program)
+    for (const material of [...digs, slope]) { mesh.material = material; renderer.compile?.(scene, camera); }
   });
-  renderer.setRenderTarget(before);
-  renderer.autoClear = auto;
-  material.dispose();
-  geometry.dispose();
-  return _stamps = { renderer, px, targets, relief: targets[0].texture, surface: targets[1].texture };
+  return {
+    renderer, px,
+    run() {
+      const targets = [target(), target()];
+      inTarget(() => {
+        [[depth, digs], [targets[0], [slope]], [targets[1], digs]].forEach(([to, materials], surface) => {
+          uSurface.value = surface > 1 ? 1 : 0;
+          renderer.setRenderTarget(to);
+          for (const material of materials) { mesh.material = material; renderer.render(scene, camera); }
+        });
+      });
+      return targets;
+    },
+    dispose() { for (const old of [...digs, slope, depth, geometry]) old.dispose(); }
+  };
 }
 
 /** Release the maps (SceneManager.disposeResources): the next battle makes its own. */
 export function disposeCraterStamps() {
   _stamps?.targets.forEach(t => t.dispose());
-  _stamps = null;
+  _bake?.dispose();
+  _stamps = _bake = null;
 }
