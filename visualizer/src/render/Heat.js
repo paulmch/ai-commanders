@@ -356,6 +356,9 @@ export function radiatorLook(material) {
         float slug = smoothstep(0.0, 0.10, run) * (1.0 - smoothstep(0.10, 0.62, run));
         float temp = level * drop * (0.60 + 0.46 * chan) * (0.88 + 0.24 * grain.b) * (1.0 - 0.10 * back);
         temp += level * chan * chan * 0.17 * slug;
+        #ifdef WING_TORN
+          temp *= wFlow;                              // channels that ran dry (render/WingDamage.js)
+        #endif
         totalEmissiveRadiance = heatRamp(temp) * smoothstep(0.02, 0.14, temp);`);
   };
   material.customProgramCacheKey = () => 'radiator-heat-v1';
@@ -516,7 +519,7 @@ export class HeatFX {
     const e = easeDeploy(p);
     const panels = ud.radiators;
     if (panels) {
-      // rotation.z / scale.y only: DamageFX owns rotation.x (buckled wings)
+      // rotation.z / scale.y only (a struck wing bends in its shader, render/WingDamage.js)
       for (let i = 0; i < panels.length; i++) {
         const u = panels[i].userData;
         if (u.stow === 'telescope') {

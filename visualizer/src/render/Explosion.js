@@ -7,7 +7,7 @@ import { blastShellAt, shockFront, setShockFront, FRONT_HOT, FRONT_COOL, SHELL_E
 import { ImpactPlume, disposeImpactPlumes } from './ImpactPlume.js';
 import { blastCloseDim } from './CloseRange.js';
 import { buildDebrisChunks } from './Hulls.js';
-import { breakHull } from './DamageFX.js';
+import { breakHull, wreckDice } from './DamageFX.js';
 import { WRECK_DRIFT_S, wreckDriftS } from '../DamageTimeline.js';
 
 export { WRECK_DRIFT_S };
@@ -630,11 +630,11 @@ export class ShipDestruction {
     this.meltdown = !!o.meltdown;   // overheat: detonates as the 'meltdown' blast
     this.flashPower = o.flashPower ?? 1;
     this.totalDuration = this.driftDuration + WRECK_LIFE;
-    this.rnd = mulberry32(Math.floor(o.spawnTime * 131 + 7));
-    const rnd = this.rnd;
+    const dice = wreckDice(o.spawnTime);
+    this.rnd = dice.rnd;
 
-    this.tumbleAxis = new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize();
-    this.tumbleRate = 0.08 + rnd() * 0.14;
+    this.tumbleAxis = dice.axis;
+    this.tumbleRate = dice.rate;
     this.initialOrientation = this.shipGroup?.quaternion.clone() || new THREE.Quaternion();
     this.tumble = new THREE.Quaternion();
     this.ignited = false;
@@ -689,7 +689,7 @@ export class ShipDestruction {
       const fx = this.ctx.damage || this.ctx.scene.userData.damageFX || null;
       // wear just before the reactor let go (scrub-exact, from the timeline)
       const wear = fx?.wearAt?.(this.shipId, now - 0.05) || null;
-      const broken = fx ? breakHull(g, rnd, fx, wear) : null;
+      const broken = fx ? breakHull(g, rnd, fx, wear, fx.takeCuts?.(this.shipId)) : null;
       const chunks = broken ? broken.shards : buildDebrisChunks(g, 9 + Math.floor(rnd() * 4), rnd);
       if (broken) {
         const axis = new THREE.Vector3(0, 0, 1).applyQuaternion(g.quaternion);
@@ -705,7 +705,7 @@ export class ShipDestruction {
           sec.mesh.quaternion.copy(g.quaternion);
           this.chunkGroup.add(sec.mesh);
           const entry = {
-            ...fragment(sec.mesh), overlay: sec.overlay, wear: sec.wear, center: sec.center, parts: sec.parts, p0: worldCenter, vel, q0: g.quaternion.clone(),
+            ...fragment(sec.mesh), overlay: sec.overlay, wear: sec.wear, ends: sec.ends, center: sec.center, parts: sec.parts, keep: sec.keep, p0: worldCenter, vel, q0: g.quaternion.clone(),
             spinAxis, spinRate: 0.05 + 0.2 * rnd(), heat: 0.9 + 0.4 * rnd()
           };
           this.sections.push(entry);
@@ -866,7 +866,7 @@ export class ShipDestruction {
       // The section keeps the wounds of the ship it was, once it is near enough to show them
       if (sec.wounds === undefined && pixels * sec.radius > WOUNDS_PX) {
         const fx = this.ctx.damage || this.ctx.scene.userData.damageFX;
-        sec.wounds = fx?.sectionWounds?.(this.shipId, sec.parts, this.spawnTime + this.driftDuration) || null;
+        sec.wounds = fx?.sectionWounds?.(this.shipId, sec.parts, this.spawnTime + this.driftDuration, sec.keep) || null;
         if (sec.wounds) {
           sec.wounds.position.copy(sec.center).negate();
           sec.wounds.renderOrder = 7.6;
@@ -880,6 +880,12 @@ export class ShipDestruction {
       if (sec.overlay) {
         sec.overlay.material.uniforms.uHeat.value = heat;
         sec.overlay.material.uniforms.uFade.value = secFade;
+      }
+      if (sec.ends) {
+        const u = sec.ends.material.uniforms;
+        u.uAge.value = blastAge;
+        u.uHeat.value = heat;
+        u.uFade.value = secFade;
       }
       if (sec.wear) {
         // Metal over the core cools in place on the separating wreck.
@@ -930,6 +936,7 @@ export class ShipDestruction {
         c.mesh.geometry.dispose();
         for (const m of c.plates) m.dispose();
         if (c.overlay) { c.overlay.geometry.dispose(); c.overlay.material.dispose(); }
+        if (c.ends) { c.ends.geometry.dispose(); c.ends.material.dispose(); }
         if (c.wear) { c.wear.geometry.dispose(); c.wear.material.dispose(); }
         if (c.wounds) { c.wounds.geometry.dispose(); c.wounds.material.dispose(); }
       }

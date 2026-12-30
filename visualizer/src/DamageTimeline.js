@@ -894,13 +894,16 @@ export function buildDamageTimeline(rec, opts = {}) {
       const m = w.ordnanceId ? byOrdnance.get(w.ordnanceId) : null;
       if (!m || m.shipId !== sd.id) continue;
       // the round struck this fitting: its flash, crater and spall sit on
-      // the mount, not on a seeded patch of plating
-      m.fitting = w.kind;
+      // the mount, not on a seeded patch of plating. (A radiator wing is hit
+      // on the way: render/WingDamage.js holes it, the crater stays on the hull.)
+      if (w.kind !== 'radiator') m.fitting = w.kind;
       w.t = m.t;
     }
     sd.wrecks.sort((a, b) => a.t - b.t);
   }
-  return { trace, ships, marks: all, byOrdnance, blasts };
+  // Does this engine report hits on radiators and fittings at all? Then a wing it never names is whole.
+  const namesFittings = wreckEvents.some(e => e.event_type !== 'module_destroyed') || blastEvents.length > 0;
+  return { trace, ships, marks: all, byOrdnance, blasts, namesFittings };
 }
 
 /** Seconds the washed plating takes to come up to heat / to cool again. */
@@ -1055,7 +1058,7 @@ function radiatorSide(pos) {
  * is inferred from the guns that never fire again after it: the one that
  * fired last is the one that was knocked out (null when none fired - the
  * renderer then picks a seeded mount). Radiator damage names the wing's
- * side ('tail_port'); a destroyed wing is torn off rather than buckled.
+ * side ('tail_port'); a destroyed wing is torn off (`health`, `cause`: render/WingDamage.js).
  *
  * @param {Array} events     module_destroyed / radiator_damaged events, time sorted
  * @param {Map}   gunShots   ship -> Map(weapon slot -> [shot times]), non-spinal guns
@@ -1071,7 +1074,8 @@ export function buildWrecks(events, gunShots = new Map()) {
     if (e.event_type === 'radiator_damaged') {
       push(ship, { t: e.timestamp, kind: 'radiator', side: radiatorSide(d.radiator_position),
         end: (d.radiator_position || '').toLowerCase().startsWith('nose') ? 'nose' : 'tail',
-        destroyed: !!d.destroyed, name: d.radiator_position || 'radiator' });
+        destroyed: !!d.destroyed, health: d.health_pct ?? null, name: d.radiator_position || 'radiator',
+        ordnanceId: d.ordnance_id || null, cause: d.cause === 'plume_wash' ? 'wash' : (d.ordnance_id || '').startsWith('torp') ? 'torpedo' : 'slug' });
       continue;
     }
     if (e.event_type === 'blast_damage') {
@@ -1079,7 +1083,7 @@ export function buildWrecks(events, gunShots = new Map()) {
       for (const r of d.radiators || []) {
         push(ship, { t: e.timestamp, kind: 'radiator', side: radiatorSide(r.radiator_position),
           end: (r.radiator_position || '').toLowerCase().startsWith('nose') ? 'nose' : 'tail',
-          destroyed: !!r.destroyed, name: r.radiator_position || 'radiator' });
+          destroyed: !!r.destroyed, health: r.health_pct ?? null, name: r.radiator_position || 'radiator', cause: 'blast' });
       }
       continue;
     }

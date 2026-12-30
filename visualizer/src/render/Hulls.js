@@ -42,7 +42,7 @@ export { updateHullDetails } from './HullRigs.js';
  *   userData.spinalMuzzle hull-local muzzle of the spinal mount, matching
  *                         Projectiles' SPINAL table
  *   userData.radiators    wing groups: Heat.js owns rotation.z / scale.y,
- *                         DamageFX owns rotation.x (buckled wings)
+ *                         a struck wing gets its own geometry and material (WingDamage.js)
  */
 
 const TEXEL = 0.85;   // plating tiles per scene unit
@@ -330,6 +330,16 @@ function finishSurface(mat) {
   mat.defines.HULL_DETAIL = _hullDetail;
   _plated.add(mat);
   mat.addEventListener('dispose', () => _plated.delete(mat));
+}
+
+/** The fins of a radiator wing (their glow: render/Heat.js). */
+export function finMaterial() {
+  const tex = getRadiatorTextures();
+  return new THREE.MeshStandardMaterial({
+    map: tex.map, emissiveMap: tex.emissiveMap, emissive: 0xffffff, emissiveIntensity: 0,
+    normalMap: tex.normalMap, normalScale: new THREE.Vector2(0.65, 0.65),
+    roughness: 0.82, metalness: 0.25
+  });
 }
 
 export function buildShipMaterials(faction) {
@@ -1572,6 +1582,7 @@ export class HullKit {
     root.userData.foldDirection = -Math.sign(Math.sin(angle) || 1) * (y < 0 ? -1 : 1);
     root.userData.stow = 'telescope';
     root.userData.stowScale = RADIATOR_STOW;
+    Object.assign(root.userData, { span, len, bays });   // (render/WingDamage.js)
     // Painted cassette the wing retracts into, hinge blocks and the supply
     // manifold joining the exchanger to the hull: faction livery on the
     // aft half where the chase camera sees it.
@@ -2018,12 +2029,7 @@ export class HullKit {
       for (const p of this.fineKit.parts) p.geom.dispose();
     }
     if (this.radiators.length) {
-      const tex = getRadiatorTextures();
-      const radiatorMaterial = new THREE.MeshStandardMaterial({
-        map: tex.map, emissiveMap: tex.emissiveMap, emissive: 0xffffff, emissiveIntensity: 0,
-        normalMap: tex.normalMap, normalScale: new THREE.Vector2(0.65, 0.65),
-        roughness: 0.82, metalness: 0.25
-      });
+      const radiatorMaterial = finMaterial();
       for (const r of this.radiators) {
         r.material = radiatorMaterial;
         r.kit._mergeInto(r.mesh, { ...mats, radiator: radiatorMaterial });

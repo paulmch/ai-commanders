@@ -23,8 +23,12 @@ import { hullQuat } from '../HullFrame.js';
 import { torpedoEntry } from './TorpedoContact.js';
 import { spinalMuzzleInto } from './WeaponTimeline.js';
 import { arcsFor } from './TurretArcs.js';
+import { deployProgress, easeDeploy } from './Heat.js';
+import { SPRAY_S, WingDamage, warmWings, wingEvents } from './WingDamage.js';
+import { TornBells, warmBells } from './TornBells.js';
 import { BlastShells } from './BlastShell.js';
-import { engineStateAt } from '../DamageTimeline.js';
+import { engineStateAt, shipDetonationTime } from '../DamageTimeline.js';
+import { RAGGED, SOLID, aimTornEnd, cutPart, outline, tearLine, unbury, tornEndMaterial, tornGeometry } from './TornEnds.js';
 
 /** A penetrating torpedo exits only through less hull than this many beams. */
 export const EXIT_MAX_BEAMS = 1.6;
@@ -60,8 +64,8 @@ export function mountVentTime(seed, k) {
  *  - venting jets from breaches (atmosphere / fuel / coolant) that bleed down
  *  - electrical sparks and arcs, failing lights on a badly hurt hull
  *  - a smoke-and-ember trail behind heavily damaged ships
- *  - scorched, buckled radiator wings (event-driven where the recording
- *    names the wing: radiator_damaged)
+ *  - holed, drained and torn-off radiator wings (WingDamage.js; event-driven
+ *    where the recording names the panel: radiator_damaged)
  *  - wrecked mounts: a destroyed gun battery loses its cradle and barrels,
  *    cooks off once and keeps a scorched crater on its ring
  *  - the persistent part of every weapon hit (kinetic strike, breach,
@@ -110,7 +114,6 @@ const VENT_FROST = { atmo: 0.9, coolant: 0.8, fuel: 0.65 };
 /** A round that came out again on the far side (older recordings: a torpedo's breach, if the hull is narrow). */
 const goesThrough = (m) => m.throughPenetration === true || (m.throughPenetration === undefined && m.strike === 'breach');
 // Hull-local outward normal of each radiator side (+X is port in lookAt's frame)
-const RADIATOR_SIDE = { dorsal: [0, 1], ventral: [0, -1], port: [1, 0], starboard: [-1, 0] };
 
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -552,6 +555,8 @@ class ShipView {
       this.vents.userData.damageFx = true;
       group.add(this.vents);
     }
+    this._makeWings();
+    this._makeBells();
     this.sparks = null;
     this.arcs = null;
     this.smoke = null;
@@ -1302,76 +1307,61 @@ class ShipView {
   }
 
   /**
-   * Radiator wings: recorded radiator_damaged events buckle and scorch the
-   * named wing from their time on (harder when destroyed); on recordings
-   * without them, wings buckle with the hull's damage level as before.
+   * Radiator wings (render/WingDamage.js): the recorded panel hits, or on
+   * recordings that name no panel the hull's damage level, hole them, run
+   * their coolant dry and break them off.
    */
-  _applyRadiators(level, now) {
-    const ud = this.group.userData;
-    const panels = ud.radiators || [];
-    if (!panels.length) return;
-    // event damage per wing at `now`: 0 none, 1 damaged, 2 destroyed
-    let hit = 0;
-    const evt = this._radEvt || (this._radEvt = new Array(panels.length).fill(0));
-    evt.fill(0);
-    for (const w of this.wrecks || []) {
-      if (w.kind !== 'radiator' || w.panel < 0 || now < w.t) continue;
-      evt[w.panel] = Math.max(evt[w.panel], w.destroyed ? 2 : 1);
-      hit = hit * 3 + evt[w.panel] + 1;
-    }
-    if (!this.radDamage) {
-      if (level <= 0 && !hit) return;
-      const orig = ud.radiatorMaterials?.[0];
-      if (!orig) return;
-      const clone = orig.clone();
-      // (clone() drops the shader hook of render/Heat.js radiatorLook)
-      clone.onBeforeCompile = orig.onBeforeCompile;
-      clone.customProgramCacheKey = orig.customProgramCacheKey;
-      this.radDamage = { orig, clone, meshes: [], level: -1, hit: -1, bent: new Array(panels.length).fill(false) };
-      panels.forEach((panel, i) => {
-        panel.traverse(c => { if (c.isMesh && c.material === orig) this.radDamage.meshes.push({ mesh: c, panel: i }); });
-      });
-    }
-    const R = this.radDamage;
-    const k = Math.min(1, Math.max(level, hit ? 0.75 : 0));
-    if (Math.abs(level - R.level) > 1e-3 || hit !== R.hit) {
-      // which wings are hit and how far they buckle: a pure function of
-      // level and the recorded wing hits up to now
-      R.level = level;
-      R.hit = hit;
-      for (let i = 0; i < panels.length; i++) {
-        const byLevel = hash01(this.seed, 1000 + i) < level * 0.9;
-        R.bent[i] = byLevel || evt[i] > 0;
-        const h = hash01(this.seed, 1100 + i);
-        const amount = evt[i] === 2 ? 1.25 : evt[i] === 1 ? Math.max(level, 0.7) : level;
-        panels[i].rotation.x = R.bent[i] ? (h < 0.5 ? -1 : 1) * (0.12 + 0.3 * h) * amount : 0;
+  _makeWings() {
+    const { fx, sd, id } = this;
+    const recorded = !!fx.timeline.namesFittings;
+    const levels = recorded ? [] : sd.marks.map(m => ({ t: m.t, level: damageStateAt(fx.timeline, id, m.t + 1e-3, {}).radiator }));
+    const heat = fx.sm?.heat?.timeline?.(id);
+    const telemetry = heat && (heat.hasRad || heat.flips.length || heat.hasRadOut);
+    this.wings = new WingDamage(this.group, wingEvents(sd.wrecks, { recorded, levels, seed: this.seed }), {
+      seed: this.seed, shadows: !!fx.sm?.gfx?.preset?.shadows, slices: this.lite ? 4 : 9,
+      deployAt: (t) => telemetry ? easeDeploy(deployProgress(heat, t)) : 0
+    });
+    for (const h of this.wings.hits) { h.shipId = id; h.uid = `${id}#r${h.index}`; }
+  }
+
+  /** The bells of a drive that was hit (render/TornBells.js). */
+  _makeBells() {
+    this.bells?.dispose();
+    this.bells = new TornBells(this.group, this.sd.engine, this.id);
+    for (const h of this.bells.hits) { h.shipId = this.id; h.uid = `${this.id}#e${h.index}`; }
+  }
+
+  _applyRadiators(now) {
+    if (!this.wings.hits.length) return;
+    this.wings.update(now);
+    const { fx, id } = this;
+    this.wings.updatePieces(now, {
+      scene: fx.scene, k: fx.sm?.kOf?.(id) ?? 1,
+      stateAt: (t) => {
+        const st = shipStateAt(fx.timeline.trace, id, t, fx._st);
+        return st && {
+          position: new THREE.Vector3(...st.pos).multiplyScalar(fx.SCALE), velocity: new THREE.Vector3(...st.vel).multiplyScalar(fx.SCALE),
+          quaternion: new THREE.Quaternion().fromArray(hullQuat(st.fwd, st.up))
+        };
       }
-      for (const e of R.meshes) e.mesh.material = R.bent[e.panel] ? R.clone : R.orig;
-      // severed coolant loop: the wing goes cold and scorched while the
-      // rest of the array keeps glowing
-      R.clone.color.setRGB(1 - 0.6 * k, 1 - 0.66 * k, 1 - 0.7 * k);
-    }
-    R.clone.emissiveIntensity = R.orig.emissiveIntensity * (1 - 0.85 * k);
-    R.clone.emissive.copy(R.orig.emissive);   // glow hue follows rad_out (render/Heat.js)
+    });
   }
 
   // -- wrecked mounts -----------------------------------------------------------
   /**
    * Resolve the timeline's wrecks onto this hull once: gun batteries onto
    * their turret rig (by the inferred weapon slot, else a seeded free one),
-   * the spinal mount onto its muzzle, radiator hits onto the wing on the
-   * named side. Each gets a hull-local scorch point; guns keep their rig.
+   * the spinal mount onto its muzzle. Each gets a hull-local scorch point; guns keep their rig.
    */
   _assignWrecks() {
     const ud = this.group.userData;
     const list = this.sd.wrecks || [];
     const guns = ud.gunTurrets || [];
-    const panels = ud.radiators || [];
     const used = new Set();
     const Zl = new THREE.Vector3(0, 0, 1);
     this.wrecks = [];
     list.forEach((w, i) => {
-      const e = { t: w.t, kind: w.kind, destroyed: !!w.destroyed, rig: null, panel: -1, local: null, normal: null, size: 0,
+      const e = { t: w.t, kind: w.kind, destroyed: !!w.destroyed, rig: null, local: null, normal: null, size: 0,
         slump: (hash01(this.seed, 1200 + i) - 0.5) * 2.2, uid: `${this.id}#w${i}`,
         index: i, hitOnly: !!w.hit, mount: !!w.mount, seed: (this.seed + 7919 * (i + 1)) >>> 0, ordnanceId: w.ordnanceId || null };
       if (w.kind === 'pd') {
@@ -1443,17 +1433,8 @@ class ShipView {
           e.normal = hit.n.clone();
           e.size = this.W * 0.14;
         }
-      } else if (w.kind === 'radiator' && panels.length) {
-        const [sx, sy] = RADIATOR_SIDE[w.side] || RADIATOR_SIDE.dorsal;
-        let best = -1, bd = -Infinity;
-        panels.forEach((p, k) => {
-          const l = Math.hypot(p.position.x, p.position.y) || 1;
-          const d = (p.position.x * sx + p.position.y * sy) / l + (w.end === 'tail' ? -0.1 : 0.1) * Math.sign(p.position.z);
-          if (d > bd) { bd = d; best = k; }
-        });
-        e.panel = best;
       }
-      if (e.local || e.rig || e.panel >= 0) this.wrecks.push(e);
+      if (e.local || e.rig) this.wrecks.push(e);
     });
   }
 
@@ -1517,7 +1498,8 @@ class ShipView {
     }
     this._applyFlicker(now, st.flicker);
     this._applyWrecks(now);
-    this._applyRadiators(st.radiator, now);
+    this._applyRadiators(now);
+    this.bells.update(now, this.group.userData.plumeThrottle || 0);
     this._applyWash(now);
 
     const death = fx.sm?.deathInfo?.[this.id];
@@ -1554,11 +1536,8 @@ class ShipView {
     }
     if (this.fire) { this.group.remove(this.fire); this.fire.geometry.dispose(); }
     if (this.smoke) { this.fx.scene.remove(this.smoke); this.smoke.geometry.dispose(); }
-    if (this.radDamage) {
-      for (const e of this.radDamage.meshes) e.mesh.material = this.radDamage.orig;
-      for (const p of this.group.userData.radiators || []) p.rotation.x = 0;
-      this.radDamage.clone.dispose();
-    }
+    this.wings.dispose();
+    this.bells.dispose();
     this.wear?.dispose();
     for (const e of this.wrecks || []) if (e.rig?.pitch) e.rig.pitch.visible = true;
   }
@@ -1627,6 +1606,7 @@ export class DamageFX {
     this._cands = [];
     this._hits = [];
     this.woundsMade = 0;     // this frame (_prepare)
+    this.cutPlans = new Map();
     this._ds = {};
     this._st = { pos: [0, 0, 0], vel: [0, 0, 0], fwd: [0, 0, 1], hull: 1, dying: false, destroyed: false };
 
@@ -1667,6 +1647,8 @@ export class DamageFX {
     warm.add(new THREE.Mesh(this.planeGeom, this._warmWear));
     warm.add(new THREE.Mesh(arcGeometry(), this._warmArc = arcMaterial(this.uNow)));
     warm.add(this.shells.warmMesh());
+    warm.add(...(this._warmWings = [...warmWings(), ...warmBells()]));
+    warm.add(new THREE.Mesh(blankSkin(), this._warmEnds = tornEndMaterial({ detail: this.sm.gfx?.preset?.hullDetail ?? 2 })));
     warm.traverse(o => { o.frustumCulled = false; });
     this.scene.add(warm);
     this._warm = warm;
@@ -1685,6 +1667,7 @@ export class DamageFX {
     }
     const impactTime = (e) => visualImpactTime(loader, e);
     const rec = { events: loader.events || [], sim_trace: loader.simTrace || [], ships: loader.ships };
+    this.cutPlans = new Map();   // ship id -> breakPlan of a hull about to blow up (_cutAhead)
     this.timeline = buildDamageTimeline(rec, { impactTime });
     for (const m of this.timeline.marks) {
       const c = cache.get(this._markKey(m));
@@ -1839,7 +1822,51 @@ export class DamageFX {
       if (!v) continue;
       this._allocSpall(m, v);
     }
+    for (const v of this.views.values()) {
+      for (const h of v.wings.hits) if (h.t <= now && now - h.t <= SPALL_LIFE && !(h._spallBlock >= 0)) this._allocSpray(h, v, v.wings);
+      for (const h of v.bells.hits) if (h.t <= now && now - h.t <= SPALL_LIFE && !(h._spallBlock >= 0)) this._allocSpray(h, v, v.bells);
+    }
     this.spall.flush();
+  }
+
+  /**
+   * What a struck radiator throws off: scraps of fin, and drops of molten
+   * coolant out of the cut channels until the loop is shut off. The drops
+   * leave from where the wing is at that moment, straight and at constant
+   * speed, and cool on the way.
+   */
+  _allocSpray(h, v, fitting) {
+    const b = this.spallOwner.indexOf(null);
+    if (b < 0) return;
+    this.spallOwner[b] = h;
+    h._spallBlock = b;
+    const hk = h._spallK = bakeScale(this.sm.kOf?.(h.shipId) ?? 1), W = v.W * hk, SC = this.SCALE;
+    const at = fitting.place(h, new THREE.Vector3(), _ho), nose = _ho.clone(), away = new THREE.Vector3(), axis = new THREE.Vector3(), vel = new THREE.Vector3();
+    const bell = fitting === v.bells, width = bell ? v.bells.R : h.r;
+    const wingOut = bell ? new THREE.Vector3(nose.x, nose.y, 0).normalize() : new THREE.Vector3(at.x, at.y, 0).normalize();
+    // stowed, the wing is a pack in its cassette and the coolant is drained;
+    // off a bell run drops of its own molten lip
+    const drops = bell || h.out > 0.5 ? Math.min(22, 8 + Math.round(26 * h.lost)) : 0, scraps = Math.min(SPALL_BLOCK - drops, 4 + Math.round(9 * h.lost));
+    for (let i = 0; i < SPALL_BLOCK; i++) {
+      const idx = b * SPALL_BLOCK + i, r = (k) => hash01(h.seed, 5000 + i, k);
+      const drop = i < drops, late = drop ? SPRAY_S * (i / drops) ** 1.5 : 0;
+      const st = i < drops + scraps ? shipStateAt(this.timeline.trace, h.shipId, h.t + late, this._st) : null;
+      if (!st) { this.spall.hide(idx); continue; }
+      const B = localBasis(st.fwd, _basis, st.up);
+      const turn = (p, out) => out.set(B.x[0] * p.x + B.y[0] * p.y + B.z[0] * p.z, B.x[1] * p.x + B.y[1] * p.y + B.z[1] * p.z, B.x[2] * p.x + B.y[2] * p.y + B.z[2] * p.z);
+      away.copy(at).addScaledVector(wingOut, (r(1) - 0.5) * 1.6 * width).setZ(at.z + (r(2) - 0.5) * 1.6 * width);
+      turn(away, _v).multiplyScalar(hk);
+      _v.x += st.pos[0] * SC; _v.y += st.pos[1] * SC; _v.z += st.pos[2] * SC;
+      // drops squirt along the wing out of the stubs, scraps go with the round
+      const side = drop ? (r(3) - 0.5) * 1.1 : 0.4 + 0.8 * r(3);
+      away.copy(nose).multiplyScalar(side).addScaledVector(wingOut, drop ? 0.35 + 0.9 * r(4) : 0.7 * (r(4) - 0.4)).setZ((r(5) - 0.5) * (drop ? 0.5 : 1.2));
+      turn(away, vel).multiplyScalar(W * (drop ? 0.10 + 0.30 * r(6) * (1 - late / SPRAY_S) : 0.12 + 0.5 * r(6) ** 2));
+      vel.x += st.vel[0] * SC; vel.y += st.vel[1] * SC; vel.z += st.vel[2] * SC;
+      axis.set(r(7) - 0.5, r(8) - 0.5, r(9) - 0.5).normalize();
+      const size = drop ? W * (0.0022 + 0.0042 * r(10) ** 2) : W * (0.004 + 0.018 * r(10) ** 2);
+      if (drop) this.spall.set(idx, _v, h.t + late, vel, 3.5 + 4 * r(11), axis, 1, size, size, size, 0.9 + 0.7 * r(12));
+      else this.spall.set(idx, _v, h.t, vel, SPALL_LIFE * (0.5 + 0.5 * r(11)), axis, 1 + 6 * r(12), size, size * 0.06, size * (0.4 + 1.2 * r(13)), 0.5 * r(14));
+    }
   }
 
   /**
@@ -1921,6 +1948,16 @@ export class DamageFX {
         this._spawnMountBlast(v, e, e.t, e.hitOnly ? 'pop' : 'secondary', e.size * (e.hitOnly ? 1.3 : 0.9));
       }
     }
+    // A radiator wing struck while it was out: a flash at the hole
+    for (const v of this.views.values()) {
+      for (const h of v.wings.hits) {
+        if (h.t > now || now - h.t > 4 || h.out < 0.5 || h.cause === 'wash' || this.blastSpawned.has(h.uid)) continue;
+        this.blastSpawned.add(h.uid);
+        const e = { local: new THREE.Vector3(), normal: new THREE.Vector3(), size: Math.max(h.r, 0.04 * v.W) };
+        v.wings.place(h, e.local, e.normal);
+        this._spawnMountBlast(v, e, h.t, 'pop', e.size * 2.2);
+      }
+    }
   }
 
   /** A blast on a wrecked mount `e` of view `v`, born at battle time `t`. */
@@ -1973,11 +2010,11 @@ export class DamageFX {
    * null. The caller disposes of its geometry and material; the table of
    * wounds stays the ship's.
    */
-  sectionWounds(shipId, parts, t) {
+  sectionWounds(shipId, parts, t, keep = null) {
     const v = this.view(shipId), from = v?.craterMat.userData.uniforms;
     if (!from) return null;
     v.resolveUpTo(t);
-    const geometry = v.skin.section(new Set(parts));
+    const geometry = v.skin.section(new Set(parts), keep);
     if (!geometry) return null;
     const preset = this.sm?.gfx?.preset;
     const material = craterMaterial({ now: from.uNow, sun: this.scene.userData.sun, preset }), u = material.userData.uniforms;
@@ -2049,11 +2086,31 @@ export class DamageFX {
    * drawn does not depend on it.
    */
   _prepare(t) {
+    // a hull that goes up in a moment comes before the wounds of the rest
+    for (const id of this.shipIds) if (this.views.get(id) && this._cutAhead(id, t - PREPARE_S / 2)) return;
     if (this.woundsMade) return;
     for (const inPicture of [true, false]) for (const id of this.shipIds) {
       const v = this.views.get(id);
-      if (v && v.seen === inPicture && v.prepareNext(t)) return;
+      if (v && v.seen === inPicture && (v.prepareNext(t) || this._cutAhead(id, t))) return;
     }
+  }
+
+  /** Cut a piece of a ship that will have blown up by `t`. True if there was one to cut. */
+  _cutAhead(id, t) {
+    const death = this.sm.deathInfo?.[id], ud = this.views.get(id).group.userData;
+    if (!Number.isFinite(death?.time) || !ud.parts?.length || !ud.materials) return false;
+    const bang = shipDetonationTime(death, this.timeline.ships.get(id)?.deathTime ?? null);
+    if (!(bang <= t) || bang <= this.uNow.value) return false;
+    const plan = breakPlan(ud, wreckDice(death.time).rnd, this.sm.gfx?.preset?.hullDetail ?? 2);
+    if (this.cutPlans.get(id)?.key !== plan.key) this.cutPlans.set(id, plan);
+    return cutAhead(ud, this.cutPlans.get(id));
+  }
+
+  /** The pieces of a ship that is breaking up now, if they were cut ahead (breakHull `ahead`). */
+  takeCuts(id) {
+    const plan = this.cutPlans?.get(id) || null;
+    this.cutPlans?.delete(id);                      // (the wreck owns the geometry from here on)
+    return plan;
   }
 
   /** Per-frame: called by SceneManager with the playback time. */
@@ -2093,13 +2150,14 @@ export class DamageFX {
     this.views.clear();
     for (const w of this._keptWear.values()) w.dispose();
     this._keptWear.clear();
+    for (const m of this._warmWings || []) { m.geometry.dispose(); m.material.dispose(); }
     this.sm._clearBlasts?.('damage');
     this.shells.dispose();
     this.scene.remove(this.spall.mesh);
     this.spall.mesh.dispose();
     this.spall.dispose();
     if (this._warm) { this.scene.remove(this._warm); this._warm = null; }
-    for (const m of [this.craterMat, this.ventMat, this.sparkMat, this.fireMat, this._warmArc, this.smokeMat, this.debrisMat, this.edgeMat, this.probe.material, this._warmWear]) m.dispose();
+    for (const m of [this.craterMat, this.ventMat, this.sparkMat, this.fireMat, this._warmArc, this.smokeMat, this.debrisMat, this.edgeMat, this.probe.material, this._warmWear, this._warmEnds]) m.dispose();
     for (const g of [this.planeGeom, this.chunkGeom]) g.dispose();
     disposeDamageTextures();
     if (this.scene.userData.damageFX === this) delete this.scene.userData.damageFX;
@@ -2127,53 +2185,147 @@ export class DamageFX {
   }
 }
 
+/** Share of the hull's length that is gone where it tore. */
+const TEAR_GAP = 0.03;
+
+/** Position-only triangles of the parts close to a cut: what the glow of the torn edges is drawn on. */
+function nearCuts(parts, cuts, reach) {
+  const out = [];
+  for (const { geom } of parts) {
+    const p = geom.attributes.position, index = geom.index, n = index ? index.count : p.count;
+    const box = geom.boundingBox || (geom.computeBoundingBox(), geom.boundingBox);
+    if (!cuts.some(z => box.min.z < z + reach && box.max.z > z - reach)) continue;
+    const at = p.array;
+    for (let i = 0; i < n; i += 3) {
+      const a = (index ? index.getX(i) : i) * 3, b = (index ? index.getX(i + 1) : i + 1) * 3, c = (index ? index.getX(i + 2) : i + 2) * 3;
+      const lo = Math.min(at[a + 2], at[b + 2], at[c + 2]) - reach, hi = Math.max(at[a + 2], at[b + 2], at[c + 2]) + reach;
+      for (const z of cuts) {
+        if (z <= lo || z >= hi) continue;
+        out.push(at[a], at[a + 1], at[a + 2], at[b], at[b + 1], at[b + 2], at[c], at[c + 1], at[c + 2]);
+        break;
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  return out.length ? g : null;
+}
+
+/** The dice of one wreck, seeded by its death: how it tumbles, and then everything about how it breaks. */
+export function wreckDice(time) {
+  const rnd = mulberry32(Math.floor(time * 131 + 7));
+  const axis = new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize();
+  return { rnd, axis, rate: 0.08 + rnd() * 0.14 };
+}
+
 /**
- * Split a built hull into big sections along the long axis with ragged
- * cuts: the reactor end is shredded into small chunks (buildDebrisChunks),
- * the rest breaks into one or two large sections that keep their shape.
- * `wear` (DamageFX.wearAt at the detonation) carries the hulk's stripped
- * armour, soot and reactor heat onto each section (HullWear.sectionSkin),
- * so a beaten hull does not snap back to clean livery when it breaks up.
- * @returns {null | {sections: [{mesh, center, cutLo, cutHi, overlay, wear}], shards: [{mesh, center, size}]}}
+ * Where a hull will break: one or two ragged tears ahead of the reactor, from
+ * the first four throws of the wreck's dice, so the pieces can be cut before
+ * the reactor lets go (DamageFX._prepare). `pieces`: the big ones, then the
+ * reactor end, which goes to shards.
  */
-export function breakHull(shipGroup, rnd, fx, wear = null) {
-  const ud = shipGroup.userData;
-  const parts = ud.parts || [];
-  const mats = ud.materials;
-  if (!parts.length || !mats) return null;
+export function breakPlan(ud, rnd, detail = 2) {
   const L = ud.size?.length || 8, W = ud.size?.width || 1.8;
   const rz = ud.reactorPos ? ud.reactorPos.z : -0.3 * L;
   const cutA = rz + L * (0.12 + 0.06 * rnd());
   const cutB = cutA + L * (0.3 + 0.14 * rnd());
   const three = rnd() < 0.65;
-  const phase = rnd() * 10;
-  const ragged = (p) => (Math.sin(p.center.x * 9.1 / W + phase) + Math.cos(p.center.y * 7.3 / W + phase * 1.3)) * 0.03 * L;
-  const aft = [], mid = [], bow = [];
-  for (const p of parts) {
-    const z = p.center.z + ragged(p);
-    // parts right at a tear are vaporised
-    const dA = Math.abs(z - cutA), dB = three ? Math.abs(z - cutB) : Infinity;
-    if (Math.min(dA, dB) < L * 0.025 && rnd() < 0.55) continue;
-    if (z < cutA) aft.push(p);
-    else if (three && z < cutB) mid.push(p);
-    else bow.push(p);
+  const seed = Math.floor(rnd() * 1e4);
+  const gap = TEAR_GAP * L / 2;
+  /** One tear, seen from one side of it: 1 the forward piece, -1 the aft one. The two edges match. */
+  const tear = (z, side, k) => ({ at: z + side * gap, side, line: tearLine(z + side * gap, W, seed + k), faces: [] });
+  const pieces = three
+    ? [{ tears: [tear(cutA, 1, 0), tear(cutB, -1, 1)], lo: cutA, hi: cutB }, { tears: [tear(cutB, 1, 1)], lo: cutB, hi: 1e6 }]
+    : [{ tears: [tear(cutA, 1, 0)], lo: cutA, hi: 1e6 }];
+  pieces.push({ tears: [tear(cutA, -1, 0)], shards: true });
+  return { key: `${cutA}|${cutB}|${three}|${seed}|${detail}`, L, W, cutA, cutB: three ? cutB : null, seed, detail, pieces };
+}
+
+/** Cuts made in one go when a hull is taken apart ahead of time (cutAhead). */
+const CUTS_A_STEP = 14;
+
+/** Work out one piece of the plan, a few cuts at a time: `parts`, cut where a tear runs through them, and `ends`, the open decks. */
+function* cutSteps(ud, plan, piece) {
+  const { W } = plan, { tears } = piece, list = [];
+  let cuts = 0;
+  for (const p of ud.parts) {
+    const box = p.geom.boundingBox || (p.geom.computeBoundingBox(), p.geom.boundingBox);
+    let part = p;
+    for (const t of tears) {
+      const lo = t.side * ((t.side > 0 ? box.min.z : box.max.z) - t.at), hi = t.side * ((t.side > 0 ? box.max.z : box.min.z) - t.at), r = RAGGED * W * 1.02;
+      if (lo >= r) continue;                       // clear of the tear
+      const cut = hi <= -r ? null : cutPart(part.geom, t.line, t.at, t.side, W);
+      if (hi > -r && ++cuts % CUTS_A_STEP === 0) yield;
+      if (!cut) { part = null; break; }
+      const face = outline(cut.rim, W);
+      if (face) t.faces.push(face);
+      part = { ...p, geom: cut.geom, source: p, faces: { ...part.faces, [t.at]: face } };
+    }
+    if (part) list.push(part);
   }
+  for (const t of tears) {
+    const hollow = t.faces.filter(f => f.area > SOLID * W * W).sort((a, b) => b.area - a.area);
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i], box = p?.geom.boundingBox;
+      if (!p || t.side * ((t.side > 0 ? box.min.z : box.max.z) - t.at) > 0.35 * W) continue;
+      const geom = unbury(p.geom, hollow, p.faces?.[t.at], t.at, t.side, W);
+      if (geom !== p.geom) list[i] = geom && { ...p, geom, source: p.source || p };
+      if (++cuts % (3 * CUTS_A_STEP) === 0) yield;
+    }
+  }
+  yield;
+  piece.ends = piece.shards ? null : tornGeometry(tears, W, plan.seed, plan.detail);
+  piece.parts = list.filter(Boolean).map(p => p.source
+    ? { ...p, center: p.geom.boundingBox.getCenter(new THREE.Vector3()) } : p);
+}
+
+/** The piece, with whatever is still to be cut on it. */
+function cutPiece(ud, plan, piece) {
+  while (!piece.parts) (piece.steps ??= cutSteps(ud, plan, piece)).next();
+  return piece;
+}
+
+/** Take a hull that is about to break one step further apart. False once all its pieces are cut. */
+export function cutAhead(ud, plan) {
+  const next = plan.pieces.find(p => !p.parts);
+  if (next) (next.steps ??= cutSteps(ud, plan, next)).next();
+  return !!next;
+}
+
+/**
+ * Split a built hull into big sections along the long axis: the reactor end
+ * is shredded into small chunks (buildDebrisChunks), the rest breaks into one
+ * or two large sections that keep their shape. The plating itself is cut
+ * along a ragged line, whichever box of the hull kit it runs through, and the
+ * opening shows the decks inside (render/TornEnds.js).
+ * `wear` (DamageFX.wearAt at the detonation) carries the hulk's stripped
+ * armour, soot and reactor heat onto each section (HullWear.sectionSkin),
+ * so a beaten hull does not snap back to clean livery when it breaks up.
+ * `ahead`: a breakPlan from the same dice whose pieces are cut already.
+ * @returns {null | {sections: [{mesh, center, cutLo, cutHi, overlay, wear, ends, parts, keep}], shards: [{mesh, center, size}]}}
+ */
+export function breakHull(shipGroup, rnd, fx, wear = null, ahead = null) {
+  const ud = shipGroup.userData;
+  const mats = ud.materials;
+  if (!ud.parts?.length || !mats) return null;
+  const detail = fx?.sm?.gfx?.preset?.hullDetail ?? 2;
+  let plan = breakPlan(ud, rnd, detail);
+  if (ahead?.key === plan.key) plan = ahead;
+  const { L, W, cutA, cutB } = plan;
   const sections = [];
-  const make = (list, lo, hi) => {
-    if (!list.length) return;
+  for (const piece of plan.pieces) {
+    if (piece.shards) continue;
+    const { tears, lo, hi } = piece, list = cutPiece(ud, plan, piece).parts;
+    if (!list.length) continue;
     const centroid = new THREE.Vector3();
     for (const p of list) centroid.add(p.center);
     centroid.divideScalar(list.length);
     const byMat = new Map();
-    const all = [];
     for (const p of list) {
       const g = p.geom.clone();
       g.translate(-centroid.x, -centroid.y, -centroid.z);
       if (!byMat.has(p.mat)) byMat.set(p.mat, []);
       byMat.get(p.mat).push(g);
-      const bare = new THREE.BufferGeometry();
-      bare.setAttribute('position', (g.index ? g.toNonIndexed() : g).attributes.position);
-      all.push(bare);
     }
     const geoms = [], materials = [];
     for (const [k, gs] of byMat) {
@@ -2188,20 +2340,32 @@ export function breakHull(shipGroup, rnd, fx, wear = null) {
       materials.push(m);
     }
     const merged = geoms.length ? BufferGeometryUtils.mergeGeometries(geoms, true) : null;
-    if (!merged) return;
+    if (!merged) continue;
     const mesh = new THREE.Mesh(merged, materials);
-    let overlay = null;
-    const og = BufferGeometryUtils.mergeGeometries(all, false);
-    if (og && fx) {
-      const em = fx.createEdgeMaterial();
-      em.uniforms.uCutLo.value = lo - centroid.z;
-      em.uniforms.uCutHi.value = hi - centroid.z;
-      em.uniforms.uEdgeW.value = L * 0.035;
-      em.uniforms.uSeed.value = rnd() * 10;
-      overlay = new THREE.Mesh(og, em);
-      overlay.renderOrder = 8;
+    let overlay = null, ends = null;
+    if (fx) {
+      const og = nearCuts(list, tears.map(t => t.at), 0.2 * L);
       mesh.renderOrder = 7;
-      mesh.add(overlay);
+      if (og) {
+        og.translate(-centroid.x, -centroid.y, -centroid.z);
+        const em = fx.createEdgeMaterial();
+        em.uniforms.uCutLo.value = lo - centroid.z;
+        em.uniforms.uCutHi.value = hi - centroid.z;
+        em.uniforms.uEdgeW.value = L * 0.035;
+        em.uniforms.uSeed.value = rnd() * 10;
+        overlay = new THREE.Mesh(og, em);
+        overlay.renderOrder = 8;
+        mesh.add(overlay);
+      }
+      const eg = piece.ends;
+      if (eg) {
+        ends = new THREE.Mesh(eg, tornEndMaterial({ sun: fx.scene?.userData?.sun, detail, W, now: fx.uNow }));
+        ends.name = 'torn_ends';
+        ends.position.copy(centroid).negate();       // (its rooms are laid out in the hull's axes)
+        ends.renderOrder = 7.2;
+        ends.onBeforeRender = aimTornEnd;
+        mesh.add(ends);
+      }
     }
     // the hulk's wear, frozen at the detonation, between hull and edge glow
     const skin = wear?.skin ? wear.skin.sectionSkin(list, centroid, wear) : null;
@@ -2209,18 +2373,16 @@ export function breakHull(shipGroup, rnd, fx, wear = null) {
       skin.renderOrder = 7.5;
       mesh.add(skin);
     }
-    sections.push({ mesh, center: centroid, cutLo: lo, cutHi: hi, overlay, wear: skin, length: list.length, parts: list });
-  };
-  if (three) {
-    make(mid, cutA, cutB);
-    make(bow, cutB, 1e6);
-  } else {
-    make(bow, cutA, 1e6);
+    sections.push({
+      mesh, center: centroid, cutLo: lo, cutHi: hi, overlay, ends, wear: skin, length: list.length,
+      parts: list.map(p => p.source || p), keep: (x, y, z) => tears.every(t => t.side * (z - t.line(x, y)) > 0)
+    });
   }
+  const aft = cutPiece(ud, plan, plan.pieces.at(-1)).parts;
   const shards = aft.length
     ? buildDebrisChunks({ userData: { parts: aft, materials: mats, size: ud.size } }, 6, rnd)
     : [];
-  return { sections, shards, cutA, cutB: three ? cutB : null };
+  return { sections, shards, cutA, cutB };
 }
 
 /** Travel-adjusted time a coilgun hit lands (as BattleLoader.getVisualImpacts). */

@@ -133,7 +133,7 @@ Each class has its own design with its real armament. Gun turrets and point-defe
 
 ![The stern of a dreadnought at full thrust: magnetic nozzles, white-hot beams that merge into one smooth blue lance, and the ringed planet behind](docs/images/readme/drives.webp)
 
-*Fusion torches at full burn. The exhaust leaves the magnetic nozzles at 10,256 km/s, about 3% of the speed of light, and nothing in vacuum slows or squeezes it. It flies on as a straight lance that is still dangerous 100 km astern. A damaged drive burns a dirty orange instead.*
+*Fusion torches at full burn. The exhaust leaves the magnetic nozzles at 10,256 km/s, about 3% of the speed of light, and nothing in vacuum slows or squeezes it. It flies on as a straight lance that is still dangerous 100 km astern. Only a [damaged drive](#damage) burns unclean.*
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/readme/rcs-jets.webp">
@@ -206,6 +206,17 @@ The bell reddens during a burn and cools between pulses, and a point-defense las
 
 **Armor wears away where it is hit.** The plating is a laminate that breaks off ply by ply, so a crater has stepped walls and torn edges, and hits on the same spot dig into each other until the whole face is eroded. A battery slug leaves a broad, shallow bowl, a spinal round digs a pit, and the siege coiler's dart drills a narrow shaft with a wide spalled rim. Only a real penetration opens the hull: you look past bent plates and torn cables into the decks behind, still glowing from the hit. A round that goes clean through leaves a second, wider hole on the far side, burst outward.
 
+**Radiators and drives break piece by piece.** A hit on an extended radiator tears a hole, bends the panel and drains the coolant channels it cut. Drained channels go dark, and the dark share is the cooling the panel has lost in the recording. A destroyed panel breaks off and tumbles away. A hit on the drive tears its bells open one after another. Dead bells stay dark. The hurt ones run unclean: the beam leans and wanders, frays into strands with dirty orange among the blue, and spills out over the torn lip.
+
+![The stern of the battleship OCS Monarch-4: three of its six engine bells are torn open and dark, the other three burn with frayed blue and orange beams](docs/images/readme/damage-drive.webp)
+
+*OCS Monarch-4 at T+405 s in a battle between Claude Sonnet 5.5 and Claude Haiku 5.5. Its drive is down to 35%: three bells are dead and the other three burn unclean.*
+
+| | |
+| --- | --- |
+| ![A destroyer's radiator with two large holes: one with glowing edges, one in the middle of a dark, drained part of the panel](docs/images/readme/damage-radiator.webp) | ![The torn end of a broken siege dreadnought: rows of decks and rooms inside a glowing armor edge, with debris drifting around it](docs/images/readme/damage-decks.webp) |
+| *A destroyer's radiator after three hits in the gun duel. The dark part has lost its coolant. [See it in the viewer](https://paulmch.github.io/ai-commanders/?demo=duel&director=0&ship=beta&t=164).* | *The siege dreadnought from the pictures above, 13 seconds after its reactor went. The hull has broken, and you look into its decks.* |
+
 Breaches vent until the section behind them is empty. Follow OCS Ward-2 in the mixed fleet battle: the [bow hit at T+189 s](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_5&t=187) sends out a fan of vapor and ice. After more hits on the same section, the [breach at T+199 s](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=beta_5&t=197) releases almost nothing. Fires live on the same air: they flare up, starve within seconds, and barely catch in a section that is already empty. A fuel leak then runs on cold, and only a burning magazine brings its own oxidizer. The viewer estimates the remaining air. The recorded motion and outcome stay unchanged.
 
 <picture>
@@ -215,7 +226,7 @@ Breaches vent until the section behind them is empty. Follow OCS Ward-2 in the m
 
 *OCS Sovereign's last seconds. The casing over the reactor heats plate by plate, gas breaks through the seams, and the reactor goes at T+171 s ([MP4](docs/images/readme/clip-reactor.mp4)). [Watch a countdown run out in the viewer](https://paulmch.github.io/ai-commanders/?demo=fleet&director=0&ship=alpha_3&t=241).*
 
-**Every death is a reactor blast**, with a shell drawn out to its real radius. Ships inside it lose armour and fittings, torpedoes inside it die or go blind, and a destroyed magazine cooks off.
+**Every death is a reactor blast**, with a shell drawn out to its real radius. Ships inside it lose armour and fittings, torpedoes inside it die or go blind, and a destroyed magazine cooks off. The hull itself breaks along ragged lines. The pieces drift apart with their decks, bulkheads and rooms open to space, and the torn armor glows until it cools.
 
 ![A destroyer exploding between two escorts: a fireball inside a faint blue shell, with point-defense beams crossing the frame](docs/images/readme/blast-shell.webp)
 

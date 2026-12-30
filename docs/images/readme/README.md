@@ -36,14 +36,15 @@ it changes what you see: `hull-lineup`, `torpedo-salvo`, `blast-shell`, `fleet-b
 ## Recordings
 
 The script reads from `visualizer/public/recordings/`, which Git ignores. Copy these there from
-`data/recordings/`: `showcase_gun_duel`, `p5_plume2_launch_showcase`,
-`terminal_burn_demo`, `opus_vs_sol_relay`, `opus_vs_neon_relay`, `sonnet_vs_qwen_relay`,
-`intent_qwen_gptoss` (all `.json.gz`).
+`data/recordings/`: `opus_vs_sol_relay`, `opus_vs_neon_relay`, `sonnet_vs_qwen_relay`,
+`intent_qwen_gptoss` (all `.json.gz`). The gun duel, the torpedo launch and the terminal burn are
+opened as the viewer's own demos (`?demo=duel`, `launch`, `burn`) and need no copy.
 
 | Staged as | Used for | Source |
 | --- | --- | --- |
 | `showcase_fleet_battle_20261222.json.gz` | `impact-physics-hull`, `damage-hulk`, `reactor-breach`, `rcs-jets`; the clips `director`, `reactor`, `rcs`, `strike` and part of `guns` | The fleet demo until December 25, 2026: `git show ebe1f58:data/recordings/showcase_fleet_battle.json.gz` |
 | `p5_sonnet55_vs_sonnet5_c.json` | `damage-cookoff` | An LLM fleet battle of November 16, 2026 ([findings](../../pass-5-findings.md)). The recording is no longer in the repository |
+| `sonnet55_vs_haiku55_300pt_live.json.gz` | `damage-drive` | Live run of Claude Sonnet 5.5 against Claude Haiku 5.5, December 6, 2026. The recording is not in the repository |
 | `p5_damage_demo.json`, `p5_plume_demo.json` | `blast-shell`, `fittings-hud`; `plume-wash` | Seeded battles; commands in [`pass-5-recording-additions.md`](../../pass-5-recording-additions.md) |
 | `p4c_vfix_showcase_s0.json`, `p4c_vfix_showcase_s7.json` | `hero`, `drives`; `torpedo-salvo` | Free draft battles on the pass-4 engine (commit `19d5287`): `scripts/run_draft_battle.py --auto-draft --no-admirals --trace --seed 0 --budget 200 --time-limit 420` (and `--seed 7`) |
 | `sonnet5_vs_dsv41flash_150pt_20260926.json` | `fleet-battle`, both live screens | Live run of Claude Sonnet 5 against DeepSeek V4.1 Flash, September 26, 2026 |

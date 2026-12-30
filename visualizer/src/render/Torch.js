@@ -68,14 +68,14 @@ const vertexShader = /* glsl */`
   attribute vec4 aGeo;     // column centre x, y; column radius at the lip; length
   attribute vec4 aGas;     // bounding cone radius at the lip, its slope; fall length; onset
   attribute vec4 aLight;   // core, sheath, halo; light inside the bell
-  attribute vec2 aState;   // sickness, seed
+  attribute vec4 aState;   // sickness, seed; lean of the beam (kit units sideways per unit aft)
   uniform float uPixelWorld;
   varying vec3 vPos;
   varying vec3 vCam;
   varying vec4 vCone;      // bounding cone radius, slope, length; camera inside
   varying vec4 vGas;       // column radius, fall length, onset, seed
   varying vec4 vLight;
-  varying float vSick;
+  varying vec3 vSick;      // sickness; the side it spills to
   #include <common>
   #include <logdepthbuf_pars_vertex>
 
@@ -83,6 +83,9 @@ const vertexShader = /* glsl */`
     // Three supplies the inverse transpose of the linear model-view
     // transform. A row vector undoes rotation and scale in one multiply.
     vCam = -modelViewMatrix[3].xyz * normalMatrix - vec3(aGeo.xy, 0.0);
+    // The beam of a hurt bell leans. Sheared back upright here, once for the
+    // camera and once for the cone, the rest never knows: rays stay rays.
+    vCam.xy += aState.zw * vCam.z;
     // Room for the pixel floor of the core and sheath at fleet range
     // (triangle inequality: covers every point of the cone)
     float px = 2.4 * uPixelWorld;
@@ -94,7 +97,7 @@ const vertexShader = /* glsl */`
     vPos = lp;
     vGas = vec4(aGeo.z, aGas.zw, aState.y);
     vLight = aLight;
-    vSick = aState.x;
+    vSick = vec3(aState.x, aState.zw / max(length(aState.zw), 1e-5));
     // Camera inside the cone: the front faces are behind it, so the back
     // faces carry the plume instead (see the fragment shader)
     float sc = -vCam.z;
@@ -102,7 +105,7 @@ const vertexShader = /* glsl */`
     float inside = (sc > -margin && sc < aGeo.w + margin
       && length(vCam.xy) < 1.04 * (R0 + TB * clamp(sc, 0.0, aGeo.w)) + margin) ? 1.0 : 0.0;
     vCone = vec4(R0, TB, aGeo.w, inside);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(lp + vec3(aGeo.xy, 0.0), 1.0);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(lp + vec3(aGeo.xy - aState.zw * lp.z, 0.0), 1.0);
     #include <logdepthbuf_vertex>
   }
 `;
@@ -121,7 +124,7 @@ const fragmentShader = /* glsl */`
   varying vec4 vCone;
   varying vec4 vGas;
   varying vec4 vLight;
-  varying float vSick;
+  varying vec3 vSick;
   #include <common>
   #include <logdepthbuf_pars_fragment>
   ${PLUME_RAY_GLSL}
@@ -181,7 +184,16 @@ const fragmentShader = /* glsl */`
     float ra = 1.0 - abs(2.0 * n1 - 1.0), rb = 1.0 - abs(2.0 * n2 - 1.0);
     float fil = ra * ra * ra * 0.9 + rb * rb * rb * rb * 1.1;
     float rough = smoothstep(0.1, 1.6, xm);
-    float ragged = 1.0 + (n1 + n2 - 1.0) * 0.3 * rough;   // the edge of the column is not a ruled line
+    float sick = vSick.x;
+    float ragged = 1.0 + (n1 + n2 - 1.0) * (0.3 + 1.3 * sick) * rough;   // the edge of the column is not a ruled line
+    // A hurt bell does not hold its beam together: broad strands, each in its
+    // own place across the beam, with gaps between them that open aft
+    vec4 strand = vec4(0.0);
+    float torn = 1.0;
+    if (sick > 0.0) {
+      strand = streakNoise(vec2(lat / (m * 5.0) + seed * 5.3, sm / (m * 150.0) - uFlow.x), lod);
+      torn = mix(1.0, 0.04 + 1.7 * smoothstep(0.43, 0.58, 0.6 * strand.r + 0.4 * strand.g), min(1.3 * sick, 1.0) * smoothstep(0.1, 1.2, xm));
+    }
 
     // Smooth layers: closed-form Gaussian columns over a few sub-chords
     vec3 sum = vec3(0.0);
@@ -206,6 +218,7 @@ const fragmentShader = /* glsl */`
     // whole body; straight down the axis the wide layers are a haze.
     sum *= 0.5 / sinT * sqrt(max(sinT, 0.2));
     sum.yz *= mix(0.14, 1.0, smoothstep(0.05, 0.6, sinT));
+    sum *= torn;
     vec3 I = vLight.xyz * sum;
 
     // (the merged body starts where the bells' own light has cooled)
@@ -258,12 +271,15 @@ const fragmentShader = /* glsl */`
 
     // Soft ceiling, by the brightest channel so the hue survives
     float lum = max(col.r, max(col.g, col.b));
-    // A failing drive: contaminated, lopsided, burning orange
-    if (vSick > 0.0) {
-      float lop = clamp(1.0 + vSick * 1.3 * dot(qm, vec2(cos(seed * 6.28), sin(seed * 6.28))) / m, 0.15, 2.2);
-      lum *= lop * mix(1.0, 0.45 + 1.1 * fil, vSick);
-      lum *= 1.0 - 0.35 * vSick;
-      col = mix(col * lop, lum * mix(vec3(1.0, 0.24, 0.03), vec3(1.0, 0.68, 0.36), clamp(0.4 * lum, 0.0, 1.0)), min(3.0 * vSick, 1.0));
+    // A hurt bell: heavier on the side it spills to, and there the beam licks
+    // the wall and burns with the metal it boils off, orange among the blue
+    if (sick > 0.0) {
+      float off = dot(qm, vSick.yz) / (m * (1.0 + 0.2 * xm));
+      float lop = clamp(1.0 + sick * 0.9 * off, 0.2, 2.0) * mix(1.0, 0.65 + 0.7 * fil, sick);
+      // (a strand is dirty or it is not: half and half would be pink)
+      float dirt = smoothstep(0.44, 0.60, 0.20 * sick + 0.26 * off * sick + 1.5 * (strand.b - 0.5) + 0.27) * min(3.0 * sick, 1.0);
+      lum *= lop;
+      col = mix(col * lop, lum * mix(vec3(1.0, 0.24, 0.03), vec3(1.0, 0.68, 0.36), clamp(0.4 * lum, 0.0, 1.0)), dirt);
     }
     const float CAP = 4.0;
     col *= CAP * (1.0 - exp(-lum / CAP)) / max(lum, 1e-4);
@@ -310,6 +326,36 @@ export function torchCough(t) {
   const level = (i) => { const h = coughHash(i); return h > 0.55 ? (h - 0.55) / 0.45 : 0.15 * h; };
   const s = f * f * (3 - 2 * f);
   return level(k - 1) + (level(k) - level(k - 1)) * s;
+}
+
+/** Smooth seeded wandering, -1..1, about one turn per unit of `u`. */
+function wander(u) {
+  const k = Math.floor(u), f = u - k, s = f * f * (3 - 2 * f);
+  return 2 * (coughHash(k + 57) * (1 - s) + coughHash(k + 58) * s) - 1;
+}
+
+/** Furthest a hurt bell's beam leans off the thrust axis: sideways per unit aft (6 degrees). */
+export const LEAN_MAX = 0.105;
+
+/**
+ * Lean of a hurt bell's beam at battle time `t`. The hole in its field is on
+ * one side (`angle`), so the beam spills that way, and it hunts about as the
+ * coils that are left fight for it. A sound bell's is exactly zero. Pure.
+ */
+export function beamLean(sick, angle, seed, t, out = [0, 0]) {
+  if (!(sick > 0)) { out[0] = out[1] = 0; return out; }
+  const r = LEAN_MAX * Math.min(1, sick) * (0.62 + 0.38 * wander(t * 2.3 + seed * 91));
+  const a = angle + 0.8 * wander(t * 1.4 + seed * 53 + 400);
+  out[0] = Math.cos(a) * r; out[1] = Math.sin(a) * r;
+  return out;
+}
+
+/** The side of bell `i` its damage is on (radians round the axis): mostly outward, where the shot came from. */
+export function faultAngle(positions, i, seed = 0) {
+  let x = 0, y = 0;
+  for (const p of positions) { x += p.x / positions.length; y += p.y / positions.length; }
+  const dx = positions[i].x - x, dy = positions[i].y - y, h = coughHash(seed * 0.0137 + i * 3.77 + 900);
+  return Math.hypot(dx, dy) < 1e-6 ? h * Math.PI * 2 : Math.atan2(dy, dx) + (h - 0.5) * 1.5;
 }
 
 const smooth01 = (x) => { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); };
@@ -464,14 +510,14 @@ class DriveDraw {
     g.index = cone.index;
     g.setAttribute('position', cone.attributes.position);
     this.bells = bells;
-    this.count = bells + (bells > 1 ? 1 : 0);
+    this.sound = bells + (bells > 1 ? 1 : 0);       // the bells and their merged body
+    this.count = this.sound + 1;                    // and what spills out of a torn one
     for (const name of ['aGeo', 'aGas', 'aLight', 'aState']) {
-      const n = name === 'aState' ? 2 : 4;
-      this[name] = new THREE.InstancedBufferAttribute(new Float32Array(this.count * n), n);
+      this[name] = new THREE.InstancedBufferAttribute(new Float32Array(this.count * 4), 4);
       this[name].setUsage(THREE.DynamicDrawUsage);
       g.setAttribute(name, this[name]);
     }
-    g.instanceCount = this.count;
+    g.instanceCount = this.sound;
     this.material = material;
     this.torches = [];
     this.mesh = new THREE.Mesh(g, material);
@@ -494,25 +540,25 @@ class DriveDraw {
     aGeo.array[k] = x; aGeo.array[k + 1] = y; aGeo.array[k + 2] = c.r; aGeo.array[k + 3] = lit ? c.len : 0;
     aGas.array[k] = lit ? c.R0 : 0; aGas.array[k + 1] = lit ? c.slope : 0; aGas.array[k + 2] = c.lam; aGas.array[k + 3] = c.onset;
     aLight.array[k] = c.I[0]; aLight.array[k + 1] = c.I[1]; aLight.array[k + 2] = c.I[2]; aLight.array[k + 3] = c.glow;
-    aState.array[2 * i] = c.sick; aState.array[2 * i + 1] = c.seed;
+    aState.array[k] = c.sick; aState.array[k + 1] = c.seed; aState.array[k + 2] = c.lean[0]; aState.array[k + 3] = c.lean[1];
     aGeo.needsUpdate = aGas.needsUpdate = aLight.needsUpdate = aState.needsUpdate = true;
   }
 }
 
-const newColumn = (r, seed) => ({ r, seed, len: 0, R0: 0, slope: 0, lam: 1, onset: 0.1, I: [0, 0, 0], glow: 0, sick: 0 });
+const newColumn = (r, seed) => ({ r, seed, len: 0, R0: 0, slope: 0, lam: 1, onset: 0.1, I: [0, 0, 0], glow: 0, sick: 0, lean: [0, 0] });
 
 /** An unlit column: nothing of the last burn stays behind, so a scrub back to a dark drive finds the same state. */
 function dark(c, r) {
   c.r = r;
   c.len = c.R0 = c.slope = c.glow = c.sick = 0;
-  c.I[0] = c.I[1] = c.I[2] = 0;
+  c.I[0] = c.I[1] = c.I[2] = c.lean[0] = c.lean[1] = 0;
   c.lam = 1; c.onset = 0.1;
 }
 
 /** Bounding cone of a lit column: 1.8 halo radii at the far end, the lip at the near one. */
 function bound(c) {
   const x = c.len / c.lam;
-  const far = 1.8 * c.r * (WIDTH0[2] + WIDTH1[2] * x);
+  const far = 1.8 * c.r * (WIDTH0[2] + WIDTH1[2] * x) * (1 + 0.45 * c.sick);
   c.R0 = c.r * 1.06;
   c.slope = Math.max(0.02, (Math.max(far, c.R0) - c.R0) / c.len);
 }
@@ -577,6 +623,7 @@ export function createTorch({ radius, mouth = radius * 0.75, length, light = nul
     draw.home = group;
     draw.body = cluster > 1 ? newColumn(mouth, 0.41) : null;
     draw.bodyReach = length * BODY_REACH;
+    draw.leak = newColumn(mouth, 0.73);
   }
   const slot = draw.torches.length;
   const u = draw.material.uniforms;
@@ -594,6 +641,8 @@ export function createTorch({ radius, mouth = radius * 0.75, length, light = nul
     draw,
     mouth,
     lit: false,
+    /** Which side of this bell gives way when it is hurt (faultAngle). */
+    fault: slot * 2.4,
     thrust: 0, level: 0, sick: 0,   // what this bell feeds into the merged body
     column,
     /**
@@ -609,10 +658,11 @@ export function createTorch({ radius, mouth = radius * 0.75, length, light = nul
       const each = (c, off) => {
         if (!(c.len > 0)) return;
         len = Math.max(len, c.len);
-        wide = Math.max(wide, off + 1.04 * (c.R0 + c.slope * c.len));
+        wide = Math.max(wide, off + 1.04 * (c.R0 + c.slope * c.len) + Math.hypot(c.lean[0], c.lean[1]) * c.len);
       };
       for (const t of draw.torches) each(t.column, Math.hypot(t.group.position.x - group.position.x, t.group.position.y - group.position.y));
       if (draw.body) each(draw.body, draw.bodyOffset || 0);
+      each(draw.leak, draw.radius || mouth);
       // Triangle inequality bounds length(vCam - (0,0,z)) even with the
       // ship offscreen, the camera in the plume or the pixel floor dominant.
       const pad = 2.6 * u.uPixelWorld.value * (shipDistance + group.position.length() + wide + len);
@@ -623,6 +673,8 @@ export function createTorch({ radius, mouth = radius * 0.75, length, light = nul
     },
     /** How badly the drive burns, 0 (sound) .. 1: render/DriveJet.js tints the spear with it. */
     get driveSick() { return (draw.body ?? column).sick; },
+    /** Where the whole drive's exhaust goes: {lean, x, y} (kit units; the spear follows it). */
+    get driveAim() { return draw.body ? { lean: draw.body.lean, x: draw.bodyX ?? 0, y: draw.bodyY ?? 0 } : { lean: column.lean, x: group.position.x, y: group.position.y }; },
     /** This frame's axial profile, in the torch's kit units (torchCentreline). */
     profile() {
       const c = column, b = draw.body;
@@ -670,10 +722,11 @@ export function createTorch({ radius, mouth = radius * 0.75, length, light = nul
         c.glow = levels.flare * (0.25 + 0.75 * Math.min(1, thrust * 1.3 * gasp * gasp)) * level * (1 + IGNITION_FLARE * sg);
         torch.level = shape.wide * level * gasp;
         torch.sick = c.sick = sputter > 0 ? Math.min(1, 1.25 * sputter) : 0;
+        beamLean(c.sick, torch.fault, seed, sputterTime ?? time, c.lean);
       } else if (ember > 0.02) {
         // only the light inside the bell
         c.lam = 1.2 * mouth; c.len = 2 * mouth; c.r = mouth; c.onset = 0.35 * mouth;
-        c.I[0] = c.I[1] = c.I[2] = c.sick = 0;
+        c.I[0] = c.I[1] = c.I[2] = c.sick = c.lean[0] = c.lean[1] = 0;
         c.glow = levels.flare * Math.min(1, ember);
       } else dark(c, mouth);
       const shown = c.len > 0;
@@ -686,6 +739,7 @@ export function createTorch({ radius, mouth = radius * 0.75, length, light = nul
       if (shown || group.visible || draw.home.visible) draw.write(slot, at.x - home.x, at.y - home.y, c);
       group.visible = shown;
       if (draw.body) mergeBody(draw, home);
+      spill(draw, home, sputterTime ?? time);
       // The first bell carries the draw: it stays up while any bell is lit
       if (draw.torches.some(t => t.column.len > 0)) draw.home.visible = true;
       else if (draw.home !== group) draw.home.visible = false;
@@ -756,24 +810,59 @@ function mergeBody(draw, home) {
     draw.radius = 0;
     for (const t of all) draw.radius = Math.max(draw.radius, Math.hypot(t.group.position.x - x, t.group.position.y - y) + t.mouth);
     draw.cx = x; draw.cy = y; draw.seen = n;
-    draw.bodyOffset = Math.hypot(x - home.x, y - home.y);
   }
   let level = 0, sick = 0, thrust = 0, lit = 0;   // (sickness of the bells that burn)
+  let x = 0, y = 0, lx = 0, ly = 0;
   for (const t of all) {
     level += t.level / n; sick += t.sick;
-    if (t.lit) { thrust += t.thrust; lit++; }
+    if (t.lit) {
+      thrust += t.thrust; lit++;
+      x += t.group.position.x; y += t.group.position.y; lx += t.column.lean[0]; ly += t.column.lean[1];
+    }
   }
+  // with bells dark the lance stands where the burning ones are
+  const some = lit > 0 && lit < n, cx = some ? x / lit : draw.cx, cy = some ? y / lit : draw.cy;
+  draw.bodyX = cx; draw.bodyY = cy;
+  draw.bodyOffset = Math.hypot(cx - home.x, cy - home.y);
   if (lit === 0) dark(b, draw.radius);
   else {
     b.len = draw.bodyReach * plumeShape(thrust / lit).length;
     b.lam = BODY_FALL * b.len;
-    b.r = draw.radius;
+    b.r = draw.radius * (some ? 0.55 + 0.45 * Math.sqrt(lit / n) : 1);
     b.onset = 2.6 * draw.radius;
     b.I[0] = BODY_LEVELS.core * level * level;
     b.I[1] = BODY_LEVELS.sheath * level;
     b.I[2] = BODY_LEVELS.halo * level;
     b.sick = sick / lit;
+    b.lean[0] = lx / lit; b.lean[1] = ly / lit;
     bound(b);
   }
-  draw.write(draw.bells, draw.cx - home.x, draw.cy - home.y, b);
+  draw.write(draw.bells, cx - home.x, cy - home.y, b);
+}
+
+/**
+ * What a torn lip lets go: a short dirty tongue out of the worst burning
+ * bell, off to the side its damage is on. It spits rather than burns.
+ */
+function spill(draw, home, t) {
+  const c = draw.leak;
+  let worst = null;
+  for (const b of draw.torches) if (b.lit && b.sick > (worst?.sick ?? 0)) worst = b;
+  const was = c.len;
+  if (!worst) {
+    if (!was) return;
+    dark(c, draw.torches[0].mouth);
+    for (const a of [draw.aGeo, draw.aGas, draw.aLight, draw.aState]) { a.array.fill(0, 4 * draw.sound); a.needsUpdate = true; }
+  } else {
+    const m = worst.mouth, cs = Math.cos(worst.fault), sn = Math.sin(worst.fault), { sick } = worst;
+    const spit = worst.level * sick * Math.max(0.12, 0.6 + 0.75 * wander(t * 7.1 + 9));
+    c.r = 0.5 * m; c.lam = 1.5 * m; c.onset = 0.3 * m; c.glow = 0; c.sick = Math.min(1, 0.55 + 0.5 * sick);
+    c.len = m * (4.5 + 5 * worst.thrust) * (0.75 + 0.25 * Math.min(1, spit));
+    c.I[0] = 0.9 * spit; c.I[1] = 1.0 * spit; c.I[2] = 0.3 * spit;
+    const out = 0.62 + 0.14 * wander(t * 3.7 + 71);
+    c.lean[0] = cs * out; c.lean[1] = sn * out;
+    bound(c);
+    draw.write(draw.sound, worst.group.position.x + 0.72 * m * cs - home.x, worst.group.position.y + 0.72 * m * sn - home.y, c);
+  }
+  draw.mesh.geometry.instanceCount = worst ? draw.count : draw.sound;
 }

@@ -10,7 +10,8 @@ import { FleetHulls } from './render/FleetHull.js';
 import { PostFX } from './render/PostFX.js';
 import { buildHull, buildShipMaterials, engineBellLayout, hullSize, setHullDetail, ACCENT_GLOW } from './render/Hulls.js';
 import { updateHullDetails } from './render/Hulls.js';
-import { createTorch, damagedNozzle, plumeIgnition, plumeAfterglow, PILOT_LEVEL } from './render/Torch.js';
+import { driveSeed } from './render/TornBells.js';
+import { createTorch, damagedNozzle, faultAngle, plumeIgnition, plumeAfterglow, PILOT_LEVEL } from './render/Torch.js';
 import { BELL_BORE, NOZZLE_AFT, driveRadius } from './render/PlumeProfile.js';
 
 const _nozzle = { level: 1, sputter: 0 };
@@ -664,9 +665,8 @@ export class SceneManager {
       const dying = state.dying ? 0.7 : 0;
       if (!eng) { ud.torches[i].update(throttle, this.elapsed, dying, this.currentTime, surge, ember); continue; }
       if (ud.driveSeed === undefined) {
-        let h = 0;
-        for (const c of shipId) h = (h * 31 + c.charCodeAt(0)) | 0;
-        ud.driveSeed = Math.abs(h) % 100000;   // from the id: the same bells die on every load
+        ud.driveSeed = driveSeed(shipId);
+        ud.torches.forEach((t, j) => { t.fault = faultAngle(ud.engineConfig.positions, j, ud.driveSeed); });
       }
       const nz = damagedNozzle(eng.health, i, ud.torches.length, ud.driveSeed, _nozzle);
       ud.torches[i].update(Math.min(1, throttle * nz.level), this.elapsed, Math.max(dying, nz.sputter), this.currentTime, surge, nz.level > 0 ? ember : 0);

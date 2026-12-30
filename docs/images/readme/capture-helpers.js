@@ -101,6 +101,51 @@ function readmeNear(id, back, up, side, ahead = 0, lift = 0) {
   return L;
 }
 
+/** Into the torn end of a broken hull: section `sec` of the wreck, its aft (`end` 0) or forward (1)
+ *  opening, from `dist` hull widths away, `yaw` / `pitch` radians off the line straight into it. */
+function readmeWreck(id, sec, end, dist, yaw = 0, pitch = 0) {
+  const s = window.visualizer.scene, V = s.camera.position.constructor;
+  const wreck = s.destructionEffects.find(e => e.shipId === id), part = wreck?.sections[sec];
+  if (!part) return false;
+  const skin = part.overlay.material.uniforms;
+  const lo = part.cutLo !== undefined ? part.cutLo - part.center.z : skin.uCutLo.value;
+  const hi = part.cutHi !== undefined ? part.cutHi - part.center.z : skin.uCutHi.value;
+  part.mesh.updateWorldMatrix(true, true);
+  const at = new V(), m = part.mesh.matrixWorld;
+  const flat = Math.cos(pitch), out = new V(Math.sin(yaw) * flat, Math.sin(pitch), (end ? 1 : -1) * Math.cos(yaw) * flat);
+  const W = wreck.shipGroup.userData.size.width;
+  out.transformDirection(m);
+  s.camera.up.set(0, 1, 0).transformDirection(m);
+  for (let n = 0; n < 25; n++) {      // the drawn size depends on the camera distance: settle it
+    part.mesh.updateWorldMatrix(true, true);
+    at.set(0, 0, end ? hi : lo).applyMatrix4(m);
+    s.camera.position.copy(at).addScaledVector(out, dist * W * wreck._k());
+    s.controls.target.copy(at);
+    s.controls.update();
+    s.camera.updateMatrixWorld();
+    s.updateScale();
+  }
+  return true;
+}
+
+/** A radiator wing face-on: wing `i`, from `dist` hull widths away on its sunlit side, `yaw` radians
+ *  round toward the stern; `out` is the point looked at, in kit units from the wing's root. */
+function readmeWing(id, i, dist, yaw = 0, out = 1.3) {
+  const s = window.visualizer.scene, V = s.camera.position.constructor, ship = s.ships.get(id);
+  const wing = ship.userData.radiators[i];
+  ship.updateMatrixWorld(true);
+  const m = wing.matrixWorld, at = wing.localToWorld(new V(0, out, 0));
+  const face = new V(1, 0, 0).transformDirection(m), aft = new V(0, 0, 1).transformDirection(m);
+  const sun = s.scene.userData?.sun?.dir;
+  if (sun && face.dot(sun) < 0) face.negate();
+  const view = face.multiplyScalar(Math.cos(yaw)).addScaledVector(aft, Math.sin(yaw))
+    .addScaledVector(new V(0, 1, 0).transformDirection(m), 0.35).normalize();
+  s.camera.position.copy(at).addScaledVector(view, dist * ship.userData.size.width * s.kOf(id));
+  s.controls.target.copy(at);
+  s.controls.update();
+  return true;
+}
+
 /** The relay station up close: what a second click on the relay badge shows. */
 function readmeRelay() {
   const badge = document.getElementById('relayBadge');

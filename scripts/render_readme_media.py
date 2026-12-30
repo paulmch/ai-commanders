@@ -39,11 +39,13 @@ from viewer_snapshot import (  # noqa: E402
 HELPERS = (ROOT / "docs/images/readme/capture-helpers.js").read_text()
 CINE = "scale=cinematic"           # every hull about 60 times oversize
 FLEET = "showcase_fleet_battle_20261222.json.gz"     # the fleet demo until December 25, with OCS Sovereign
-DUEL = "showcase_gun_duel.json.gz"
-LAUNCH = "p5_plume2_launch_showcase.json.gz"
-BURN = "terminal_burn_demo.json.gz"
+# the bundled demos, read from data/recordings/ (a staged copy can be an outdated one)
+DUEL = "?demo=duel"
+LAUNCH = "?demo=launch"
+BURN = "?demo=burn"
 RELAY_QWEN = "sonnet_vs_qwen_relay.json.gz"
 RELAY_NEON = "opus_vs_neon_relay.json.gz"
+HAIKU = "sonnet55_vs_haiku55_300pt_live.json.gz"
 PHONE = dict(hud=True, size=(390, 844), scale=2, gfx="low", mobile=True)
 HUD = dict(hud=True, size=(1360, 765), scale=1.5)
 
@@ -90,6 +92,9 @@ SHOTS = {
     "reactor-breach": shot(FLEET, 172.5, {**SOVEREIGN, "dist": 160}),
     "damage-bow": shot(RELAY_NEON, 384, dict(focus="beta_2", off=[0.29, 0.109, 0.254], aim=[0.05, 0, 0.3], level=True)),
     "damage-breach": shot(RELAY_NEON, 384, dict(focus="beta_2", off=[0.105, 0.127, 0.042], aim=[0.05, 0.13, 0.1], level=True)),
+    "damage-decks": shot(RELAY_NEON, 412.5, js="readmeWreck('beta_2', 0, 0, 1.4, 0.6, 0.3)"),
+    "damage-drive": shot(HAIKU, 405.5, dict(focus="beta_4", off=[0.42, 0.22, -0.6], aim=[0, 0, -0.62], fov=38, level=True)),
+    "damage-radiator": shot(DUEL, 164, js="readmeWing('beta', 1, 2.1, 0.55, 0.9)"),
     "damage-cookoff": shot("p5_sonnet55_vs_sonnet5_c.json", 451.9, js="readmeNear('beta_1', -1.1, 0.3, 0.8, 0.2)"),
     "blast-shell": shot("p5_damage_demo.json", 151.82, dict(focus="beta_5", az=30, el=18, dist=5.5), query=CINE),
     "plume-wash": shot("p5_plume_demo.json", 62, js="readmeNear('alpha_1', -1.1, 0.5, 1.5, -14)"),
@@ -284,7 +289,7 @@ def render_shots(names: list[str], out: Path, tmp: Path, port: int, gpu: bool) -
             for name in names:
                 s = SHOTS[name]
                 ses.clean_seek(s["t"])
-                for _ in range(2):      # once to load what the view needs, once settled
+                for _ in range(4):      # load what the view needs, then settle the drawn sizes
                     place(ses, s["cam"])
                     ses.wait_frames(2)
                     if s["js"]:

@@ -487,10 +487,16 @@ export class WoundSkin {
    * a torn-off section takes its wounds along (still in the hull's axes, and
    * read from the same table). Null where nothing hit.
    * @param {Set} parts  hull kit parts
+   * @param {?function} keep  (x, y, z) -> whether the section still has that place (a part may be torn in two)
    */
-  section(parts) {
+  section(parts, keep = null) {
     const { cells, wounds, shown } = this, runs = [];
-    const has = id => parts.has(cells.parts[cells.part[id]]);
+    const at = this.geometry.attributes.position.array;
+    const has = (id) => {
+      if (!parts.has(cells.parts[cells.part[id]])) return false;
+      const v = this.first[id] * 3, mid = c => (at[v + c] + at[v + 3 + c] + at[v + 6 + c]) / 3;
+      return !keep || keep(mid(0), mid(1), mid(2));
+    };
     for (const id in this.on) if (this.on[id].length && has(id)) runs.push([this.first[id], 3]);
     if (!runs.length) return null;
     for (let i = Math.max(0, shown - this.rows); i < shown; i++) {

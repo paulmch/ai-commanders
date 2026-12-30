@@ -177,8 +177,11 @@ const fragmentShader = /* glsl */`
     // stretch of spear is a darker blue, never a purple veil
     float hotFrac = clamp(hot / max(col, 1e-9), 0.0, 1.0);
     vec3 tint = mix(uColor, uHot, hotFrac);
-    // a failing drive throws a dirty orange spear (render/Torch.js)
-    tint = mix(tint, vec3(0.8, 0.26, 0.05), min(3.0 * vJet.w, 1.0));
+    // a failing drive throws a dirty spear, orange down one side (render/Torch.js)
+    if (vJet.w > 0.0) {
+      float zc = max(-(ro.z + rd.z * clamp(tc, tIn, tOut)), 0.0), across = lq.x / max(0.6 * w0 + zc * ${f(TAN_SPEAR)}, 1e-9);
+      tint = mix(tint, vec3(0.8, 0.26, 0.05), clamp(0.55 * vJet.w + 0.5 * clamp(across, -1.0, 1.0), 0.0, 1.0) * min(3.0 * vJet.w, 1.0));
+    }
     gl_FragColor = vec4(tint * a, 1.0);
   }
 `;
@@ -186,6 +189,8 @@ const fragmentShader = /* glsl */`
 const _q = new THREE.Quaternion();
 const _f = new THREE.Vector3();
 const _one = new THREE.Vector3(1, 1, 1);
+const _aft = new THREE.Vector3(0, 0, -1);
+const _lean = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 
 export { NOZZLE_AFT };
@@ -209,6 +214,12 @@ export function jetPose(ship, out) {
   out.w0 = (ud.driveRadius ?? 0.25 * (ud.size?.width ?? 0.4 * L / k)) * k;
   out.throttle = Math.min(1, thr);
   out.sick = ud.torches?.[0]?.driveSick ?? 0;
+  if (out.sick > 0) {
+    // a hurt drive's exhaust leans, from the bells that still burn (Torch.js beamLean)
+    const { lean, x, y } = ud.torches[0].driveAim;
+    out.pos.add(_f.set(x * k, y * k, 0).applyQuaternion(ship.quaternion));
+    out.quat.multiply(_lean.setFromUnitVectors(_aft, _f.set(lean[0], lean[1], -1).normalize()));
+  }
   return out;
 }
 const _pose = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), w0: 0, throttle: 0, sick: 0 };

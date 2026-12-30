@@ -151,6 +151,8 @@ ai-commanders/
                             # FireVolume, DamageLook (shared heat/shard look),
                             # Craters + HullCells + CraterStamps (the wound skin: all
                             # hits of a ship merged into one eroded relief), ImpactPlume,
+                            # WingDamage (torn, drained radiators), TornEnds (open
+                            # decks of a broken hull), TornBells (hurt drive),
                             # Discharge (gun firing), LaunchFX, TorpedoModel,
                             # TorpedoBody (a damaged round as recorded: patches,
                             # attitude, breakup), TorpedoFaults (leaks, burn-through
@@ -546,6 +548,25 @@ hashed by the perf harness) is unchanged.
   a dome of vapour gone in a tenth of a second and a sheet of molten armour that tears into threads
   and cools, leaning the way the round went. Never a ring on the plating or a ball of fire for a
   stopped round. The shock shakes paint flakes off round the crater (`_allocSpall`).
+- Broken parts follow the recording and are pure functions of battle time (`tests/torn_parts.test.js`;
+  a seek away and back gives the same pixels). A part that is whole costs nothing: materials and
+  geometry are swapped only on the ship that was hit, and every variant is in the shader warm-up
+  (`DamageFX._addWarmObjects`).
+  Radiators (`render/WingDamage.js`): the engine's four panels map onto the 2 or 4 drawn wings
+  (`wingPatches`); each struck wing has one small texture (torn edge, dry coolant channels, soot), the
+  share of dark channels is the recorded health lost, a destroyed panel breaks off and tumbles away.
+  Broken hulls (`render/TornEnds.js`): `breakPlan` / `breakHull` cut the plating along one ragged
+  `tearLine`, the same for both pieces; what was buried in a bigger part is dropped (`unbury`), and the
+  opening is a shader that marches through rooms (`ROOMS` per tier) behind real torn decks and
+  bulkheads. The cutting is done ahead of the detonation in small steps (`DamageFX._cutAhead`,
+  `cutSteps`): never do it in one frame, a dreadnought took 100 ms.
+  Drives (`render/TornBells.js`, `Torch.js`): `damagedNozzle` says which bells are dark or rough,
+  `faultAngle` on which side, and metal and plume both read those two. The hull's bell metal and liner
+  get a material variant that cuts, bends and heats the bells; only the torn rim glows, never the
+  inside (that read as a flower). A hurt bell's beam leans and hunts (`beamLean`, a shear in the vertex
+  shader), frays into strands with gaps, some of them dirty orange among the blue (a strand is dirty or
+  it is not: half and half is pink), spills a tongue over its torn lip (`spill`, one more instance),
+  and the far jet leans with it (`driveAim`). A sound drive is drawn exactly as before.
 - `--trace` recordings carry optional per-ship frame fields: `acc`, `omega`,
   `alpha`, `turn` ("tv"|"rcs"), `evade`, `tgt`, and `plan` {t_cp, dt, path,
   sigma, fwd, mode, stale?} (predicted path to the next checkpoint; sigma is
