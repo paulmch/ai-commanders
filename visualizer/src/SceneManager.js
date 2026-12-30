@@ -144,7 +144,13 @@ export class SceneManager {
     this.gfx = getGraphicsSettings(this.renderer);
     // close-up hull finish follows the quality tier (render/Hulls.js)
     setHullDetail(this.gfx.preset.hullDetail);
-    this.gfx.onChange((_, preset) => { setHullDetail(preset.hullDetail); this.shadersStale = true; });
+    let tier = this.gfx.level;
+    this.gfx.onChange((level, preset) => {
+      if (level === tier) return;   // (the same tier with or without its extras: no new shaders)
+      tier = level;
+      setHullDetail(preset.hullDetail);
+      this.shadersStale = true;
+    });
     this.renderer.setSize(width, height, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
@@ -486,6 +492,7 @@ export class SceneManager {
     this.renderer.setRenderTarget(this.postfx.sceneRT || null);
     this.renderer.compile(this.scene, this.camera);
     this.renderer.setRenderTarget(prevTarget);
+    this.postfx.queueShaders();
   }
 
   /**

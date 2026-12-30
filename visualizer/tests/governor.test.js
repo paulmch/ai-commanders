@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FrameGovernor, SCALE_STEPS } from '../src/render/FrameGovernor.js';
-import { GraphicsSettings, QUALITY_PRESETS, MOBILE_PRESETS } from '../src/render/Quality.js';
+import { GraphicsSettings, QUALITY_PRESETS, MOBILE_PRESETS, leanPreset } from '../src/render/Quality.js';
 
 const run = (g, ms, seconds, cpu = 3, limits = { min: 0.6, max: 1.6 }) => {
   const verdicts = [];
@@ -12,12 +12,28 @@ const run = (g, ms, seconds, cpu = 3, limits = { min: 0.6, max: 1.6 }) => {
   return verdicts;
 };
 
-test('a GPU-bound picture loses resolution step by step, then the tier', () => {
+const LEAN = { min: 0.6, max: 1, lean: true };
+
+test('a GPU-bound picture loses resolution step by step, then the extras, never the tier', () => {
   const g = new FrameGovernor();
-  const v = run(g, 40, 20);
+  assert.deepEqual(run(g, 40, 120, 3, LEAN), ['scale', 'scale', 'scale', 'scale', 'lean']);
   assert.equal(g.scale, 0.6);
-  assert.deepEqual(v.slice(0, 4), ['scale', 'scale', 'scale', 'scale']);
-  assert.ok(v.includes('tier'));
+  assert.ok(g.lean);
+  // and gets them back, the extras first, once the machine has time again
+  assert.deepEqual(run(g, 16.7, 60, 3, LEAN), ['lean', 'scale', 'scale', 'scale', 'scale']);
+  assert.ok(!g.lean && g.scale === 1);
+  // a tier the viewer picked keeps its extras
+  const picked = new FrameGovernor();
+  assert.deepEqual(run(picked, 40, 120), ['scale', 'scale', 'scale', 'scale']);
+});
+
+test('only a picture that hardly moves is worth the pause another tier costs', () => {
+  const g = new FrameGovernor(), v = run(g, 100, 40, 3, LEAN);
+  assert.deepEqual(v.slice(0, 6), ['scale', 'scale', 'scale', 'scale', 'lean', 'tier']);
+  // a short hiccup in between starts the count again
+  const h = new FrameGovernor();
+  run(h, 40, 30, 3, LEAN);
+  for (let i = 0; i < 20; i++) assert.deepEqual([...run(h, 100, 9, 3, LEAN), ...run(h, 30, 1.5, 3, LEAN)], []);
 });
 
 test('a CPU-bound page keeps its resolution: fewer pixels would not help', () => {
@@ -65,8 +81,21 @@ test('settings apply the scale to the pixel ratio and only lower a detected tier
     const r = make('NVIDIA GeForce'), g = new GraphicsSettings(r);
     assert.equal(g.level, 'high');
     let resized = 0;
+    const told = [];
+    g.onChange((level, preset) => told.push([level, preset]));
     for (let i = 0; i < 24 * 30; i++) if (g.measure(45, 4)) resized++;
-    assert.ok(resized >= 5);
+    assert.equal(resized, 5);
+    assert.equal(g.level, 'high', 'a slow battle is not stopped for other shaders');
+    assert.deepEqual(told, [['high', leanPreset(QUALITY_PRESETS.high)]]);
+    assert.equal(g.preset, g.preset, 'one object per tier');
+    // the next battle opens lighter, and at full quality when this one recovers first
+    g.dispose();
+    assert.equal(new GraphicsSettings(make('NVIDIA GeForce')).level, 'medium');
+    for (let i = 0; i < 24 * 60; i++) g.measure(16.7, 4);
+    assert.equal(g.preset, QUALITY_PRESETS.high);
+    g.dispose();
+    assert.equal(new GraphicsSettings(make('NVIDIA GeForce')).level, 'high');
+    for (let i = 0; i < 24 * 30; i++) g.measure(100, 4);
     assert.notEqual(g.level, 'high');
     assert.ok(r.pr <= QUALITY_PRESETS[g.level].pixelRatioCap);
     g.set('high', { persist: false });               // picked by the viewer
@@ -78,4 +107,9 @@ test('settings apply the scale to the pixel ratio and only lower a detected tier
     globalThis.devicePixelRatio = prev;
   }
   for (const p of Object.values(MOBILE_PRESETS)) assert.ok(p.pixelRatioMax > p.pixelRatioCap);
+  // the lean picture may not change what a ship or an effect compiles
+  for (const p of [...Object.values(MOBILE_PRESETS), ...Object.values(QUALITY_PRESETS)]) {
+    const lean = leanPreset(p);
+    for (const k of ['shadows', 'hullDetail', 'plumeDetail', 'fireSteps', 'fxScale', 'compactHdr', 'skySize', 'starCount']) assert.equal(lean[k], p[k], k);
+  }
 });

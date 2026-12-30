@@ -469,7 +469,10 @@ hashed by the perf harness) is unchanged.
   for beauty shots. The tier table is the only place that says what a tier pays for
   (`hullDetail`, `plumeDetail`, `fireSteps`, `fxScale`, `compactHdr`, ...); phones have their
   own (`MOBILE_PRESETS`). `FrameGovernor` moves the render scale with the measured frame
-  rate (and drops an auto-picked tier as the last resort). It never runs on software GL or
+  rate; below the smallest scale an auto-picked tier goes without its extras (`leanPreset`: no MSAA,
+  AO, sun rays; it may not change what a ship or an effect compiles, `tests/governor.test.js`) and
+  gets them back later. Another tier means other shaders and a pause, so it waits for the next battle's
+  loading screen (`_needed`), or for a picture under 15 fps. It never runs on software GL or
   in capture runs, so a captured frame stays a function of battle time.
 - Draw calls are the phone budget. All moving parts of a hull that share a material are ONE
   draw (`render/RigidBatch.js`: one bone per part, poses in a small texture; the source

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { reactorFlash } from '../DamageTimeline.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { BloomChain, PACKED_HDR } from './Bloom.js';
-import { getGraphicsSettings } from './Quality.js';
+import { getGraphicsSettings, leanPreset } from './Quality.js';
 import { sunScreenInfo } from './sunScreen.js';
 
 /**
@@ -621,8 +621,7 @@ export class PostFX {
     });
   }
 
-  _applyDefines() {
-    const p = this.gfx.preset;
+  _applyDefines(p = this.gfx.preset) {
     const defs = {};
     if (p.fxaa || !this.samples) defs.USE_FXAA = '';
     else if (p.aberration) defs.USE_CA = '';
@@ -631,6 +630,29 @@ export class PostFX {
     if (p.ao) defs.USE_AO = '';
     this.compositeMat.defines = defs;
     this.compositeMat.needsUpdate = true;
+  }
+
+  /**
+   * Start compiling the passes, the last one also as the lean tier draws it
+   * (three keeps both): neither the sun coming into view nor a step of the
+   * frame governor may stop a running battle for a compiler.
+   */
+  queueShaders() {
+    const r = this.renderer, was = r.getRenderTarget(), { preset } = this.gfx;
+    const queue = (material, target) => {
+      this.quad.material = material;
+      r.setRenderTarget(target);
+      r.compile(this.quad._mesh, this.camera);
+    };
+    queue(this.visMat, this.visRT);
+    if (preset.godRays) queue(this.godMat, this.godRT);
+    if (preset.ao) queue(this.aoMat, this.aoRT);
+    if (preset.streak) queue(this.streakMat, this.streakRT);
+    for (const p of this.gfx.auto ? [leanPreset(preset), preset] : [preset]) {
+      this._applyDefines(p);
+      queue(this.compositeMat, null);
+    }
+    r.setRenderTarget(was);
   }
 
   applyQuality() {

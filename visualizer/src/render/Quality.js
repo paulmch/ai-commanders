@@ -5,9 +5,12 @@
  * Resolution order: `?gfx=low|medium|high` URL parameter, then the choice
  * saved in localStorage by the GFX button / G hotkey, then auto-detection:
  * software rasterisers and mobile devices start on 'low', integrated
- * desktop graphics on 'medium', everything else on 'high'. An automatic
- * tier can step down (never up) when even the smallest render scale misses
- * the frame budget; a tier the viewer picked is never changed.
+ * desktop graphics on 'medium', everything else on 'high'. When even the
+ * smallest render scale misses the frame budget, a detected tier goes without
+ * its extras for a while (`leanPreset`), and the next battle opens one tier
+ * lower if it still does. In the middle of a battle the tier itself steps down
+ * (never up) only when the picture crawls: that means compiling other shaders.
+ * A tier the viewer picked is never changed.
  *
  * The render modules (Environment, PostFX, DustMotes, the hull materials,
  * the effects) subscribe with onChange() or read `preset` when they build;
@@ -102,6 +105,16 @@ export const MOBILE_PRESETS = {
   }
 };
 
+/**
+ * The same tier without what can go while a battle runs: no material of a ship
+ * or an effect gets another shader (the lights still cast shadows, the detail
+ * levels stay), only passes and buffers fall away.
+ */
+export function leanPreset(p) {
+  return { ...p, msaa: 0, fxaa: true, aberration: false, godRays: false, streak: false, ao: false,
+    shadowMapSize: Math.min(p.shadowMapSize, 2048) };
+}
+
 export function isMobileDevice(host = globalThis) {
   const { navigator: nav, screen } = host;
   return !!(nav?.userAgentData?.mobile || host.matchMedia?.('(pointer: coarse)').matches ||
@@ -184,6 +197,8 @@ function readParam() {
 // The page-wide GFX button / G key drive whichever settings installed them last.
 let _active = null;
 let _keyInstalled = false;
+// The tier the last battle of this visit would have needed (GraphicsSettings.dispose).
+let _needed = null;
 
 export class GraphicsSettings {
   constructor(renderer) {
@@ -202,14 +217,21 @@ export class GraphicsSettings {
     this.level = resolveQuality({ param, stored, rendererName: this.rendererName, mobile: this.mobile });
     /** The tier was detected, not picked: the governor may lower it. */
     this.auto = !isValidQuality(param) && !isValidQuality(stored);
+    if (this.auto && _needed && QUALITY_LEVELS.indexOf(_needed) < QUALITY_LEVELS.indexOf(this.level)) this.level = _needed;
     this.governor = new FrameGovernor();
+    this.leanPresets = Object.fromEntries(QUALITY_LEVELS.map(l => [l, leanPreset(this.presets[l])]));
     this.listeners = new Set();
     this.button = null;
     this._applyPixelRatio();
   }
 
   get preset() {
-    return this.presets[this.level];
+    return (this.governor.lean ? this.leanPresets : this.presets)[this.level];
+  }
+
+  /** The next cheaper tier, or the same when there is none. */
+  get lower() {
+    return QUALITY_LEVELS[Math.max(0, QUALITY_LEVELS.indexOf(this.level) - 1)];
   }
 
   onChange(fn) {
@@ -245,9 +267,14 @@ export class GraphicsSettings {
     const p = this.preset;
     const start = Math.min(globalThis.devicePixelRatio || 1, p.pixelRatioCap);
     const max = Math.min(globalThis.devicePixelRatio || 1, p.pixelRatioMax || p.pixelRatioCap);
-    const verdict = this.governor.frame(interval, cpu, { min: p.minScale, max: Math.max(1, max / start) });
-    if (verdict === 'tier' && this.auto && this.level !== QUALITY_LEVELS[0]) {
-      this.set(QUALITY_LEVELS[QUALITY_LEVELS.indexOf(this.level) - 1], { persist: false, auto: true });
+    const lowerable = this.auto && this.level !== this.lower;
+    const verdict = this.governor.frame(interval, cpu, { min: p.minScale, max: Math.max(1, max / start), lean: lowerable });
+    if (verdict === 'lean') {
+      for (const fn of this.listeners) fn(this.level, this.preset);
+      return true;
+    }
+    if (verdict === 'tier' && lowerable) {
+      this.set(this.lower, { persist: false, auto: true });
       return true;
     }
     return verdict === 'scale' && this._applyPixelRatio();
@@ -296,6 +323,7 @@ export class GraphicsSettings {
   /** Drop subscribers and hand the shared controls back (renderer disposal). */
   dispose() {
     this.listeners.clear();
+    _needed = !this.auto ? null : this.governor.lean ? this.lower : this.level;
     if (_active === this) _active = null;
     if (globalThis.__gfx === this) delete globalThis.__gfx;
     this.button = null;

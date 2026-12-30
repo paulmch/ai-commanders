@@ -2499,7 +2499,7 @@ class BattleVisualizer {
       await scene.compileShaders((done, total) => {
         if (scene !== this.scene || done === total || performance.now() - start < 400) return;
         this.elements.loading.classList.remove('hidden');
-        this.showCompiling(done, total);
+        this.showCompiling(done, total, scene.gfx.auto ? 'Slow picture, lighter graphics: compiling shaders…' : undefined);
       });
     } finally {
       this.recompiling = false;
@@ -2507,8 +2507,8 @@ class BattleVisualizer {
     }
   }
 
-  showCompiling(done, total) {
-    this.setLoadingStatus(`Compiling shaders… ${done} of ${total}`);
+  showCompiling(done, total, what = 'Compiling shaders…') {
+    this.setLoadingStatus(`${what} ${done} of ${total}`);
     this.setLoadingProgress(60 + 40 * done / total);
   }
 
