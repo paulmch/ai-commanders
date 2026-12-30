@@ -11,7 +11,8 @@ import {
 import { HullCells } from '../src/render/HullCells.js';
 import { DamageFX } from '../src/render/DamageFX.js';
 import { getHullTextures } from '../src/render/HullPlates.js';
-import { SCARS, newScars, scarsAt } from '../src/render/HullWear.js';
+import { HullWear, SCARS, newScars, scarsAt } from '../src/render/HullWear.js';
+import { STAMP, TILES, craterStamps, stampPixels } from '../src/render/CraterStamps.js';
 import { ARCS, ARC_POINTS, FIRE_CAP, arcGeometry, fireGeometry, sparkGeometry, strikeArcs } from '../src/render/HullFire.js';
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
@@ -59,19 +60,25 @@ test('the wound follows the hit: gouge, dent, breach, scorch', () => {
 });
 
 test('each gun digs its own crater, and a worn panel is dug deeper', () => {
-  const of = (weapon, o) => woundLook(hit({ weapon, ...o }), 1, 2);
+  const of = (weapon, o) => woundLook(hit({ weapon, ...o }), 1, 5.6);
   const [battery, heavy, spinal, siege] = ['battery', 'heavy', 'spinal', 'siege'].map(w => of(w));
   assert.ok(battery.H < heavy.H && heavy.H < spinal.H && spinal.H < siege.H);
   assert.ok(depth(battery) < depth(heavy) && depth(heavy) < depth(spinal) && depth(spinal) < depth(siege));
   // the siege dart drills a shaft: deepest of all, and narrower than a spinal's pit
   assert.ok(siege.H * siege.k1 < 0.6 * spinal.H * spinal.k1);
   // a dreadnought (74 m wide in kit terms): a rim of a few metres, armour drawn 2 m thick
-  const metres = 74 / 2;
+  const metres = 74 / 5.6;
   for (const w of [battery, heavy, spinal, siege]) assert.ok(w.H * metres > 1 && w.H * metres < 5, `${w.H * metres} m`);
   assert.ok(PLATING * 74 > 1.5 && PLATING * 74 < 3.6);
   for (const weapon of ['battery', 'heavy', 'spinal', 'siege']) {
     let last = 0;
     for (const worn of [0, 0.25, 0.5, 0.75, 1]) { const d = depth(of(weapon, { worn })); assert.ok(d > last); last = d; }
+  }
+  // the gun makes the hole, not the hull: a corvette a fifth as wide gets nearly the same one
+  for (const weapon of ['battery', 'heavy', 'spinal', 'siege']) {
+    const ratio = woundLook(hit({ weapon }), 1, 1.04).H / of(weapon).H;
+    assert.ok(ratio > 0.3 && ratio < 1, `${ratio}`);
+    assert.ok(ratio > 1.6 * 1.04 / 5.6, 'larger against a small hull');
   }
   // the same round again looks the same; the next one is not its twin
   assert.deepEqual(of('spinal'), of('spinal'));
@@ -116,16 +123,20 @@ function slab(hits, detail = plateDetail({ hullDetail: 2 })) {
 }
 const spread = (n) => Array.from({ length: n }, (_, i) => (
   { x: Math.sin(i * 2.4) * 0.8, z: Math.cos(i * 1.7) * 2.5, penetrated: i % 7 === 3, kind: i % 11 === 5 ? 'scorch' : 'slug', none: i % 13 === 8 }));
+/** The table row in a wound's code (the rest names its tile in the crater library). */
+const rowOf = code => code % 1024;
 /** What the GPU gets to see: per cell or plate vertex its place and the wounds it reads, and their rows. */
 function drawn(skin) {
-  const { position, aWoundA, aWoundB } = skin.geometry.attributes, out = new Map(), rows = new Set();
+  const { position, aWoundA, aWoundB, aHitA, aHitB, aHitC, aHitD } = skin.geometry.attributes, out = new Map(), rows = new Set();
   for (let v = 0; v < skin.geometry.drawRange.count; v++) {
     const at = (a, n) => Array.from({ length: n }, (_, k) => a.array[v * n + k]);
     const a = at(aWoundA, 4), b = at(aWoundB, 4), plate = a[1] >= 60000;
     if (!a[0]) continue;
-    for (const r of plate ? [a[0]] : [...a, ...b]) if (r) rows.add(r);
+    for (const r of plate ? [a[0]] : [...a, ...b].map(rowOf)) if (r) rows.add(r);
     const key = at(position, 3).map(x => x.toFixed(5)).join() + (plate ? ':' + a.join() : '') + ':' + Array.from(skin.geometry.attributes.normal.array.slice(v * 4, v * 4 + 3));
-    (out.get(key) || out.set(key, []).get(key)).push([...a, ...b].join());
+    // where it lies in the tile of each wound it reads (a slot without one may hold anything)
+    const places = plate ? [] : [aHitA, aHitB, aHitC, aHitD].flatMap(h => at(h, 4)).filter((_, i) => [...a, ...b][i >> 1]);
+    (out.get(key) || out.set(key, []).get(key)).push([...a, ...b, ...places].join());
   }
   for (const list of out.values()) list.sort();
   const table = Object.fromEntries([...rows].sort((x, y) => x - y).map(r => [r, Array.from(skin.table.image.data.slice((r - 1) * 24, r * 24))]));
@@ -179,7 +190,7 @@ test('hits on one spot share the plating: it is drawn once and every cell reads 
   const cellAt = new Map(Object.entries(many.first).map(([id, v]) => [v, id]));
   let full = 0;
   for (let v = 0; v < many.geometry.drawRange.count; v += 3) {
-    const ids = [...aWoundA.array.slice(v * 4, v * 4 + 4), ...aWoundB.array.slice(v * 4, v * 4 + 4)];
+    const ids = [...aWoundA.array.slice(v * 4, v * 4 + 4), ...aWoundB.array.slice(v * 4, v * 4 + 4)].map(rowOf);
     const used = ids.filter(Boolean);
     assert.equal(new Set(used).size, used.length, 'no wound twice');
     const reaching = (many.on[cellAt.get(v)] || []).filter((_, i) => i % 2 === 0);
@@ -231,19 +242,19 @@ test('bent-out plate is rooted on the drawn plating and never hangs in space', (
 test('the wound shader looks into its lists only by loop counter: WebGL 1 compiles nothing else', () => {
   const src = fs.readFileSync(new URL('../src/render/Craters.js', import.meta.url), 'utf8');
   const lists = [...src.matchAll(/^\s+(?:float|vec[234]) (w[A-Z]\w*)\[WOUNDS\];/gm)].map(m => m[1]);
-  assert.ok(lists.length >= 7, lists.join());
-  const uses = [...src.matchAll(new RegExp(`\\b(${lists.join('|')}|vWound[AB])\\[([^\\]]+)\\]`, 'g'))].filter(m => m[2] !== 'WOUNDS');
+  assert.ok(lists.length >= 6, lists.join());
+  const uses = [...src.matchAll(new RegExp(`\\b(${lists.join('|')}|vWound[AB]|vHit)\\[([^\\]]+)\\]`, 'g'))].filter(m => !m[2].startsWith('WOUNDS'));
   assert.ok(uses.length > 20);
-  for (const m of uses) assert.ok(/^(i|i - 4)$/.test(m[2]), m[0]);
+  for (const m of uses) assert.ok(/^(i|i - 4|i \/ 2|\d)$/.test(m[2]), m[0]);
   // and i is the counter of a loop there, never handed to a function
   assert.ok(!/\w\((?:[^()]*, *)?int \w/.test(src));      // ("for (int i" has a space)
   assert.ok(!/\b(texelFetch|textureLod|gl_InstanceID|gl_VertexID|flat varying)\b/.test(src));
 });
 
-test('low quality skips the ray march and reads fewer wounds and rooms', () => {
+test('low quality spends fewer steps, wounds and rooms on the same craters', () => {
   const tiers = [0, 1, 2].map(d => craterTier({ hullDetail: d }));
   for (const k of Object.keys(tiers[0])) assert.ok(tiers[0][k] <= tiers[1][k] && tiers[1][k] <= tiers[2][k], k);
-  assert.ok(tiers[0].STEPS === 0 && tiers[1].STEPS > 0 && tiers[2].WOUNDS <= CELL_WOUNDS);
+  assert.ok(tiers[0].STEPS > 0 && tiers[0].STEPS <= 4 && tiers[0].WOUNDS <= 4 && tiers[2].WOUNDS <= CELL_WOUNDS);
   // a change of tier is a new program, the same tier again is not
   const mat = craterMaterial({ now: { value: 0 }, preset: { hullDetail: 0 } }), v = mat.version;
   setCraterTier(mat, { hullDetail: 0 });
@@ -481,4 +492,69 @@ test('torn-edge materials share the damage textures instead of carrying copies',
   } finally {
     if (had === undefined) delete globalThis.document; else globalThis.document = had;
   }
+});
+
+test('every wound finds its picture in the crater library, turned and scaled to its own size', () => {
+  const tiles = Object.values(STAMP).flatMap(([first, n]) => Array.from({ length: n }, (_, i) => first + i));
+  assert.deepEqual([...tiles].sort((a, b) => a - b), Array.from({ length: TILES * TILES }, (_, i) => i), 'each tile belongs to one kind of wound');
+  const { skin } = slab([{ x: 0, z: 0 }]);
+  skin.show(1);
+  const w = skin.wounds[0], pits = [STAMP.dent, STAMP.deep], { aWoundA, aHitA, position } = skin.geometry.attributes;
+  assert.ok(pits.some(([first, n]) => w.look.tile >= first && w.look.tile < first + n));
+  let seen = 0;
+  for (let v = 0; v < skin.geometry.drawRange.count; v++) {
+    assert.equal(rowOf(aWoundA.array[v * 4]), 1);
+    assert.equal(Math.floor(aWoundA.array[v * 4] / 1024), w.look.tile);
+    // on the struck plate: distance in the tile = distance on the hull / reach, whatever the turn
+    const far = Math.hypot(position.array[v * 3], position.array[v * 3 + 2]) / (w.look.H * w.look.reach);
+    const tile = Math.hypot(aHitA.array[v * 4], aHitA.array[v * 4 + 1]) / 32767 * 6;
+    if (far < 4) { near(tile, far, 2e-3); seen++; }
+  }
+  assert.ok(seen > 30);
+  // a second one of the same kind is not its copy
+  const looks = Array.from({ length: 12 }, (_, seed) => woundLook(hit({ seed, weapon: 'battery' }), 1, 2));
+  assert.ok(new Set(looks.map(l => l.tile)).size > 2);
+});
+
+test('the crater library is made once per tier, on the GPU, and released with the viewer', () => {
+  const src = fs.readFileSync(new URL('../src/SceneManager.js', import.meta.url), 'utf8');
+  assert.match(src, /disposeCraterStamps\(\)/);
+  assert.equal(stampPixels({ hullDetail: 0 }), 256);
+  assert.equal(stampPixels({ hullDetail: 2 }), 512);
+  assert.equal(craterStamps(undefined, { hullDetail: 0 }), null, 'no renderer, no library');
+});
+
+test('a torn-off section keeps the wounds of its own plating', () => {
+  const left = new THREE.BoxGeometry(2, 2, 4).toNonIndexed().translate(0, 0, -2), right = new THREE.BoxGeometry(2, 2, 4).toNonIndexed().translate(0, 0, 2);
+  const parts = [{ geom: left }, { geom: right }], skin = new WoundSkin(new HullCells(parts, 2), 2, 2);
+  const wound = (z, penetrated) => {
+    const frame = decalFrame(V(0, 1, 0), 0), p = V(0, 1, z), look = woundLook(hit({ penetrated }), 1, 2);
+    return { t: 0, p, frame, look, sev: 0.8, seed: z, plate: penetrated ? tornPlate(p, frame, look, 1, plateDetail({ hullDetail: 2 }), q => ({ p: [q[0], 1, q[2]], n: [0, 1, 0] })) : null };
+  };
+  skin.set(0, wound(-2.5, true)); skin.set(1, wound(2.5, false));
+  assert.equal(skin.section(new Set(parts)), null, 'before the hits');
+  skin.show(2);
+  const [a, b] = parts.map(p => skin.section(new Set([p])));
+  assert.equal(a.drawRange.count + b.drawRange.count, skin.geometry.drawRange.count, 'nothing twice, nothing lost');
+  const z = g => Array.from({ length: g.drawRange.count }, (_, v) => g.attributes.position.array[v * 3 + 2]);
+  assert.ok(z(a).every(x => x < 0) && z(b).every(x => x > 0));
+  assert.equal(skin.section(new Set([{}])), null);
+  // the ship's own skin stays as it was: a seek back shows it again
+  a.dispose(); b.dispose();
+  assert.ok(skin.geometry.drawRange.count > 0);
+});
+
+test('phones draw the wear overlay for a failing reactor only', () => {
+  const g = new THREE.Group();
+  g.userData = { size: { length: 8, width: 2 }, parts: [{ geom: new THREE.BoxGeometry(2, 2, 8).toNonIndexed(), center: V(0, 0, 0), mat: 'hull' }] };
+  const wear = new HullWear(g, 1), worn = { nose: 0.2, lateral: 0.2, tail: 0.2 };
+  wear.lite = true;
+  wear.update(worn, 0.8, 0, 0, 0, null);
+  assert.ok(!wear.mesh?.visible, 'craters bring their own soot and bare metal');
+  wear.update(worn, 0.8, 0.6, 0.5, 0, null);
+  assert.ok(wear.mesh?.visible);
+  wear.lite = false;
+  wear.update(worn, 0.8, 0, 0, 0, null);
+  assert.ok(wear.mesh?.visible);
+  wear.dispose();
 });

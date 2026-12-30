@@ -10,7 +10,7 @@ import {
 } from './WeaponTimeline.js';
 import { SLUG_LOOK, MUZZLE_LOOK, MUZZLE_CHARGE_MAX, muzzleEnd, POP_LIGHTS } from './GunLooks.js';
 import { RIBBON, FLASH, GLINT_TINT, MOTOR_GLOW } from './WeaponShaders.js';
-import { FAN } from './MotorPlume.js';
+import { FAN, burnRoughness } from './MotorPlume.js';
 import { drawCharge, drawDischarge, random } from './Discharge.js';
 import {
   CELL_LEAD_S, FROST_S, SPARK_LEAD_S, runningLight, drawCell, drawRelease, drawSunGlint, drawLamps,
@@ -745,7 +745,7 @@ export class Projectiles {
     let glow = 0;
     if (power > 0) {
       const lit = time - (tr.ignitionAt ?? -Infinity);
-      glow = (0.35 + 0.65 * thr) * (1 + 1.6 * Math.exp(-Math.max(0, lit) * 7));
+      glow = (0.35 + 0.65 * thr) * (1 + 1.6 * Math.exp(-Math.max(0, lit) * 7)) * burnRoughness(time, tr.seed);
     }
     if (mf > 0.3 && (bodyPx > 8 || separating || this.manager.cleanView)) {
       if (bodyPx > this.modelPx) {
@@ -782,9 +782,10 @@ export class Projectiles {
       const kick = terminal ? time - tr.terminalAt : Infinity;
       const surge = kick >= 0 ? 1 - THREE.MathUtils.smoothstep(kick, 0, TERMINAL_KICK_S) : 0;
       const length = (terminal ? 9.5 : 6) * size * (1 + 0.17 * surge) * (0.12 + 0.88 * ramp);
-      const gain = (terminal ? 1.34 : 1) * (0.5 + 0.5 * size) * mf * (1 + 0.2 * surge);
+      const rough = burnRoughness(time, tr.seed);
+      const gain = (terminal ? 1.34 : 1) * (0.5 + 0.5 * size) * mf * (1 + 0.2 * surge) * rough;
       this.motorFan(this.b, this.bellAxis, ENGINE.exitRadius, length, gain, tr.seed, tk,
-        terminal ? 3.6 : 2.6, (terminal ? 1.25 : 0.95) * Math.max(size, 0.6) * mf);
+        terminal ? 3.6 : 2.6, (terminal ? 1.25 : 0.95) * Math.max(size, 0.6) * mf * rough);
     }
     if (near > 0.01) {
       if (body?.leaks.length && !broken) drawLeaks(this, tr, time, this.a, tk, near, mf);
@@ -1602,10 +1603,10 @@ export class Projectiles {
       this.spark.set(r * Math.cos(phi), r * Math.sin(phi), z).addScaledVector(normal, bias).normalize();
       const speed = (1.5 + random(seed, i * 5 + 3) * 8) * scale;
       this.spark.multiplyScalar(speed);
-      const travel = (1 - Math.exp(-age * 2)) * 0.5;
-      this.sparkEnd.copy(origin).addScaledVector(velocity, age).addScaledVector(this.spark, travel);
-      this.spark.multiplyScalar(-Math.min(age, kind === RIBBON.FROST ? 0.05 : 0.035) * Math.exp(-age * 2)).add(this.sparkEnd);
-      this.ribbons.add(this.sparkEnd, this.spark, (kind === RIBBON.FROST ? 0.007 : 0.02) * scale, Math.pow(1 - age / lifetime, 1.5) * intensity, kind, seed, age / lifetime, age / lifetime);
+      // (nothing slows it down out here)
+      this.sparkEnd.copy(origin).addScaledVector(velocity, age).addScaledVector(this.spark, age);
+      this.spark.multiplyScalar(-Math.min(age, kind === RIBBON.FROST ? 0.05 : 0.035)).add(this.sparkEnd);
+      this.ribbons.add(this.sparkEnd, this.spark, (kind === RIBBON.FROST ? 0.007 : 0.009) * scale, Math.pow(1 - age / lifetime, 1.5) * intensity, kind, seed, age / lifetime, age / lifetime);
     }
   }
 

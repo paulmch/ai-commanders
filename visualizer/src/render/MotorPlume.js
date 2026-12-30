@@ -11,7 +11,16 @@
  * (0 on the axis, 1 the last one round the lip; constant along the way), and
  * `s`, how far the fan has opened since the lip (1 there). Density falls as
  * 1/s^2: a small hot root, a clear cone, and a thin veil that is soon only a
- * tint in front of the stars. No second maximum, no clock.
+ * tint in front of the stars. No second maximum.
+ *
+ * It is alive all the same. A motor this hard driven burns rough, so the gas
+ * leaves the lip in uneven gusts, denser here and thinner there round the rim,
+ * and with nothing in its way every gust keeps its streamline and its speed:
+ * the picture is a pattern across the fan (`q`, constant along a streamline)
+ * that slides outward at one speed. It never forms a ring or a band across
+ * the axis - those would be shock cells, and need air - so it fades out toward
+ * the axis, where all streamlines look alike, and the heart only flickers as a
+ * whole (`burnRoughness`). All of it is a function of battle time.
  *
  * The mesh bounds the exhaust. Only its far faces are drawn, so each ray
  * contributes once, including when the camera orbits INTO the plume. `uSteps`
@@ -27,6 +36,20 @@ export const FAN_FALL = [0.92, 1.05, 1.0];
 /** Colours: hydrogen leaking cold (ice in sunlight), then burnt: white-hot at the lip, hydrogen rose, and a mauve veil. */
 export const FAN_COLD = [0.62, 0.76, 0.98];
 export const FAN_HOT = [3.9, 3.5, 3.4], FAN_WARM = [2.4, 1.35, 1.5], FAN_CONE = [1.1, 0.50, 0.78], FAN_VEIL = [0.36, 0.20, 0.52];
+/** Gusts: how fine across the fan, how many along it, and plume lengths a second (tiles of the shard
+ * texture); and how far off its streamline one goes, in fan radii. */
+export const GUST = { across: 0.42, along: 0.30, speed: 2.3, stray: 0.34 };
+/** Eased noise of one number, 0..1. */
+function wander(x) {
+  const i = Math.floor(x), f = x - i;
+  const at = n => { const h = Math.sin(n * 12.9898) * 43758.5453; return h - Math.floor(h); };
+  return at(i) + (at(i + 1) - at(i)) * f * f * (3 - 2 * f);
+}
+/** Light of the whole flame at battle time `t`, about 1: chamber pressure is never quite steady. */
+export function burnRoughness(t, seed) {
+  const s = seed * 97.3;
+  return 1 + 0.16 * (wander(t * 23 + s) - 0.5) + 0.12 * (wander(t * 7.1 + 3.7 * s) - 0.5);
+}
 /** Shared by the volume and the far strip (WeaponShaders.js): light per layer on streamline u at opening s, side on. */
 export const FAN_GLSL = /* glsl */`
   vec3 fanLayers(float u, float s) {
@@ -45,8 +68,10 @@ export const plumeVertex = /* glsl */`
   attribute vec3 aAxis;
   attribute vec3 aSize; // length, radius at bell, radius at tail
   attribute vec2 aLight; // brightness (below 0: cold gas), seed
+  uniform float uTime;
   varying vec3 vEye, vExit;
   varying vec4 vProfile;
+  varying vec4 vGust;       // where in the texture the two sheets of gusts start
   #include <common>
   #include <logdepthbuf_pars_vertex>
   void main() {
@@ -58,6 +83,8 @@ export const plumeVertex = /* glsl */`
     float r0 = aSize.y / aSize.x;
     float slope = (aSize.z - aSize.y) / aSize.x;
     vProfile = vec4(r0, slope, aLight.x, aLight.y * 6.28318);
+    float slid = uTime * ${(GUST.speed * GUST.along).toFixed(4)};
+    vGust = fract(vec4(aLight.y * 3.7, aLight.y * 8.3 - slid, aLight.y * 5.9, aLight.y * 2.1 - slid * 1.27));
     // The polygon circumscribes the analytic cone, including between vertices.
     vExit = vec3(position.xy * (r0 + position.z*slope), position.z);
     vEye = ((cameraPosition - aFrom) * basis) / aSize.x;
@@ -69,8 +96,10 @@ export const plumeVertex = /* glsl */`
 
 export const plumeFragment = /* glsl */`
   uniform float uSteps;
+  uniform sampler2D uShards;
   varying vec3 vEye, vExit;
   varying vec4 vProfile;
+  varying vec4 vGust;
   #include <common>
   #include <logdepthbuf_pars_fragment>
   ${FAN_GLSL}
@@ -95,18 +124,29 @@ export const plumeFragment = /* glsl */`
     return reach * ra * u / mix(vec2(rb), vec2(ra), u);
   }
 
-  vec3 emission(vec3 p) {
+  vec3 emission(vec3 p, float turn) {
     float x = clamp(p.z, 0.0, 1.0);
     float edge = vProfile.x + vProfile.y * x;     // the last streamline round the lip
     float s = edge / vProfile.x, rho = length(p.xy);
     float u = rho / edge;
     // Streaks: the bell feeds the fan unevenly round its rim, and what leaves
-    // together stays together. Straight rays, standing still.
-    vec2 d = p.xy / max(rho, 1e-6);
+    // together stays together: straight rays that hold still.
+    vec2 q = p.xy / edge, d = p.xy / max(rho, 1e-6);
     float ray = sin(d.x * 9.0 + vProfile.w) * sin(d.y * 11.0 - 2.0 * vProfile.w);
+    // Gusts running out along them: two sheets of streaks, one crossing the
+    // other, both with the flight as their long side (so nothing ever leans).
+    // The samples of a ray take turns between the two: one lookup each.
+    float far = x * ${GUST.along.toFixed(3)};
+    vec4 g = texture2D(uShards, turn < 0.5 ? vec2(dot(q, vec2(0.80, 0.60)) * ${GUST.across.toFixed(3)} + vGust.x, vGust.y + far)
+      : vec2(dot(q, vec2(-0.55, 0.84)) * ${(GUST.across * 1.31).toFixed(3)} + vGust.z, vGust.w + far * 1.27), 1.0);
+    float gust = (g.b - 0.5) * 3.0 + (g.a - 0.375) * 1.4;
+    // A rough chamber also throws each gust a little off the axis. Out here it
+    // goes on that way in a straight line, so the heart is never a ruled one.
+    q += (g.ba - vec2(0.5, 0.375)) * ${GUST.stray.toFixed(3)} * smoothstep(0.0, 0.12, x);
+    float v = length(q);
     // (each layer divided by its own width: the levels are side-on light)
-    vec3 l = fanLayers(u, s) / (edge * vec3(${FAN_WIDTH.map(x => x.toFixed(3)).join(', ')}) * 1.77245);
-    l.yz *= 1.0 + 0.55 * ray * smoothstep(0.12, 0.5, u);
+    vec3 l = fanLayers(v, s) / (edge * vec3(${FAN_WIDTH.map(x => x.toFixed(3)).join(', ')}) * 1.77245);
+    l.yz *= max(vec2(0.06), 1.0 + (0.25 * ray + vec2(1.5, 2.0) * gust) * smoothstep(0.03, 0.28, u));
     vec3 light = vProfile.z < 0.0 ? vec3(${FAN_COLD.join(', ')}) * dot(l, vec3(0.9, 0.5, 0.3)) : fanColor(l, s);
     return light * (1.0 - smoothstep(0.35, 1.0, x)) * (1.0 - smoothstep(0.8, 1.0, u));
   }
@@ -134,7 +174,7 @@ export const plumeFragment = /* glsl */`
       float s = u + bias*u*(u-1.0);
       float toEye = reach - bounds.x - s * span;
       float weight = mix(1.0, 0.35*smoothstep(0.06, 0.75, toEye/eyeDist), inside);
-      sum += emission(start + s*stepVec) * (1.0 + bias*(2.0*u-1.0)) * weight;
+      sum += emission(start + s*stepVec, mod(float(i), 2.0)) * (1.0 + bias*(2.0*u-1.0)) * weight;
     }
     // Compress the longer optical path when looking directly into the fan.
     float gain = inversesqrt(1.0 + 9.0*ray.z*ray.z*ray.z*ray.z);

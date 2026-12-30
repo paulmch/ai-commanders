@@ -11,7 +11,7 @@ import { buildDebrisChunks } from './Hulls.js';
 import { HullWear, createWearMaterial, newScars, scarsAt } from './HullWear.js';
 import { HEAT_GLSL, damageClock, disposeDamageTextures, shardTexture } from './DamageLook.js';
 import {
-  aimCraters, alongAngle, blankSkin, craterMaterial, decalFrame, exitLook, mountLook, plateDetail, setCraterTier, tornPlate, woundLook, WOUND, WoundSkin
+  aimCraters, alongAngle, bindCraterStamps, blankSkin, craterMaterial, decalFrame, exitLook, mountLook, plateDetail, setCraterTier, tornPlate, woundLook, WOUND, WoundSkin
 } from './Craters.js';
 import { HullCells } from './HullCells.js';
 import { tooSmall } from './FleetHull.js';
@@ -1486,6 +1486,7 @@ class ShipView {
     this.seen = this._seen();
     this.resolveUpTo(now + 0.25, this.seen);
     this.craters.visible = this.seen && this.skin.shown > 0;
+    if (this.craters.visible) bindCraterStamps(this.craterMat, this.fx.sm?.renderer, this.fx.sm?.gfx?.preset);
   }
 
   update(now) {
@@ -1522,6 +1523,7 @@ class ShipView {
     const death = fx.sm?.deathInfo?.[this.id];
     const w = hullWearAt(fx.timeline, this.id, now, st, this.wearIn, death);
     const pulse = w.heat ? reactorPulseAt(this.sd, now, death) : 0;
+    this.wear.lite = fx.sm?.gfx?.preset?.hullDetail === 0;
     this.wear.update(w.armor, w.soot, w.heat, w.reach, pulse, this._scars(now));
     if (this.craterMat.userData.uniforms) {
       setCraterTier(this.craterMat, fx.sm?.gfx?.preset);
@@ -1562,6 +1564,16 @@ class ShipView {
   }
 }
 
+/** The way the round of a mark was going when it struck (world, unit): away from the attacker. */
+export function strikeTravel(m, out) {
+  const B = localBasis(m.shipFwd || [0, 0, 1], _basis, m.shipUp);
+  const a = m.approach || [0, 0, 1];
+  return out.set(
+    -(B.x[0] * a[0] + B.y[0] * a[1] + B.z[0] * a[2]),
+    -(B.x[1] * a[0] + B.y[1] * a[1] + B.z[1] * a[2]),
+    -(B.x[2] * a[0] + B.y[2] * a[1] + B.z[2] * a[2])).normalize();
+}
+
 /**
  * World direction a strike's spall leaves along: out of a breach the jet
  * follows the normal; a grazing slug skids along the plating; otherwise
@@ -1570,13 +1582,7 @@ class ShipView {
  * @param {THREE.Vector3} N  world surface normal
  */
 export function strikeSpallDir(m, N, out) {
-  const B = localBasis(m.shipFwd || [0, 0, 1], _basis, m.shipUp);
-  const a = m.approach || [0, 0, 1];
-  // incoming travel direction (world): away from the attacker
-  _v2.set(
-    -(B.x[0] * a[0] + B.y[0] * a[1] + B.z[0] * a[2]),
-    -(B.x[1] * a[0] + B.y[1] * a[1] + B.z[1] * a[2]),
-    -(B.x[2] * a[0] + B.y[2] * a[1] + B.z[2] * a[2]));
+  strikeTravel(m, _v2);
   const dn = _v2.dot(N);
   if (m.strike === 'pierce' || m.strike === 'breach') return out.copy(N);
   if (m.strike === 'graze') {
@@ -1646,6 +1652,7 @@ export class DamageFX {
     const far = new THREE.Vector3(0, -40000, 0);
     const warm = new THREE.Group();
     warm.position.copy(far);
+    bindCraterStamps(this.craterMat, this.sm.renderer, this.sm.gfx?.preset);   // makes the crater library while the battle loads
     warm.add(new THREE.Mesh(blankSkin(), this.craterMat));
     const vg = ventGeometry(1);
     warm.add(new THREE.InstancedMesh(vg, this.ventMat, 1));
@@ -1775,13 +1782,27 @@ export class DamageFX {
     const dir = new THREE.Vector3();
     const vel = new THREE.Vector3();
     const axis = new THREE.Vector3();
-    const count = Math.min(SPALL_BLOCK, m.debris);
+    // Out of the crater itself comes `debris`; the shock that runs through the
+    // plate shakes paint and scale off the skin all round it as well, slowly
+    // and straight up
+    const count = Math.min(SPALL_BLOCK, m.debris), shaken = m.kind === 'scorch' ? 0 : Math.min(SPALL_BLOCK - count, 6 + Math.round(9 * m.severity));
+    const rim = woundLook(m, incidence(m, res.n), view.W).H * hk;
     const spread = m.kind === 'torpedo' ? 0.9 : 0.7;
     const speedK = W * (m.kind === 'torpedo' ? 1.3 : 0.8) * (0.7 + 0.35 * m.severity);
     for (let i = 0; i < SPALL_BLOCK; i++) {
       const idx = b * SPALL_BLOCK + i;
-      if (i >= count) { this.spall.hide(idx); continue; }
+      if (i >= count + shaken) { this.spall.hide(idx); continue; }
       const r = (k) => hash01(m.seed, 2000 + i, k);
+      if (i >= count) {
+        tangent.set(r(1) - 0.5, r(2) - 0.5, r(3) - 0.5);
+        tangent.addScaledVector(N, -tangent.dot(N)).normalize();
+        const far = rim * (1.2 + 2.4 * r(4)), size = rim * (0.05 + 0.16 * Math.pow(r(8), 2));
+        _v.copy(P).addScaledVector(tangent, far).addScaledVector(N, W * 0.004);
+        vel.copy(baseVel).addScaledVector(N, speedK * (0.05 + 0.30 * r(5)) * rim / far).addScaledVector(tangent, speedK * 0.10 * r(6));
+        axis.set(r(5) - 0.5, r(6) - 0.5, r(7) - 0.5).normalize();
+        this.spall.set(idx, _v, m.t + 0.012 * far / rim, vel, SPALL_LIFE * (0.4 + 0.5 * r(10)), axis, 1 + 7 * r(12), size, size * 0.10, size * (0.5 + 0.5 * r(9)), 0);
+        continue;
+      }
       tangent.set(r(1) - 0.5, r(2) - 0.5, r(3) - 0.5).multiplyScalar(2 * spread);
       dir.copy(N).add(tangent).normalize();
       const sp = speedK * (0.25 + 1.1 * Math.pow(r(4), 1.6));
@@ -1790,14 +1811,14 @@ export class DamageFX {
       // Spall is torn plating: mostly thin flakes a few metres across on
       // the (8x oversize) hull, a few chunkier bits; only a handful leave
       // glowing, and they cool to bare metal within a second or so.
-      const size = W * (0.0025 + 0.009 * Math.pow(r(8), 2.4)) * (0.8 + 0.4 * m.severity);
+      const size = W * (0.0015 + 0.0050 * Math.pow(r(8), 3)) * (0.8 + 0.4 * m.severity);
       const flat = r(9) < 0.7;
       _v.copy(P).addScaledVector(N, W * 0.02);
       const life = SPALL_LIFE * (0.55 + 0.45 * r(10));
       const hot = r(11);
       const heat = (m.kind === 'slug' ? 0.15 + 0.4 * hot * hot : 0.3 + 0.55 * hot * hot);
       this.spall.set(idx, _v, m.t, vel, life, axis, 1 + 5 * r(12),
-        size * (flat ? 1.4 : 0.8), size * (flat ? 0.16 + 0.18 * r(13) : 0.6), size * (flat ? 1.0 : 0.8), heat);
+        size * (flat ? 1.7 : 0.9), size * (flat ? 0.12 + 0.16 * r(13) : 0.5), size * (flat ? 0.35 + 0.6 * r(14) : 0.7), heat);
     }
   }
 
@@ -1859,7 +1880,7 @@ export class DamageFX {
       }
       P.addScaledVector(N, v.W * 0.015);
       this.sm._spawnBlast({
-        position: P, anchor, shipId: m.shipId, dir: strikeSpallDir(m, N, new THREE.Vector3()), kind: m.strike, category: 'damage',
+        position: P, anchor, shipId: m.shipId, dir: strikeSpallDir(m, N, new THREE.Vector3()), normal: N, along: strikeTravel(m, new THREE.Vector3()), kind: m.strike, category: 'damage',
         spawnTime: m.t, scale: impactScale(m, v.W), impactGain: m.impactGain, baseVel
       });
       // A round that punches clean through the hull exits out the far side
@@ -1944,6 +1965,29 @@ export class DamageFX {
     // its own copy: the sections keep the soot of the detonation
     w.scars = live ? scarsAt(sd.marks, t, v.W, (m) => v.resolve(m).p, newScars()) : null;
     return w;
+  }
+
+  /**
+   * The wounds of a ship on a torn-off section of it (the hull kit parts it is
+   * made of), as they were at battle time `t`: a mesh in the hull's axes, or
+   * null. The caller disposes of its geometry and material; the table of
+   * wounds stays the ship's.
+   */
+  sectionWounds(shipId, parts, t) {
+    const v = this.view(shipId), from = v?.craterMat.userData.uniforms;
+    if (!from) return null;
+    v.resolveUpTo(t);
+    const geometry = v.skin.section(new Set(parts));
+    if (!geometry) return null;
+    const preset = this.sm?.gfx?.preset;
+    const material = craterMaterial({ now: from.uNow, sun: this.scene.userData.sun, preset }), u = material.userData.uniforms;
+    for (const k of ['uTable', 'uW']) u[k].value = from[k].value;
+    u.uTexel.value.copy(from.uTexel.value);
+    bindCraterStamps(material, this.sm?.renderer, preset);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.onBeforeRender = aimCraters;
+    mesh.frustumCulled = false;
+    return mesh;
   }
 
   /** True once a recording is loaded: hit blasts then come from the damage timeline. */
@@ -2165,7 +2209,7 @@ export function breakHull(shipGroup, rnd, fx, wear = null) {
       skin.renderOrder = 7.5;
       mesh.add(skin);
     }
-    sections.push({ mesh, center: centroid, cutLo: lo, cutHi: hi, overlay, wear: skin, length: list.length });
+    sections.push({ mesh, center: centroid, cutLo: lo, cutHi: hi, overlay, wear: skin, length: list.length, parts: list });
   };
   if (three) {
     make(mid, cutA, cutB);

@@ -14,9 +14,9 @@ import { hullLights } from './Hulls.js';
  *    exposing pitted, scratched steel with a bright chipped edge
  *  - blue-black soot thrown out of the worst wounds (scarsAt): dense at the
  *    hole, breaking up into streaks away from it, with a soft haze round
- *    them that deepens with lost integrity. Plating goes there first too,
- *    so an unhurt part of a beaten ship keeps clean paint: a dark patch
- *    where nothing hit reads as a shadow that nothing casts
+ *    them that deepens with lost integrity. Plating goes there and only
+ *    there, so an unhurt part of a beaten ship keeps clean paint: a dark
+ *    patch where nothing hit reads as a shadow that nothing casts
  *  - the casing of a failing reactor: frames and joints glow first, then
  *    plate after plate at its own temperature, with a crackling flow in the
  *    hot metal, paint that chars and blisters ahead of the glow, and a beat
@@ -29,7 +29,10 @@ import { hullLights } from './Hulls.js';
  *
  * The overlay is the hull's own geometry (ship-local `userData.parts`),
  * inflated a hair along the normal and depth-tested LessEqual, lit by the
- * same lights. Built lazily the first time a ship shows any wear; one
+ * same lights. That is a second hull to draw and to light: the low tier
+ * leaves soot and bare plate to the craters' own (Craters.js) and draws it
+ * for a failing reactor only (`lite`). Built lazily the first time a ship
+ * shows any wear; one
  * shared program (customProgramCacheKey) with per-ship uniforms. Every
  * input is a pure function of battle time, so scrubbing is exact.
  */
@@ -179,7 +182,6 @@ const WEAR_FRAGMENT_MAIN = /* glsl */`
   bool side = an.x >= an.y && an.x >= an.z, deck = an.y >= an.z;
   vec2 wq = side ? vWearPos.zy : deck ? vWearPos.zx : vWearPos.xy;
   wq *= uFreq;
-  vec4 n1 = texture2D(uWearNoise, wq * 0.55 + uSeed);                // hull-sized areas
 
   // How deep in the soot of the wounds this point is, and which way the
   // nearest of them lies
@@ -193,6 +195,11 @@ const WEAR_FRAGMENT_MAIN = /* glsl */`
     near += w * (1.0 - near);
     if (w > most) { most = w; from = vec4(d, uScar[i].w); }
   }
+  // Away from every wound and from the reactor the plating is as built (most
+  // of a hull, and all that follows here is spent on the rest)
+  float dz = abs(vWearPos.z - uReactorZ);
+  if (near < 0.02 && dz >= uReach) discard;
+  vec4 n1 = texture2D(uWearNoise, wq * 0.55 + uSeed);                // hull-sized areas
   // Streaks run outward from that wound. (Explicit level: the direction
   // jumps where two wounds meet, and an implicit one would draw the seam.)
   vec2 out2 = side ? from.zy : deck ? from.zx : from.xy;
@@ -214,7 +221,7 @@ const WEAR_FRAGMENT_MAIN = /* glsl */`
   float field = smoothstep(-0.27, 0.27, raw);
   // Thickness lost is not area lost: even a section ablated to nothing
   // keeps islands of plating and paint
-  float target = pow(loss, 1.3) * (0.26 + 0.58 * smoothstep(0.02, 0.35, near));
+  float target = pow(loss, 1.3) * 0.84 * smoothstep(0.05, 0.40, near);
   // (the field is 0 over whole areas: without the wear gate a section with
   // all of its armour left would strip there, as 0 is not under 0)
   float over = target - field;
@@ -225,7 +232,7 @@ const WEAR_FRAGMENT_MAIN = /* glsl */`
   // Soot: solid at the wound, streaks further out, a soft haze round them.
   // Joints hold more of it.
   float thrown = smoothstep(0.13, 0.58, near + (ray.b * 0.5 + ray.g * 0.5 - 0.5) * 5.0 * sqrt(max(near, 0.0)) * (1.0 - near));
-  float haze = smoothstep(0.50, 0.78, n1.g + 0.25 * near) * 0.30 * smoothstep(0.02, 0.22, near);
+  float haze = smoothstep(0.50, 0.78, n1.g + 0.25 * near) * 0.30 * smoothstep(0.06, 0.26, near);
   float soot = clamp(thrown * (0.55 + 0.45 * uSoot) + uSoot * haze, 0.0, 1.0) * (0.86 + 0.14 * seam);
   // Baked on in flecks that follow the grain of the plate: an even black
   // gradient would read as a shadow. The wound's own soot is in its crater.
@@ -246,7 +253,6 @@ const WEAR_FRAGMENT_MAIN = /* glsl */`
 
   // Heat soaks into metal from the casing out. Distance imposes a hard
   // limit even on stripped plating and on the smallest hulls.
-  float dz = abs(vWearPos.z - uReactorZ);
   if (dz < uReach) {
     float x = dz / max(0.0001, uReach);
     float away = vWearPos.z > uReactorZ ? 1.0 : -1.0;
@@ -300,6 +306,7 @@ export class HullWear {
     this.seed = seed;
     this.mesh = null;
     this.failed = false;
+    this.lite = false;                 // low tier: the reactor's glow only
     this.uniforms = {
       uWearNoise: { value: null },     // shared noise, fetched on first build
       uShard: { value: shardTexture() },
@@ -354,7 +361,7 @@ export class HullWear {
     u.uPulse.value = unit(pulse);
     setScars(u, scars);
     const L = u.uLoss.value;
-    const any = Math.max(L.x, L.y, L.z, u.uSoot.value, u.uHeat.value) > WEAR_EPS;
+    const any = (this.lite ? u.uHeat.value : Math.max(L.x, L.y, L.z, u.uSoot.value, u.uHeat.value)) > WEAR_EPS;
     if (!any) { if (this.mesh) this.mesh.visible = false; return false; }
     if (!this.mesh && !this.failed) this._build();
     if (!this.mesh) return false;
@@ -374,7 +381,7 @@ export class HullWear {
     const a = wear?.armor;
     const loss = [lossOf(a?.nose), lossOf(a?.lateral), lossOf(a?.tail)];
     const soot = unit(wear?.soot);
-    if (Math.max(...loss, soot, unit(wear?.heat)) <= WEAR_EPS) return null;
+    if ((this.lite ? unit(wear?.heat) : Math.max(...loss, soot, unit(wear?.heat))) <= WEAR_EPS) return null;
     const geom = wearGeometry(parts, this.W);
     if (!geom) return null;
     geom.translate(-origin.x, -origin.y, -origin.z);
@@ -419,6 +426,7 @@ export function createWearMaterial(uniforms) {
     color: 0xffffff, roughness: 0.9, metalness: 0.15, envMapIntensity: 0.6,
     emissive: 0x000000, transparent: true, depthWrite: false, depthFunc: THREE.LessEqualDepth
   });
+  mat.extensions = { derivatives: true, shaderTextureLOD: true };     // (WebGL 1 only)
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = sh.vertexShader
@@ -445,6 +453,6 @@ export function createWearMaterial(uniforms) {
         totalEmissiveRadiance += wearEmission;`)
       .replace('#include <lights_fragment_begin>', hullLights);
   };
-  mat.customProgramCacheKey = () => 'hull-wear-v6';
+  mat.customProgramCacheKey = () => 'hull-wear-v7';
   return mat;
 }

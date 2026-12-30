@@ -29,6 +29,7 @@ export class HullCells {
     this.count = 0;
     this.pos = [];        // 9 per cell
     this.nor = [];        // 3 per cell: facet normal
+    this.part = [];       // which of `parts` it was cut from, -1: a patch
     this.cut = new Map(); // triangle key -> root of its halves (a node, see _node)
   }
 
@@ -40,7 +41,8 @@ export class HullCells {
     return { a, b, c, x, y, z, r: Math.sqrt(r2), id: -1, halves: null };
   }
 
-  _emit(node, n) {
+  _emit(node, n, part) {
+    this.part.push(part);
     this.pos.push(...node.a, ...node.b, ...node.c);
     this.nor.push(...n);
     return node.id = this.count++;
@@ -66,7 +68,7 @@ export class HullCells {
     const key = [...c, ...N, r].map(x => x.toFixed(4)).join();
     let ids = this.cut.get(key);
     if (!ids) {
-      ids = [[at(-1, -1), at(1, -1), at(1, 1)], [at(-1, -1), at(1, 1), at(-1, 1)]].map(t => this._emit(this._node(...t), N));
+      ids = [[at(-1, -1), at(1, -1), at(1, 1)], [at(-1, -1), at(1, 1), at(-1, 1)]].map(t => this._emit(this._node(...t), N, -1));
       this.cut.set(key, ids);
     }
     return ids;
@@ -120,7 +122,7 @@ export class HullCells {
           if (r >= reach) continue;
           const halves = node.id < 0 && this._halve(node);
           if (halves) { todo.push(halves[1], halves[0]); continue; }
-          if (node.id < 0) this._emit(node, [nx, ny, nz]);
+          if (node.id < 0) this._emit(node, [nx, ny, nz], pi);
           ids.push(node.id); near.push(r);
         }
       }

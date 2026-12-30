@@ -4,6 +4,7 @@ import { SparkBurst, StreakBurst, Flare } from './Particles.js';
 import { ejectaReach, reactorEjecta, updateEjecta } from './ReactorEjecta.js';
 import { FireBall, FirePuffs, fireAt, fireInside, fireSize, disposeFire } from './FireVolume.js';
 import { blastShellAt, shockFront, setShockFront, FRONT_HOT, FRONT_COOL, SHELL_EXPAND_S, SHELL_LIFE_S, SHELL_LEVEL } from './BlastShell.js';
+import { ImpactPlume, disposeImpactPlumes } from './ImpactPlume.js';
 import { blastCloseDim } from './CloseRange.js';
 import { buildDebrisChunks } from './Hulls.js';
 import { breakHull } from './DamageFX.js';
@@ -38,69 +39,13 @@ const ADDITIVE = {
   blendEquation: THREE.AddEquation
 };
 
-// The plasma of a weapon hit racing out over the plating: a thin edge, bright
-// in some arcs and nearly dark in others, with streamers trailing back
-// inwards; drawn on an annulus, so its empty middle costs nothing.
-function ringMaterial() {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uNoise: { value: getNoiseTexture() },
-      uAge: { value: 0 }, uIntensity: { value: 1 }, uSeed: { value: 0 },
-      uNew: { value: new THREE.Color(0.65, 1.25, 2.4) }, uOld: { value: new THREE.Color(1.4, 0.35, 0.08) }
-    },
-    vertexShader: /* glsl */`
-      varying vec2 vP;
-      varying float vNear;
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      void main() {
-        vP = position.xy;
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vNear = length(mv.xyz) / max(length(modelMatrix[0].xyz), 1e-9);
-        gl_Position = projectionMatrix * mv;
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: /* glsl */`
-      uniform sampler2D uNoise;
-      uniform float uAge, uIntensity, uSeed;
-      uniform vec3 uNew, uOld;
-      varying vec2 vP;
-      varying float vNear;
-      #include <logdepthbuf_pars_fragment>
-      float sq(float x) { return x * x; }
-      void main() {
-        #include <logdepthbuf_fragment>
-        float r = length(vP);
-        vec2 dir = vP / max(r, 1e-4);
-        // Noise by direction, barely by radius: it draws streamers.
-        vec3 a = texture2D(uNoise, dir * 0.43 + uSeed).rgb;
-        vec3 b = texture2D(uNoise, dir * 1.7 + (r - 0.8 * uAge) * 0.16 * a.rg - uSeed).rgb;
-        float front = 0.90 + (a.g - 0.5) * 0.04 + (b.r - 0.5) * 0.045;
-        float x = r - front;
-        float rim = exp(-sq(x / (0.005 + 0.010 * b.b))) + 0.30 * exp(-sq(x / 0.026));       // x * x: pow(<0, 2.0) is NaN on some GPUs
-        float wake = step(x, 0.0) * exp(min(x, 0.0) / (0.03 + 0.13 * a.b)) * smoothstep(0.44, 0.72, b.g) * 0.32;
-        float gaps = smoothstep(0.38 + 0.18 * uAge, 0.66, a.r * 0.6 + b.b * 0.4);
-        vec3 color = mix(uNew, uOld, clamp(uAge - x * 2.2, 0.0, 1.0));
-        float ends = (1.0 - smoothstep(0.97, 1.0, r)) * smoothstep(0.42, 0.55, r);
-        // a front sweeping past the lens thins out instead of barring the view
-        ends *= smoothstep(0.30, 1.40, vNear);
-        gl_FragColor = vec4(color * (rim + wake) * gaps * uIntensity * ends, 1.0);
-      }`,
-    side: THREE.DoubleSide, ...ADDITIVE
-  });
-}
-
-let _ringGeom = null;
-function ringGeometry() { return _ringGeom ||= new THREE.RingGeometry(0.42, 1, 72, 1); }
-
 /** Shared geometry, the fire volume and its atlas (viewer reload, lost context). */
 export function disposeBlastGeometries() {
-  _ringGeom?.dispose();
+  disposeImpactPlumes();
   disposeFire();
 }
 
 const within = (range, t) => range[0] + (range[1] - range[0]) * t;
-const Z_AXIS = new THREE.Vector3(0, 0, 1);
 /** Radius on screen (px) up to which a fireball is only a card, and from which it is only ray-marched. */
 export const FIRE_CARD_PX = 26, FIRE_MARCH_PX = 46;
 
@@ -127,9 +72,6 @@ const SURFACE_KINDS = new Set(['impact', 'pop', 'graze', 'pierce', 'kineticStrik
 /** Blast presets (exported for tests: kinds and their durations). */
 export function blastKinds() { return KINDS; }
 
-/** Radius of the ring on the plating at `p` of its life, as a share of the preset's ringR. */
-function ringReach(p) { return 0.03 + 0.97 * (1 - Math.exp(-4.6 * p)) / (1 - Math.exp(-4.6)); }
-
 /**
  * Radius (same unit as `scale`) a blast of this kind still visibly draws
  * `age` seconds after it spawns: the fireball and the plasma front, each
@@ -153,7 +95,7 @@ export function blastExtent(kind, scale, age, floor = 0.25) {
   }
   if (K.ringR > 0 && age < K.ringLife) {
     const p = age / K.ringLife;
-    if ((1 - p) * (1 - p) >= floor) r = Math.max(r, 0.9 * s * K.ringR * ringReach(p));
+    if ((1 - p) * (1 - p) >= floor) r = Math.max(r, 0.9 * s * K.ringR * p);
   }
   return r;
 }
@@ -172,7 +114,7 @@ export function blastExtentOver(kind, scale, fromAge, toAge, floor = 0.25) {
 // core               the pinpoint: level (HDR), life
 // fireR .. fireLife  fireball: radius, growth over its life, seconds
 // frontR, frontS     plasma front, a sphere: radius, [expansion, life] in s
-// ringR, ringLife    plasma front along the plating
+// ringR, ringLife    the dome of vapour over a hit (ImpactPlume.js): how far it has opened after ringLife s
 // sparks             points;  streaks  fragments drawing `trail` seconds of path
 // puffs              cards of the same fire thrown out with the spall
 // cone               0 all round .. 1 along the surface normal
@@ -221,8 +163,8 @@ const KINDS = {
     fireR: 0,
     ringR: 2.0, ringLife: 0.42,
     sparks: 260, sparkSpeed: [3, 18], sparkLife: [0.35, 1.9], sparkSize: 0.036,
-    streaks: 170, streakSpeed: [6, 24], streakLife: [0.25, 1.3], trail: 0.10, streakW: 0.009,
-    puffs: 3, puffSize: [0.35, 0.65], puffSpeed: [0.7, 1.8], puffLife: 1.7,
+    streaks: 170, streakSpeed: [6, 24], streakLife: [0.25, 1.3], trail: 0.07, streakW: 0.0055,
+    puffs: 0,
     light: 6, lightLife: 0.35, crater: true, cone: 0.9, curtain: true
   },
   // Slug skidding off the plating far from the normal: a fan of sparks
@@ -232,7 +174,7 @@ const KINDS = {
     core: { life: 0.06, level: 7 },
     fireR: 0,
     sparks: 170, sparkSpeed: [3, 14], sparkLife: [0.3, 1.4], sparkSize: 0.030,
-    streaks: 130, streakSpeed: [4, 16], streakLife: [0.25, 1.1], trail: 0.11, streakW: 0.009,
+    streaks: 130, streakSpeed: [4, 16], streakLife: [0.25, 1.1], trail: 0.08, streakW: 0.0055,
     puffs: 1, puffSize: [0.3, 0.5], puffSpeed: [0.4, 0.9], puffLife: 1.1,
     light: 3, lightLife: 0.3, crater: true, craterK: 0.55, cone: 0.92
   },
@@ -244,7 +186,7 @@ const KINDS = {
     fireR: 0.95, fireGrow: 0.35, fireLife: 1.5, jet: 1,
     ringR: 1.4, ringLife: 0.35,
     sparks: 280, sparkSpeed: [4, 22], sparkLife: [0.4, 2.2], sparkSize: 0.036,
-    streaks: 200, streakSpeed: [8, 30], streakLife: [0.3, 1.5], trail: 0.11, streakW: 0.009,
+    streaks: 200, streakSpeed: [8, 30], streakLife: [0.3, 1.5], trail: 0.08, streakW: 0.0055,
     puffs: 3, puffSize: [0.35, 0.65], puffSpeed: [0.8, 2.0], puffLife: 2.0,
     light: 6, lightLife: 0.45, crater: true, cone: 0.95, curtain: true
   },
@@ -257,7 +199,7 @@ const KINDS = {
     fireR: 0,
     ringR: 3.8, ringLife: 0.6,
     sparks: 420, sparkSpeed: [3, 18], sparkLife: [0.4, 2.6], sparkSize: 0.038,
-    streaks: 220, streakSpeed: [5, 24], streakLife: [0.3, 1.9], trail: 0.12, streakW: 0.011,
+    streaks: 220, streakSpeed: [5, 24], streakLife: [0.3, 1.9], trail: 0.09, streakW: 0.007,
     puffs: 7, puffSize: [0.45, 0.95], puffSpeed: [0.9, 2.6], puffLife: 2.2,
     light: 12, lightLife: 0.35, crater: true, cone: 0.85, curtain: true
   },
@@ -270,7 +212,7 @@ const KINDS = {
     fireR: 1.6, fireGrow: 0.35, fireLife: 2.2, jet: 1,
     ringR: 3.0, ringLife: 0.55,
     sparks: 420, sparkSpeed: [3, 18], sparkLife: [0.5, 2.8], sparkSize: 0.038,
-    streaks: 230, streakSpeed: [5, 24], streakLife: [0.4, 2.1], trail: 0.13, streakW: 0.011,
+    streaks: 230, streakSpeed: [5, 24], streakLife: [0.4, 2.1], trail: 0.10, streakW: 0.007,
     puffs: 6, puffSize: [0.4, 0.9], puffSpeed: [0.8, 2.2], puffLife: 2.6,
     light: 13, lightLife: 0.55, crater: true, cone: 0.93, curtain: true
   },
@@ -353,6 +295,7 @@ export class Blast {
    * @param {Object} ctx  { scene, tryLight, freeLight, postfx, camera }
    * @param {Object} o    { position (Vector3), scale, spawnTime, kind,
    *                        dir (Vector3, optional spall direction),
+   *                        normal, along (Vector3, optional: the plate's, the round's travel),
    *                        baseVel (Vector3, optional inherited velocity) }
    *
    * Draw scale (render/Scale.js). `scale` and the KINDS table are in kit
@@ -430,7 +373,7 @@ export class Blast {
       this.puffs = new FirePuffs(ctx.gfx, this._puffs(dir, surface), { hue, warm: surface ? 0.8 : 0.9 });
       this.group.add(this.puffs.mesh);
     }
-    // Plasma front: a sphere in the open, a ring over the plating on a hull
+    // Plasma front of a detonation: a sphere
     this.fronts = [];
     for (let i = o.front === false ? 1 : 0; i < (K.frontR ? K.fronts || 1 : 0); i++) {
       const front = shockFront(hue ? [0.70, 1.05, 2.5] : FRONT_HOT, hue ? [0.60, 0.12, 1.15] : FRONT_COOL);
@@ -439,12 +382,8 @@ export class Blast {
       this.group.add(front);
     }
     if (K.ringR && dir) {
-      this.ring = new THREE.Mesh(ringGeometry(), ringMaterial());
-      this.ring.quaternion.setFromUnitVectors(Z_AXIS, dir);
-      this.ring.material.uniforms.uSeed.value = this.seed;
-      this.ring.renderOrder = 36;
-      this.ring.frustumCulled = false;
-      this.group.add(this.ring);
+      this.plume = new ImpactPlume({ dir: o.normal || dir, along: o.along, scale: s, reach: K.ringR / K.ringLife, gain: o.impactGain, seed: this.seed, lite: preset?.hullDetail === 0 });
+      this.group.add(this.plume.mesh);
     }
 
     // Counts thin out with the graphics tier from here on: everything above
@@ -545,13 +484,7 @@ export class Blast {
       const share = front.userData.share;
       setShockFront(front, blastShellAt(age, s * K.frontR * share, this._s ||= {}, ...K.frontS), SHELL_LEVEL, this.seed * share);
     }
-    if (this.ring) {
-      const p = Math.min(1, age / K.ringLife), u = this.ring.material.uniforms;
-      this.ring.visible = p < 1;
-      this.ring.scale.setScalar(s * K.ringR * ringReach(p));
-      u.uAge.value = p;
-      u.uIntensity.value = 1.6 * (1 - p) * (1 - p) * Math.min(1, age / 0.05);
-    }
+    this.plume?.setAge(age, pixels * s > 1.5);
     this.sparks.setAge(age);
     this.streaks.setAge(age);
     // The additive spark/streak burst piles into a white blowout when the
@@ -637,7 +570,7 @@ export class Blast {
     this.puffs?.dispose();
     if (this.fans) { this.fans.geometry.dispose(); this.fans.material.dispose(); }
     for (const front of this.fronts) front.material.dispose();
-    this.ring?.material.dispose();
+    this.plume?.dispose();
     this.sparks.dispose();
     this.streaks.dispose();
     if (this.crater) this.crater.material.dispose();
@@ -666,6 +599,9 @@ function fragmentHeat(piece, pixels, heat, opacity) {
     m.opacity = opacity;
   }
 }
+
+/** Radius on screen (px) from which a torn section is drawn with its craters. */
+const WOUNDS_PX = 24;
 
 export class ShipDestruction {
   /**
@@ -769,7 +705,7 @@ export class ShipDestruction {
           sec.mesh.quaternion.copy(g.quaternion);
           this.chunkGroup.add(sec.mesh);
           const entry = {
-            ...fragment(sec.mesh), overlay: sec.overlay, wear: sec.wear, p0: worldCenter, vel, q0: g.quaternion.clone(),
+            ...fragment(sec.mesh), overlay: sec.overlay, wear: sec.wear, center: sec.center, parts: sec.parts, p0: worldCenter, vel, q0: g.quaternion.clone(),
             spinAxis, spinRate: 0.05 + 0.2 * rnd(), heat: 0.9 + 0.4 * rnd()
           };
           this.sections.push(entry);
@@ -927,6 +863,20 @@ export class ShipDestruction {
       sec.mesh.quaternion.copy(sec.q0).multiply(q);
       const heat = sec.heat * (1.5 * Math.exp(-blastAge / 2.2) + 0.75 * Math.exp(-blastAge / 11));
       fragmentHeat(sec, pixels, heat * 0.03, secFade);
+      // The section keeps the wounds of the ship it was, once it is near enough to show them
+      if (sec.wounds === undefined && pixels * sec.radius > WOUNDS_PX) {
+        const fx = this.ctx.damage || this.ctx.scene.userData.damageFX;
+        sec.wounds = fx?.sectionWounds?.(this.shipId, sec.parts, this.spawnTime + this.driftDuration) || null;
+        if (sec.wounds) {
+          sec.wounds.position.copy(sec.center).negate();
+          sec.wounds.renderOrder = 7.6;
+          sec.mesh.add(sec.wounds);
+        }
+      }
+      if (sec.wounds) {
+        sec.wounds.visible = pixels * sec.radius > WOUNDS_PX;
+        sec.wounds.material.opacity = secFade;
+      }
       if (sec.overlay) {
         sec.overlay.material.uniforms.uHeat.value = heat;
         sec.overlay.material.uniforms.uFade.value = secFade;
@@ -981,6 +931,7 @@ export class ShipDestruction {
         for (const m of c.plates) m.dispose();
         if (c.overlay) { c.overlay.geometry.dispose(); c.overlay.material.dispose(); }
         if (c.wear) { c.wear.geometry.dispose(); c.wear.material.dispose(); }
+        if (c.wounds) { c.wounds.geometry.dispose(); c.wounds.material.dispose(); }
       }
     }
     if (this.cloud) this.cloud.dispose();

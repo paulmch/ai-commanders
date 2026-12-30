@@ -284,6 +284,10 @@ export const ribbonFragment = /* glsl */`
       float fan = vAge + (1.0 - vAge) * x;
       float u = y / max(fan, 1.6/vPx);
       vec3 l = fanLayers(u, fan / max(vAge, 1e-3));
+      // gusts running out along the streamlines, never straight across them
+      float lane = v / max(fan, 1.6/vPx) * 2.2 + 7.0, run = x*5.0 - mod(uTime, 97.0)*11.5 + seed*31.0;
+      float gust = mix(soft(run, 17.0*floor(lane)), soft(run, 17.0*floor(lane) + 17.0), smoothstep(0.0, 1.0, fract(lane)));
+      l.yz *= 1.0 + 1.1 * (gust - 0.5) * smoothstep(0.08, 0.42, u);
       color = fanColor(l, fan / max(vAge, 1e-3));
       color *= (1.0 - smoothstep(0.35, 1.0, x)) * (1.0 - smoothstep(0.8, 1.0, u));
     } else if (kind < 4.5) {

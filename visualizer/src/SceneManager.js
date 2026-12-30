@@ -34,6 +34,7 @@ import { wreckDriftS } from './DamageTimeline.js';
 import { DamageFX } from './render/DamageFX.js';
 import { getGlowTexture, disposeEffectTextures } from './render/Textures.js';
 import { disposeDamageTextures } from './render/DamageLook.js';
+import { disposeCraterStamps } from './render/CraterStamps.js';
 import { disposeHullDetail } from './render/HullPlates.js';
 import { RcsSystem } from './render/Rcs.js';
 import { Projectiles } from './render/Projectiles.js';
@@ -276,6 +277,7 @@ export class SceneManager {
     disposeEffectTextures();
     disposeBlastGeometries();
     disposeDamageTextures();
+    disposeCraterStamps();
     disposeHullDetail();
   }
 

@@ -128,6 +128,7 @@ export class MotorPlumes extends EffectBatch {
     super(scene, { aFrom: 3, aAxis: 3, aSize: 3, aLight: 2 },
       plumeVertex, plumeFragment, 32, { ...additive, side: THREE.BackSide });
     this.material.uniforms.uSteps = { value: PLUME_STEPS[2] };
+    this.material.uniforms.uShards = { value: shardTexture() };
   }
 
   /** Quality.plumeDetail: samples per ray. A uniform, so a tier change compiles nothing. */

@@ -18,7 +18,7 @@ const {
   createTorch, plumeAfterglow, plumeIgnition, damagedNozzle
 } = await import('../src/render/Torch.js');
 import { Interpolator } from '../src/Interpolator.js';
-import { FAN, FAN_WIDTH, FAN_FALL } from '../src/render/MotorPlume.js';
+import { FAN, FAN_WIDTH, FAN_FALL, GUST, burnRoughness, plumeFragment, plumeVertex } from '../src/render/MotorPlume.js';
 
 test('plume shape follows the throttle: idle is short and dim, full burn long and hot', () => {
   let prev = plumeShape(0);
@@ -293,6 +293,28 @@ test('vacuum: no engine in the viewer draws shock diamonds', () => {
   }
   // far wider than any fusion lance, which lies inside the engine's 3 degree core
   assert.ok(FAN > 8 * Math.tan(3 * Math.PI / 180));
+});
+
+test('a torpedo\'s exhaust is alive: gusts fly out along straight streamlines, never as rings', () => {
+  // the whole flame flickers a little, never on a beat, the same after a seek
+  const at = (t, s = 0.3) => burnRoughness(t, s);
+  const run = Array.from({ length: 2000 }, (_, i) => at(i / 60));
+  assert.ok(Math.min(...run) > 0.8 && Math.max(...run) < 1.2);
+  assert.ok(Math.max(...run) - Math.min(...run) > 0.1, 'to be seen');
+  assert.equal(at(412.37), at(412.37));
+  assert.notEqual(at(5, 0.3), at(5, 0.31), 'no two motors in step');
+  for (let i = 1; i < run.length; i++) assert.ok(Math.abs(run[i] - run[i - 1]) < 0.12, 'a flicker, not a strobe');
+  // time enters by one road: the start of the pattern along the flight, moving out
+  assert.equal(plumeVertex.match(/uTime/g).length, 2);
+  assert.ok(!plumeFragment.includes('uTime'));
+  assert.ok(GUST.speed > 0 && GUST.along > 0);
+  assert.equal(plumeFragment.match(/texture2D\(/g).length, 1, 'one lookup a sample');
+  const looks = [...plumeFragment.matchAll(/vec2\(dot\(q, vec2\(([-\d.]+), ([-\d.]+)\)\) \* [\d.]+ \+ vGust\.[xz], vGust\.[yw] \+ far/g)];
+  assert.equal(looks.length, 2, 'across: the streamline only; along: the way flown only');
+  const [a, b] = looks.map(m => [+m[1], +m[2]]);
+  assert.ok(Math.abs(a[0] * b[1] - a[1] * b[0]) > 0.7, 'the two sheets cross: uneven from every side');
+  // on the axis all streamlines look alike, so there the pattern must be gone
+  assert.match(plumeFragment, /gust\) \* smoothstep\(0\.03, 0\.28, u\)/);
 });
 
 test('the stern light stands beside the plume on the camera\'s side, and on the axis when there is none', () => {

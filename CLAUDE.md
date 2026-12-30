@@ -149,8 +149,8 @@ ai-commanders/
                             # GunLooks, BlastShell, sunShadow, HullPlates (painted
                             # plating maps), HullDressing (pipes, hatches), Nozzle,
                             # FireVolume, DamageLook (shared heat/shard look),
-                            # Craters + HullCells (the wound skin: all hits of a ship
-                            # merged into one eroded relief),
+                            # Craters + HullCells + CraterStamps (the wound skin: all
+                            # hits of a ship merged into one eroded relief), ImpactPlume,
                             # Discharge (gun firing), LaunchFX, TorpedoModel,
                             # TorpedoBody (a damaged round as recorded: patches,
                             # attitude, breakup), TorpedoFaults (leaks, burn-through
@@ -487,7 +487,10 @@ hashed by the perf harness) is unchanged.
   trails: those need an atmosphere (`tests/torch.test.js` pins it for every engine).
   Torpedoes are NOT small torches: exotic chemical motors at 8 km/s exhaust, a wide free
   fan of glowing hydrogen round the bell (`MotorPlume.js`; `FAN_GLSL` is shared with the far
-  strip). RCS are thin blue plasma jets, everything electric is drawn thin and bright
+  strip). The fan is alive: gusts (`GUST`) slide outward along straight streamlines at one speed
+  and the flame flickers (`burnRoughness`), both functions of battle time. The pattern fades out
+  toward the axis, so it can never read as a ring or a shock cell, and it must not lean: one
+  texture axis is the streamline, the other the flight (`tests/torch.test.js`). RCS are thin blue plasma jets, everything electric is drawn thin and bright
   instead of as big soft quads. Fire is one baked cloud (`FireVolume`: ray-marched ball on
   medium/high, flip-book cards of the same cloud on low). All hot or torn metal uses the
   heat ramp and shard texture of `DamageLook.js`, and soot/heat follow the drawn plates
@@ -516,14 +519,21 @@ hashed by the perf harness) is unchanged.
   `render/HullCells.js`, `tests/damage_look.test.js`), never a decal per hit: the hull kit's own
   triangles are cut into small cells where something hit, every wound is a row in a small float
   texture, every cell names the 8 wounds that matter most to it, and the fragment shader adds them
-  up to one depth. So craters run into each other and the plating is drawn once however often it
+  up to one depth. The shape of a crater is not worked out per pixel: `render/CraterStamps.js` bakes
+  16 reliefs (`STAMP`: dents, shafts, breaches, exits, a gouge, a scorch) once per tier on the GPU,
+  every wound picks one and turns, mirrors, scales and stretches it, every skin vertex carries its
+  place in the tile of each of its wounds (`aHitA..D`), and the shader makes one lookup per wound.
+  A crater's size follows the gun, hardly the hull (`calibre`). So craters run into each other and the plating is drawn once however often it
   was hit. `show(n)` is a pure function of the number of wounds (seek-safe, incremental). Depths
   are in armour thicknesses (`PLATING`, laminate of `PLIES`): only what the engine calls a
   penetration goes deeper than 1 and opens a view into the decks behind; the shape follows the gun
   (`woundLook`, from `shot_fired` `weapon_type`) and how worn the panel is (`armor_remaining_cm`
   against the first trace frame); recordings without these fields fall back to energy and a clean
   panel. Exit holes appear on the far side only for a round that went through (`goesThrough`).
-  Tiers (`craterTier`): low has no ray march, 4 wounds a cell and 2 rooms; the shape is the same.
+  Tiers (`craterTier`): low has 3 march steps, 4 wounds a cell and 2 rooms; the shape is the same.
+  Sections of a broken hull take their wounds along (`WoundSkin.section`, `DamageFX.sectionWounds`).
+  Low tiers draw the wear overlay (a second full hull) for a failing reactor only (`HullWear.lite`):
+  craters bring their own soot and bare metal.
   The shader indexes its wound arrays by loop counter only (GLSL ES 1.00, pinned by a test).
   Its work per frame (`ShipView.updateSkin`) must stay near zero when no new hit lands: hulls out of
   the picture or drawn as their merged stand-in wait, and wounds are cut ahead of their hit, one a
@@ -531,7 +541,11 @@ hashed by the perf harness) is unchanged.
   the skin is started over when that object changes (a fresh one per call cost 150 ms a frame).
   The skin is lifted along the eye ray in the vertex shader, never by moving cells, so it has no
   gaps at hull edges. Ejecta and spall of a hit fly in straight lines at constant speed (`drag` 0),
-  most of it as one thin funnel (`Particles.js` `aimFragment`).
+  most of it as one thin funnel (`Particles.js` `aimFragment`). The first instant is
+  `render/ImpactPlume.js` (one mesh, one draw, a function of its age; `tests/impact_plume.test.js`):
+  a dome of vapour gone in a tenth of a second and a sheet of molten armour that tears into threads
+  and cools, leaning the way the round went. Never a ring on the plating or a ball of fire for a
+  stopped round. The shock shakes paint flakes off round the crater (`_allocSpall`).
 - `--trace` recordings carry optional per-ship frame fields: `acc`, `omega`,
   `alpha`, `turn` ("tv"|"rcs"), `evade`, `tgt`, and `plan` {t_cp, dt, path,
   sigma, fwd, mode, stale?} (predicted path to the next checkpoint; sigma is
